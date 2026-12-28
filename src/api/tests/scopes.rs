@@ -92,6 +92,10 @@ const ONLY: &[(&str, &str)] = &[
         "block.subtitles.down",
         "how subtitles look is a setting every file's follow: it acts on every window",
     ),
+    (
+        "block.video.copy_screenshot",
+        "the clipboard has one picture, so it is that of one block",
+    ),
 ];
 
 /// Every feature's commands: by feature, then scope, then name within the

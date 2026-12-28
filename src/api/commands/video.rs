@@ -223,6 +223,14 @@ pub const COMMANDS: &[Spec] = &[
          file is.",
     ),
     Spec::block(
+        "block.video.copy_screenshot",
+        "Copy Screenshot",
+        "Copy the frame that shows now to the clipboard, without saving a file.",
+        |block, window, cx| block.copy_screenshot(window, cx),
+    )
+    .keywords(&["capture", "image", "frame", "snapshot", "clipboard"])
+    .keys(&["ctrl-z"]),
+    Spec::block(
         "block.video.next_tone_mapping",
         "Next Tone Mapping",
         "Fit HDR to the screen with the next curve: Auto, then each curve in Plays in turn.",

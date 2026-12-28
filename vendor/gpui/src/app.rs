@@ -36,14 +36,14 @@ use util::{ResultExt, debug_panic};
 use crate::InspectorElementRegistry;
 use crate::{
     Action, ActionBuildError, ActionRegistry, Any, AnyView, AnyWindowHandle, AppContext, Asset,
-    AssetSource, BackgroundExecutor, Bounds, ClipboardItem, CursorStyle, DispatchPhase, DisplayId,
-    EventEmitter, FocusHandle, FocusMap, ForegroundExecutor, Global, KeyBinding, KeyContext,
-    Keymap, KeymapVersion, Keystroke, LayoutId, Menu, MenuItem, OwnedMenu, PathPromptOptions,
-    Pixels, Platform, PlatformDisplay, PlatformKeyboardLayout, PlatformKeyboardMapper, Point,
-    PromptBuilder, PromptButton, PromptHandle, PromptLevel, Render, RenderImage,
-    RenderablePromptHandle, Reservation, ScreenCaptureSource, SharedString, SubscriberSet,
-    Subscription, SvgRenderer, Task, TextSystem, Window, WindowAppearance, WindowHandle, WindowId,
-    WindowInvalidator,
+    AssetSource, BackgroundExecutor, Bounds, ClipboardItem, ClipboardPromise, CursorStyle,
+    DispatchPhase, DisplayId, EventEmitter, FocusHandle, FocusMap, ForegroundExecutor, Global,
+    ImageFormat, KeyBinding, KeyContext, Keymap, KeymapVersion, Keystroke, LayoutId, Menu,
+    MenuItem, OwnedMenu, PathPromptOptions, Pixels, Platform, PlatformDisplay,
+    PlatformKeyboardLayout, PlatformKeyboardMapper, Point, PromptBuilder, PromptButton,
+    PromptHandle, PromptLevel, Render, RenderImage, RenderablePromptHandle, Reservation,
+    ScreenCaptureSource, SharedString, SubscriberSet, Subscription, SvgRenderer, Task, TextSystem,
+    Window, WindowAppearance, WindowHandle, WindowId, WindowInvalidator,
     colors::{Colors, GlobalColors},
     current_platform, hash, init_app_menus,
 };
@@ -1073,6 +1073,21 @@ impl App {
     /// Writes data to the platform clipboard.
     pub fn write_to_clipboard(&self, item: ClipboardItem) {
         self.platform.write_to_clipboard(item)
+    }
+
+    /// Plays: tells the clipboard that a picture of `format` comes. This is
+    /// for a picture that takes a while to make.
+    ///
+    /// On Wayland, an app can set the clipboard only while it has the focus.
+    /// So the picture is offered now, and other programs wait for it. An
+    /// error says that it can't be. On other systems, the clipboard is set
+    /// once the picture is ready.
+    pub fn promise_to_clipboard(&self, format: ImageFormat) -> Result<ClipboardPromise> {
+        let promise = self.platform.promise_to_clipboard(format)?;
+        let platform = self.platform.clone();
+        Ok(promise.unwrap_or_else(|| {
+            ClipboardPromise::new(move |image| platform.write_to_clipboard(image.into()))
+        }))
     }
 
     /// Reads data from the primary selection buffer.

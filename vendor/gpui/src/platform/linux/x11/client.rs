@@ -1622,8 +1622,9 @@ impl LinuxClient for X11Client {
         let mut state = self.0.borrow_mut();
         state
             .clipboard
-            .set_text(
-                std::borrow::Cow::Owned(item.text().unwrap_or_default()),
+            // Plays: a picture too.
+            .set_item(
+                &item,
                 clipboard::ClipboardKind::Clipboard,
                 clipboard::WaitConfig::None,
             )
@@ -2538,4 +2539,4 @@ fn valid_scale_factor(scale_factor: f32) -> bool {
 
 #[cfg(test)]
 #[path = "tests/client.rs"]
-mod tests;
+pub(super) mod tests;

@@ -793,6 +793,7 @@ function plays.exec.start(argv, options) end
 ---| "block.video.set_crop" # Crop
 ---| "block.video.reset_picture" # Reset Picture
 ---| "block.video.take_screenshot" # Take Screenshot
+---| "block.video.copy_screenshot" # Copy Screenshot
 ---| "block.video.next_tone_mapping" # Next Tone Mapping
 ---| "block.video.previous_tone_mapping" # Previous Tone Mapping
 ---| "block.video.set_tone_mapping" # Tone Mapping
@@ -3673,6 +3674,14 @@ do
   ---@return string? why Why not, if it failed.
   function node.take_screenshot(args) end
 
+  ---**Copy Screenshot**
+  ---
+  ---Copy the frame that shows now to the clipboard, without saving a file.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.copy_screenshot(args) end
+
   ---**Next Tone Mapping**
   ---
   ---Fit HDR to the screen with the next curve: Auto, then each curve in Plays in turn.
@@ -6421,6 +6430,13 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.take_screenshot() end
+
+  ---**Copy Screenshot**
+  ---
+  ---Copy the frame that shows now to the clipboard, without saving a file.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.copy_screenshot() end
 
   ---**Next Tone Mapping**
   ---

@@ -1,8 +1,9 @@
 use std::fs;
 
-use gpui::TestAppContext;
+use gpui::{ClipboardEntry, ClipboardItem, Entity, TestAppContext, VisualTestContext};
 
 use super::*;
+use crate::block::block::effects::tests::playing;
 use crate::files::test_folder;
 use crate::settings::{JPEG_QUALITY_RANGE, Save, ScreenshotFormat, Settings};
 use crate::testing;
@@ -176,4 +177,137 @@ fn a_live_stream_is_screenshotted_as_it_shows(cx: &mut TestAppContext) {
     );
     let _ = fs::remove_dir_all(&folder);
     let _ = fs::remove_dir_all(&served);
+}
+
+/// A block that shows a frame of `file`.
+fn showing(file: PathBuf, cx: &mut TestAppContext) -> (Entity<Block>, VisualTestContext) {
+    let (block, mut cx) = playing(file, cx);
+    testing::wait_until(&mut cx, |cx| {
+        block.update(cx, |view, cx| {
+            view.background_tick(cx);
+            view.player().frame().is_some()
+        })
+    });
+    (block, cx)
+}
+
+/// The picture on the clipboard, and the format it's in.
+fn copied(cx: &TestAppContext) -> Option<(ImageFormat, Vec<u8>)> {
+    match cx.read_from_clipboard()?.into_entries().next()? {
+        ClipboardEntry::Image(image) => Some((image.format, image.bytes)),
+        ClipboardEntry::String(_) => None,
+    }
+}
+
+/// What the block says.
+fn note(block: &Entity<Block>, cx: &TestAppContext) -> Option<String> {
+    block.read_with(cx, |view, _| view.noted())
+}
+
+/// Ctrl+Z copies the picture at its full size, as a PNG also when screenshots
+/// are saved as JPEG, and saves no file.
+#[gpui::test]
+fn a_screenshot_is_copied_without_a_file(cx: &mut TestAppContext) {
+    let (block, mut cx) = showing(testing::fixture("clip.mp4"), cx);
+    let folder = test_folder("copied-screenshots");
+    let _ = fs::remove_dir_all(&folder);
+    cx.update(|_, cx| {
+        Settings::update(cx, Save::Later, |s| {
+            s.screenshots.folder = Some(folder.clone());
+            s.screenshots.format = ScreenshotFormat::Jpeg;
+        })
+    });
+    cx.simulate_keystrokes("ctrl-z");
+    cx.run_until_parked();
+    let (format, bytes) = copied(&cx).expect("a picture");
+    assert_eq!(format, ImageFormat::Png);
+    assert_eq!(
+        image::guess_format(&bytes).unwrap(),
+        image::ImageFormat::Png
+    );
+    let shot = image::load_from_memory(&bytes).unwrap();
+    let size = block.read_with(&cx, |view, _| view.player().frame().unwrap().size());
+    assert_eq!((shot.width(), shot.height()), size);
+    assert_eq!(note(&block, &cx).as_deref(), Some("Screenshot copied"));
+    assert!(!folder.exists(), "no file is saved");
+}
+
+/// If a second screenshot is copied before the first one is ready, the
+/// clipboard gets the second, whichever is ready first.
+#[gpui::test(iterations = 20)]
+fn the_last_of_two_screenshots_is_on_the_clipboard(cx: &mut TestAppContext) {
+    let (block, mut cx) = showing(testing::fixture("clip.mp4"), cx);
+    let copy = |cx: &mut VisualTestContext| {
+        block.update_in(cx, |view, window, cx| view.copy_screenshot(window, cx));
+    };
+    let turned = |cx: &mut VisualTestContext| {
+        block.update(cx, |view, cx| view.rotate(1, cx));
+    };
+    turned(&mut cx);
+    copy(&mut cx);
+    turned(&mut cx);
+    copy(&mut cx);
+    cx.run_until_parked();
+    let (_, both) = copied(&cx).expect("a picture");
+    copy(&mut cx);
+    cx.run_until_parked();
+    let (_, last) = copied(&cx).expect("a picture");
+    assert!(both == last, "the clipboard has the first of the two");
+}
+
+/// Without a picture to copy, the clipboard keeps what it has, and the block
+/// says why.
+#[gpui::test]
+fn sound_has_no_screenshot_to_copy(cx: &mut TestAppContext) {
+    let (block, mut cx) = playing(testing::fixture("tune.flac"), cx);
+    cx.write_to_clipboard(ClipboardItem::new_string("kept".into()));
+    cx.simulate_keystrokes("ctrl-z");
+    cx.run_until_parked();
+    let text = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(text.as_deref(), Some("kept"));
+    assert_eq!(note(&block, &cx).as_deref(), Some("No video"));
+}
+
+/// If the file can't be read any more, the clipboard keeps what it has, and
+/// the block says that the screenshot failed.
+#[gpui::test]
+fn a_screenshot_that_fails_leaves_the_clipboard(cx: &mut TestAppContext) {
+    let folder = test_folder("copied-from-a-lost-file");
+    fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("clip.mp4");
+    fs::copy(testing::fixture("clip.mp4"), &file).unwrap();
+    let (block, mut cx) = showing(file.clone(), cx);
+    fs::remove_file(&file).unwrap();
+    cx.write_to_clipboard(ClipboardItem::new_string("kept".into()));
+    block.update_in(&mut cx, |view, window, cx| view.copy_screenshot(window, cx));
+    cx.run_until_parked();
+    let text = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(text.as_deref(), Some("kept"));
+    let said = note(&block, &cx).expect("a note");
+    assert!(said.starts_with("Screenshot failed"), "{said}");
+    let _ = fs::remove_dir_all(&folder);
+}
+
+/// Some systems let only the app with the focus set the clipboard. The user
+/// can go to another app before the picture is ready, and gets it there.
+#[gpui::test]
+fn a_screenshot_is_copied_though_the_focus_goes_meanwhile(cx: &mut TestAppContext) {
+    let (block, mut cx) = showing(testing::fixture("clip.mp4"), cx);
+    let copy = |cx: &mut VisualTestContext| {
+        block.update_in(cx, |view, window, cx| view.copy_screenshot(window, cx));
+    };
+    copy(&mut cx);
+    cx.set_clipboard_unfocused(true);
+    cx.run_until_parked();
+    assert!(copied(&cx).is_some());
+    assert_eq!(note(&block, &cx).as_deref(), Some("Screenshot copied"));
+
+    // Without the focus from the start, the block says that it did not work.
+    cx.write_to_clipboard(ClipboardItem::new_string("kept".into()));
+    copy(&mut cx);
+    cx.run_until_parked();
+    let text = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(text.as_deref(), Some("kept"));
+    let said = note(&block, &cx).expect("a note");
+    assert!(said.starts_with("Screenshot failed"), "{said}");
 }

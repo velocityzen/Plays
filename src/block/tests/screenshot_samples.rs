@@ -2,7 +2,7 @@
 
 use std::fs;
 
-use gpui::TestAppContext;
+use gpui::{ClipboardEntry, TestAppContext};
 
 use crate::files::test_folder;
 use crate::settings::{Save, ScreenshotFormat, Settings};
@@ -55,5 +55,15 @@ fn video_with_alpha_is_saved_as_a_png_with_it_whatever_format_is_picked(cx: &mut
     assert!(shot.color().has_alpha(), "{:?}", shot.color());
     let alpha: Vec<u8> = shot.to_rgba8().pixels().map(|pixel| pixel[3]).collect();
     assert!(alpha.contains(&0) && alpha.contains(&255));
+    block.update_in(&mut cx, |view, window, cx| view.copy_screenshot(window, cx));
+    cx.run_until_parked();
+    let copied = cx
+        .read_from_clipboard()
+        .and_then(|item| item.into_entries().next());
+    let Some(ClipboardEntry::Image(copied)) = copied else {
+        panic!("no picture is copied");
+    };
+    let copied = image::load_from_memory(&copied.bytes).unwrap();
+    assert!(copied == shot, "it is copied as it is saved");
     let _ = fs::remove_dir_all(&folder);
 }

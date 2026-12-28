@@ -87,7 +87,10 @@ use crate::{
         LinuxClient, get_xkb_compose_state, is_within_click_distance, open_uri_internal, read_fd,
         reveal_path_internal,
         wayland::{
-            clipboard::{Clipboard, DataOffer, FILE_LIST_MIME_TYPE, TEXT_MIME_TYPES},
+            clipboard::{
+                Clipboard, DataOffer, FILE_LIST_MIME_TYPE, Promised, TEXT_MIME_TYPES, mime_types,
+                promise,
+            },
             cursor::Cursor,
             serial::{SerialKind, SerialTracker},
             window::WaylandWindow,
@@ -860,7 +863,8 @@ impl LinuxClient for WaylandClient {
         };
         if state.mouse_focused_window.is_some() || state.keyboard_focused_window.is_some() {
             state.clipboard.set_primary(item);
-            let serial = state.serial_tracker.get(SerialKind::KeyPress);
+            // Plays: or of the mouse, as a menu's item is clicked.
+            let serial = state.serial_tracker.last_press();
             let data_source = primary_selection_manager.create_source(&state.globals.qh, ());
             for mime_type in TEXT_MIME_TYPES {
                 data_source.offer(mime_type.to_string());
@@ -879,15 +883,43 @@ impl LinuxClient for WaylandClient {
             return;
         };
         if state.mouse_focused_window.is_some() || state.keyboard_focused_window.is_some() {
+            // Plays: a picture's type too, where upstream offered text only.
+            let mime_types = mime_types(&item);
             state.clipboard.set(item);
-            let serial = state.serial_tracker.get(SerialKind::KeyPress);
+            let serial = state.serial_tracker.last_press();
             let data_source = data_device_manager.create_data_source(&state.globals.qh, ());
-            for mime_type in TEXT_MIME_TYPES {
+            for mime_type in mime_types {
                 data_source.offer(mime_type.to_string());
             }
             data_source.offer(state.clipboard.self_mime());
             data_device.set_selection(Some(&data_source), serial);
         }
+    }
+
+    /// Plays: offers the picture now, as the focus can be elsewhere once it's
+    /// ready.
+    fn promise_to_clipboard(
+        &self,
+        format: crate::ImageFormat,
+    ) -> anyhow::Result<Option<crate::ClipboardPromise>> {
+        let mut state = self.0.borrow_mut();
+        let (Some(data_device_manager), Some(data_device)) = (
+            state.globals.data_device_manager.clone(),
+            state.data_device.clone(),
+        ) else {
+            anyhow::bail!("the compositor has no clipboard");
+        };
+        let focused =
+            state.mouse_focused_window.is_some() || state.keyboard_focused_window.is_some();
+        anyhow::ensure!(focused, "only an app with the focus can copy on Wayland");
+        state.clipboard.clear();
+        let promised = Promised::new();
+        let source = data_device_manager.create_data_source(&state.globals.qh, promised.clone());
+        source.offer(format.mime_type().to_string());
+        source.offer(state.clipboard.self_mime());
+        data_device.set_selection(Some(&source), state.serial_tracker.last_press());
+        let loop_handle = state.loop_handle.clone();
+        Ok(Some(promise(promised, source, loop_handle)))
     }
 
     fn read_from_primary(&self) -> Option<crate::ClipboardItem> {
@@ -2200,6 +2232,26 @@ impl Dispatch<wl_data_source::WlDataSource, ()> for WaylandClientStatePtr {
             wl_data_source::Event::Cancelled => {
                 data_source.destroy();
             }
+            _ => {}
+        }
+    }
+}
+
+/// Plays: the source of a picture that was promised to the clipboard.
+impl Dispatch<wl_data_source::WlDataSource, Promised> for WaylandClientStatePtr {
+    fn event(
+        this: &mut Self,
+        data_source: &wl_data_source::WlDataSource,
+        event: wl_data_source::Event,
+        promised: &Promised,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_data_source::Event::Send { fd, .. } => {
+                promised.send(&this.get_client().borrow().loop_handle, fd);
+            }
+            wl_data_source::Event::Cancelled => data_source.destroy(),
             _ => {}
         }
     }

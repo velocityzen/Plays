@@ -1,4 +1,5 @@
-//! Screenshots of the frame that a block shows, saved as PNG or JPEG files.
+//! Screenshots of the frame that a block shows, saved as PNG or JPEG files, or
+//! copied to the clipboard as PNG.
 //!
 //! A screenshot has the full resolution of the video. It is rotated, shaped
 //! and cropped as the block shows it, and it includes the subtitles.
@@ -13,8 +14,9 @@
 //! cICP chunk, which marks its colors as BT.2020 with PQ or HLG. Subtitles
 //! then have the brightness of HDR reference white.
 //!
-//! The shortcut and the menu item call `Block::take_screenshot`, and a note
-//! says where the file is.
+//! The shortcuts and the menu items call `Block::take_screenshot` and
+//! `Block::copy_screenshot`. A note says where the file is, or that the
+//! screenshot is copied.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, Write as _};
@@ -23,7 +25,8 @@ use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
 use gpui::{
-    AppContext as _, Context, OffscreenRenderer, SharedString, TextSystem, Window, WindowTextSystem,
+    App, AppContext as _, Context, Image, ImageFormat, OffscreenRenderer, SharedString, TextSystem,
+    Window, WindowTextSystem,
 };
 use hdr::ActiveArea;
 use subtitles::Showing;
@@ -44,10 +47,68 @@ impl Block {
     /// Saves the current frame as a file in the background. A note says where
     /// the file is, or what went wrong.
     pub fn take_screenshot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(info) = self.playback.local().info().filter(|info| info.has_video) else {
-            self.note("No video", cx);
-            return;
+        let request = match self.screenshot(window, cx) {
+            Ok(request) => request,
+            Err(why) => return self.note(why, cx),
         };
+        let Some(folder) = request.settings.folder() else {
+            return self.note("No folder to save screenshots in", cx);
+        };
+        let task = cx.background_spawn(async move { take(&request, &folder) });
+        cx.spawn(async move |this, cx| {
+            let taken = task.await;
+            this.update(cx, |this, cx| match taken {
+                Ok(path) => {
+                    log::info!("saved a screenshot to {}", path.display());
+                    this.note_change(saved(&path), cx);
+                }
+                Err(err) => this.note_failure(&err, cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Copies the current frame to the clipboard as a PNG in the background,
+    /// without a file. A note says that it is copied, or what went wrong.
+    ///
+    /// If the one before is not copied yet, it is not copied at all, so the
+    /// clipboard has the last one.
+    pub fn copy_screenshot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let request = match self.screenshot(window, cx) {
+            Ok(request) => request,
+            Err(why) => return self.note(why, cx),
+        };
+        let promise = match cx.promise_to_clipboard(ImageFormat::Png) {
+            Ok(promise) => promise,
+            Err(err) => return self.note_failure(&err, cx),
+        };
+        let task = cx.background_spawn(async move { png(&request) });
+        self.copying = Some(cx.spawn(async move |this, cx| {
+            let copied = task.await;
+            this.update(cx, |this, cx| match copied {
+                Ok(image) => {
+                    log::info!("copied a screenshot of {} bytes", image.bytes.len());
+                    promise.keep(image);
+                    this.note_change("Screenshot copied", cx);
+                }
+                Err(err) => this.note_failure(&err, cx),
+            })
+            .ok();
+        }));
+    }
+
+    /// Logs that a screenshot failed with `err`, and shows it as a note.
+    fn note_failure(&mut self, err: &anyhow::Error, cx: &mut Context<Self>) {
+        log::warn!("screenshot failed: {err:#}");
+        self.note(format!("Screenshot failed: {err}"), cx);
+    }
+
+    /// Returns what a screenshot of the current frame needs, or why there can
+    /// be none.
+    fn screenshot(&self, window: &Window, cx: &App) -> Result<Request, &'static str> {
+        let info = self.playback.local().info().filter(|info| info.has_video);
+        let info = info.ok_or("No video")?;
         let player = self.playback.local();
         // A live stream can't be opened again where it was.
         let frame = if info.live {
@@ -61,22 +122,16 @@ impl Block {
                     timestamp,
                 })
         };
-        let (Some(frame), Some(position)) = (frame, player.frame_pts()) else {
-            self.note("No picture yet", cx);
-            return;
-        };
+        let shown = frame.zip(player.frame_pts());
+        let (frame, position) = shown.ok_or("No picture yet")?;
         let settings = cx.global::<Settings>();
         let shots = settings.screenshots.clone();
-        let Some(folder) = shots.folder() else {
-            self.note("No folder to save screenshots in", cx);
-            return;
-        };
         let cues = if shots.subtitles {
             self.playback.local().subtitles()
         } else {
             Showing::default()
         };
-        let request = Request {
+        Ok(Request {
             source: self.playback.local().source().clone(),
             frame,
             position,
@@ -95,24 +150,7 @@ impl Block {
                 text_system: cx.text_system().clone(),
             },
             settings: shots,
-            folder,
-        };
-        let task = cx.background_spawn(async move { take(request) });
-        cx.spawn(async move |this, cx| {
-            let taken = task.await;
-            this.update(cx, |this, cx| match taken {
-                Ok(path) => {
-                    log::info!("saved a screenshot to {}", path.display());
-                    this.note_change(saved(&path), cx);
-                }
-                Err(err) => {
-                    log::warn!("screenshot failed: {err:#}");
-                    this.note(format!("Screenshot failed: {err}"), cx);
-                }
-            })
-            .ok();
         })
-        .detach();
     }
 }
 
@@ -124,7 +162,7 @@ fn saved(path: &Path) -> String {
     }
 }
 
-/// A description of the screenshot to save. The UI thread makes it, so that a
+/// A description of the screenshot to take. The UI thread makes it, so that a
 /// background thread can do the work.
 pub struct Request {
     pub source: Source,
@@ -144,7 +182,6 @@ pub struct Request {
     pub tone: ToneMapping,
     pub subtitles: Subtitles,
     pub settings: ScreenshotSettings,
-    pub folder: PathBuf,
 }
 
 /// The subtitles to draw over the frame.
@@ -158,7 +195,7 @@ pub struct Subtitles {
     pub text_system: Arc<TextSystem>,
 }
 
-/// The frame to save.
+/// The frame of a screenshot.
 pub enum Frame {
     /// A frame to decode again from the source.
     ///
@@ -175,17 +212,41 @@ pub enum Frame {
     Shown(Picture),
 }
 
-/// Decodes the frame, draws it as the block shows it, and saves it. Returns
-/// the path of the file.
-pub fn take(request: Request) -> Result<PathBuf> {
+/// Decodes the frame, draws it as the block shows it, and saves it in
+/// `folder`. Returns the path of the file.
+pub fn take(request: &Request, folder: &Path) -> Result<PathBuf> {
+    let canvas = drawn(request)?;
+    // Video with alpha is saved as PNG, which keeps it, whatever's picked.
+    let settings = ScreenshotSettings {
+        format: request.settings.format_for(canvas.alpha.is_some()),
+        ..request.settings.clone()
+    };
+    let bytes = canvas.encode(encoding(&settings))?;
+    let name = file_name(&request.source.name(), request.position);
+    save(folder, &name, settings.format.extension(), &bytes)
+}
+
+/// Decodes the frame, and draws it as the block shows it, as a PNG for the
+/// clipboard.
+///
+/// It is a PNG also if screenshots are saved as JPEG, because each program
+/// that takes a picture from the clipboard takes a PNG.
+pub fn png(request: &Request) -> Result<Image> {
+    let bytes = drawn(request)?.encode(Encoding::Png)?;
+    Ok(Image::from_bytes(ImageFormat::Png, bytes))
+}
+
+/// Decodes the frame, and draws it as the block shows it.
+fn drawn(request: &Request) -> Result<Canvas> {
     let look = Look {
         gamma: [picture::gamma(false), picture::gamma(true)],
         tone: request.tone,
     };
-    picture::with_look(look, || drawn_and_saved(&request))
+    picture::with_look(look, || drawn_as_set(request))
 }
 
-fn drawn_and_saved(request: &Request) -> Result<PathBuf> {
+/// Draws the frame with the look that is set now, as [`drawn`] sets it.
+fn drawn_as_set(request: &Request) -> Result<Canvas> {
     let settings = &request.settings;
     let still = match &request.frame {
         &Frame::Decoded {
@@ -214,15 +275,7 @@ fn drawn_and_saved(request: &Request) -> Result<PathBuf> {
     if let Some(subtitles) = request.subtitles.drawn(&framing, size)? {
         canvas.lay_over(&subtitles);
     }
-
-    // Video with alpha is saved as PNG, which keeps it, whatever's picked.
-    let settings = ScreenshotSettings {
-        format: settings.format_for(canvas.alpha.is_some()),
-        ..settings.clone()
-    };
-    let bytes = canvas.encode(encoding(&settings))?;
-    let name = file_name(&request.source.name(), request.position);
-    save(&request.folder, &name, settings.format.extension(), &bytes)
+    Ok(canvas)
 }
 
 /// Encodes `still` in the format of `settings`, without subtitles. The command

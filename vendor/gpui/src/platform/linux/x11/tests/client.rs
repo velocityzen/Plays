@@ -12,14 +12,14 @@ use super::*;
 
 /// An X server of a test's own, Xvfb, on a display it picked: one screen
 /// of 1600 by 1000 pixels. It's killed as it goes.
-struct Server {
+pub(in crate::platform::linux::x11) struct Server {
     xvfb: Child,
-    display: String,
+    pub(in crate::platform::linux::x11) display: String,
 }
 
 impl Server {
     /// Started and ready, or `None` where Xvfb can't start, said so.
-    fn start() -> Option<Self> {
+    pub(in crate::platform::linux::x11) fn start() -> Option<Self> {
         let started = Command::new("Xvfb")
             .args(["-displayfd", "1", "-screen", "0", "1600x1000x24"])
             .args(["-nolisten", "tcp"])

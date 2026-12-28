@@ -1,11 +1,9 @@
 use std::{
     cell::Cell,
-    fs::File,
-    io::{ErrorKind, Write},
     os::fd::{AsRawFd, BorrowedFd, OwnedFd},
 };
 
-use calloop::{LoopHandle, PostAction};
+use calloop::LoopHandle;
 use filedescriptor::{FileDescriptor, Pipe};
 use strum::IntoEnumIterator;
 use wayland_client::{Connection, protocol::wl_data_offer::WlDataOffer};
@@ -192,6 +190,15 @@ impl Contents {
 mod late_read;
 use late_read::{LateRead, read_offer};
 
+// Plays: what other programs can take, and how it's sent to them.
+mod sending;
+pub(crate) use sending::mime_types;
+use sending::{bytes_as, send_down};
+
+// Plays: a picture offered before it's ready.
+mod promise;
+pub(crate) use promise::{Promised, promise};
+
 impl Clipboard {
     pub fn new(
         connection: Connection,
@@ -217,6 +224,11 @@ impl Clipboard {
 
     pub fn set(&mut self, item: ClipboardItem) {
         self.contents = Some(item);
+    }
+
+    /// Plays: the app has nothing on the clipboard itself.
+    pub fn clear(&mut self) {
+        self.contents = None;
     }
 
     pub fn set_primary(&mut self, item: ClipboardItem) {
@@ -245,9 +257,11 @@ impl Clipboard {
         self.self_mime.clone()
     }
 
-    pub fn send(&self, _mime_type: String, fd: OwnedFd) {
-        if let Some(text) = self.contents.as_ref().and_then(|contents| contents.text()) {
-            self.send_internal(fd, text.as_bytes().to_owned());
+    pub fn send(&self, mime_type: String, fd: OwnedFd) {
+        // Plays: a picture too, where upstream sent text only.
+        let contents = self.contents.as_ref();
+        if let Some(bytes) = contents.and_then(|contents| bytes_as(contents, &mime_type)) {
+            self.send_internal(fd, bytes);
         }
     }
 
@@ -306,32 +320,10 @@ impl Clipboard {
     }
 
     fn send_internal(&self, fd: OwnedFd, bytes: Vec<u8>) {
-        let mut written = 0;
-        self.loop_handle
-            .insert_source(
-                calloop::generic::Generic::new(
-                    File::from(fd),
-                    calloop::Interest::WRITE,
-                    calloop::Mode::Level,
-                ),
-                move |_, file, _| {
-                    let mut file = unsafe { file.get_mut() };
-                    loop {
-                        match file.write(&bytes[written..]) {
-                            Ok(n) if written + n == bytes.len() => {
-                                written += n;
-                                break Ok(PostAction::Remove);
-                            }
-                            Ok(n) => written += n,
-                            Err(err) if err.kind() == ErrorKind::WouldBlock => {
-                                break Ok(PostAction::Continue);
-                            }
-                            Err(_) => break Ok(PostAction::Remove),
-                        }
-                    }
-                },
-            )
-            .unwrap();
+        // Plays: in `sending`, as it can't wait for the other program.
+        if let Err(err) = send_down(&self.loop_handle, fd, bytes) {
+            log::error!("error sending the clipboard: {err:?}");
+        }
     }
 }
 

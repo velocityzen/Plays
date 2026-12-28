@@ -110,7 +110,7 @@ GPU-accelerated UI framework of Zed.
 
 ### And
 
-- Screenshots at full resolution, with HDR as 16-bit PNG and alpha kept in PNG
+- Screenshots at full resolution, saved or copied, with HDR as 16-bit PNG and alpha kept in PNG
 - A console with format, streams, decoder, dropped frames and A/V offset
 - Command palette (`⇧⌘P`) and Go to (`⌘P`), and shortcuts that you can change: [docs/keyboard.md](docs/keyboard.md)
 - The `plays` command line

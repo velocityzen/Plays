@@ -2042,6 +2042,16 @@ mod tests {
         platform.write_to_clipboard(item.clone());
         assert_eq!(platform.read_from_clipboard(), Some(item));
 
+        // Plays: a picture, under the type that other apps ask for.
+        let item = ClipboardItem::new_image(&Image::from_bytes(ImageFormat::Png, vec![1, 2, 3]));
+        platform.write_to_clipboard(item.clone());
+        assert_eq!(platform.read_from_clipboard(), Some(item));
+        unsafe {
+            let types: id = platform.0.lock().pasteboard.types();
+            let png: id = ns_string("public.png");
+            assert!(msg_send![types, containsObject: png]);
+        }
+
         let text_from_other_app = "text from other app";
         unsafe {
             let bytes = NSData::dataWithBytes_length_(

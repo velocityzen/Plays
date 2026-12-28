@@ -125,8 +125,10 @@
 <text class="legend" x="978" y="267">pg dn</text>
 <rect class="cap free" x="12" y="332" width="140" height="76" rx="6"/>
 <text class="legend" x="18" y="347">⇧</text>
-<rect class="cap free" x="156" y="332" width="60" height="76" rx="6"/>
+<rect class="cap video" x="156" y="332" width="60" height="76" rx="6"/>
 <text class="legend" x="162" y="347">Z</text>
+<text class="label" x="162" y="360">Copy</text>
+<text class="label" x="162" y="370.5">Screenshot</text>
 <rect class="cap free" x="220" y="332" width="60" height="76" rx="6"/>
 <text class="legend" x="226" y="347">X</text>
 <rect class="cap free" x="284" y="332" width="60" height="76" rx="6"/>
@@ -171,7 +173,8 @@
 <rect class="cap free" x="972" y="412" width="60" height="76" rx="6"/>
 <text class="legend" x="978" y="427">→</text>
 <rect class="cap audio" x="16" y="501" width="14" height="14" rx="3"/><text class="note" x="36" y="512">Audio</text>
-<rect class="cap blocks" x="85.479996" y="501" width="14" height="14" rx="3"/><text class="note" x="105.479996" y="512">Blocks</text>
-<rect class="cap windows" x="161.12" y="501" width="14" height="14" rx="3"/><text class="note" x="181.12" y="512">Windows</text>
+<rect class="cap video" x="85.479996" y="501" width="14" height="14" rx="3"/><text class="note" x="105.479996" y="512">Video</text>
+<rect class="cap blocks" x="154.95999" y="501" width="14" height="14" rx="3"/><text class="note" x="174.95999" y="512">Blocks</text>
+<rect class="cap windows" x="230.59999" y="501" width="14" height="14" rx="3"/><text class="note" x="250.59999" y="512">Windows</text>
 <text class="note shifted" x="1032" y="512" text-anchor="end">⇧ with Shift too</text>
 </svg>

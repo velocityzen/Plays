@@ -1116,6 +1116,21 @@ what the next read gets; a new selection drops it. An offer whose read
 failed isn't read again. `read_fd` reads through its own descriptor, which
 a `File` made from its number closed a second time.
 
+`src/platform/linux/wayland/clipboard.rs`, `wayland/client.rs`,
+`x11/clipboard.rs` and `x11/client.rs`: a picture written to the clipboard
+reaches other programs, where they got an empty text. On Wayland
+(`wayland/clipboard/sending.rs`), nothing is written to a pipe that waits
+for its reader. That hung the app with a program that reads nothing. On X11
+(`x11/clipboard/parts.rs`), data over 256 KB goes in parts (`INCR`). Data
+over the server's 16 MB for one request ended the thread that serves the
+clipboard. `App::promise_to_clipboard` (`platform/clipboard_promise.rs`) is
+for a picture that takes a while to make. On Wayland, only an app with the
+focus can set the clipboard, so `wayland/clipboard/promise.rs` offers the
+picture at once, and a program that asks for it waits. The selection there
+goes with the last press of a key or of a mouse button
+(`SerialTracker::last_press`). With a key's alone, the compositor refused
+what a click copied after another app had copied something.
+
 `build.rs`: the compiled Metal shaders name their files from the crate's
 folder and `OUT_DIR`, with no path of the computer they were built on.
 

@@ -122,6 +122,7 @@ This page shows the keys that commands have by default, at their places on a Mac
 | ⌃⇧⇥ | [Previous Window](commands.md#previous-window) |
 | ⌃\\ | [Fit/Fill](commands.md#fitfill) |
 | ⌃\| | [Fit/Fill in Window](commands.md#fitfill-in-window) |
+| ⌃Z | [Copy Screenshot](commands.md#copy-screenshot) |
 
 ## With ⌥⌘, and with ⌥⇧⌘
 

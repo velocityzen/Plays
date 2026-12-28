@@ -1,4 +1,6 @@
 mod app_menu;
+// Plays
+mod clipboard_promise;
 mod keyboard;
 mod keystroke;
 
@@ -69,6 +71,7 @@ use strum::EnumIter;
 use uuid::Uuid;
 
 pub use app_menu::*;
+pub use clipboard_promise::ClipboardPromise;
 pub use keyboard::*;
 pub use keystroke::*;
 
@@ -291,6 +294,11 @@ pub(crate) trait Platform: 'static {
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     fn write_to_primary(&self, item: ClipboardItem);
     fn write_to_clipboard(&self, item: ClipboardItem);
+    /// Plays: offers a picture of the format before it's ready, where the
+    /// clipboard has to be set at once. `None` where it can be set later.
+    fn promise_to_clipboard(&self, _: ImageFormat) -> Result<Option<ClipboardPromise>> {
+        Ok(None)
+    }
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     fn read_from_primary(&self) -> Option<ClipboardItem>;
     fn read_from_clipboard(&self) -> Option<ClipboardItem>;

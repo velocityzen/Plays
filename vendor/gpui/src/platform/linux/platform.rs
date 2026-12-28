@@ -17,10 +17,11 @@ use util::ResultExt as _;
 use xkbcommon::xkb::{self, Keycode, Keysym, State};
 
 use crate::{
-    Action, AnyWindowHandle, BackgroundExecutor, ClipboardItem, CursorStyle, DisplayId,
-    ForegroundExecutor, Keymap, LinuxDispatcher, Menu, MenuItem, OwnedMenu, PathPromptOptions,
-    Pixels, Platform, PlatformDisplay, PlatformKeyboardLayout, PlatformKeyboardMapper,
-    PlatformTextSystem, PlatformWindow, Point, Result, Task, WindowAppearance, WindowParams, px,
+    Action, AnyWindowHandle, BackgroundExecutor, ClipboardItem, ClipboardPromise, CursorStyle,
+    DisplayId, ForegroundExecutor, ImageFormat, Keymap, LinuxDispatcher, Menu, MenuItem, OwnedMenu,
+    PathPromptOptions, Pixels, Platform, PlatformDisplay, PlatformKeyboardLayout,
+    PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow, Point, Result, Task,
+    WindowAppearance, WindowParams, px,
 };
 
 #[cfg(any(feature = "wayland", feature = "x11"))]
@@ -63,6 +64,10 @@ pub trait LinuxClient {
     fn reveal_path(&self, path: PathBuf);
     fn write_to_primary(&self, item: ClipboardItem);
     fn write_to_clipboard(&self, item: ClipboardItem);
+    /// Plays: see `Platform::promise_to_clipboard`.
+    fn promise_to_clipboard(&self, _: ImageFormat) -> Result<Option<ClipboardPromise>> {
+        Ok(None)
+    }
     fn read_from_primary(&self) -> Option<ClipboardItem>;
     fn read_from_clipboard(&self) -> Option<ClipboardItem>;
     fn active_window(&self) -> Option<AnyWindowHandle>;
@@ -597,6 +602,10 @@ impl<P: LinuxClient + 'static> Platform for P {
 
     fn write_to_clipboard(&self, item: ClipboardItem) {
         self.write_to_clipboard(item)
+    }
+
+    fn promise_to_clipboard(&self, format: ImageFormat) -> Result<Option<ClipboardPromise>> {
+        self.promise_to_clipboard(format)
     }
 
     fn read_from_primary(&self) -> Option<ClipboardItem> {

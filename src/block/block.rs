@@ -247,6 +247,8 @@ pub struct Block {
     upscaling: Upscaling,
     /// The console, while it shows: what keeps it up to date.
     console: Option<Task<()>>,
+    /// Copies a screenshot to the clipboard. A new one stops the one before.
+    copying: Option<Task<()>>,
     /// The console's window of its own, while it's open.
     console_window: Side<ConsoleWindowView>,
     /// Its playlist's window, while it's open.
@@ -503,6 +505,7 @@ impl Block {
             fit: settings.video_fit,
             upscaling: settings.upscaling,
             console: None,
+            copying: None,
             console_window: Side::new(),
             playlist_window: Side::new(),
             picture_in_picture: PictureInPicture::Closed,

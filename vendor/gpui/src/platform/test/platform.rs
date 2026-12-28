@@ -36,6 +36,9 @@ pub(crate) struct TestPlatform {
     pub(crate) displays_change: RefCell<Option<Box<dyn FnMut()>>>,
     active_cursor: Mutex<CursorStyle>,
     current_clipboard_item: Mutex<Option<ClipboardItem>>,
+    /// Plays: whether nothing can be promised to the clipboard, as on Wayland
+    /// without the focus.
+    pub(crate) unfocused_clipboard: Cell<bool>,
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     current_primary_item: Mutex<Option<ClipboardItem>>,
     pub(crate) prompts: RefCell<TestPrompts>,
@@ -156,6 +159,7 @@ impl TestPlatform {
             displays_change: Default::default(),
             active_window: Default::default(),
             current_clipboard_item: Mutex::new(None),
+            unfocused_clipboard: Cell::new(false),
             #[cfg(any(target_os = "linux", target_os = "freebsd"))]
             current_primary_item: Mutex::new(None),
             weak: weak.clone(),
@@ -565,6 +569,14 @@ impl Platform for TestPlatform {
 
     fn write_to_clipboard(&self, item: ClipboardItem) {
         *self.current_clipboard_item.lock() = Some(item);
+    }
+
+    fn promise_to_clipboard(
+        &self,
+        _: crate::ImageFormat,
+    ) -> Result<Option<crate::ClipboardPromise>> {
+        anyhow::ensure!(!self.unfocused_clipboard.get(), "the app has no focus");
+        Ok(None)
     }
 
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]

@@ -1,6 +1,8 @@
 //! Plays: a read of the clipboard that gave up waiting for its owner,
 //! going on on the event loop, and its offer not read again till it ends.
 
+use std::fs::File;
+use std::io::{ErrorKind, Write as _};
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
@@ -16,6 +18,18 @@ fn waiting(read: FileDescriptor) -> (FileDescriptor, Vec<u8>) {
         FdRead::Waiting(fd, read) => (fd, read),
         FdRead::Done(_) => panic!("read to the end of a pipe still open"),
     }
+}
+
+/// Waits till nobody has the end of `pipe` that is read. A process that
+/// another test starts at this moment has a copy of it until it runs its own
+/// program.
+fn wait_till_closed(pipe: &FileDescriptor) {
+    let mut closed = [filedescriptor::pollfd {
+        fd: pipe.as_raw_fd(),
+        events: 0,
+        revents: 0,
+    }];
+    filedescriptor::poll(&mut closed, None).unwrap();
 }
 
 #[test]
@@ -49,6 +63,7 @@ fn a_cancelled_late_read_closes_its_pipe() {
     let (fd, read) = waiting(pipe.read);
     let late = LateRead::start(&event_loop.handle(), fd, read, Contents::Text).unwrap();
     late.cancel(&event_loop.handle());
+    wait_till_closed(&pipe.write);
     let err = pipe.write.write_all(b"late").unwrap_err();
     assert_eq!(err.kind(), std::io::ErrorKind::BrokenPipe);
 }
@@ -217,12 +232,14 @@ fn a_new_selection_drops_its_late_read() {
 
     clipboard.set_offer(None);
     assert!(clipboard.late_read.is_none());
+    wait_till_closed(&write);
     let err = write.write_all(b"late").unwrap_err();
     assert_eq!(err.kind(), ErrorKind::BrokenPipe);
     assert!(clipboard.late_primary_read.is_some(), "the primary's own");
 
     clipboard.set_primary_offer(None);
     assert!(clipboard.late_primary_read.is_none());
+    wait_till_closed(&primary_write);
     let err = primary_write.write_all(b"late").unwrap_err();
     assert_eq!(err.kind(), ErrorKind::BrokenPipe);
 }

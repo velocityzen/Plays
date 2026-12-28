@@ -2759,6 +2759,16 @@ A block's subtitles show all their events. Before, they showed only their forced
 - Returns: nothing.
 - Events: none.
 
+#### Copy Screenshot
+
+`block.video.copy_screenshot`: Copy the frame that shows now to the clipboard, without saving a file.
+
+- Acts on a block.
+- Keys: ⌃Z
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
 #### Next Tone Mapping
 
 `block.video.next_tone_mapping`: Fit HDR to the screen with the next curve: Auto, then each curve in Plays in turn.

@@ -47,7 +47,11 @@ use x11rb::{
     wrapper::ConnectionExt as _,
 };
 
-use crate::{ClipboardItem, Image, ImageFormat, hash};
+use crate::{ClipboardEntry, ClipboardItem, Image, ImageFormat, hash};
+
+// Plays: data too big for one request, sent in parts.
+mod parts;
+use parts::{Parts, is_big};
 
 type Result<T, E = Error> = std::result::Result<T, E>;
 
@@ -667,18 +671,24 @@ impl Inner {
         Ok(false)
     }
 
-    fn handle_selection_request(&self, event: SelectionRequestEvent) -> Result<()> {
+    // Plays: data that is too big goes in `parts`. Returns whether all of it went.
+    fn handle_selection_request(
+        &self,
+        event: SelectionRequestEvent,
+        parts: &mut Parts,
+    ) -> Result<bool> {
         let selection = match self.kind_of(event.selection) {
             Some(kind) => kind,
             None => {
                 log::warn!(
                     "Received a selection request to a selection other than the CLIPBOARD, PRIMARY or SECONDARY. This is unexpected."
                 );
-                return Ok(());
+                return Ok(true);
             }
         };
 
         let success;
+        let mut all = true;
         // we are asked for a list of supported conversion targets
         if event.target == self.atoms.TARGETS {
             log::trace!(
@@ -718,6 +728,13 @@ impl Inner {
             let data = self.selection_of(selection).data.read();
             if let Some(data_list) = &*data {
                 success = match data_list.iter().find(|d| d.format == event.target) {
+                    // Plays
+                    Some(data) if is_big(data, &self.server.conn) => {
+                        let to = (event.requestor, event.property);
+                        parts.start(&self.server.conn, to, data.clone(), self.atoms.INCR)?;
+                        all = false;
+                        true
+                    }
                     Some(data) => {
                         self.server
                             .conn
@@ -766,7 +783,8 @@ impl Inner {
             )
             .map_err(into_unknown)?;
 
-        self.server.conn.flush().map_err(into_unknown)
+        self.server.conn.flush().map_err(into_unknown)?;
+        Ok(all)
     }
 
     fn ask_clipboard_manager_to_request_our_data(&self) -> Result<()> {
@@ -852,10 +870,24 @@ fn serve_requests(context: Arc<Inner>) -> Result<(), Box<dyn std::error::Error>>
 
     let mut written = false;
     let mut notified = false;
+    // Plays
+    let mut parts = Parts::default();
 
     loop {
-        match context.server.conn.wait_for_event().map_err(into_unknown)? {
-            Event::DestroyNotify(_) => {
+        let event = context.server.conn.wait_for_event().map_err(into_unknown)?;
+        // Plays: a program took data in parts to the last one.
+        if parts.hear(&context.server.conn, &event)? {
+            let handover_state = context.handover_state.lock();
+            if *handover_state == ManagerHandoverState::InProgress {
+                written = true;
+                if notified {
+                    handover_finished(&context, handover_state);
+                }
+            }
+        }
+        match event {
+            // Plays: not the window of a program that takes data in parts.
+            Event::DestroyNotify(event) if event.window == context.server.win_id => {
                 // This window is being destroyed.
                 log::trace!("Clipboard server window is being destroyed x_x");
                 return Ok(());
@@ -887,8 +919,8 @@ fn serve_requests(context: Arc<Inner>) -> Result<(), Box<dyn std::error::Error>>
                     context.atom_name(event.target),
                 );
                 // Someone is requesting the clipboard content from us.
-                context
-                    .handle_selection_request(event)
+                let all = context
+                    .handle_selection_request(event, &mut parts)
                     .map_err(into_unknown)?;
 
                 // if we are in the progress of saving to the clipboard manager
@@ -897,7 +929,7 @@ fn serve_requests(context: Arc<Inner>) -> Result<(), Box<dyn std::error::Error>>
                 if *handover_state == ManagerHandoverState::InProgress {
                     // Only set written, when the actual contents were written,
                     // not just a response to what TARGETS we have.
-                    if event.target != context.atoms.TARGETS {
+                    if event.target != context.atoms.TARGETS && all {
                         log::trace!("The contents were written to the clipboard manager.");
                         written = true;
                         // if we have written and notified, make sure to notify that we are done
@@ -981,6 +1013,20 @@ impl Clipboard {
         Ok(Self { inner: ctx })
     }
 
+    /// Plays: a picture goes as one, where upstream sent an empty text.
+    pub(crate) fn set_item(
+        &self,
+        item: &ClipboardItem,
+        selection: ClipboardKind,
+        wait: WaitConfig,
+    ) -> Result<()> {
+        if let [ClipboardEntry::Image(image)] = item.entries() {
+            return self.set_image(image.clone(), selection, wait);
+        }
+        let text = item.text().unwrap_or_default();
+        self.set_text(Cow::Owned(text), selection, wait)
+    }
+
     pub(crate) fn set_text(
         &self,
         message: Cow<'_, str>,
@@ -994,7 +1040,6 @@ impl Clipboard {
         self.inner.write(data, selection, wait)
     }
 
-    #[allow(unused)]
     pub(crate) fn set_image(
         &self,
         image: Image,
@@ -1012,7 +1057,7 @@ impl Clipboard {
         };
         let data = vec![ClipboardData {
             bytes: image.bytes,
-            format: self.inner.atoms.PNG__MIME,
+            format,
         }];
         self.inner.write(data, selection, wait)
     }
@@ -1274,3 +1319,8 @@ impl Error {
         }
     }
 }
+
+// Plays
+#[cfg(test)]
+#[path = "tests/clipboard.rs"]
+mod tests;

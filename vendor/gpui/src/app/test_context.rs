@@ -327,6 +327,12 @@ impl TestAppContext {
         self.test_platform.write_to_clipboard(item)
     }
 
+    /// Plays: simulates that the app loses the focus or gets it, so that it
+    /// can't promise a picture to the clipboard, or can, as on Wayland.
+    pub fn set_clipboard_unfocused(&self, unfocused: bool) {
+        self.test_platform.unfocused_clipboard.set(unfocused);
+    }
+
     /// Simulates reading from the platform clipboard.
     /// This will return the most recent value from `write_to_clipboard`.
     pub fn read_from_clipboard(&self) -> Option<ClipboardItem> {
