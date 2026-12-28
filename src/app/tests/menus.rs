@@ -567,19 +567,21 @@ fn the_audio_menu_checks_the_effects_that_are_on() {
             items: Vec::new(),
         };
         let menu = audio_menu(outputs(), outputs(), &menu_state);
-        ["Night Mode", "Dialogue Boost", "Same Loudness"].map(|name| {
+        ["Night Mode", "Dialogue Boost", "Same Loudness", "Equalizer"].map(|name| {
             let listed = listed(&menu);
             let (_, checked) = listed.iter().find(|(listed, _)| listed == name).unwrap();
             *checked
         })
     };
-    assert_eq!(checked_with(&[]), [false, false, false]);
+    assert_eq!(checked_with(&[]), [false; 4]);
     let night = "block.audio.night_mode.toggle";
-    assert_eq!(checked_with(&[night]), [true, false, false]);
+    assert_eq!(checked_with(&[night]), [true, false, false, false]);
     let dialogue = "block.audio.dialogue_boost.toggle";
-    assert_eq!(checked_with(&[dialogue]), [false, true, false]);
+    assert_eq!(checked_with(&[dialogue]), [false, true, false, false]);
     let loudness = "block.audio.same_loudness.toggle";
-    assert_eq!(checked_with(&[loudness]), [false, false, true]);
+    assert_eq!(checked_with(&[loudness]), [false, false, true, false]);
+    let equalizer = "block.audio.equalizer.toggle";
+    assert_eq!(checked_with(&[equalizer]), [false, false, false, true]);
 }
 
 #[test]

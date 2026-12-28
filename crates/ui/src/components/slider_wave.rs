@@ -101,6 +101,8 @@ pub(super) struct Track {
     /// Over the track, as bright again.
     pub loaded: Option<Range<f32>>,
     pub value: (f32, Hsla),
+    /// Where the fill starts, if not at the left end.
+    pub zero: Option<f32>,
     pub notches: (Vec<f32>, Hsla),
     pub part: Option<(Range<f32>, Hsla)>,
 }
@@ -115,9 +117,12 @@ struct Layer {
 }
 
 impl Track {
-    /// Where its fill starts, if not at its left end: where its part does.
-    pub(super) fn filled_from(&self) -> Option<f32> {
-        self.part.as_ref().map(|(part, _)| part.start)
+    /// The stretch that's filled, where it doesn't start at the left end: from
+    /// the start of the part marked, or between zero and the value.
+    pub(super) fn filled(&self) -> Option<Range<f32>> {
+        let (value, _) = self.value;
+        let part = self.part.as_ref().map(|(part, _)| part.start..value);
+        part.or_else(|| Some(self.zero?).map(|zero| zero.min(value)..zero.max(value)))
     }
 
     /// What it shows, from the bottom up, on a slider over `area`, whose
@@ -141,8 +146,8 @@ impl Track {
         let (notches, gap) = &self.notches;
         let mut layers = vec![round(&(0. ..1.), self.track)];
         layers.extend(self.loaded.as_ref().map(|loaded| round(loaded, self.track)));
-        layers.push(match self.filled_from() {
-            Some(from) => square(travel.x(from)..travel.x(value), fill),
+        layers.push(match self.filled() {
+            Some(filled) => square(travel.x(filled.start)..travel.x(filled.end), fill),
             None => round(&(0. ..value), fill),
         });
         layers.extend(notches.iter().map(|&at| {

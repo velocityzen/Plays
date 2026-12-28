@@ -200,7 +200,7 @@ type List = fn(&Spec, &Map<String, Value>, &mut On) -> Option<Vec<Choice>>;
 
 /// The arguments with choices of their own: each as the command it's of
 /// is asked as, the argument, what the field says, and what lists them.
-const LISTED: [(&str, &str, &str, List); 29] = [
+const LISTED: [(&str, &str, &str, List); 31] = [
     (
         "block.audio.select_track",
         "number",
@@ -282,6 +282,18 @@ const LISTED: [(&str, &str, &str, List); 29] = [
     ("block.swap", "with", "With", |_, _, on| {
         Some(other_blocks("with", |_| true, on))
     }),
+    (
+        "block.audio.equalizer.set_preset",
+        "preset",
+        "Preset",
+        |_, _, on| Some(presets(false, on)),
+    ),
+    (
+        "app.equalizer.delete_preset",
+        "preset",
+        "Preset",
+        |_, _, on| Some(presets(true, on)),
+    ),
     ("cast.to", "device", "Device", |_, _, on| Some(devices(on))),
     ("cast.pair", "device", "Device", |_, _, on| {
         Some(devices(on))
@@ -678,13 +690,38 @@ fn outputs(command: &str, none: &str, on: &mut On) -> Vec<Choice> {
     std::iter::once(default).chain(connected).collect()
 }
 
+/// The presets of the equalizer, or only the user's `own`; the one with the
+/// bands of the front block now.
+fn presets(own: bool, on: &mut On) -> Vec<Choice> {
+    let picked = on.state("block.audio.equalizer.set_preset");
+    (preset_names(own, on).into_iter())
+        .map(|name| {
+            let current = picked == name.as_str();
+            Choice::new(name.clone(), json!({ "preset": name })).current(current)
+        })
+        .collect()
+}
+
+/// The names of the presets of the equalizer, or only of the user's `own`.
+fn preset_names(own: bool, on: &mut On) -> Vec<String> {
+    let listed = on.query("app.equalizer.ls");
+    let listed = listed.as_array().into_iter().flatten();
+    listed
+        .filter(|preset| !own || preset["own"] == true)
+        .filter_map(|preset| Some(text(&preset["name"])?.to_owned()))
+        .collect()
+}
+
 /// Every setting, as Settings calls it, by its pane; with the shortcuts and
-/// each screen's speakers, which can't be typed here but can be read and
-/// put back, if `keys`.
+/// each screen's speakers and the equalizer's presets, which can't be typed
+/// here but can be read and put back, if `keys`.
 fn settings(keys: bool, lookup: &dyn Lookup) -> Vec<Choice> {
     fields::all(&lookup.protocols())
         .into_iter()
-        .filter(|field| keys || !matches!(field.kind, fields::Kind::Keys | fields::Kind::Screens))
+        .filter(|field| {
+            use fields::Kind::{Keys, Presets, Screens};
+            keys || !matches!(field.kind, Keys | Screens | Presets)
+        })
         .map(|field| {
             Choice::new(field.title.to_string(), json!({ "key": field.key }))
                 .detail(Some(field.pane))
@@ -743,9 +780,13 @@ fn setting_values(args: &Map<String, Value>, on: &mut On) -> Option<Vec<Choice>>
                 )
                 .collect()
         }
+        fields::Kind::Preset => std::iter::once(value("None", Value::Null))
+            .chain((preset_names(false, on).iter()).map(|name| value(name, json!(name))))
+            .collect(),
         fields::Kind::Number { .. }
         | fields::Kind::Folder
         | fields::Kind::Screens
+        | fields::Kind::Presets
         | fields::Kind::Keys
         | fields::Kind::Languages
         | fields::Kind::Name

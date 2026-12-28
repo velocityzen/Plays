@@ -1125,6 +1125,16 @@ pub mod console {
 
     /// The width of the column with the labels.
     pub const LABEL_WIDTH: Pixels = px(72.);
+    /// The width of the names of the bands of the equalizer.
+    pub const BAND_LABEL_WIDTH: Pixels = px(44.);
+    /// The width of the gains of the bands of the equalizer.
+    pub const BAND_GAIN_WIDTH: Pixels = px(64.);
+    /// How close to the middle the mouse lands the slider of a band on it.
+    pub const BAND_SNAP: Pixels = px(5.);
+    /// The width of the menu of the equalizer presets, and of its button.
+    pub const PRESET_MENU_WIDTH: Pixels = px(180.);
+    /// The distance from the top of that button to its menu.
+    pub const PRESET_MENU_TOP: Pixels = px(28.);
     /// The maximum width of the panel.
     pub const MAX_WIDTH: Pixels = px(560.);
     /// The monospaced font, which keeps the numbers in place when they change.

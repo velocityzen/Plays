@@ -318,6 +318,14 @@ fn device(id: &str, name: &str) -> DeviceInfo {
     }
 }
 
+/// The effects as it tells them, with only night mode on.
+fn night_mode_alone() -> Value {
+    json!({
+        "night_mode": true, "dialogue_boost": false, "same_loudness": false,
+        "equalizer": {"on": false, "bands": media::Bands::FLAT},
+    })
+}
+
 #[gpui::test]
 fn block_inspect_says_how_a_block_plays(cx: &mut TestAppContext) {
     let TwoFiles {
@@ -410,8 +418,7 @@ fn block_inspect_says_how_a_block_plays(cx: &mut TestAppContext) {
         "visible": ["controls", "top_bar", "track_switcher", "notes"],
     });
     expected["saving_clip"] = Value::Null;
-    expected["effects"] =
-        json!({"night_mode": true, "dialogue_boost": false, "same_loudness": false});
+    expected["effects"] = night_mode_alone();
     assert_eq!(
         on_block(&mut cx, "block.inspect", Value::Null, "Subs"),
         expected

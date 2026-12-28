@@ -1,7 +1,7 @@
 //! A modal sheet that asks for a name.
 //!
 //! The sheet covers the window and has one text field with the current name.
-//! Return or the Rename button confirms the name. Escape, the Cancel button or
+//! Return, or the Rename or Save button, confirms the name. Escape, the Cancel button or
 //! a click outside the card cancels.
 //!
 //! The sheet reports the result as a [`NameEvent`] and stays open. The owner
@@ -55,6 +55,8 @@ pub struct NameSheet {
     /// What tests find it by, and its error by, with `-error`.
     id: &'static str,
     title: SharedString,
+    /// What the button that confirms the name says.
+    action: &'static str,
     input: Entity<TextInput>,
     error: Option<SharedString>,
     sheet: Sheet,
@@ -95,11 +97,22 @@ impl NameSheet {
         Self {
             id,
             title: title.into(),
+            action: "Rename",
             input,
             error: None,
             sheet: Sheet::open(before, cx),
             _input_changed: input_changed,
         }
+    }
+
+    /// Makes the sheet ask for the name of something new.
+    ///
+    /// The button is then Save, not Rename, and the empty field does not say
+    /// that there is no name.
+    pub fn saves(mut self, cx: &mut Context<Self>) -> Self {
+        self.action = "Save";
+        (self.input).update(cx, |input, cx| input.set_placeholder("Name", cx));
+        self
     }
 
     /// Returns the state of the sheet: whether it is open, and its fade.
@@ -185,7 +198,7 @@ impl Render for NameSheet {
                             .on_click(cx.listener(|this, _, _, cx| this.dismiss(cx))),
                     )
                     .child(
-                        Button::new("name-confirm", "Rename")
+                        Button::new("name-confirm", self.action)
                             .primary()
                             .on_click(cx.listener(|this, _, _, cx| this.submit(cx))),
                     ),

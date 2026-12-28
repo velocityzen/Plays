@@ -11,7 +11,7 @@ use media::tracks::TrackKind;
 
 /// The app with a block playing `file` and its console window open, in
 /// front: the player window's context, the block, and the console's.
-fn console_of(
+pub(in crate::block) fn console_of(
     cx: &mut TestAppContext,
     file: &str,
 ) -> (VisualTestContext, Entity<Block>, VisualTestContext) {
@@ -58,7 +58,7 @@ fn run(cx: &mut VisualTestContext, block: &Entity<Block>, command: &str, args: V
 }
 
 /// What's drawn of the text in the element tagged `selector`.
-fn text_in(cx: &mut VisualTestContext, selector: &'static str) -> Vec<String> {
+pub(in crate::block) fn text_in(cx: &mut VisualTestContext, selector: &'static str) -> Vec<String> {
     let bounds = testing::find(cx, selector);
     testing::painted(cx)
         .into_iter()
@@ -68,7 +68,7 @@ fn text_in(cx: &mut VisualTestContext, selector: &'static str) -> Vec<String> {
 }
 
 /// Whether `text` is drawn anywhere in the window.
-fn drawn(cx: &mut VisualTestContext, text: &str) -> bool {
+pub(in crate::block) fn drawn(cx: &mut VisualTestContext, text: &str) -> bool {
     testing::painted(cx).iter().any(|(drawn, _)| drawn == text)
 }
 
@@ -84,7 +84,7 @@ fn title(cx: &VisualTestContext) -> SharedString {
 
 /// Let the window catch up with what changed elsewhere, as it does on its
 /// own while open.
-fn refreshed(cx: &mut VisualTestContext) {
+pub(in crate::block) fn refreshed(cx: &mut VisualTestContext) {
     cx.executor().advance_clock(REFRESH);
     cx.run_until_parked();
 }

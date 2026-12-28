@@ -255,7 +255,7 @@ fn says_the_sounds_effects_where_they_change_it() {
             effects: Effects {
                 night_mode,
                 dialogue_boost,
-                same_loudness: false,
+                ..Effects::default()
             },
             ..facts(&info)
         };
@@ -287,6 +287,12 @@ fn says_the_loudness_of_the_sound_once_its_known() {
     assert_eq!(row(Some(-9.26)), "same loudness (-9.3 LUFS)");
     assert_eq!(row(None), "same loudness (not known yet)");
     assert_eq!(effects_row(Effects::default(), &sound, Some(-9.0)), None);
+    let mut equalized = same;
+    equalized.equalizer.on = true;
+    assert_eq!(
+        effects_row(equalized, &sound, Some(-9.26)).unwrap(),
+        "same loudness (-9.3 LUFS) · equalizer"
+    );
 }
 
 #[test]

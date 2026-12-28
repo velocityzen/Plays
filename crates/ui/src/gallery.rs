@@ -386,6 +386,9 @@ impl GalleryView {
                 row("Slider, notches", theme, &|size, id| {
                     slider(size, id, &|slider| slider.notches(vec![0.25, 0.5, 0.75]))
                 }),
+                row("Slider, zero", theme, &|size, id| {
+                    slider(size, id, &|slider| slider.zero(0.5).notches(vec![0.5]))
+                }),
                 row("Slider, loaded", theme, &|size, id| {
                     slider(size, id, &|slider| slider.loaded(value..0.8))
                 }),

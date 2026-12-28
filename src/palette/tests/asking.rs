@@ -251,7 +251,10 @@ fn inspected(tracks: Value, picked: Value) -> Value {
         "picked": picked,
         "forced_subtitles": false,
         "delays": {"audio": 0.0, "subtitles": 0.0},
-        "effects": {"night_mode": false, "dialogue_boost": false, "same_loudness": false},
+        "effects": {
+            "night_mode": false, "dialogue_boost": false, "same_loudness": false,
+            "equalizer": {"on": false, "bands": media::Bands::FLAT},
+        },
         "subtitle_speed": null,
         "picture": {
             "turns": 0,
@@ -301,6 +304,39 @@ fn a_blocks_tracks_are_picked_from_what_its_window_says_off_first_for_subtitles(
             .all(|(command, target)| command != "block.inspect" || *target == window("w1")),
         "asked of the window"
     );
+}
+
+#[test]
+fn an_equalizer_preset_is_picked_by_its_name() {
+    let preset =
+        |name: &str, own: bool| json!({"name": name, "bands": media::Bands::FLAT, "own": own});
+    let listed = json!([
+        preset("Flat", false),
+        preset("Rock", false),
+        preset("Kitchen", true)
+    ]);
+    let mut told = Told::default()
+        .query("app.equalizer.ls", None, listed)
+        .state("block.audio.equalizer.set_preset", json!("Kitchen"))
+        .setting("equalizer", json!("Rock"));
+    let mut ask = |command: &str, args: Value| chosen(first(command, args, &mut told).unwrap());
+
+    for command in [
+        "block.audio.equalizer.set_preset",
+        "window.audio.equalizer.set_preset",
+    ] {
+        let presets = ask(command, Value::Null);
+        assert_eq!(labels(&presets), ["Flat", "Rock", "Kitchen"]);
+        assert_eq!(current(&presets), ["Kitchen"]);
+        assert_eq!(presets[1].args["preset"], json!("Rock"));
+    }
+    let own = ask("app.equalizer.delete_preset", Value::Null);
+    assert_eq!(labels(&own), ["Kitchen"], "only the user's");
+
+    let values = ask("app.settings.set", json!({"key": "equalizer"}));
+    assert_eq!(labels(&values), ["None", "Flat", "Rock", "Kitchen"]);
+    assert_eq!(current(&values), ["Rock"]);
+    assert_eq!(values[0].args["value"], Value::Null);
 }
 
 #[test]
@@ -382,6 +418,11 @@ fn a_settings_value_is_picked_as_settings_offers_it_or_typed_as_it_takes_it() {
         keys.len() > set.len(),
         "the shortcuts can be put back, not typed"
     );
+    let lists = |choices: &[Choice]| {
+        let mut named = choices.iter().map(|choice| &choice.args["key"]);
+        named.any(|key| key == "equalizer_presets")
+    };
+    assert!(lists(&keys) && !lists(&set), "nor the equalizer's presets");
 }
 
 #[test]

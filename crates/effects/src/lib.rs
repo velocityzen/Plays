@@ -1,9 +1,9 @@
 //! Sound effects for stereo sound, in real time.
 //!
 //! A [`Chain`] changes the sound of one player on its way to the output. It
-//! applies a gain for the loudness, night mode and the volume, also above
-//! 100%, and a limiter keeps every sample within full scale. [`Effects`] says
-//! which effects are on.
+//! applies a gain for the loudness, night mode, the bands of the equalizer and
+//! the volume, also above 100%, and a limiter keeps every sample within full
+//! scale. [`Effects`] says which effects are on.
 //!
 //! A [`DialogueBoost`] works before that, on the way from a sound with a center
 //! channel to stereo.
@@ -59,6 +59,7 @@
 mod chain;
 mod compressor;
 mod dialogue;
+mod equalizer;
 mod limiter;
 mod loudness;
 mod ramp;
@@ -67,6 +68,7 @@ use serde::{Deserialize, Serialize};
 
 pub use chain::{Chain, MAX_FEED, Shape};
 pub use dialogue::DialogueBoost;
+pub use equalizer::{BAND_FREQUENCIES, BANDS, Bands, Equalizer, MAX_BAND_GAIN};
 pub use loudness::{LoudnessMeter, loudness_gain};
 
 /// The number of channels of the sound. The samples are interleaved: left,
@@ -86,14 +88,11 @@ pub struct Effects {
     pub dialogue_boost: bool,
     /// Whether the sound of every file is equally loud.
     pub same_loudness: bool,
+    /// The equalizer, with its bands also while it is off.
+    pub equalizer: Equalizer,
 }
 
 impl Effects {
-    /// Returns `true` if no effect is on.
-    pub fn is_none(&self) -> bool {
-        *self == Self::default()
-    }
-
     /// Returns these effects, with those of `before` in place of the ones that
     /// are off.
     pub fn or(self, before: Self) -> Self {
@@ -101,6 +100,11 @@ impl Effects {
             night_mode: self.night_mode || before.night_mode,
             dialogue_boost: self.dialogue_boost || before.dialogue_boost,
             same_loudness: self.same_loudness || before.same_loudness,
+            equalizer: if self.equalizer.on || !before.equalizer.on {
+                self.equalizer
+            } else {
+                before.equalizer
+            },
         }
     }
 }

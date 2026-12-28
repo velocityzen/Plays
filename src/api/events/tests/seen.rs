@@ -961,6 +961,35 @@ fn a_sound_effect_turned_on_or_off_is_told() {
 }
 
 #[test]
+fn the_equalizer_and_a_change_of_its_bands_are_told() {
+    let id = Id::next();
+    let off = block(id);
+    let mut on = off.clone();
+    on.effects.equalizer.on = true;
+    let turned = block_changes(&off, &on);
+    assert_eq!(kinds(&turned), ["block.audio.equalizer.on"]);
+    assert_eq!(
+        kinds(&block_changes(&on, &off)),
+        ["block.audio.equalizer.off"]
+    );
+
+    let mut other = on.clone();
+    other.effects.equalizer.bands = media::Bands::default().with_gain(9, 3.3);
+    let changed = block_changes(&on, &other);
+    assert_eq!(kinds(&changed), ["block.audio.equalizer_changed"]);
+    assert_eq!(
+        changed[0].payload["bands"],
+        json!([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 3.3])
+    );
+    // A preset does both at once.
+    assert_eq!(
+        kinds(&block_changes(&off, &other)),
+        ["block.audio.equalizer.on", "block.audio.equalizer_changed"]
+    );
+    assert_eq!(kinds(&block_changes(&other, &other)), [""; 0]);
+}
+
+#[test]
 fn a_point_of_the_part_that_repeats_changing_is_told_with_both() {
     let id = Id::next();
     let with = |ab_loop| BlockSeen {

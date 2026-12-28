@@ -1329,6 +1329,64 @@ Another track of a file plays, or no track of its kind plays.
 - Returns: nothing.
 - Events: [`block.audio.same_loudness.off`](#blockaudiosame_loudnessoff).
 
+#### Equalizer
+
+`block.audio.equalizer.toggle`: Change the sound as the bands of the equalizer say, or play it as it is. Plays keeps the bands with the file, also while the equalizer is off.
+
+- Acts on a block.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.audio.equalizer.on`](#blockaudioequalizeron), [`block.audio.equalizer.off`](#blockaudioequalizeroff).
+
+#### Start Equalizer
+
+`block.audio.equalizer.on`: Change the sound as the bands of the equalizer say, unless it is on already.
+
+- Acts on a block.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.audio.equalizer.on`](#blockaudioequalizeron).
+
+#### Stop Equalizer
+
+`block.audio.equalizer.off`: Play the sound without the equalizer, unless it is off already.
+
+- Acts on a block.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.audio.equalizer.off`](#blockaudioequalizeroff).
+
+#### Equalizer Preset
+
+`block.audio.equalizer.set_preset`: Set all bands of the equalizer as a preset says, and turn the equalizer on.
+
+- Acts on a block.
+- Arguments:
+  - `preset` (text): The name of the preset, such as Bass Boost.
+- Returns: nothing.
+- Events: [`block.audio.equalizer_changed`](#blockaudioequalizer_changed), [`block.audio.equalizer.on`](#blockaudioequalizeron).
+
+#### Equalizer Band
+
+`block.audio.equalizer.set_band`: Make one band of the sound louder or quieter, and turn the equalizer on.
+
+- Acts on a block.
+- Arguments:
+  - `band` (one of 31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000): The band, by its frequency in Hz.
+  - `gain` (a number from -12 to 12): How much louder the band is, in decibels, from -12 to 12.
+- Returns: nothing.
+- Events: [`block.audio.equalizer_changed`](#blockaudioequalizer_changed), [`block.audio.equalizer.on`](#blockaudioequalizeron).
+
+#### Save Equalizer Preset
+
+`block.audio.equalizer.save_preset`: Save the bands of the equalizer as a preset of your own. This replaces your preset with the same name.
+
+- Acts on a block.
+- Arguments:
+  - `name` (text): The name for the preset.
+- Returns: nothing.
+- Events: [`app.settings.changed`](#appsettingschanged).
+
 ### Audio in a window
 
 #### Volume Up in Window
@@ -1521,6 +1579,54 @@ Another track of a file plays, or no track of its kind plays.
 - Arguments: none.
 - Returns: nothing.
 - Events: [`block.audio.same_loudness.off`](#blockaudiosame_loudnessoff).
+
+#### Equalizer in Window
+
+`window.audio.equalizer.toggle`: Turn on the equalizer of every file in the window, unless it is on for all of them. If it is, turn it off.
+
+- Acts on every block in a window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.audio.equalizer.on`](#blockaudioequalizeron), [`block.audio.equalizer.off`](#blockaudioequalizeroff).
+
+#### Start Equalizer in Window
+
+`window.audio.equalizer.on`: Change the sound of every file in the window as the bands of its equalizer say.
+
+- Acts on every block in a window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.audio.equalizer.on`](#blockaudioequalizeron).
+
+#### Stop Equalizer in Window
+
+`window.audio.equalizer.off`: Play every file in the window without the equalizer.
+
+- Acts on every block in a window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.audio.equalizer.off`](#blockaudioequalizeroff).
+
+#### Equalizer Preset in Window
+
+`window.audio.equalizer.set_preset`: Set all bands of the equalizer of every file in the window as a preset says, and turn each equalizer on.
+
+- Acts on every block in a window.
+- Arguments:
+  - `preset` (text): The name of the preset, such as Bass Boost.
+- Returns: nothing.
+- Events: [`block.audio.equalizer_changed`](#blockaudioequalizer_changed), [`block.audio.equalizer.on`](#blockaudioequalizeron).
+
+#### Equalizer Band in Window
+
+`window.audio.equalizer.set_band`: Make one band of the sound of every file in the window louder or quieter, and turn each equalizer on.
+
+- Acts on every block in a window.
+- Arguments:
+  - `band` (one of 31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000): The band, by its frequency in Hz.
+  - `gain` (a number from -12 to 12): How much louder the band is, in decibels, from -12 to 12.
+- Returns: nothing.
+- Events: [`block.audio.equalizer_changed`](#blockaudioequalizer_changed), [`block.audio.equalizer.on`](#blockaudioequalizeron).
 
 ### Audio in every window
 
@@ -1718,6 +1824,54 @@ Another track of a file plays, or no track of its kind plays.
 - Returns: nothing.
 - Events: [`block.audio.same_loudness.off`](#blockaudiosame_loudnessoff).
 
+#### Equalizer in Every Window
+
+`app.audio.equalizer.toggle`: Turn on the equalizer of every file in every window, unless it is on for all of them. If it is, turn it off.
+
+- Acts on every block in every window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.audio.equalizer.on`](#blockaudioequalizeron), [`block.audio.equalizer.off`](#blockaudioequalizeroff).
+
+#### Start Equalizer in Every Window
+
+`app.audio.equalizer.on`: Change the sound of every file in every window as the bands of its equalizer say.
+
+- Acts on every block in every window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.audio.equalizer.on`](#blockaudioequalizeron).
+
+#### Stop Equalizer in Every Window
+
+`app.audio.equalizer.off`: Play every file in every window without the equalizer.
+
+- Acts on every block in every window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.audio.equalizer.off`](#blockaudioequalizeroff).
+
+#### Equalizer Preset in Every Window
+
+`app.audio.equalizer.set_preset`: Set all bands of the equalizer of every file in every window as a preset says, and turn each equalizer on.
+
+- Acts on every block in every window.
+- Arguments:
+  - `preset` (text): The name of the preset, such as Bass Boost.
+- Returns: nothing.
+- Events: [`block.audio.equalizer_changed`](#blockaudioequalizer_changed), [`block.audio.equalizer.on`](#blockaudioequalizeron).
+
+#### Equalizer Band in Every Window
+
+`app.audio.equalizer.set_band`: Make one band of the sound of every file in every window louder or quieter, and turn each equalizer on.
+
+- Acts on every block in every window.
+- Arguments:
+  - `band` (one of 31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000): The band, by its frequency in Hz.
+  - `gain` (a number from -12 to 12): How much louder the band is, in decibels, from -12 to 12.
+- Returns: nothing.
+- Events: [`block.audio.equalizer_changed`](#blockaudioequalizer_changed), [`block.audio.equalizer.on`](#blockaudioequalizeron).
+
 ### Audio events
 
 #### block.audio.volume_changed
@@ -1792,6 +1946,34 @@ A block plays every file at the same loudness.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
 - Caused by: [`block.audio.same_loudness.toggle`](#same-loudness), [`block.audio.same_loudness.on`](#start-same-loudness), [`window.audio.same_loudness.toggle`](#same-loudness-in-window), [`window.audio.same_loudness.on`](#start-same-loudness-in-window), [`app.audio.same_loudness.toggle`](#same-loudness-in-every-window), or [`app.audio.same_loudness.on`](#start-same-loudness-in-every-window).
+
+#### block.audio.equalizer.on
+
+The equalizer of a block was turned on.
+
+- Heard by listeners to the events of its window.
+- Payload:
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
+- Caused by: [`block.audio.equalizer.toggle`](#equalizer), [`block.audio.equalizer.on`](#start-equalizer), [`block.audio.equalizer.set_preset`](#equalizer-preset), [`block.audio.equalizer.set_band`](#equalizer-band), [`window.audio.equalizer.toggle`](#equalizer-in-window), [`window.audio.equalizer.on`](#start-equalizer-in-window), [`window.audio.equalizer.set_preset`](#equalizer-preset-in-window), [`window.audio.equalizer.set_band`](#equalizer-band-in-window), [`app.audio.equalizer.toggle`](#equalizer-in-every-window), [`app.audio.equalizer.on`](#start-equalizer-in-every-window), [`app.audio.equalizer.set_preset`](#equalizer-preset-in-every-window), or [`app.audio.equalizer.set_band`](#equalizer-band-in-every-window).
+
+#### block.audio.equalizer.off
+
+The equalizer of a block was turned off.
+
+- Heard by listeners to the events of its window.
+- Payload:
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
+- Caused by: [`block.audio.equalizer.toggle`](#equalizer), [`block.audio.equalizer.off`](#stop-equalizer), [`window.audio.equalizer.toggle`](#equalizer-in-window), [`window.audio.equalizer.off`](#stop-equalizer-in-window), [`app.audio.equalizer.toggle`](#equalizer-in-every-window), or [`app.audio.equalizer.off`](#stop-equalizer-in-every-window).
+
+#### block.audio.equalizer_changed
+
+The bands of a block's equalizer changed.
+
+- Heard by listeners to the events of its window.
+- Payload:
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
+  - `bands`: The gain of each band in decibels, from 31 Hz to 16 kHz.
+- Caused by: [`block.audio.equalizer.set_preset`](#equalizer-preset), [`block.audio.equalizer.set_band`](#equalizer-band), [`window.audio.equalizer.set_preset`](#equalizer-preset-in-window), [`window.audio.equalizer.set_band`](#equalizer-band-in-window), [`app.audio.equalizer.set_preset`](#equalizer-preset-in-every-window), or [`app.audio.equalizer.set_band`](#equalizer-band-in-every-window).
 
 #### block.audio.same_loudness.off
 
@@ -3861,7 +4043,7 @@ A block shows no notes on what a shortcut changed. Notes on what is wrong still 
 
 - Acts on a block.
 - Arguments: none.
-- Returns: {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, speed, behind_live, looping, ab_loop: {a, b, on} or null, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, effects: {night_mode, dialogue_boost, same_loudness}, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, deinterlace, deblocking, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays, saving_clip}: the fields of block.ls, and the id and title of its window. Times are in seconds, and the duration is null for a live stream. The frame rate is in frames a second, or null for sound alone. `buffering` tells whether the block waits for data to play from. It does so just after it opens or seeks, or after a stream runs out of data. The volume is in percent, from 0 to 200. The speed is 1 at the file's own speed, as block.playback.set_speed takes it. `behind_live` is how many seconds a live stream plays behind its live edge, and null for a file. `ab_loop` gives the points of the A-B loop, each null if it is not set, and whether the loop is on. Without points, it is null. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives the frame rate that the subtitles were timed for, and the frame rate of the video. It is null for subtitles that play as timed. `effects` tells which sound effects are on (block.audio.night_mode.on, block.audio.dialogue_boost.on, block.audio.same_loudness.on). `turns` counts quarter turns clockwise. `fit` is fit or fill, as block.fit takes it. `upscaling` is as block.video.set_upscaling takes it. `deinterlace` tells whether the block deinterlaces its video (block.video.deinterlace.on), `deblocking` is as block.video.set_deblocking takes it, and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the output of its own that the block plays through. `visible` lists the panels over its video that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in the countdown to it. `countdown` is null while it does not count down. `stays` tells whether going on to the next file is canceled (block.playback.stay). `saving_clip` is the part of a clip that is saved, from 0 to 1, or null if none is being saved (block.playback.save_clip).
+- Returns: {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, speed, behind_live, looping, ab_loop: {a, b, on} or null, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, effects: {night_mode, dialogue_boost, same_loudness, equalizer: {on, bands}}, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, deinterlace, deblocking, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays, saving_clip}: the fields of block.ls, and the id and title of its window. Times are in seconds, and the duration is null for a live stream. The frame rate is in frames a second, or null for sound alone. `buffering` tells whether the block waits for data to play from. It does so just after it opens or seeks, or after a stream runs out of data. The volume is in percent, from 0 to 200. The speed is 1 at the file's own speed, as block.playback.set_speed takes it. `behind_live` is how many seconds a live stream plays behind its live edge, and null for a file. `ab_loop` gives the points of the A-B loop, each null if it is not set, and whether the loop is on. Without points, it is null. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives the frame rate that the subtitles were timed for, and the frame rate of the video. It is null for subtitles that play as timed. `effects` tells which sound effects are on (block.audio.night_mode.on, block.audio.dialogue_boost.on, block.audio.same_loudness.on, block.audio.equalizer.on), and gives the gain of each band of the equalizer in decibels, also while it is off. `turns` counts quarter turns clockwise. `fit` is fit or fill, as block.fit takes it. `upscaling` is as block.video.set_upscaling takes it. `deinterlace` tells whether the block deinterlaces its video (block.video.deinterlace.on), `deblocking` is as block.video.set_deblocking takes it, and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the output of its own that the block plays through. `visible` lists the panels over its video that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in the countdown to it. `countdown` is null while it does not count down. `stays` tells whether going on to the next file is canceled (block.playback.stay). `saving_clip` is the part of a clip that is saved, from 0 to 1, or null if none is being saved (block.playback.save_clip).
 - Events: none.
 
 #### Go to Block
@@ -5164,7 +5346,7 @@ Settings changed.
 - Heard by listeners to the events of the app.
 - Payload:
   - `keys`: The keys of the settings that changed, as `app.settings.get` takes them.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`app.controls.toggle`](#showhide-controls-in-every-window), [`app.controls.on`](#show-controls-in-every-window), [`app.controls.off`](#hide-controls-in-every-window), [`app.top_bar.toggle`](#showhide-top-bar-in-every-window), [`app.top_bar.on`](#show-top-bar-in-every-window), [`app.top_bar.off`](#hide-top-bar-in-every-window), [`app.track_switcher.toggle`](#showhide-switcher-in-every-window), [`app.track_switcher.on`](#show-switcher-in-every-window), [`app.track_switcher.off`](#hide-switcher-in-every-window), [`app.notes.toggle`](#showhide-notes-in-every-window), [`app.notes.on`](#show-notes-in-every-window), [`app.notes.off`](#hide-notes-in-every-window), [`app.next_episode_countdown.toggle`](#showhide-next-episode-countdown), [`app.next_episode_countdown.on`](#show-next-episode-countdown), [`app.next_episode_countdown.off`](#hide-next-episode-countdown), [`window.float_on_top.toggle`](#float-on-top), [`window.float_on_top.on`](#start-floating-on-top), [`window.float_on_top.off`](#stop-floating-on-top), [`window.float_on_top_while_playing.toggle`](#float-on-top-while-playing), [`window.float_on_top_while_playing.on`](#start-floating-on-top-while-playing), [`window.float_on_top_while_playing.off`](#stop-floating-on-top-while-playing), [`block.subtitles.bigger`](#bigger-subtitles), [`block.subtitles.smaller`](#smaller-subtitles), [`block.subtitles.up`](#move-subtitles-up), [`block.subtitles.down`](#move-subtitles-down), [`cast.receiving.toggle`](#let-other-plays-cast-herestop), [`cast.receiving.on`](#let-other-plays-cast-here), [`cast.receiving.off`](#stop-letting-other-plays-cast-here), [`output.set_device`](#output-device), [`app.settings.set`](#change-setting), [`app.settings.reset`](#reset-setting), [`app.settings.reload`](#reload-settings), or Settings moving a slider, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`app.controls.toggle`](#showhide-controls-in-every-window), [`app.controls.on`](#show-controls-in-every-window), [`app.controls.off`](#hide-controls-in-every-window), [`app.top_bar.toggle`](#showhide-top-bar-in-every-window), [`app.top_bar.on`](#show-top-bar-in-every-window), [`app.top_bar.off`](#hide-top-bar-in-every-window), [`app.track_switcher.toggle`](#showhide-switcher-in-every-window), [`app.track_switcher.on`](#show-switcher-in-every-window), [`app.track_switcher.off`](#hide-switcher-in-every-window), [`app.notes.toggle`](#showhide-notes-in-every-window), [`app.notes.on`](#show-notes-in-every-window), [`app.notes.off`](#hide-notes-in-every-window), [`app.next_episode_countdown.toggle`](#showhide-next-episode-countdown), [`app.next_episode_countdown.on`](#show-next-episode-countdown), [`app.next_episode_countdown.off`](#hide-next-episode-countdown), [`app.equalizer.delete_preset`](#delete-equalizer-preset), [`window.float_on_top.toggle`](#float-on-top), [`window.float_on_top.on`](#start-floating-on-top), [`window.float_on_top.off`](#stop-floating-on-top), [`window.float_on_top_while_playing.toggle`](#float-on-top-while-playing), [`window.float_on_top_while_playing.on`](#start-floating-on-top-while-playing), [`window.float_on_top_while_playing.off`](#stop-floating-on-top-while-playing), [`block.audio.equalizer.save_preset`](#save-equalizer-preset), [`block.subtitles.bigger`](#bigger-subtitles), [`block.subtitles.smaller`](#smaller-subtitles), [`block.subtitles.up`](#move-subtitles-up), [`block.subtitles.down`](#move-subtitles-down), [`cast.receiving.toggle`](#let-other-plays-cast-herestop), [`cast.receiving.on`](#let-other-plays-cast-here), [`cast.receiving.off`](#stop-letting-other-plays-cast-here), [`output.set_device`](#output-device), [`app.settings.set`](#change-setting), [`app.settings.reset`](#reset-setting), [`app.settings.reload`](#reload-settings), or Settings moving a slider, importing a settings file or resetting every setting.
 
 #### app.settings.keymap_changed
 
@@ -5356,6 +5538,25 @@ The keys that run commands changed.
 - Arguments: none.
 - Returns: nothing.
 - Events: [`app.settings.changed`](#appsettingschanged).
+
+#### Delete Equalizer Preset
+
+`app.equalizer.delete_preset`: Delete an equalizer preset of your own. The files that use it keep their bands.
+
+- Acts on the app.
+- Arguments:
+  - `preset` (text): The name of the preset, such as Bass Boost.
+- Returns: nothing.
+- Events: [`app.settings.changed`](#appsettingschanged).
+
+#### List Equalizer Presets
+
+`app.equalizer.ls`: List the presets of the equalizer.
+
+- Acts on the app.
+- Arguments: none.
+- Returns: [{name, bands, own}]: each preset, with the gain of each band in decibels from 31 Hz to 16 kHz. `own` is true for a preset that you saved.
+- Events: none.
 
 ### App events
 

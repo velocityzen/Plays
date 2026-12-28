@@ -342,6 +342,7 @@ fn effects_row(effects: Effects, audio: &AudioDetails, loudness: Option<f32>) ->
             // One without a center channel has nothing to boost.
             (effects.dialogue_boost && audio.center).then(|| "dialogue boost".to_owned()),
             effects.same_loudness.then(same_loudness),
+            effects.equalizer.on.then(|| "equalizer".to_owned()),
         ]
         .into_iter()
         .flatten(),

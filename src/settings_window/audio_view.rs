@@ -4,13 +4,14 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, App, ClickEvent, Context, Corner, SharedString, Window, div, point};
 
-use super::form::{Group, Row, group, percent_slider, row, row_for, set};
+use super::form::{Group, Row, group, percent_slider, row, row_for, select_of, set};
 use super::languages::List;
 use super::languages_view::languages_group;
 use super::{Pane, SettingsView};
 use crate::api::commands::output;
 use crate::audio::outputs::{self, SYSTEM_DEFAULT};
 use crate::audio::{AudioEngine, Route};
+use crate::equalizer;
 use crate::player_window::screen_speakers;
 use crate::screens;
 use crate::settings::fields::setting;
@@ -54,7 +55,7 @@ impl Pane for AudioPane {
         .chain(screen_rows(s, cx))
         .collect();
         vec![
-            group(Some("Volume"), volume_rows(view, s)),
+            group(Some("Volume"), volume_rows(view, s, cx)),
             group(Some("Output"), output_rows(view, s, theme, cx)),
             group(Some("Screens"), screens),
             languages_group(view, List::Audio, s, theme, cx),
@@ -66,8 +67,11 @@ impl Pane for AudioPane {
     }
 }
 
-/// The volume of everything, and the one files open with.
-fn volume_rows(view: &mut SettingsView, s: &Settings) -> Vec<Row> {
+/// The volume of everything, and what files open with.
+fn volume_rows(view: &mut SettingsView, s: &Settings, cx: &mut Context<SettingsView>) -> Vec<Row> {
+    let presets = equalizer::presets(&s.equalizer_presets).into_iter();
+    let presets = presets.map(|preset| (Some(preset.name.clone()), preset.name.into()));
+    let presets = std::iter::once((None, "Off".into())).chain(presets);
     vec![
         row_for(
             &setting::MASTER_VOLUME,
@@ -96,6 +100,19 @@ fn volume_rows(view: &mut SettingsView, s: &Settings) -> Vec<Row> {
                 .on_toggle(|&on, _, cx| set(&setting::SAME_LOUDNESS, on, cx)),
         )
         .found_by(["replaygain", "r128", "lufs", "normalize"]),
+        row_for(
+            &setting::EQUALIZER,
+            None,
+            select_of(
+                view,
+                "equalizer",
+                &setting::EQUALIZER,
+                presets.collect(),
+                &s.equalizer,
+                cx,
+            ),
+        )
+        .found_by(["eq", "bass", "treble", "preset"]),
     ]
 }
 

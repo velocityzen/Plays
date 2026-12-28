@@ -9,6 +9,7 @@ pub use subtitles::{
     SubtitleStyle, SubtitleWeight,
 };
 
+use crate::equalizer::OwnPresets;
 use media::picture::Tone;
 pub use ui::theme::{PanelLook, ThemeMode};
 
@@ -93,6 +94,11 @@ pub struct Settings {
     pub loop_by_default: bool,
     /// Whether new blocks play every file at the same loudness.
     pub same_loudness: bool,
+    /// The name of the equalizer preset that new blocks start with, or `None`
+    /// for no equalizer.
+    pub equalizer: Option<String>,
+    /// The equalizer presets of the user, by name.
+    pub equalizer_presets: OwnPresets,
     /// Whether a file continues from its last position, with its last tracks
     /// and adjustments. The app keeps them for
     /// [`KEEP_DAYS`](crate::progress::KEEP_DAYS) days.
@@ -226,6 +232,8 @@ impl Default for Settings {
             gapless: true,
             loop_by_default: false,
             same_loudness: false,
+            equalizer: None,
+            equalizer_presets: OwnPresets::new(),
             resume_files: true,
             resume_in_playlists: true,
             // How far the arrow keys seek.

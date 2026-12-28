@@ -9,6 +9,7 @@ mod audio;
 mod block;
 mod cast;
 mod cli;
+mod equalizer;
 mod files;
 mod folded;
 mod hooks;

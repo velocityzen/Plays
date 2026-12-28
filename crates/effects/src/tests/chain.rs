@@ -499,3 +499,70 @@ fn a_loud_moment_while_the_loudness_falls_is_limited() {
     assert!(loudest(&heard) <= 1.0, "{}", loudest(&heard));
     assert!(loudest(&heard) > 0.99);
 }
+
+/// The band at 1 kHz made louder or quieter by `gain` decibels.
+fn at_1000(gain: f32) -> Shape {
+    Shape {
+        bands: Bands::default().with_gain(5, gain),
+        ..Shape::default()
+    }
+}
+
+#[test]
+fn the_equalizer_changes_the_sound_of_its_band() {
+    assert!(at_1000(0.0).is_plain());
+    let sound = tone(1000.0, 0.2, 48_000);
+    for (gain, times) in [(6.0, 1.995), (-6.0, 0.501)] {
+        assert!(!at_1000(gain).is_plain(), "also one that's quieter");
+        let heard = shaped_in(&mut Chain::new(RATE), &sound, 480, |_| at_1000(gain));
+        let loudest = loudest(&heard[24_000..]);
+        assert!((loudest - 0.2 * times).abs() < 0.002, "{gain}: {loudest}");
+    }
+}
+
+/// The bands can make a loud sound too loud, also on their way back to flat.
+#[test]
+fn what_the_equalizer_makes_too_loud_is_limited() {
+    let sound = tone(1000.0, 0.95, 48_000);
+    let heard = shaped_in(&mut Chain::new(RATE), &sound, 480, |mix| {
+        at_1000(if mix < 40 { 12.0 } else { 0.0 })
+    });
+    assert!(loudest(&heard) <= 1.0, "{}", loudest(&heard));
+    assert!(loudest(&heard) > 0.99);
+    let quiet_then_loud: Vec<f32> = (0..9_600)
+        .flat_map(|at| {
+            let turn = std::f32::consts::TAU * at as f32 / 48.0;
+            [turn.sin() * if at < 5_280 { 0.01 } else { 0.95 }; CHANNELS]
+        })
+        .collect();
+    let heard = shaped_in(&mut Chain::new(RATE), &quiet_then_loud, 480, |mix| {
+        at_1000(if mix < 10 { 12.0 } else { 0.0 })
+    });
+    assert!(loudest(&heard) <= 1.0, "{}", loudest(&heard));
+}
+
+#[test]
+fn turned_off_the_equalizer_settles_and_lets_the_sound_through() {
+    let mut chain = Chain::new(RATE);
+    let sound = tone(100.0, 0.5, 48_000);
+    shaped_in(&mut chain, &sound[..9_600], 480, |_| at_1000(6.0));
+    assert!(!chain.is_settled());
+    shaped_in(&mut chain, &sound[..960], 480, |_| at(1.0));
+    assert!(!chain.is_settled(), "on its way");
+    // It waits for the limiter to open, too.
+    shaped_in(&mut chain, &sound, 480, |_| at(1.0));
+    assert!(chain.is_settled());
+    assert_eq!(shaped_in(&mut chain, &sound, 480, |_| at(1.0)), sound);
+}
+
+/// After a reset, the bands of the next sound are there from its first frame,
+/// with nothing left of the sound before.
+#[test]
+fn after_a_reset_the_equalizer_starts_anew() {
+    let sound = tone(1000.0, 0.2, 4_800);
+    let fresh = shaped_in(&mut Chain::new(RATE), &sound, 480, |_| at_1000(6.0));
+    let mut chain = Chain::new(RATE);
+    shaped_in(&mut chain, &tone(50.0, 0.9, 4_800), 480, |_| at_1000(-9.0));
+    chain.reset();
+    assert_eq!(shaped_in(&mut chain, &sound, 480, |_| at_1000(6.0)), fresh);
+}

@@ -251,7 +251,9 @@ impl PaletteView {
 
     fn select_next(&mut self, _: &SelectNext, _: &mut Window, cx: &mut Context<Self>) {
         let line = self.palette.select_next();
-        self.show_line(line, ScrollStrategy::Top, cx);
+        // With the line before it, which is the heading of a group's first.
+        (self.scroll).scroll_to_item_with_offset(line, ScrollStrategy::Top, 1);
+        cx.notify();
     }
 
     fn confirm(&mut self, _: &Confirm, _: &mut Window, cx: &mut Context<Self>) {

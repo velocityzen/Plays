@@ -5,9 +5,8 @@ use serde_json::{Value, json};
 
 use crate::api::{self, Invocation};
 use crate::block::Block;
-use crate::testing::{self, fixture, surround_sound};
+use crate::testing::{self, fixture, silent_clip, surround_sound};
 use media::Effects;
-use media::testing::made::media;
 
 fn effects(blocks: &[Entity<Block>], cx: &VisualTestContext) -> Vec<(bool, bool)> {
     blocks
@@ -20,7 +19,7 @@ fn effects(blocks: &[Entity<Block>], cx: &VisualTestContext) -> Vec<(bool, bool)
 }
 
 /// Blocks playing `paths` in a window, once each file is known.
-fn playing(
+pub(in crate::api::commands) fn playing(
     paths: Vec<PathBuf>,
     cx: &mut TestAppContext,
 ) -> (Vec<Entity<Block>>, VisualTestContext) {
@@ -111,7 +110,12 @@ fn effects_turn_on_and_off_for_a_block_or_each(cx: &mut TestAppContext) {
     let inspected = TestAppContext::update(&cx, |cx| api::run(ask("block.inspect"), cx)).unwrap();
     assert_eq!(
         inspected["effects"],
-        json!({"night_mode": false, "dialogue_boost": false, "same_loudness": false})
+        json!({
+            "night_mode": false,
+            "dialogue_boost": false,
+            "same_loudness": false,
+            "equalizer": {"on": false, "bands": media::Bands::FLAT},
+        })
     );
 }
 
@@ -121,12 +125,10 @@ type IsOn = fn(Effects) -> bool;
 /// A block that has nothing to change isn't told to: it would only say so.
 #[gpui::test]
 fn effects_for_each_pass_over_blocks_they_dont_change(cx: &mut TestAppContext) {
-    let clip = fixture("clip.mp4");
-    let silent = media(
-        "clip-silent.mp4",
-        &["-i", clip.to_str().unwrap(), "-an", "-c", "copy"],
+    let (blocks, cx) = playing(
+        vec![surround_sound(), fixture("tone.m4a"), silent_clip()],
+        cx,
     );
-    let (blocks, cx) = playing(vec![surround_sound(), fixture("tone.m4a"), silent], cx);
     // What each block says of it, and whether the effect is on in it.
     let run = |command: &str, is_on: IsOn| {
         TestAppContext::update(&cx, |cx| {
@@ -166,7 +168,8 @@ fn effects_for_each_pass_over_blocks_they_dont_change(cx: &mut TestAppContext) {
             nothing.clone()
         ]
     );
-    let ways: [(&str, &str, IsOn); 2] = [
+    let ways: [(&str, &str, IsOn); 3] = [
+        ("equalizer", "Equalizer", |effects| effects.equalizer.on),
         ("night_mode", "Night mode", |effects| effects.night_mode),
         ("same_loudness", "Same loudness", |effects| {
             effects.same_loudness

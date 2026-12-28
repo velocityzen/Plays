@@ -388,6 +388,12 @@ fn window_ways(plan: &Plan) -> Option<Vec<Way>> {
                 vec![ip()],
             ),
         ],
+        "app.equalizer.delete_preset" => vec![way(
+            vec![
+                command("block.audio.equalizer.save_preset").with_args(json!({"name": "Kitchen"})),
+            ],
+            vec![plan.with(json!({"preset": "Kitchen"}))],
+        )],
         "window.focus" => Plan::twice(plan.back()),
         "window.rename" => Plan::twice(plan.with(json!({"label": "Den"}))),
         "window.set_ui" => Plan::twice(plan.with(json!({"visible": []}))),
@@ -651,6 +657,15 @@ fn other_ways(plan: &Plan) -> Option<Vec<Way>> {
         "block.audio.select_track" | "window.audio.select_track" | "app.audio.select_track" => {
             Plan::twice(plan.with(json!({"number": 2})))
         }
+        "block.audio.equalizer.set_band"
+        | "window.audio.equalizer.set_band"
+        | "app.audio.equalizer.set_band" => {
+            Plan::twice(plan.with(json!({"band": "125", "gain": 3})))
+        }
+        "block.audio.equalizer.set_preset"
+        | "window.audio.equalizer.set_preset"
+        | "app.audio.equalizer.set_preset" => Plan::twice(plan.with(json!({"preset": "Rock"}))),
+        "block.audio.equalizer.save_preset" => Plan::twice(plan.with(json!({"name": "Kitchen"}))),
         // Shown, then none.
         "block.subtitles.select_track"
         | "window.subtitles.select_track"

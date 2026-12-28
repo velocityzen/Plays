@@ -193,6 +193,9 @@ function plays.sleep(seconds) end
 ---@overload fun(event: "block.audio.dialogue_boost.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.audio.dialogue_boost.on?, string?
 ---@overload fun(event: "block.audio.dialogue_boost.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.audio.dialogue_boost.off?, string?
 ---@overload fun(event: "block.audio.same_loudness.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.audio.same_loudness.on?, string?
+---@overload fun(event: "block.audio.equalizer.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.audio.equalizer.on?, string?
+---@overload fun(event: "block.audio.equalizer.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.audio.equalizer.off?, string?
+---@overload fun(event: "block.audio.equalizer_changed", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.audio.equalizer_changed?, string?
 ---@overload fun(event: "block.audio.same_loudness.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.audio.same_loudness.off?, string?
 ---@overload fun(event: "block.subtitles.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.subtitles.on?, string?
 ---@overload fun(event: "block.subtitles.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.subtitles.off?, string?
@@ -306,6 +309,9 @@ function plays.mark() end
 ---@overload fun(event: "block.audio.dialogue_boost.on", handler: fun(ctx: plays.Context, event: plays.Event.block.audio.dialogue_boost.on))
 ---@overload fun(event: "block.audio.dialogue_boost.off", handler: fun(ctx: plays.Context, event: plays.Event.block.audio.dialogue_boost.off))
 ---@overload fun(event: "block.audio.same_loudness.on", handler: fun(ctx: plays.Context, event: plays.Event.block.audio.same_loudness.on))
+---@overload fun(event: "block.audio.equalizer.on", handler: fun(ctx: plays.Context, event: plays.Event.block.audio.equalizer.on))
+---@overload fun(event: "block.audio.equalizer.off", handler: fun(ctx: plays.Context, event: plays.Event.block.audio.equalizer.off))
+---@overload fun(event: "block.audio.equalizer_changed", handler: fun(ctx: plays.Context, event: plays.Event.block.audio.equalizer_changed))
 ---@overload fun(event: "block.audio.same_loudness.off", handler: fun(ctx: plays.Context, event: plays.Event.block.audio.same_loudness.off))
 ---@overload fun(event: "block.subtitles.on", handler: fun(ctx: plays.Context, event: plays.Event.block.subtitles.on))
 ---@overload fun(event: "block.subtitles.off", handler: fun(ctx: plays.Context, event: plays.Event.block.subtitles.off))
@@ -418,6 +424,8 @@ function plays.exec.start(argv, options) end
 ---| "app.next_episode_countdown.toggle" # Show/Hide Next Episode Countdown
 ---| "app.next_episode_countdown.on" # Show Next Episode Countdown
 ---| "app.next_episode_countdown.off" # Hide Next Episode Countdown
+---| "app.equalizer.delete_preset" # Delete Equalizer Preset
+---| "app.equalizer.ls" # List Equalizer Presets
 ---| "window.ls" # List Windows
 ---| "window.inspect" # Inspect Window
 ---| "window.new" # New Window
@@ -657,6 +665,12 @@ function plays.exec.start(argv, options) end
 ---| "block.audio.same_loudness.toggle" # Same Loudness
 ---| "block.audio.same_loudness.on" # Start Same Loudness
 ---| "block.audio.same_loudness.off" # Stop Same Loudness
+---| "block.audio.equalizer.toggle" # Equalizer
+---| "block.audio.equalizer.on" # Start Equalizer
+---| "block.audio.equalizer.off" # Stop Equalizer
+---| "block.audio.equalizer.set_preset" # Equalizer Preset
+---| "block.audio.equalizer.set_band" # Equalizer Band
+---| "block.audio.equalizer.save_preset" # Save Equalizer Preset
 ---| "window.audio.volume_up" # Volume Up in Window
 ---| "window.audio.volume_down" # Volume Down in Window
 ---| "window.audio.set_volume" # Set Volume in Window
@@ -678,6 +692,11 @@ function plays.exec.start(argv, options) end
 ---| "window.audio.same_loudness.toggle" # Same Loudness in Window
 ---| "window.audio.same_loudness.on" # Start Same Loudness in Window
 ---| "window.audio.same_loudness.off" # Stop Same Loudness in Window
+---| "window.audio.equalizer.toggle" # Equalizer in Window
+---| "window.audio.equalizer.on" # Start Equalizer in Window
+---| "window.audio.equalizer.off" # Stop Equalizer in Window
+---| "window.audio.equalizer.set_preset" # Equalizer Preset in Window
+---| "window.audio.equalizer.set_band" # Equalizer Band in Window
 ---| "app.audio.volume_up" # Volume Up in Every Window
 ---| "app.audio.volume_down" # Volume Down in Every Window
 ---| "app.audio.set_volume" # Set Volume in Every Window
@@ -699,6 +718,11 @@ function plays.exec.start(argv, options) end
 ---| "app.audio.same_loudness.toggle" # Same Loudness in Every Window
 ---| "app.audio.same_loudness.on" # Start Same Loudness in Every Window
 ---| "app.audio.same_loudness.off" # Stop Same Loudness in Every Window
+---| "app.audio.equalizer.toggle" # Equalizer in Every Window
+---| "app.audio.equalizer.on" # Start Equalizer in Every Window
+---| "app.audio.equalizer.off" # Stop Equalizer in Every Window
+---| "app.audio.equalizer.set_preset" # Equalizer Preset in Every Window
+---| "app.audio.equalizer.set_band" # Equalizer Band in Every Window
 ---| "block.subtitles.next_track" # Next Subtitles
 ---| "block.subtitles.previous_track" # Previous Subtitles
 ---| "block.subtitles.select_track" # Pick Subtitles
@@ -932,6 +956,9 @@ function plays.exec.start(argv, options) end
 ---| "block.audio.dialogue_boost.on" # A block makes the center channel louder.
 ---| "block.audio.dialogue_boost.off" # A block plays the center channel as it is again.
 ---| "block.audio.same_loudness.on" # A block plays every file at the same loudness.
+---| "block.audio.equalizer.on" # The equalizer of a block was turned on.
+---| "block.audio.equalizer.off" # The equalizer of a block was turned off.
+---| "block.audio.equalizer_changed" # The bands of a block's equalizer changed.
 ---| "block.audio.same_loudness.off" # A block plays every file as loud as it is again.
 ---| "block.subtitles.on" # A block's subtitles show. Before, no subtitle track was picked, and now one is.
 ---| "block.subtitles.off" # A block's subtitles hid. No subtitle track is picked now.
@@ -954,6 +981,7 @@ do
   ---@class plays.app
   ---@field audio plays.app.audio
   ---@field controls plays.app.controls
+  ---@field equalizer plays.app.equalizer
   ---@field fit plays.app.fit
   ---@field next_episode_countdown plays.app.next_episode_countdown
   ---@field notes plays.app.notes
@@ -1069,6 +1097,7 @@ end
 do
   ---@class plays.app.audio
   ---@field dialogue_boost plays.app.audio.dialogue_boost
+  ---@field equalizer plays.app.audio.equalizer
   ---@field mute plays.app.audio.mute
   ---@field night_mode plays.app.audio.night_mode
   ---@field same_loudness plays.app.audio.same_loudness
@@ -1164,6 +1193,48 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off() end
+end
+
+do
+  ---@class plays.app.audio.equalizer
+  local node = {}
+
+  ---**Equalizer in Every Window**
+  ---
+  ---Turn on the equalizer of every file in every window, unless it is on for all of them. If it is, turn it off.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.toggle() end
+
+  ---**Start Equalizer in Every Window**
+  ---
+  ---Change the sound of every file in every window as the bands of its equalizer say.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.on() end
+
+  ---**Stop Equalizer in Every Window**
+  ---
+  ---Play every file in every window without the equalizer.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.off() end
+
+  ---**Equalizer Preset in Every Window**
+  ---
+  ---Set all bands of the equalizer of every file in every window as a preset says, and turn each equalizer on.
+  ---@param args plays.app.audio.equalizer.set_preset.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_preset(args) end
+
+  ---**Equalizer Band in Every Window**
+  ---
+  ---Make one band of the sound of every file in every window louder or quieter, and turn each equalizer on.
+  ---@param args plays.app.audio.equalizer.set_band.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_band(args) end
 end
 
 do
@@ -1268,6 +1339,26 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off() end
+end
+
+do
+  ---@class plays.app.equalizer
+  local node = {}
+
+  ---**Delete Equalizer Preset**
+  ---
+  ---Delete an equalizer preset of your own. The files that use it keep their bands.
+  ---@param args plays.app.equalizer.delete_preset.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.delete_preset(args) end
+
+  ---**List Equalizer Presets**
+  ---
+  ---List the presets of the equalizer.
+  ---@return plays.app.equalizer.ls.Item[]? result [{name, bands, own}]: each preset, with the gain of each band in decibels from 31 Hz to 16 kHz. `own` is true for a preset that you saved.
+  ---@return string? why Why not, if it failed.
+  function node.ls() end
 end
 
 do
@@ -2049,7 +2140,7 @@ do
   ---
   ---Tell all about the block: what it plays, where it is, and how it is set to play.
   ---@param args? plays.OnBlock
-  ---@return plays.block.inspect.Result? result {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, speed, behind_live, looping, ab_loop: {a, b, on} or null, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, effects: {night_mode, dialogue_boost, same_loudness}, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, deinterlace, deblocking, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays, saving_clip}: the fields of block.ls, and the id and title of its window. Times are in seconds, and the duration is null for a live stream. The frame rate is in frames a second, or null for sound alone. `buffering` tells whether the block waits for data to play from. It does so just after it opens or seeks, or after a stream runs out of data. The volume is in percent, from 0 to 200. The speed is 1 at the file's own speed, as block.playback.set_speed takes it. `behind_live` is how many seconds a live stream plays behind its live edge, and null for a file. `ab_loop` gives the points of the A-B loop, each null if it is not set, and whether the loop is on. Without points, it is null. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives the frame rate that the subtitles were timed for, and the frame rate of the video. It is null for subtitles that play as timed. `effects` tells which sound effects are on (block.audio.night_mode.on, block.audio.dialogue_boost.on, block.audio.same_loudness.on). `turns` counts quarter turns clockwise. `fit` is fit or fill, as block.fit takes it. `upscaling` is as block.video.set_upscaling takes it. `deinterlace` tells whether the block deinterlaces its video (block.video.deinterlace.on), `deblocking` is as block.video.set_deblocking takes it, and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the output of its own that the block plays through. `visible` lists the panels over its video that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in the countdown to it. `countdown` is null while it does not count down. `stays` tells whether going on to the next file is canceled (block.playback.stay). `saving_clip` is the part of a clip that is saved, from 0 to 1, or null if none is being saved (block.playback.save_clip).
+  ---@return plays.block.inspect.Result? result {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, speed, behind_live, looping, ab_loop: {a, b, on} or null, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, effects: {night_mode, dialogue_boost, same_loudness, equalizer: {on, bands}}, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, deinterlace, deblocking, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays, saving_clip}: the fields of block.ls, and the id and title of its window. Times are in seconds, and the duration is null for a live stream. The frame rate is in frames a second, or null for sound alone. `buffering` tells whether the block waits for data to play from. It does so just after it opens or seeks, or after a stream runs out of data. The volume is in percent, from 0 to 200. The speed is 1 at the file's own speed, as block.playback.set_speed takes it. `behind_live` is how many seconds a live stream plays behind its live edge, and null for a file. `ab_loop` gives the points of the A-B loop, each null if it is not set, and whether the loop is on. Without points, it is null. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives the frame rate that the subtitles were timed for, and the frame rate of the video. It is null for subtitles that play as timed. `effects` tells which sound effects are on (block.audio.night_mode.on, block.audio.dialogue_boost.on, block.audio.same_loudness.on, block.audio.equalizer.on), and gives the gain of each band of the equalizer in decibels, also while it is off. `turns` counts quarter turns clockwise. `fit` is fit or fill, as block.fit takes it. `upscaling` is as block.video.set_upscaling takes it. `deinterlace` tells whether the block deinterlaces its video (block.video.deinterlace.on), `deblocking` is as block.video.set_deblocking takes it, and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the output of its own that the block plays through. `visible` lists the panels over its video that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in the countdown to it. `countdown` is null while it does not count down. `stays` tells whether going on to the next file is canceled (block.playback.stay). `saving_clip` is the part of a clip that is saved, from 0 to 1, or null if none is being saved (block.playback.save_clip).
   ---@return string? why Why not, if it failed.
   function node.inspect(args) end
 
@@ -2169,6 +2260,7 @@ end
 do
   ---@class plays.block.audio
   ---@field dialogue_boost plays.block.audio.dialogue_boost
+  ---@field equalizer plays.block.audio.equalizer
   ---@field mute plays.block.audio.mute
   ---@field night_mode plays.block.audio.night_mode
   ---@field same_loudness plays.block.audio.same_loudness
@@ -2282,6 +2374,59 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off(args) end
+end
+
+do
+  ---@class plays.block.audio.equalizer
+  local node = {}
+
+  ---**Equalizer**
+  ---
+  ---Change the sound as the bands of the equalizer say, or play it as it is. Plays keeps the bands with the file, also while the equalizer is off.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.toggle(args) end
+
+  ---**Start Equalizer**
+  ---
+  ---Change the sound as the bands of the equalizer say, unless it is on already.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.on(args) end
+
+  ---**Stop Equalizer**
+  ---
+  ---Play the sound without the equalizer, unless it is off already.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.off(args) end
+
+  ---**Equalizer Preset**
+  ---
+  ---Set all bands of the equalizer as a preset says, and turn the equalizer on.
+  ---@param args plays.block.audio.equalizer.set_preset.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_preset(args) end
+
+  ---**Equalizer Band**
+  ---
+  ---Make one band of the sound louder or quieter, and turn the equalizer on.
+  ---@param args plays.block.audio.equalizer.set_band.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_band(args) end
+
+  ---**Save Equalizer Preset**
+  ---
+  ---Save the bands of the equalizer as a preset of your own. This replaces your preset with the same name.
+  ---@param args plays.block.audio.equalizer.save_preset.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.save_preset(args) end
 end
 
 do
@@ -3843,6 +3988,7 @@ end
 do
   ---@class plays.window.audio
   ---@field dialogue_boost plays.window.audio.dialogue_boost
+  ---@field equalizer plays.window.audio.equalizer
   ---@field mute plays.window.audio.mute
   ---@field night_mode plays.window.audio.night_mode
   ---@field same_loudness plays.window.audio.same_loudness
@@ -3948,6 +4094,51 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off(args) end
+end
+
+do
+  ---@class plays.window.audio.equalizer
+  local node = {}
+
+  ---**Equalizer in Window**
+  ---
+  ---Turn on the equalizer of every file in the window, unless it is on for all of them. If it is, turn it off.
+  ---@param args? plays.OnWindow
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.toggle(args) end
+
+  ---**Start Equalizer in Window**
+  ---
+  ---Change the sound of every file in the window as the bands of its equalizer say.
+  ---@param args? plays.OnWindow
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.on(args) end
+
+  ---**Stop Equalizer in Window**
+  ---
+  ---Play every file in the window without the equalizer.
+  ---@param args? plays.OnWindow
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.off(args) end
+
+  ---**Equalizer Preset in Window**
+  ---
+  ---Set all bands of the equalizer of every file in the window as a preset says, and turn each equalizer on.
+  ---@param args plays.window.audio.equalizer.set_preset.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_preset(args) end
+
+  ---**Equalizer Band in Window**
+  ---
+  ---Make one band of the sound of every file in the window louder or quieter, and turn each equalizer on.
+  ---@param args plays.window.audio.equalizer.set_band.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_band(args) end
 end
 
 do
@@ -4928,6 +5119,7 @@ end
 do
   ---@class plays.Block.audio
   ---@field dialogue_boost plays.Block.audio.dialogue_boost
+  ---@field equalizer plays.Block.audio.equalizer
   ---@field mute plays.Block.audio.mute
   ---@field night_mode plays.Block.audio.night_mode
   ---@field same_loudness plays.Block.audio.same_loudness
@@ -5031,6 +5223,56 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off() end
+end
+
+do
+  ---@class plays.Block.audio.equalizer
+  local node = {}
+
+  ---**Equalizer**
+  ---
+  ---Change the sound as the bands of the equalizer say, or play it as it is. Plays keeps the bands with the file, also while the equalizer is off.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.toggle() end
+
+  ---**Start Equalizer**
+  ---
+  ---Change the sound as the bands of the equalizer say, unless it is on already.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.on() end
+
+  ---**Stop Equalizer**
+  ---
+  ---Play the sound without the equalizer, unless it is off already.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.off() end
+
+  ---**Equalizer Preset**
+  ---
+  ---Set all bands of the equalizer as a preset says, and turn the equalizer on.
+  ---@param args plays.Block.audio.equalizer.set_preset.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_preset(args) end
+
+  ---**Equalizer Band**
+  ---
+  ---Make one band of the sound louder or quieter, and turn the equalizer on.
+  ---@param args plays.Block.audio.equalizer.set_band.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_band(args) end
+
+  ---**Save Equalizer Preset**
+  ---
+  ---Save the bands of the equalizer as a preset of your own. This replaces your preset with the same name.
+  ---@param args plays.Block.audio.equalizer.save_preset.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.save_preset(args) end
 end
 
 do
@@ -6223,6 +6465,9 @@ do
   ---@overload fun(event: "audio.dialogue_boost.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.audio.dialogue_boost.on?, string?
   ---@overload fun(event: "audio.dialogue_boost.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.audio.dialogue_boost.off?, string?
   ---@overload fun(event: "audio.same_loudness.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.audio.same_loudness.on?, string?
+  ---@overload fun(event: "audio.equalizer.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.audio.equalizer.on?, string?
+  ---@overload fun(event: "audio.equalizer.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.audio.equalizer.off?, string?
+  ---@overload fun(event: "audio.equalizer_changed", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.audio.equalizer_changed?, string?
   ---@overload fun(event: "audio.same_loudness.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.audio.same_loudness.off?, string?
   ---@overload fun(event: "subtitles.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.subtitles.on?, string?
   ---@overload fun(event: "subtitles.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.subtitles.off?, string?
@@ -6235,7 +6480,7 @@ do
   ---**Inspect Block**
   ---
   ---Tell all about the block: what it plays, where it is, and how it is set to play.
-  ---@return plays.block.inspect.Result? result {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, speed, behind_live, looping, ab_loop: {a, b, on} or null, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, effects: {night_mode, dialogue_boost, same_loudness}, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, deinterlace, deblocking, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays, saving_clip}: the fields of block.ls, and the id and title of its window. Times are in seconds, and the duration is null for a live stream. The frame rate is in frames a second, or null for sound alone. `buffering` tells whether the block waits for data to play from. It does so just after it opens or seeks, or after a stream runs out of data. The volume is in percent, from 0 to 200. The speed is 1 at the file's own speed, as block.playback.set_speed takes it. `behind_live` is how many seconds a live stream plays behind its live edge, and null for a file. `ab_loop` gives the points of the A-B loop, each null if it is not set, and whether the loop is on. Without points, it is null. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives the frame rate that the subtitles were timed for, and the frame rate of the video. It is null for subtitles that play as timed. `effects` tells which sound effects are on (block.audio.night_mode.on, block.audio.dialogue_boost.on, block.audio.same_loudness.on). `turns` counts quarter turns clockwise. `fit` is fit or fill, as block.fit takes it. `upscaling` is as block.video.set_upscaling takes it. `deinterlace` tells whether the block deinterlaces its video (block.video.deinterlace.on), `deblocking` is as block.video.set_deblocking takes it, and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the output of its own that the block plays through. `visible` lists the panels over its video that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in the countdown to it. `countdown` is null while it does not count down. `stays` tells whether going on to the next file is canceled (block.playback.stay). `saving_clip` is the part of a clip that is saved, from 0 to 1, or null if none is being saved (block.playback.save_clip).
+  ---@return plays.block.inspect.Result? result {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, speed, behind_live, looping, ab_loop: {a, b, on} or null, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, effects: {night_mode, dialogue_boost, same_loudness, equalizer: {on, bands}}, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, deinterlace, deblocking, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays, saving_clip}: the fields of block.ls, and the id and title of its window. Times are in seconds, and the duration is null for a live stream. The frame rate is in frames a second, or null for sound alone. `buffering` tells whether the block waits for data to play from. It does so just after it opens or seeks, or after a stream runs out of data. The volume is in percent, from 0 to 200. The speed is 1 at the file's own speed, as block.playback.set_speed takes it. `behind_live` is how many seconds a live stream plays behind its live edge, and null for a file. `ab_loop` gives the points of the A-B loop, each null if it is not set, and whether the loop is on. Without points, it is null. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives the frame rate that the subtitles were timed for, and the frame rate of the video. It is null for subtitles that play as timed. `effects` tells which sound effects are on (block.audio.night_mode.on, block.audio.dialogue_boost.on, block.audio.same_loudness.on, block.audio.equalizer.on), and gives the gain of each band of the equalizer in decibels, also while it is off. `turns` counts quarter turns clockwise. `fit` is fit or fill, as block.fit takes it. `upscaling` is as block.video.set_upscaling takes it. `deinterlace` tells whether the block deinterlaces its video (block.video.deinterlace.on), `deblocking` is as block.video.set_deblocking takes it, and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the output of its own that the block plays through. `visible` lists the panels over its video that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in the countdown to it. `countdown` is null while it does not count down. `stays` tells whether going on to the next file is canceled (block.playback.stay). `saving_clip` is the part of a clip that is saved, from 0 to 1, or null if none is being saved (block.playback.save_clip).
   ---@return string? why Why not, if it failed.
   function node.inspect() end
 
@@ -6388,6 +6633,9 @@ end
 ---| "audio.dialogue_boost.on"
 ---| "audio.dialogue_boost.off"
 ---| "audio.same_loudness.on"
+---| "audio.equalizer.on"
+---| "audio.equalizer.off"
+---| "audio.equalizer_changed"
 ---| "audio.same_loudness.off"
 ---| "subtitles.on"
 ---| "subtitles.off"
@@ -6413,6 +6661,7 @@ end
 do
   ---@class plays.Window.audio
   ---@field dialogue_boost plays.Window.audio.dialogue_boost
+  ---@field equalizer plays.Window.audio.equalizer
   ---@field mute plays.Window.audio.mute
   ---@field night_mode plays.Window.audio.night_mode
   ---@field same_loudness plays.Window.audio.same_loudness
@@ -6508,6 +6757,48 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off() end
+end
+
+do
+  ---@class plays.Window.audio.equalizer
+  local node = {}
+
+  ---**Equalizer in Window**
+  ---
+  ---Turn on the equalizer of every file in the window, unless it is on for all of them. If it is, turn it off.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.toggle() end
+
+  ---**Start Equalizer in Window**
+  ---
+  ---Change the sound of every file in the window as the bands of its equalizer say.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.on() end
+
+  ---**Stop Equalizer in Window**
+  ---
+  ---Play every file in the window without the equalizer.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.off() end
+
+  ---**Equalizer Preset in Window**
+  ---
+  ---Set all bands of the equalizer of every file in the window as a preset says, and turn each equalizer on.
+  ---@param args plays.Window.audio.equalizer.set_preset.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_preset(args) end
+
+  ---**Equalizer Band in Window**
+  ---
+  ---Make one band of the sound of every file in the window louder or quieter, and turn each equalizer on.
+  ---@param args plays.Window.audio.equalizer.set_band.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_band(args) end
 end
 
 do
@@ -7649,6 +7940,11 @@ end
 ---@field window any
 ---@field blocks any
 
+---@class plays.app.equalizer.ls.Item
+---@field name any
+---@field bands any
+---@field own any
+
 ---@class plays.window.ls.Item
 ---@field id any
 ---@field label any
@@ -7744,10 +8040,15 @@ end
 ---@field from any
 ---@field to any
 
+---@class plays.block.inspect.Result.effects.equalizer
+---@field on any
+---@field bands any
+
 ---@class plays.block.inspect.Result.effects
 ---@field night_mode any
 ---@field dialogue_boost any
 ---@field same_loudness any
+---@field equalizer plays.block.inspect.Result.effects.equalizer
 
 ---@class plays.block.inspect.Result.picture
 ---@field turns any
@@ -7919,6 +8220,9 @@ end
 
 ---@class plays.app.fit.Args
 ---@field fit "fit"|"fill" `fit` shows the whole picture. `fill` fills the block and crops the edges of the picture.
+
+---@class plays.app.equalizer.delete_preset.Args
+---@field preset string The name of the preset, such as Bass Boost.
 
 ---@class plays.Window.rename.Args
 ---@field label? string The label, which no other window can have.
@@ -8147,6 +8451,22 @@ end
 
 ---@class plays.block.audio.add_file.Args: plays.Block.audio.add_file.Args, plays.OnBlock
 
+---@class plays.Block.audio.equalizer.set_preset.Args
+---@field preset string The name of the preset, such as Bass Boost.
+
+---@class plays.block.audio.equalizer.set_preset.Args: plays.Block.audio.equalizer.set_preset.Args, plays.OnBlock
+
+---@class plays.Block.audio.equalizer.set_band.Args
+---@field band "31"|"62"|"125"|"250"|"500"|"1000"|"2000"|"4000"|"8000"|"16000" The band, by its frequency in Hz.
+---@field gain number How much louder the band is, in decibels, from -12 to 12. From -12 to 12.
+
+---@class plays.block.audio.equalizer.set_band.Args: plays.Block.audio.equalizer.set_band.Args, plays.OnBlock
+
+---@class plays.Block.audio.equalizer.save_preset.Args
+---@field name string The name for the preset.
+
+---@class plays.block.audio.equalizer.save_preset.Args: plays.Block.audio.equalizer.save_preset.Args, plays.OnBlock
+
 ---@class plays.Window.audio.set_volume.Args
 ---@field volume number How loud the sound is, in percent. 100 is the volume of the file. Above 100, loud moments are limited so that they do not distort. From 0 to 200.
 
@@ -8157,11 +8477,29 @@ end
 
 ---@class plays.window.audio.select_track.Args: plays.Window.audio.select_track.Args, plays.OnWindow
 
+---@class plays.Window.audio.equalizer.set_preset.Args
+---@field preset string The name of the preset, such as Bass Boost.
+
+---@class plays.window.audio.equalizer.set_preset.Args: plays.Window.audio.equalizer.set_preset.Args, plays.OnWindow
+
+---@class plays.Window.audio.equalizer.set_band.Args
+---@field band "31"|"62"|"125"|"250"|"500"|"1000"|"2000"|"4000"|"8000"|"16000" The band, by its frequency in Hz.
+---@field gain number How much louder the band is, in decibels, from -12 to 12. From -12 to 12.
+
+---@class plays.window.audio.equalizer.set_band.Args: plays.Window.audio.equalizer.set_band.Args, plays.OnWindow
+
 ---@class plays.app.audio.set_volume.Args
 ---@field volume number How loud the sound is, in percent. 100 is the volume of the file. Above 100, loud moments are limited so that they do not distort. From 0 to 200.
 
 ---@class plays.app.audio.select_track.Args
 ---@field number integer The number of the track, from 1, in the order of the tracks menu. At least 1.
+
+---@class plays.app.audio.equalizer.set_preset.Args
+---@field preset string The name of the preset, such as Bass Boost.
+
+---@class plays.app.audio.equalizer.set_band.Args
+---@field band "31"|"62"|"125"|"250"|"500"|"1000"|"2000"|"4000"|"8000"|"16000" The band, by its frequency in Hz.
+---@field gain number How much louder the band is, in decibels, from -12 to 12. From -12 to 12.
 
 ---@class plays.Block.subtitles.select_track.Args
 ---@field number? integer The number of the track, from 1, in the order of the tracks menu. Without a number, no subtitles show. At least 1.
@@ -8843,6 +9181,28 @@ end
 ---@field window_title string Its window's title, as its title bar shows it.
 ---@field block_id string Its block's id.
 ---@field block_title string Its block's title, as its header shows it.
+
+---The equalizer of a block was turned on.
+---@class plays.Event.block.audio.equalizer.on
+---@field window_id string Its window's id.
+---@field window_title string Its window's title, as its title bar shows it.
+---@field block_id string Its block's id.
+---@field block_title string Its block's title, as its header shows it.
+
+---The equalizer of a block was turned off.
+---@class plays.Event.block.audio.equalizer.off
+---@field window_id string Its window's id.
+---@field window_title string Its window's title, as its title bar shows it.
+---@field block_id string Its block's id.
+---@field block_title string Its block's title, as its header shows it.
+
+---The bands of a block's equalizer changed.
+---@class plays.Event.block.audio.equalizer_changed
+---@field window_id string Its window's id.
+---@field window_title string Its window's title, as its title bar shows it.
+---@field block_id string Its block's id.
+---@field block_title string Its block's title, as its header shows it.
+---@field bands any The gain of each band in decibels, from 31 Hz to 16 kHz.
 
 ---A block plays every file as loud as it is again.
 ---@class plays.Event.block.audio.same_loudness.off

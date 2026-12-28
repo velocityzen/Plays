@@ -128,7 +128,7 @@ pub mod videotoolbox;
 pub mod yuv;
 
 pub use audio::Mixer;
-pub use effects::{Effects, MAX_VOLUME};
+pub use effects::{BAND_FREQUENCIES, BANDS, Bands, Effects, Equalizer, MAX_BAND_GAIN, MAX_VOLUME};
 pub use external::text_encoding;
 pub use orientation::Orientation;
 pub use output::AudioOutput;

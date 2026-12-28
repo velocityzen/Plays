@@ -49,3 +49,23 @@ fn it_says_names_and_that_its_dismissed_till_its_closed(cx: &mut TestAppContext)
     assert_eq!(names.borrow().len(), 2);
     assert_eq!(*dismissed.borrow(), 1);
 }
+
+/// Asking what to call something new, its button saves.
+#[gpui::test]
+fn it_saves_something_new_or_renames(cx: &mut TestAppContext) {
+    cx.update(set_up);
+    for (saves, action, placeholder) in [(true, "Save", "Name"), (false, "Rename", "No name")] {
+        let (sheet, cx) = cx.add_window_view(|window, cx| {
+            let sheet = NameSheet::new("name", "Preset", None, None, window, cx);
+            if saves { sheet.saves(cx) } else { sheet }
+        });
+        let painted: Vec<String> = (crate::testing::painted(cx).into_iter())
+            .map(|(text, _)| text.to_string())
+            .collect();
+        assert_eq!(painted, ["Preset", "Cancel", action]);
+        let empty = sheet.read_with(cx, |sheet, cx| {
+            sheet.input.read(cx).placeholder().to_owned()
+        });
+        assert_eq!(empty, placeholder);
+    }
+}

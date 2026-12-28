@@ -5,6 +5,7 @@ mod audio;
 pub mod block;
 pub mod cast;
 mod cli;
+pub mod equalizer;
 pub mod output;
 pub mod playback;
 pub mod playlist;
@@ -29,13 +30,14 @@ use crate::player_window::all::Blocks;
 use media::tracks::TrackKind;
 
 /// The commands of every namespace, in the order in which lists show them.
-pub const ALL: [&[Spec]; 13] = [
+pub const ALL: [&[Spec]; 14] = [
     app::COMMANDS,
     window::COMMANDS,
     block::COMMANDS,
     playback::COMMANDS,
     playlist::COMMANDS,
     audio::COMMANDS,
+    equalizer::COMMANDS,
     subtitles::COMMANDS,
     video::COMMANDS,
     cast::COMMANDS,

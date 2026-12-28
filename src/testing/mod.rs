@@ -60,6 +60,15 @@ pub fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
+/// Makes a video without sound, and returns its path.
+pub fn silent_clip() -> PathBuf {
+    let clip = fixture("clip.mp4");
+    media(
+        "clip-silent.mp4",
+        &["-i", clip.to_str().unwrap(), "-an", "-c", "copy"],
+    )
+}
+
 /// Makes a sound file of two seconds in 5.1, with a tone in its center channel,
 /// and returns its path.
 pub fn surround_sound() -> PathBuf {

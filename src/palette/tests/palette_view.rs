@@ -954,6 +954,7 @@ fn every_argument_is_picked_from_a_list_but_times_volumes_paths_and_names(cx: &m
             "window.playback.seek",
             "app.playback.seek",
             "block.audio.set_volume",
+            "block.audio.equalizer.save_preset",
             "window.audio.set_volume",
             "app.audio.set_volume",
         ]

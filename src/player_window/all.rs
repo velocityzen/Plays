@@ -103,6 +103,19 @@ impl Blocks {
         }
     }
 
+    /// Calls `f` for each block with sound.
+    pub fn each_with_sound(
+        &self,
+        cx: &mut App,
+        mut f: impl FnMut(&mut Block, &mut Context<Block>),
+    ) {
+        self.each(cx, |view, cx| {
+            if view.player().has_audio() {
+                f(view, cx);
+            }
+        });
+    }
+
     /// Calls `f` for each block, together with its window.
     ///
     /// Use this if `f` needs the window to draw, for example the subtitles of
@@ -264,11 +277,7 @@ impl Blocks {
         let on = turn(self.all(cx, |view| {
             !view.player().has_audio() || view.effects().night_mode
         }));
-        self.each(cx, |view, cx| {
-            if view.player().has_audio() {
-                view.turn_night_mode(|_| on, cx);
-            }
-        });
+        self.each_with_sound(cx, |view, cx| view.turn_night_mode(|_| on, cx));
     }
 
     /// Turns the same loudness on or off for all blocks with sound.
@@ -279,11 +288,18 @@ impl Blocks {
         let on = turn(self.all(cx, |view| {
             !view.player().has_audio() || view.effects().same_loudness
         }));
-        self.each(cx, |view, cx| {
-            if view.player().has_audio() {
-                view.turn_same_loudness(|_| on, cx);
-            }
-        });
+        self.each_with_sound(cx, |view, cx| view.turn_same_loudness(|_| on, cx));
+    }
+
+    /// Turns the equalizer on or off for all blocks with sound.
+    ///
+    /// `turn` gets `true` if it is on for all these blocks, and returns the
+    /// new state.
+    pub fn turn_equalizer(&self, turn: impl FnOnce(bool) -> bool, cx: &mut App) {
+        let on = turn(self.all(cx, |view| {
+            !view.player().has_audio() || view.effects().equalizer.on
+        }));
+        self.each_with_sound(cx, |view, cx| view.turn_equalizer(|_| on, cx));
     }
 
     /// Turns the dialogue boost on or off for all blocks whose sound has a

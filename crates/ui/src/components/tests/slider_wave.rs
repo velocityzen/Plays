@@ -157,6 +157,7 @@ fn a_track_has_its_layers_in_order() {
         track: TRACK,
         loaded: Some(0.5..2.),
         value: (0.5, FILL),
+        zero: None,
         notches: (vec![0.25], GAP),
         part: Some((0.2..0.8, BRIGHT)),
     };
@@ -177,17 +178,26 @@ fn a_track_has_its_layers_in_order() {
         ]
     );
     // With no part, it's filled from its left end.
-    let whole = Track {
+    let mut whole = Track {
         part: None,
         ..track
     };
     let layers = whole.layers(area(), travel());
     assert_eq!(layers[2], layer(20. ..525., FILL, true));
+    // From its zero, to either side.
+    for (zero, along) in [(0.75, 0.5..0.75), (0.25, 0.25..0.5)] {
+        whole.zero = Some(zero);
+        let x = |share: f32| travel().x(share);
+        let filled = &whole.layers(area(), travel())[2];
+        assert_eq!(filled.along, x(along.start)..x(along.end));
+        assert!(!filled.round);
+    }
     // What it doesn't have isn't drawn.
     let empty = Track {
         track: TRACK,
         loaded: None,
         value: (0., FILL),
+        zero: None,
         notches: (Vec::new(), GAP),
         part: None,
     };
@@ -204,6 +214,7 @@ fn a_track_with_a_part_is_filled_only_from_its_start(tc: TestCase) {
         track: TRACK,
         loaded: None,
         value: (value, FILL),
+        zero: None,
         notches: (Vec::new(), GAP),
         part: Some((part.clone(), BRIGHT)),
     };

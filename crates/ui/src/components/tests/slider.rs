@@ -161,6 +161,38 @@ impl Render for Over {
     }
 }
 
+/// A slider across the window at this value, whose zero is in its middle.
+struct Gain(f32);
+
+impl Render for Gain {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .child(Slider::new("bar", self.0, Rc::default()).zero(0.5))
+    }
+}
+
+#[gpui::test]
+fn its_filled_between_its_zero_and_the_knob(cx: &mut TestAppContext) {
+    cx.update(set_up);
+    for value in [0., 0.2, 0.5, 0.7, 1.] {
+        let (_, cx) = cx.add_window_view(|_, _| Gain(value));
+        cx.run_until_parked();
+        let middle = find(cx, "bar").center().x;
+        let knob = find(cx, "bar-knob").center().x;
+        let Some(filled) = cx.debug_bounds("filled") else {
+            assert_eq!(value, 0.5, "nothing to fill at zero alone");
+            continue;
+        };
+        let near = |x: Pixels, to: Pixels| (x - to).abs() < px(1.);
+        assert!(near(filled.left(), middle.min(knob)), "{value}: {filled:?}");
+        assert!(
+            near(filled.right(), middle.max(knob)),
+            "{value}: {filled:?}"
+        );
+    }
+}
+
 #[gpui::test]
 fn how_far_a_value_is_over_its_end_fills_it_again_from_the_left(cx: &mut TestAppContext) {
     cx.update(set_up);

@@ -203,9 +203,23 @@ pub(super) fn select<T: Copy + PartialEq + Serialize + 'static>(
     picked: T,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
+    let options = options.iter().map(|&(option, name)| (option, name.into()));
+    select_of(view, id, field, options.collect(), &picked, cx)
+}
+
+/// As [`select`], of `options` that aren't always the same. The menu scrolls
+/// where they're many.
+pub(super) fn select_of<T: Clone + PartialEq + Serialize + 'static>(
+    view: &SettingsView,
+    id: &'static str,
+    field: &'static Field,
+    options: Vec<(T, SharedString)>,
+    picked: &T,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
     let name = (options.iter())
-        .find(|(option, _)| *option == picked)
-        .map_or("", |(_, name)| name);
+        .find(|(option, _)| option == picked)
+        .map_or_else(SharedString::default, |(_, name)| name.clone());
     let open = view.selects.get(id).copied().unwrap_or_default();
     Popover::new(
         SharedString::from(format!("{id}-backdrop")),
@@ -216,19 +230,22 @@ pub(super) fn select<T: Copy + PartialEq + Serialize + 'static>(
     )
     .anchor(Corner::TopRight, point(SELECT_WIDTH, MENU_TOP))
     .when(open.is_visible(cx), |this| {
-        let rows = options.iter().map(|&(option, name)| {
+        let rows = options.into_iter().map(|(option, name)| {
             MenuRow::new(SharedString::from(format!("{id}-{name}")), name)
-                .checked(option == picked)
+                .checked(option == *picked)
                 .mx_1()
                 .on_click(cx.listener(move |view, _, _, cx| {
                     view.open_select(id, false, cx);
-                    set(field, option, cx);
+                    set(field, option.clone(), cx);
                 }))
         });
-        let menu = Panel::menu()
-            .w(SELECT_WIDTH)
+        let rows = div()
+            .id(SharedString::from(format!("{id}-options")))
+            .max_h(menu::MAX_HEIGHT)
+            .overflow_y_scroll()
             .py(menu::PADDING)
             .children(rows);
+        let menu = Panel::menu().w(SELECT_WIDTH).child(rows);
         this.menu(menu, open)
     })
     .on_dismiss(cx.listener(move |view, _, _, cx| view.open_select(id, false, cx)))

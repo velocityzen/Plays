@@ -359,6 +359,7 @@ impl AudioQueue {
             volume,
             loudness: loudness.map_or(1.0, loudness_gain),
             night_mode: self.effects.night_mode,
+            bands: self.effects.equalizer.heard(),
             too_loud: waiting.any(|chunk| chunk.boosted),
         }
     }

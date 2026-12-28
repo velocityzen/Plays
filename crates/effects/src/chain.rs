@@ -2,6 +2,7 @@
 
 use crate::CHANNELS;
 use crate::compressor::Compressor;
+use crate::equalizer::{Bands, Filters};
 use crate::limiter::Limiter;
 use crate::ramp::Ramp;
 
@@ -27,6 +28,8 @@ pub struct Shape {
     pub loudness: f32,
     /// Whether loud parts are quieter, and quiet parts louder.
     pub night_mode: bool,
+    /// The bands of the equalizer. Flat ones leave the sound as it is.
+    pub bands: Bands,
     /// Whether the sound can already be past full scale, as after a
     /// [`DialogueBoost`](crate::DialogueBoost). It is then limited at any
     /// volume.
@@ -39,6 +42,7 @@ impl Default for Shape {
             volume: 1.0,
             loudness: 1.0,
             night_mode: false,
+            bands: Bands::default(),
             too_loud: false,
         }
     }
@@ -48,7 +52,7 @@ impl Shape {
     /// Returns `true` if the sound needs no chain, because at most its
     /// [`gain`](Self::gain) changes, and that is not above 1.
     pub fn is_plain(&self) -> bool {
-        self.gain() <= 1.0 && !self.night_mode && !self.too_loud
+        self.gain() <= 1.0 && !self.night_mode && self.bands.is_flat() && !self.too_loud
     }
 
     /// Returns the volume together with the gain for the loudness.
@@ -92,6 +96,7 @@ pub struct Chain {
     /// What's taken in next is of another file than what was before it.
     next_file: bool,
     night: Compressor,
+    equalizer: Filters,
     limiter: Limiter,
 }
 
@@ -113,6 +118,7 @@ impl Chain {
             next_loudness_ramp: (f64::from(rate) * NEXT_LOUDNESS_RAMP) as usize,
             next_file: false,
             night: Compressor::new(rate),
+            equalizer: Filters::new(rate),
             limiter,
         }
     }
@@ -134,6 +140,7 @@ impl Chain {
         (self.first, self.count, self.ready) = (0, 0, 0);
         self.starts = true;
         self.night.reset();
+        self.equalizer.reset();
         self.limiter.reset();
     }
 
@@ -178,10 +185,9 @@ impl Chain {
     ///
     /// `shape` says how to change it from now on. The sound gets there in a few
     /// milliseconds, in a tenth of a second for night mode, or in half a second
-    /// for the loudness. Unless `shape` is
-    /// plain ([`Shape::is_plain`]), no sample that the chain returns is past
-    /// full scale. If it is, the limiter opens slowly, and then lets the sound
-    /// through as it is.
+    /// for the loudness. Unless `shape` is plain ([`Shape::is_plain`]), no
+    /// sample that the chain returns is past full scale. If it is, the limiter
+    /// opens slowly, and then lets the sound through as it is.
     ///
     /// The method returns the loudest sample, with the effects but before the
     /// volume applies.
@@ -205,9 +211,12 @@ impl Chain {
         self.loudness.go_to(shape.loudness, loudness_ramp);
         self.night.turn(shape.night_mode, starts);
         let compresses = !self.night.is_off();
+        self.equalizer.go_to(shape.bands, starts);
+        let equalizes = !self.equalizer.is_off();
         // On the way back to plain, too.
         let limits = !shape.is_plain()
             || compresses
+            || equalizes
             || !self.volume.is_settled()
             || !self.loudness.is_settled();
         let mut loudest = 0.0f32;
@@ -217,6 +226,9 @@ impl Chain {
             if compresses {
                 let gain = self.night.next(frame);
                 frame = frame.map(|sample| sample * gain);
+            }
+            if equalizes {
+                frame = self.equalizer.next(frame);
             }
             let volume = self.volume.next();
             let peak = frame[0].abs().max(frame[1].abs());
@@ -258,6 +270,7 @@ impl Chain {
             && self.loudness.is_settled()
             && self.volume.target() * self.loudness.target() <= 1.0
             && self.night.is_off()
+            && self.equalizer.is_off()
             && self.limiter.is_open()
     }
 

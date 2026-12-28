@@ -2,6 +2,8 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::thread;
 
+use effects::{Bands, Equalizer};
+
 use super::super::spectrum::{BANDS, Spectrum};
 use super::*;
 
@@ -1241,10 +1243,20 @@ fn at_a_new_rate_the_effects_start_anew() {
     assert_eq!(queue.chain.wants(1), 1 + 480 - 256);
 }
 
-const NIGHT: Effects = Effects {
-    night_mode: true,
+/// No effect on.
+const NONE: Effects = Effects {
+    night_mode: false,
     dialogue_boost: false,
     same_loudness: false,
+    equalizer: Equalizer {
+        on: false,
+        bands: Bands::FLAT,
+    },
+};
+
+const NIGHT: Effects = Effects {
+    night_mode: true,
+    ..NONE
 };
 
 /// `mixes` mixes of 480 frames of a tone at `level`, before each of which
@@ -1318,6 +1330,52 @@ fn night_mode_comes_and_goes_without_a_click() {
     assert_eq!(heard[200 * 480..], plain[200 * 480..]);
 }
 
+/// The equalizer, on or off, its band at 1 kHz with this gain.
+fn equalized(on: bool, gain: f32) -> Effects {
+    let bands = Bands::FLAT.with_gain(5, gain);
+    Effects {
+        equalizer: Equalizer { on, bands },
+        ..NONE
+    }
+}
+
+/// Its bands are heard while it's on, coming and going without a click, and
+/// off, it leaves the sound as it was, sample for sample.
+#[test]
+fn the_equalizer_comes_and_goes_without_a_click() {
+    let heard = tone_heard(0.2, 150, |index, source| {
+        source.set_effects(equalized((50..100).contains(&index), 6.0));
+    });
+    let plain = tone_heard(0.2, 150, |_, _| {});
+    assert_eq!(heard[..50 * 480], plain[..50 * 480]);
+    let on = loudest(&heard[80 * 480..100 * 480]);
+    assert!((on - 0.2 * 10.0_f32.powf(6.0 / 20.0)).abs() < 0.001, "{on}");
+    let most = 0.42 * std::f32::consts::TAU / 48.0;
+    for (at, pair) in heard.windows(2).enumerate() {
+        let step = (pair[1] - pair[0]).abs();
+        assert!(step < most, "a click of {step} at {at}");
+    }
+    assert_eq!(heard[120 * 480..], plain[120 * 480..]);
+}
+
+/// A band turned up as far as it goes is limited, and the mixer turns it on
+/// without allocating.
+#[test]
+fn what_the_equalizer_makes_too_loud_is_limited() {
+    let heard = tone_heard(0.9, 20, |_, source| {
+        source.set_effects(equalized(true, 12.0));
+    });
+    let most = loudest(&heard);
+    assert!((0.9..=1.0).contains(&most), "{most}");
+
+    let mixer = Mixer::detached(48_000);
+    let source = quiet_in(&mixer, 4800, true, 1.0);
+    source.set_effects(equalized(true, 12.0));
+    let mut mix = vec![0.0; 480 * SOURCE_CHANNELS];
+    let seen = allocations(|| mixer.mix(&mut mix, 0.0, Instant::now()));
+    assert_eq!(seen, 0, "the mixer allocated or freed");
+}
+
 /// The mixer doesn't wait for whoever sets the effects: it plays on with those
 /// it knows.
 #[test]
@@ -1384,9 +1442,8 @@ fn boosted_sound_is_limited_at_any_volume() {
 
 /// The same loudness for every file, on.
 const SAME: Effects = Effects {
-    night_mode: false,
-    dialogue_boost: false,
     same_loudness: true,
+    ..NONE
 };
 
 #[test]

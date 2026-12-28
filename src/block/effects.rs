@@ -3,13 +3,21 @@
 use gpui::{App, Context};
 
 use super::Block;
+use crate::equalizer::{self, BAND_NAMES, Preset};
 use crate::settings::Settings;
-use media::{Effects, Source};
+use media::{Bands, Effects, Equalizer, Source};
 
 /// The effects that a new block starts with, as Settings say.
 pub(super) fn as_set(cx: &App) -> Effects {
+    let settings = cx.global::<Settings>();
+    let preset = (settings.equalizer.as_deref())
+        .and_then(|name| equalizer::preset(name, &settings.equalizer_presets));
     Effects {
-        same_loudness: cx.global::<Settings>().same_loudness,
+        same_loudness: settings.same_loudness,
+        equalizer: preset.map_or_else(Equalizer::default, |preset| Equalizer {
+            on: true,
+            bands: preset.bands,
+        }),
         ..Effects::default()
     }
 }
@@ -25,27 +33,10 @@ impl Block {
     /// `turn` gets the current state and returns the new one. If the block has
     /// no sound, a note says so and nothing changes.
     pub fn turn_night_mode(&mut self, turn: impl FnOnce(bool) -> bool, cx: &mut Context<Self>) {
-        if !self.playback.local().has_audio() {
-            self.note("No audio", cx);
-            return;
+        if self.has_sound_to_change(cx) {
+            let on = turn(self.effects().night_mode);
+            self.switch_effect("Night mode", on, |effects| &mut effects.night_mode, cx);
         }
-        let effects = self.effects();
-        let on = turn(effects.night_mode);
-        self.set_effects(
-            Effects {
-                night_mode: on,
-                ..effects
-            },
-            cx,
-        );
-        self.note_change(
-            if on {
-                "Night mode on"
-            } else {
-                "Night mode off"
-            },
-            cx,
-        );
     }
 
     /// Turns the same loudness for every file on or off, and shows a note.
@@ -53,27 +44,60 @@ impl Block {
     /// `turn` gets the current state and returns the new one. If the block has
     /// no sound, a note says so and nothing changes.
     pub fn turn_same_loudness(&mut self, turn: impl FnOnce(bool) -> bool, cx: &mut Context<Self>) {
-        if !self.playback.local().has_audio() {
-            self.note("No audio", cx);
+        if self.has_sound_to_change(cx) {
+            let on = turn(self.effects().same_loudness);
+            self.switch_effect(
+                "Same loudness",
+                on,
+                |effects| &mut effects.same_loudness,
+                cx,
+            );
+        }
+    }
+
+    /// Turns the equalizer on or off, and shows a note. Its bands stay.
+    ///
+    /// `turn` gets the current state and returns the new one. If the block has
+    /// no sound, a note says so and nothing changes.
+    pub fn turn_equalizer(&mut self, turn: impl FnOnce(bool) -> bool, cx: &mut Context<Self>) {
+        if self.has_sound_to_change(cx) {
+            let on = turn(self.effects().equalizer.on);
+            self.switch_effect("Equalizer", on, |effects| &mut effects.equalizer.on, cx);
+        }
+    }
+
+    /// Sets the bands of the equalizer as `preset` says, turns the equalizer
+    /// on, and shows a note.
+    ///
+    /// If the block has no sound, a note says so and nothing changes.
+    pub fn set_equalizer_preset(&mut self, preset: &Preset, cx: &mut Context<Self>) {
+        self.set_bands(preset.bands, format!("Equalizer: {}", preset.name), cx);
+    }
+
+    /// Sets the gain of the band at `index` in decibels, turns the equalizer
+    /// on, and shows a note.
+    ///
+    /// If the block has no sound, a note says so and nothing changes.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `index` is not below [`BANDS`](media::BANDS).
+    pub fn set_equalizer_band(&mut self, index: usize, gain: f32, cx: &mut Context<Self>) {
+        let bands = self.effects().equalizer.bands.with_gain(index, gain);
+        let gain = equalizer::gain_label(bands.gains()[index]);
+        self.set_bands(bands, format!("{}: {gain}", BAND_NAMES[index]), cx);
+    }
+
+    fn set_bands(&mut self, bands: Bands, note: String, cx: &mut Context<Self>) {
+        if !self.has_sound_to_change(cx) {
             return;
         }
-        let effects = self.effects();
-        let on = turn(effects.same_loudness);
-        self.set_effects(
-            Effects {
-                same_loudness: on,
-                ..effects
-            },
-            cx,
-        );
-        self.note_change(
-            if on {
-                "Same loudness on"
-            } else {
-                "Same loudness off"
-            },
-            cx,
-        );
+        let effects = Effects {
+            equalizer: Equalizer { on: true, bands },
+            ..self.effects()
+        };
+        self.set_effects(effects, cx);
+        self.note_change(note, cx);
     }
 
     /// Returns `true` if the sound that plays has a center channel, which the
@@ -90,36 +114,43 @@ impl Block {
     /// no center channel to boost, a note says so and the boost does not turn
     /// on.
     pub fn turn_dialogue_boost(&mut self, turn: impl FnOnce(bool) -> bool, cx: &mut Context<Self>) {
-        let effects = self.effects();
-        let on = turn(effects.dialogue_boost);
+        let on = turn(self.effects().dialogue_boost);
         // One on since the file before still turns off.
         if on && !self.has_center_channel() {
-            let has_audio = self.playback.local().has_audio();
-            self.note(
-                if has_audio {
-                    "No center channel"
-                } else {
-                    "No audio"
-                },
-                cx,
-            );
+            if self.has_sound_to_change(cx) {
+                self.note("No center channel", cx);
+            }
             return;
         }
-        self.set_effects(
-            Effects {
-                dialogue_boost: on,
-                ..effects
-            },
+        self.switch_effect(
+            "Dialogue boost",
+            on,
+            |effects| &mut effects.dialogue_boost,
             cx,
         );
-        self.note_change(
-            if on {
-                "Dialogue boost on"
-            } else {
-                "Dialogue boost off"
-            },
-            cx,
-        );
+    }
+
+    /// Whether there's sound for an effect to change: if not, a note says so.
+    fn has_sound_to_change(&mut self, cx: &mut Context<Self>) -> bool {
+        let has_audio = self.playback.local().has_audio();
+        if !has_audio {
+            self.note("No audio", cx);
+        }
+        has_audio
+    }
+
+    /// Turn the `effect` called `name` on or off, with a note.
+    fn switch_effect(
+        &mut self,
+        name: &str,
+        on: bool,
+        effect: impl FnOnce(&mut Effects) -> &mut bool,
+        cx: &mut Context<Self>,
+    ) {
+        let mut effects = self.effects();
+        *effect(&mut effects) = on;
+        self.set_effects(effects, cx);
+        self.note_change(format!("{name} {}", if on { "on" } else { "off" }), cx);
     }
 
     fn set_effects(&mut self, effects: Effects, cx: &mut Context<Self>) {

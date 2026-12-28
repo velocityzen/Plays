@@ -2,6 +2,7 @@ use hegel::TestCase;
 use hegel::generators as gs;
 
 use super::*;
+use crate::BANDS;
 
 /// Up to `most` frames of sound made of samples from `-peak` to `peak`.
 fn sound(tc: &TestCase, peak: f32, most: usize) -> Vec<f32> {
@@ -38,6 +39,7 @@ fn shapes(tc: &TestCase) -> Vec<Shape> {
                 volume: tc.draw(gs::floats::<f32>().min_value(0.0).max_value(2.0)),
                 loudness: tc.draw(gs::floats::<f32>().min_value(0.0).max_value(4.0)),
                 night_mode: tc.draw(gs::booleans()),
+                bands: bands(tc),
                 too_loud: false,
             };
             Shape {
@@ -46,6 +48,15 @@ fn shapes(tc: &TestCase) -> Vec<Shape> {
             }
         })
         .collect()
+}
+
+/// Bands of the equalizer, half of the time flat ones.
+fn bands(tc: &TestCase) -> Bands {
+    if tc.draw(gs::booleans()) {
+        return Bands::default();
+    }
+    let gains = gs::floats::<f32>().min_value(-12.0).max_value(12.0);
+    Bands::new([0.0; BANDS].map(|_| tc.draw(&gains)))
 }
 
 fn at(volume: f32) -> Shape {

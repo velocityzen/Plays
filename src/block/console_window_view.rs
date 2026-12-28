@@ -18,6 +18,7 @@ use super::block::{self, Block};
 use super::console::{DELAY, Row, Topic};
 use super::console_view::lines;
 use super::controls_view::{self, command_tooltip};
+use super::equalizer_view::EqualizerControls;
 use super::side::{self, Side, SideView};
 use super::tracks::{track_choices, track_heading};
 use super::tracks_view::{select_command, track_row};
@@ -45,6 +46,7 @@ pub struct ConsoleWindowView {
     id: Id,
     /// Its window's title, as last set.
     title: SharedString,
+    pub(super) equalizer: EqualizerControls,
     /// Keeps what it shows up to date.
     _refresh: Task<()>,
     /// Closes it as its block closes.
@@ -82,6 +84,7 @@ impl SideView for ConsoleWindowView {
             block: block.downgrade(),
             id: block.read(cx).id(),
             title,
+            equalizer: EqualizerControls::default(),
             _refresh: refresh,
             _closes: closes,
         }
@@ -91,7 +94,7 @@ impl SideView for ConsoleWindowView {
 impl ConsoleWindowView {
     /// Run `command` on its block, given `args` (null for none), and show
     /// what it did.
-    fn send(&self, command: &str, args: Value, cx: &mut Context<Self>) {
+    pub(super) fn send(&self, command: &str, args: Value, cx: &mut Context<Self>) {
         block::send(self.id, command, args, cx);
         cx.notify();
     }
@@ -108,6 +111,7 @@ impl Render for ConsoleWindowView {
             None => (None, Vec::new()),
         };
         let content = div()
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -128,7 +132,8 @@ impl Render for ConsoleWindowView {
                     .flex_col()
                     .gap_4()
                     .children(groups),
-            );
+            )
+            .children(self.name_sheet(cx));
         framed(content, true, window, &theme)
     }
 }
@@ -253,6 +258,10 @@ impl ConsoleWindowView {
         }
         if kind == TrackKind::Audio && info.has_audio {
             group = group.children(self.effects(state, cx));
+            let equalizer = state.effects.equalizer;
+            if equalizer.on {
+                group = group.children(self.equalizer(equalizer.bands, theme, cx));
+            }
         }
         group
     }
@@ -439,7 +448,7 @@ impl ConsoleWindowView {
     }
 
     /// The sound's effects, each with the switch that turns it on and off.
-    fn effects(&self, state: &State, cx: &mut Context<Self>) -> [FormRow; 3] {
+    fn effects(&self, state: &State, cx: &mut Context<Self>) -> [FormRow; 4] {
         let row = |id, label, on, disabled, [start, stop]: [&'static str; 2]| {
             let switch = Switch::new(id, on)
                 .small()
@@ -453,6 +462,7 @@ impl ConsoleWindowView {
             night_mode,
             dialogue_boost,
             same_loudness,
+            equalizer,
         } = state.effects;
         [
             row(
@@ -482,6 +492,13 @@ impl ConsoleWindowView {
                     "block.audio.same_loudness.on",
                     "block.audio.same_loudness.off",
                 ],
+            ),
+            row(
+                "equalizer",
+                "Equalizer",
+                equalizer.on,
+                false,
+                ["block.audio.equalizer.on", "block.audio.equalizer.off"],
             ),
         ]
     }
@@ -573,4 +590,4 @@ fn track_name(kind: TrackKind) -> &'static str {
 
 #[cfg(test)]
 #[path = "tests/console_window_view.rs"]
-mod tests;
+pub(super) mod tests;

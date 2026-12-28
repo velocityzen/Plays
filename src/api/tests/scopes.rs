@@ -64,6 +64,10 @@ const ONLY: &[(&str, &str)] = &[
         "a file is added to the one block it's picked for, as it plays with its file alone",
     ),
     (
+        "block.audio.equalizer.save_preset",
+        "a preset has the bands of one block",
+    ),
+    (
         "block.subtitles.add_file",
         "a file is added to the one block it's picked for, as it plays with its file alone",
     ),
@@ -236,6 +240,7 @@ fn sample_args(spec: &Spec) -> Value {
             Kind::Choice(choices) => json!(choices().last()),
             Kind::Choices(choices) => json!(choices().first().into_iter().collect::<Vec<_>>()),
             Kind::Text if arg.path => json!(fixture("tone.m4a")),
+            Kind::Text if arg.name == "preset" => json!("Rock"),
             Kind::Text | Kind::Texts | Kind::Any => continue,
         };
         args.insert(arg.name.into(), value);

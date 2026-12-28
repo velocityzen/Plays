@@ -557,6 +557,10 @@ fn subtitles_speed_is_saved_by_its_frame_rates_names_and_read_back() {
         kept: Kept {
             effects: Some(media::Effects {
                 night_mode: true,
+                equalizer: media::Equalizer {
+                    on: true,
+                    bands: media::Bands::default().with_gain(5, -3.3),
+                },
                 ..media::Effects::default()
             }),
             measured: Some(media::loudness::Measured {
@@ -569,7 +573,7 @@ fn subtitles_speed_is_saved_by_its_frame_rates_names_and_read_back() {
     let saved = serde_json::to_string(&night).unwrap();
     assert_eq!(
         saved,
-        r#"{"played":5,"effects":{"night_mode":true,"dialogue_boost":false,"same_loudness":false},"measured":{"track":1,"loudness":-9.5}}"#
+        r#"{"played":5,"effects":{"night_mode":true,"dialogue_boost":false,"same_loudness":false,"equalizer":{"on":true,"bands":[0.0,0.0,0.0,0.0,0.0,-3.3,0.0,0.0,0.0,0.0]}},"measured":{"track":1,"loudness":-9.5}}"#
     );
     assert_eq!(serde_json::from_str::<Spot>(&saved).unwrap(), night);
 

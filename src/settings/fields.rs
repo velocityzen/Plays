@@ -13,10 +13,12 @@ use std::path::Path;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+use crate::equalizer;
 use crate::pattern::{self, MAX_PATTERN_CHARS};
 use media::hdr::ToneCurve;
 use media::picture::Tone;
 use media::tracks;
+use media::{BANDS, MAX_BAND_GAIN};
 
 use super::{
     BlockFocus, ControlsSize, ControlsVisibility, Deblocking, FileNames, FloatOnTop, FullScreen,
@@ -235,6 +237,10 @@ pub enum Kind {
     /// A choice for each screen, by the name of the screen: `default`, `never`
     /// or `always`.
     Screens,
+    /// The name of a preset of the equalizer, or `null` for none.
+    Preset,
+    /// The equalizer presets of the user: the gain of each band, by name.
+    Presets,
     /// The shortcuts that the user changed, by command.
     Keys,
     /// A list of languages in the order of preference. Each one is a name or a
@@ -282,6 +288,8 @@ impl Kind {
             Self::Folder => "folder",
             Self::Output => "output",
             Self::Screens => "screens",
+            Self::Preset => "equalizer preset",
+            Self::Presets => "equalizer presets",
             Self::Keys => "keys",
             Self::Languages => "languages",
             Self::Name => "name",
@@ -580,6 +588,8 @@ settings! {
     MASTER_VOLUME = ("master_volume", "Master volume", "Audio", PERCENT),
     DEFAULT_VOLUME = ("default_volume", "Volume for new files", "Audio", PERCENT),
     SAME_LOUDNESS = ("same_loudness", "Same loudness for new files", "Audio", Kind::Toggle),
+    EQUALIZER = ("equalizer", "Equalizer for new files", "Audio", Kind::Preset),
+    EQUALIZER_PRESETS = ("equalizer_presets", "Equalizer presets", "Audio", Kind::Presets),
     AUDIO_OUTPUT_DEVICE = ("audio_output.device", "Output device", "Audio", Kind::Output),
     AUDIO_OUTPUT_WAIT_FOR_DEVICE = (
         "audio_output.wait_for_device",
@@ -830,6 +840,22 @@ pub fn with(
         {
             return takes("a choice for each screen, by its name: default, never or always");
         }
+        Kind::Preset if value.is_null() => {}
+        Kind::Preset => {
+            let named = value.as_str();
+            match named.and_then(|name| equalizer::preset(name, &settings.equalizer_presets)) {
+                Some(preset) => value = Value::from(preset.name),
+                None => {
+                    return takes("a preset of the equalizer, like \"Rock\", or null for none");
+                }
+            }
+        }
+        Kind::Presets if !is_presets(&value) => {
+            return takes(&format!(
+                "the gains of {BANDS} bands for each preset by its name, each from \
+                 -{MAX_BAND_GAIN} to {MAX_BAND_GAIN}"
+            ));
+        }
         Kind::Keys if !value.is_object() => return takes("the shortcuts changed, by command"),
         Kind::Languages => match languages(&value) {
             Some(codes) => value = Value::from(codes),
@@ -859,11 +885,30 @@ pub fn with(
                 pattern::tags()
             ));
         }
-        Kind::Toggle | Kind::Output | Kind::Screens | Kind::Keys | Kind::Pattern => {}
+        Kind::Toggle
+        | Kind::Output
+        | Kind::Screens
+        | Kind::Presets
+        | Kind::Keys
+        | Kind::Pattern => {}
     }
     let mut json = serde_json::to_value(settings).map_err(|err| err.to_string())?;
     put(&mut json, key, value);
     serde_json::from_value(json).map_err(|err| format!("{key} can't be that: {err}"))
+}
+
+/// Whether `value` is presets of the user, each with a name that it can have
+/// and a gain for each band.
+fn is_presets(value: &Value) -> bool {
+    let gains = -f64::from(MAX_BAND_GAIN)..=f64::from(MAX_BAND_GAIN);
+    let is_gain = |gain: &Value| gain.as_f64().is_some_and(|gain| gains.contains(&gain));
+    let is_bands = |bands: &Value| {
+        (bands.as_array()).is_some_and(|bands| bands.len() == BANDS && bands.iter().all(is_gain))
+    };
+    value.as_object().is_some_and(|presets| {
+        (presets.iter())
+            .all(|(name, bands)| equalizer::own_name(name).as_ref() == Ok(name) && is_bands(bands))
+    })
 }
 
 /// Converts a list of languages, by name or by code, into a list of codes

@@ -25,6 +25,7 @@ mod cover_background;
 mod cover_colors;
 mod cover_turn;
 mod drag_view;
+mod equalizer_view;
 mod graveyard;
 mod header_view;
 mod osd_view;

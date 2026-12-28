@@ -392,6 +392,24 @@ pub const EVENTS: &[EventKind] = &[
         &[],
     ),
     EventKind::block(
+        "block.audio.equalizer.on",
+        "The equalizer of a block was turned on.",
+        &[],
+    ),
+    EventKind::block(
+        "block.audio.equalizer.off",
+        "The equalizer of a block was turned off.",
+        &[],
+    ),
+    EventKind::block(
+        "block.audio.equalizer_changed",
+        "The bands of a block's equalizer changed.",
+        &[EventField::new(
+            "bands",
+            "The gain of each band in decibels, from 31 Hz to 16 kHz.",
+        )],
+    ),
+    EventKind::block(
         "block.audio.same_loudness.off",
         "A block plays every file as loud as it is again.",
         &[],
@@ -437,4 +455,4 @@ fn set_volume_of_each(args: Args, blocks: &Blocks, cx: &mut App) -> Outcome {
 
 #[cfg(test)]
 #[path = "tests/audio.rs"]
-mod tests;
+pub(super) mod tests;

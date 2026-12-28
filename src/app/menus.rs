@@ -424,6 +424,7 @@ fn audio_menu(outputs: Menu, block_outputs: Menu, state: &MenuState) -> Menu {
             "block.audio.night_mode.toggle",
             "block.audio.dialogue_boost.toggle",
             "block.audio.same_loudness.toggle",
+            "block.audio.equalizer.toggle",
             "",
             "app.audio.volume_up",
             "app.audio.volume_down",

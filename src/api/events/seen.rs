@@ -206,10 +206,12 @@ fn effects_switched(was: Effects, is: Effects) -> impl Iterator<Item = &'static 
         "block.audio.same_loudness.on",
         "block.audio.same_loudness.off",
     ];
+    let equalizer = ["block.audio.equalizer.on", "block.audio.equalizer.off"];
     [
         switched(was.night_mode, is.night_mode, night_mode),
         switched(was.dialogue_boost, is.dialogue_boost, dialogue_boost),
         switched(was.same_loudness, is.same_loudness, same_loudness),
+        switched(was.equalizer.on, is.equalizer.on, equalizer),
     ]
     .into_iter()
     .flatten()
@@ -511,6 +513,10 @@ fn block_changes(
             .chain(effects_switched(old.effects, block.effects));
         for kind in switches {
             tell(kind, json!({}));
+        }
+        let [bands_were, bands] = [old, block].map(|seen| seen.effects.equalizer.bands);
+        if bands_were != bands {
+            tell("block.audio.equalizer_changed", json!({"bands": bands}));
         }
         if old.ab_loop != block.ab_loop {
             let (a, b) = block.ab_loop;

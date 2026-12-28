@@ -66,6 +66,8 @@ pub struct Slider {
     value: f32,
     dragging: Rc<Cell<bool>>,
     fill: Option<Hsla>,
+    /// Where the filled part of the track starts, from 0 to 1.
+    zero: Option<f32>,
     /// Whether a value over 1 shows how far it is.
     shows_over: bool,
     /// What's loaded, from 0 to 1.
@@ -100,6 +102,7 @@ impl Slider {
             value,
             dragging,
             fill: None,
+            zero: None,
             shows_over: false,
             loaded: None,
             notches: Vec::new(),
@@ -119,6 +122,15 @@ impl Slider {
     /// default is [`Theme::accent`].
     pub fn fill(mut self, color: Hsla) -> Self {
         self.fill = Some(color);
+        self
+    }
+
+    /// Fills the track between `zero` and the knob, and not from the left end.
+    ///
+    /// Use it for a value that can be negative, such as a gain in decibels.
+    /// `zero` is from 0 to 1. A [`part`](Self::part) takes precedence.
+    pub fn zero(mut self, zero: f32) -> Self {
+        self.zero = Some(zero);
         self
     }
 
@@ -262,14 +274,12 @@ impl RenderOnce for Slider {
             .is_some_and(|stop| focus::shows_ring(stop, window, cx));
         let arrows = arrows(value, on_change.clone());
         let size = self.size;
-        let height = size.pick(SLIDER_HEIGHT);
-        let bar = size.pick(METER_HEIGHT);
         // The knob's center travels between half its resting size from
         // either end; dragged, it grows about that center.
         let inset = size.pick(SLIDER_KNOB) / 2.;
         let dots = Sizes {
-            height,
-            bar,
+            height: size.pick(SLIDER_HEIGHT),
+            bar: size.pick(METER_HEIGHT),
             dot: size.pick(SLIDER_DOT),
             dot_dragged: size.pick(SLIDER_DOT_DRAGGED),
         };
@@ -301,6 +311,7 @@ impl RenderOnce for Slider {
             track: theme.track,
             loaded: self.loaded,
             value: (value, fill),
+            zero: self.zero,
             notches: (self.notches, theme.background),
             part: bright(self.part, theme.text).filter(|_| !self.part_dimmed),
         };
@@ -322,7 +333,7 @@ impl RenderOnce for Slider {
             .relative()
             .flex()
             .items_center()
-            .h(height)
+            .h(dots.height)
             .w_full()
             .min_w(SLIDER_MIN_WIDTH)
             .children(render_track(track, over, bend, inset, dots, size))
@@ -333,7 +344,7 @@ impl RenderOnce for Slider {
                 over_travel(inset)
                     .child(render_dots(self.part, part_drag.as_ref(), dots, dot_color))
                     .child(
-                        render_knob(value, knob, height, fill)
+                        render_knob(value, knob, dots.height, fill)
                             .debug_selector(|| format!("{selector}-knob"))
                             .when(ringed, |this| {
                                 this.child(focus::ring(knob / 2., window, cx))
@@ -377,17 +388,17 @@ fn render_track(
         return vec![render_bent(track, bend, inset, sizes.bar).into_any_element()];
     }
     let (value, fill) = track.value;
-    let from = track.filled_from();
+    let filled = track.filled();
     let (notches, gap) = track.notches;
     // The meter fills from its left end, so a fill from elsewhere is over it.
-    let meter = Meter::new(if from.is_some() { 0.0 } else { value })
+    let meter = Meter::new(if filled.is_some() { 0.0 } else { value })
         .track(track.track)
         // Over the track, so as bright again.
         .when_some(track.loaded, |meter, part| meter.loaded(part, track.track))
         .fill(fill)
         .when_some(over, |meter, (over, color)| meter.over(over, color))
         .with_size(size);
-    let filled = from.filter(|&from| from < value).map(|from| from..value);
+    let filled = filled.filter(|filled| filled.start < filled.end);
     let over = over_travel(inset)
         .children(filled.map(|filled| render_stretch("filled", filled, sizes, fill)))
         .children(render_notches(&notches, sizes, gap))

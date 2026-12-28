@@ -98,3 +98,37 @@ fn new_files_play_at_the_same_loudness_if_its_turned_on(cx: &mut TestAppContext)
     assert!(done.is_err(), "refused: {done:?}");
     assert!(!on(&mut settings));
 }
+
+#[gpui::test]
+fn new_files_have_the_equalizer_preset_picked(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    cx.update(|_, cx| {
+        Settings::update(cx, Save::Later, |s| {
+            let bands = media::Bands::FLAT.with_gain(3, 2.0);
+            s.equalizer_presets.insert("Kitchen".to_owned(), bands);
+        })
+    });
+    let mut settings = open_settings(&mut cx);
+    let picked =
+        |cx: &mut VisualTestContext| cx.update(|_, cx| cx.global::<Settings>().equalizer.clone());
+    click(&mut settings, "pane-Audio");
+    let pick = |cx: &mut VisualTestContext, row| {
+        testing::scroll_to(cx, "equalizer");
+        click(cx, "equalizer");
+        testing::scroll_to(cx, row);
+        click(cx, row);
+        cx.run_until_parked();
+        assert!(!shows(cx, row), "its menu closed");
+    };
+    assert_eq!(picked(&mut settings), None);
+    pick(&mut settings, "equalizer-Bass Boost");
+    assert_eq!(picked(&mut settings).as_deref(), Some("Bass Boost"));
+    pick(&mut settings, "equalizer-Kitchen");
+    assert_eq!(
+        picked(&mut settings).as_deref(),
+        Some("Kitchen"),
+        "the user's"
+    );
+    pick(&mut settings, "equalizer-Off");
+    assert_eq!(picked(&mut settings), None);
+}
