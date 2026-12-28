@@ -3,11 +3,12 @@ use gpui::TestAppContext;
 use super::super::loudness::tests::tone;
 use super::super::tests::opened;
 use super::*;
+use crate::settings::{Save, Settings};
 use crate::testing::{self, fixture};
-use media::Orientation;
 use media::fitting::speeds;
 use media::framing::{ASPECT_RATIOS, CROPS};
 use media::hdr::ToneCurve;
+use media::{Bands, Equalizer, Orientation};
 
 /// The file as it is.
 fn plain() -> PlayedAs {
@@ -76,6 +77,42 @@ fn played_as_asked_a_block_takes_it_all_at_once_with_no_note(cx: &mut TestAppCon
         assert_eq!(block.deblocking(), Deblocking::Off);
         assert_eq!(block.effects(), Effects::default());
     });
+}
+
+/// The equalizer is as the other Plays has it, on or off. The one in Settings
+/// here is not for its files, also once the user changes it.
+#[gpui::test]
+fn the_equalizer_is_that_of_the_other_plays(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![fixture("tone.m4a")], cx)
+        })
+        .unwrap();
+    let block = opened(window, &mut cx);
+    let [bass, treble] = [0, 9].map(|band| Bands::FLAT.with_gain(band, 6.0));
+    for on in [true, false] {
+        let equalizer = Equalizer { on, bands: bass };
+        let effects = Effects {
+            equalizer,
+            ..Effects::default()
+        };
+        let played = PlayedAs { effects, ..plain() };
+        block.update(&mut cx, |block, cx| block.play_as(played, cx));
+        for here in [false, true] {
+            cx.update(|_, cx| {
+                Settings::update(cx, Save::Later, |s| {
+                    s.equalizer = Equalizer {
+                        on: here,
+                        bands: treble,
+                    };
+                });
+            });
+            cx.run_until_parked();
+            let now = block.read_with(&cx, |block, _| block.effects().equalizer);
+            assert_eq!(now, equalizer, "with that of Settings on: {here}");
+        }
+    }
 }
 
 /// The loudness that the other Plays knows of a file is used once the file is

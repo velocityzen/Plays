@@ -79,6 +79,7 @@ This page shows the keys that commands have by default, at their places on a Mac
 | ⌘W | [Close Block](commands.md#close-block) |
 | ⌘W | [Close Window](commands.md#close-window) |
 | ⇧⌘W | [Close All Files](commands.md#close-all-files) |
+| ⌘E | [Show/Hide Equalizer Window](commands.md#showhide-equalizer-window) |
 | ⌘R | [Rotate Right](commands.md#rotate-right) |
 | ⌘O | [Open…](commands.md#open) |
 | ⇧⌘O | [Open URL…](commands.md#open-url) |
@@ -132,6 +133,7 @@ This page shows the keys that commands have by default, at their places on a Mac
 | --- | --- |
 | ⌥⌘0 | [Match Video Size](commands.md#match-video-size) |
 | ⌥⌘W | [Close Window](commands.md#close-window) |
+| ⌥⌘E | [Equalizer](commands.md#equalizer) |
 | ⌥⌘F | [Float Block](commands.md#float-block) |
 | ⌥⌘C | [Copy File Path](commands.md#copy-file-path) |
 | ⌥⌘↑ | [Focus Block Above](commands.md#focus-block-above) |

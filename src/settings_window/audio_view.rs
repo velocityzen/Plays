@@ -105,7 +105,7 @@ fn volume_rows(view: &mut SettingsView, s: &Settings) -> Vec<Row> {
     ]
 }
 
-/// The controls of the equalizer that new files start with.
+/// The controls of the equalizer for all blocks.
 fn equalizer_row(view: &SettingsView) -> Row {
     let titles = [&setting::EQUALIZER_ON, &setting::EQUALIZER_BANDS];
     Row::custom(

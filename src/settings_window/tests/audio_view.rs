@@ -99,9 +99,9 @@ fn new_files_play_at_the_same_loudness_if_its_turned_on(cx: &mut TestAppContext)
     assert!(!on(&mut settings));
 }
 
-/// The equalizer for new files is set there, and kept in the settings.
+/// The equalizer for all blocks is set there, and kept in the settings.
 #[gpui::test]
-fn new_files_have_the_equalizer_that_is_set(cx: &mut TestAppContext) {
+fn the_equalizer_for_all_blocks_is_set(cx: &mut TestAppContext) {
     let (_, mut cx) = testing::start(cx);
     let mut settings = open_settings(&mut cx);
     let now = |cx: &mut VisualTestContext| cx.update(|_, cx| cx.global::<Settings>().equalizer);

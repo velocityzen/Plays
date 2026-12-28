@@ -26,8 +26,7 @@ use crate::settings::{ChangedKeys, Settings};
 /// works while Settings or the palette waits for keys to record (the key
 /// context then has `Recording`), so it can take them.
 fn context(reach: Reach, key: &Keystroke) -> &'static str {
-    let types = !(key.modifiers.platform || key.modifiers.control);
-    match (reach, types) {
+    match (reach, types(key)) {
         (Reach::NotTyping, _) | (Reach::Files, true) => "PlayerWindow && !TextInput && !Recording",
         (Reach::Files, false) => "PlayerWindow && !Recording",
         (Reach::Anywhere, true) => "!TextInput && !Settings && !EqualizerWindow && !Recording",
@@ -35,9 +34,18 @@ fn context(reach: Reach, key: &Keystroke) -> &'static str {
     }
 }
 
+/// Whether `key` types: whether it's without ⌘ and Ctrl.
+fn types(key: &Keystroke) -> bool {
+    !(key.modifiers.platform || key.modifiers.control)
+}
+
 /// Where a block's keys work too: in its playlist window, but while typing
 /// there, in the sheet asking for URLs. Its list's keys win there.
 const PLAYLIST_WINDOW: &str = "PlaylistWindow && !TextInput && !Recording";
+
+/// Where they work too, but for those that type: in its equalizer window, but
+/// while typing there, in the sheet asking for a name.
+const EQUALIZER_WINDOW: &str = "EqualizerWindow && !TextInput && !Recording";
 
 /// Whether a command's keys work only in a player window with files open.
 /// A key goes to one such command, and one other: the player window's
@@ -177,9 +185,9 @@ impl Hotkeys {
     ///
     /// The order is important, because a later binding wins:
     ///
-    /// 1. The shortcuts of blocks, for the playlist window. A shortcut that
-    ///    works everywhere wins there. For example, ⌘W closes the playlist
-    ///    window.
+    /// 1. The shortcuts of blocks, for the playlist window and the equalizer
+    ///    window. A shortcut that works everywhere wins there. For example, ⌘W
+    ///    closes the playlist window.
     /// 2. The shortcuts that work everywhere.
     /// 3. The shortcuts for player windows, which win in these windows.
     pub fn bindings(&self) -> Vec<KeyBinding> {
@@ -193,14 +201,21 @@ impl Hotkeys {
             (commands.iter())
                 .flat_map(|(spec, keys)| keys.iter().map(move |key| (*spec, key.as_str())))
         };
-        let in_playlist_window = keys()
+        let in_windows_of_blocks = keys()
             .filter(|(spec, _)| spec.scope == Scope::Block)
-            .map(|(spec, key)| (spec, key, PLAYLIST_WINDOW));
+            .flat_map(|(spec, key)| {
+                let types = Keystroke::parse(key).is_ok_and(|key| types(&key));
+                let places = [Some(PLAYLIST_WINDOW), (!types).then_some(EQUALIZER_WINDOW)];
+                places
+                    .into_iter()
+                    .flatten()
+                    .map(move |place| (spec, key, place))
+            });
         let where_they_work = keys().filter_map(|(spec, key)| {
             let keystroke = Keystroke::parse(key).ok()?;
             Some((spec, key, context(spec.reach, &keystroke)))
         });
-        in_playlist_window
+        in_windows_of_blocks
             .chain(where_they_work)
             .filter_map(|(spec, key, context)| {
                 let context = KeyBindingContextPredicate::parse(context)

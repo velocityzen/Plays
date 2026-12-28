@@ -3,19 +3,38 @@
 use gpui::{App, Context, PathPromptOptions};
 
 use super::Block;
-use crate::equalizer::{self, BAND_NAMES, OwnPresets, Preset};
+use crate::equalizer::{self, BAND_NAMES, BlockEqualizer, OwnPresets, Preset};
+use crate::progress::Kept;
 use crate::settings::Settings;
 use media::loudness::loudness_gain;
 use media::{Bands, Effects, Equalizer, Source};
 
-/// The effects that a new block starts with, as Settings say.
-pub(super) fn as_set(cx: &App) -> Effects {
-    let settings = cx.global::<Settings>();
+/// The effects that a new block starts with, as Settings say, but for the
+/// equalizer, which is not only for new blocks.
+fn as_set(cx: &App) -> Effects {
     Effects {
-        same_loudness: settings.same_loudness,
-        equalizer: settings.equalizer,
+        same_loudness: cx.global::<Settings>().same_loudness,
         ..Effects::default()
     }
+}
+
+/// The effects that a file opens with in a new block, given what was `kept`
+/// of it.
+pub(super) fn opened_with(kept: &Kept, cx: &App) -> Effects {
+    Effects {
+        equalizer: kept.equalizer.applied(cx.global::<Settings>().equalizer),
+        ..kept.effects.unwrap_or_else(|| as_set(cx))
+    }
+}
+
+/// What to keep of `effects` for their file, beside its equalizer: nothing,
+/// where Settings start new blocks with them.
+pub(super) fn to_keep(effects: Effects, cx: &App) -> Option<Effects> {
+    let effects = Effects {
+        equalizer: Equalizer::default(),
+        ..effects
+    };
+    Some(effects).filter(|&effects| effects != as_set(cx))
 }
 
 impl Block {
@@ -75,15 +94,55 @@ impl Block {
         self.switch_effect("Skip silence", on, |effects| &mut effects.skip_silence, cx);
     }
 
-    /// Turns the equalizer on or off, and shows a note. Its bands stay.
+    /// Returns the equalizer of the block, which can be the one in Settings.
+    ///
+    /// [`effects`](Self::effects) has the one that plays.
+    pub fn equalizer(&self) -> BlockEqualizer {
+        self.equalizer
+    }
+
+    /// Turns the equalizer on or off for this block, and shows a note. Its
+    /// bands stay. See [`BlockEqualizer::turned`].
     ///
     /// `turn` gets the current state and returns the new one. If the block has
     /// no sound, a note says so and nothing changes.
     pub fn turn_equalizer(&mut self, turn: impl FnOnce(bool) -> bool, cx: &mut Context<Self>) {
         if self.has_sound_to_change(cx) {
             let on = turn(self.effects().equalizer.on);
-            self.switch_effect("Equalizer", on, |effects| &mut effects.equalizer.on, cx);
+            let settings = cx.global::<Settings>().equalizer;
+            self.set_equalizer(self.equalizer.turned(on, settings), cx);
+            self.note_change(format!("Equalizer {}", if on { "on" } else { "off" }), cx);
         }
+    }
+
+    /// Gives the block the equalizer in Settings in place of its own, and
+    /// shows a note.
+    ///
+    /// If the block has no sound, a note says so and nothing changes.
+    pub fn use_settings_equalizer(&mut self, cx: &mut Context<Self>) {
+        if self.has_sound_to_change(cx) {
+            self.set_equalizer(BlockEqualizer::default(), cx);
+            self.note_change("Equalizer as in Settings", cx);
+        }
+    }
+
+    /// Plays with the equalizer in Settings as it is now, without a note. A
+    /// block that has one of its own keeps that.
+    pub fn follow_settings_equalizer(&mut self, cx: &mut Context<Self>) {
+        let settings = cx.global::<Settings>().equalizer;
+        if self.equalizer.applied(settings) != self.effects().equalizer {
+            self.set_equalizer(self.equalizer, cx);
+        }
+    }
+
+    /// Have `equalizer`, and play with it.
+    fn set_equalizer(&mut self, equalizer: BlockEqualizer, cx: &mut Context<Self>) {
+        self.equalizer = equalizer;
+        let effects = Effects {
+            equalizer: equalizer.applied(cx.global::<Settings>().equalizer),
+            ..self.effects()
+        };
+        self.set_effects(effects, cx);
     }
 
     /// Sets the bands of the equalizer as `preset` says, turns the equalizer
@@ -136,11 +195,7 @@ impl Block {
         if !self.has_sound_to_change(cx) {
             return;
         }
-        let effects = Effects {
-            equalizer: Equalizer { on: true, bands },
-            ..self.effects()
-        };
-        self.set_effects(effects, cx);
+        self.set_equalizer(BlockEqualizer::On { bands }, cx);
         self.note_change(note, cx);
     }
 
@@ -226,10 +281,20 @@ impl Block {
     /// The effects `source` opens with in place of this file: its own, and
     /// those that are on now.
     pub(super) fn effects_for(&self, source: &Source, cx: &App) -> Effects {
-        match self.kept_of(source, cx).effects {
+        let effects = match self.kept_of(source, cx).effects {
             Some(own) => own.or(self.effects()),
             None => self.effects(),
+        };
+        let settings = cx.global::<Settings>().equalizer;
+        Effects {
+            equalizer: self.equalizer_for(source, cx).applied(settings),
+            ..effects
         }
+    }
+
+    /// The equalizer `source` opens with in place of this file.
+    pub(super) fn equalizer_for(&self, source: &Source, cx: &App) -> BlockEqualizer {
+        self.kept_of(source, cx).equalizer.or(self.equalizer)
     }
 }
 

@@ -215,7 +215,7 @@ impl BlockView {
 /// its border cut off past the edges, under a little of the block's color,
 /// so that the text on it stays readable; or, as it fades into the next
 /// one's, each of `images`, from the bottom up, as much of it as it says.
-fn render_cover_background(
+pub(super) fn render_cover_background(
     images: Vec<(Arc<RenderImage>, f32)>,
     theme: &Theme,
 ) -> impl IntoElement {

@@ -76,12 +76,14 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.audio.equalizer.toggle",
         "Equalizer",
-        "Change the sound as the bands of the equalizer say, or play it as it is. Plays keeps the \
-         bands with the file, also while the equalizer is off.",
+        "Change the sound as the bands of the equalizer say, or play it as it is, also without the \
+         equalizer in Settings. Plays keeps the bands with the file, also while the equalizer is \
+         off.",
         |block, _, cx| block.turn_equalizer(|on| Switch::Toggle.turn(on), cx),
     )
     .tells(&["block.audio.equalizer.on", "block.audio.equalizer.off"])
     .keywords(EQUALIZER)
+    .keys(&["secondary-alt-e"])
     .state(|target, cx| {
         target::read_block(target, cx, |block, _| json!(block.effects().equalizer.on))
     })
@@ -114,10 +116,29 @@ pub const COMMANDS: &[Spec] = &[
         "Play every file in {window} without the equalizer.",
         |blocks, cx| blocks.turn_equalizer(|on| Switch::Off.turn(on), cx),
     ),
+    Spec::block(
+        "block.audio.equalizer.use_settings",
+        "Equalizer as in Settings",
+        "Play the block with the equalizer in Settings, and forget the bands of its own. A block \
+         does so until you change its equalizer.",
+        |block, _, cx| block.use_settings_equalizer(cx),
+    )
+    .tells(&[
+        "block.audio.equalizer_changed",
+        "block.audio.equalizer.on",
+        "block.audio.equalizer.off",
+    ])
+    .keywords(EQUALIZER)
+    .in_window_by(
+        "Play every file in {window} with the equalizer in Settings, and forget the bands of its \
+         own.",
+        |blocks, cx| blocks.use_settings_equalizer(cx),
+    ),
     Spec::block_with(
         "block.audio.equalizer.set_preset",
         "Equalizer Preset",
-        "Set all bands of the equalizer as a preset says, and turn the equalizer on.",
+        "Set all bands of the block's equalizer as a preset says, and turn it on. The block then no \
+         longer uses the equalizer in Settings.",
         PRESET,
         |args, block, _, cx| {
             let preset = named(args, cx)?;
@@ -140,7 +161,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block_with(
         "block.audio.equalizer.set_band",
         "Equalizer Band",
-        "Make one band of the sound louder or quieter, and turn the equalizer on.",
+        "Make one band of the sound louder or quieter, and turn the block's equalizer on. The block \
+         then no longer uses the equalizer in Settings.",
         BAND,
         |args, block, _, cx| {
             let (index, gain) = band(args)?;
@@ -211,6 +233,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.audio.equalizer.window.off",
     ])
     .keywords(EQUALIZER)
+    .keys(&["secondary-e"])
     .state(|target, cx| {
         target::read_block(target, cx, |block, _| json!(block.shows_equalizer_window()))
     }),
@@ -236,9 +259,9 @@ pub const COMMANDS: &[Spec] = &[
     .keywords(EQUALIZER),
     Spec::app_with(
         "app.equalizer.save_preset",
-        "Save Equalizer Preset for New Files",
-        "Save the equalizer bands that new files start with as a preset of your own. This replaces \
-         your preset with the same name.",
+        "Save Equalizer Preset of Settings",
+        "Save the bands of the equalizer in Settings as a preset of your own. This replaces your \
+         preset with the same name.",
         NAME,
         |args, cx| {
             let NameArgs { name } = args.read()?;

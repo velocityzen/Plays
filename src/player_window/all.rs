@@ -318,6 +318,12 @@ impl Blocks {
         self.each_with_sound(cx, |view, cx| view.turn_equalizer(|_| on, cx));
     }
 
+    /// Gives all blocks with sound the equalizer in Settings in place of their
+    /// own.
+    pub fn use_settings_equalizer(&self, cx: &mut App) {
+        self.each_with_sound(cx, |view, cx| view.use_settings_equalizer(cx));
+    }
+
     /// Turns the dialogue boost on or off for all blocks whose sound has a
     /// center channel.
     ///

@@ -2,6 +2,7 @@ use gpui::{TestAppContext, VisualTestContext, px, size};
 
 use super::*;
 use crate::api::{self, Invocation};
+use crate::settings::Save;
 use crate::testing::{self, find, fixture, painted, shows};
 
 /// A block playing `file`, and the context of its equalizer window.
@@ -18,15 +19,21 @@ fn equalizer_of(cx: &mut TestAppContext, file: &str) -> (Entity<Block>, VisualTe
             player_window.all_blocks()[0].clone()
         })
         .unwrap();
-    let name = block.read_with(&cx, |block, _| block.id().to_string());
+    let equalizer = opened_for(&block, &cx);
+    (block, equalizer)
+}
+
+/// The context of the equalizer window of `block`, opened for it.
+fn opened_for(block: &Entity<Block>, cx: &VisualTestContext) -> VisualTestContext {
+    let name = block.read_with(cx, |block, _| block.id().to_string());
     let open = Invocation::new("block.audio.equalizer.window.on").on_block(name);
-    TestAppContext::update(&cx, |cx| api::run(open, cx)).unwrap();
+    TestAppContext::update(cx, |cx| api::run(open, cx)).unwrap();
     cx.run_until_parked();
     let mut windows = cx.windows().into_iter();
     let handle = windows.find_map(|window| window.downcast::<EqualizerWindowView>());
-    let equalizer = VisualTestContext::from_window(handle.unwrap().into(), &cx);
+    let equalizer = VisualTestContext::from_window(handle.unwrap().into(), cx);
     equalizer.run_until_parked();
-    (block, equalizer)
+    equalizer
 }
 
 fn title(cx: &mut VisualTestContext) -> String {
@@ -124,4 +131,64 @@ fn the_name_of_a_preset_is_asked_over_all_of_it(cx: &mut TestAppContext) {
     let sheet = find(&mut cx, "save-preset");
     let room = cx.update(|window, _| window.viewport_size());
     assert!(sheet.top() >= px(0.) && sheet.bottom() <= room.height);
+}
+
+/// The blurs of covers that fill the window as it's drawn, the last over the
+/// others.
+fn blurs(cx: &mut VisualTestContext) -> Vec<gpui::ImageId> {
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let view = window.root::<EqualizerWindowView>().flatten().unwrap();
+        let shown = view.read(cx).cover_background.shown(ui::now(cx));
+        shown.into_iter().map(|(image, _)| image.id).collect()
+    })
+}
+
+/// The window of a sound file with a cover is filled with its blur, as the
+/// block is, while Music Mode says so. It fades into the next file's.
+#[gpui::test]
+fn the_blur_of_the_cover_fills_the_window(cx: &mut TestAppContext) {
+    let (_, cx, block) = testing::playing_with_a_cover(cx, "equalizer-cover-1");
+    let mut cx = opened_for(&block, &cx);
+    let first = blurs(&mut cx);
+    assert_eq!(first.len(), 1);
+    assert_eq!(blurs(&mut cx), first, "made once");
+
+    let fill = |cover_background: bool, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            Settings::update(cx, Save::Later, |s| {
+                s.music_mode.cover_background = cover_background;
+            });
+        });
+        blurs(cx)
+    };
+    assert_eq!(fill(false, &mut cx), []);
+    let again = fill(true, &mut cx);
+    assert_eq!(again.len(), 1);
+
+    let greens = [[30, 200, 40], [20, 160, 60]];
+    let next = testing::sound_with_a_cover_of("equalizer-cover-2", greens);
+    let goes_on = |next: std::path::PathBuf, cx: &mut VisualTestContext| {
+        block.update(cx, |block, cx| block.play_instead(next, cx));
+        testing::wait_until(cx, |cx| {
+            block.read_with(cx, |block, _| {
+                block.player().is_known() && block.player().cover_known()
+            })
+        });
+        blurs(cx)
+    };
+    let fading = goes_on(next, &mut cx);
+    assert!(fading.len() == 2 && fading[0] == again[0], "{fading:?}");
+    testing::step_clock(&mut cx, COVER_TURN);
+    assert_eq!(blurs(&mut cx), fading[1..]);
+
+    // A video's window is plain, whatever played before it.
+    assert_eq!(goes_on(fixture("clip.mp4"), &mut cx), []);
+}
+
+#[gpui::test]
+fn without_a_cover_the_window_is_plain(cx: &mut TestAppContext) {
+    let (_, mut cx) = equalizer_of(cx, "tone.m4a");
+    assert_eq!(blurs(&mut cx), []);
 }

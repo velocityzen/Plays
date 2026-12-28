@@ -476,6 +476,31 @@ fn a_blocks_keys_work_in_its_playlist_window_but_while_typing_there() {
     assert_eq!(run("shift-space", &list), None);
 }
 
+/// In the equalizer window, those of its block's keys work that don't type,
+/// but in the sheet asking for a name.
+#[test]
+fn a_blocks_keys_that_dont_type_work_in_its_equalizer_window() {
+    let keymap = Keymap::new(Hotkeys::default().bindings());
+    let root = KeyContext::new_with_defaults();
+    let window = context("EqualizerWindow");
+    let naming = [root.clone(), window.clone(), context("TextInput")];
+    let faders = [root, window];
+    let toggle = "block.audio.equalizer.toggle";
+    for (key, command) in [
+        ("secondary-e", "block.audio.equalizer.window.toggle"),
+        ("secondary-alt-e", toggle),
+        ("secondary-right", "block.playback.next_file"),
+    ] {
+        assert_eq!(bound(&keymap, key, &faders).as_deref(), Some(command));
+        assert_eq!(bound(&keymap, key, &naming), None, "{key}");
+    }
+    for key in ["space", "m", "up"] {
+        assert_eq!(bound(&keymap, key, &faders), None, "{key} is the controls'");
+    }
+    let close = bound(&keymap, "secondary-w", &faders);
+    assert_eq!(close.as_deref(), Some("window.close"), "not the file");
+}
+
 /// Where Tab, the arrows and Space are for the controls, no command has a key
 /// that types, though ⌘W closes the window.
 #[test]

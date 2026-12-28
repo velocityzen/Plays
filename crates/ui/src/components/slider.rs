@@ -345,6 +345,7 @@ impl RenderOnce for Slider {
                 inset,
                 self.snap,
                 (dragging, part_drag),
+                None,
                 mouse,
                 on_change,
             ))
@@ -551,13 +552,15 @@ fn place(axis: Axis, position: Point<Pixels>) -> Pixels {
 
 /// Where the mouse drags the slider along `axis`: a press on it starts a slide, which
 /// follows the mouse wherever it goes until the button is let go. With
-/// `snap`, some points and how near, the mouse near a point is on it. The
-/// tip follows a drag of a dot too.
+/// `snap`, some points and how near, the mouse near a point is on it. With
+/// `reset`, a double click sets that value, and starts no slide. The tip
+/// follows a drag of a dot too.
 pub(super) fn drag_area(
     axis: Axis,
     inset: Pixels,
     snap: Option<(Vec<f32>, Pixels)>,
     (dragging, part_drag): (Rc<Cell<bool>>, Option<PartDrag>),
+    reset: Option<f32>,
     mouse: Option<Entity<Option<f32>>>,
     on_change: ChangeHandler,
 ) -> impl IntoElement {
@@ -600,17 +603,13 @@ pub(super) fn drag_area(
                     {
                         return;
                     }
-                    dragging.set(true);
                     cx.stop_propagation();
-                    let value = fraction(event.position);
-                    on_change(
-                        &SliderEvent {
-                            value,
-                            slide: Slide::Start,
-                        },
-                        window,
-                        cx,
-                    );
+                    let (value, slide) = match reset {
+                        Some(value) if event.click_count > 1 => (value, Slide::End),
+                        _ => (fraction(event.position), Slide::Start),
+                    };
+                    dragging.set(slide == Slide::Start);
+                    on_change(&SliderEvent { value, slide }, window, cx);
                 }
             });
 

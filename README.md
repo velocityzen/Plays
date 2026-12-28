@@ -36,7 +36,7 @@ GPU-accelerated UI framework of Zed.
 - Volume up to 200%, or up to a maximum that you set, with a limiter that keeps loud moments from distorting
 - Night mode makes loud parts quieter and quiet parts louder. Dialogue boost makes the center channel of 5.1 and 7.1 sound louder. Each file keeps both
 - The same loudness for every file, from its ReplayGain or R128 tags, or measured. A setting turns it on for new files
-- An equalizer with 10 bands and presets, in a window beside the video. Each file keeps its bands. Settings has the equalizer for new files
+- An equalizer with 10 bands and presets. The one in Settings is for all files. A file can have its own instead: open its window with ⌘E, turn it on or off with ⌥⌘E. You hear each change at once
 - Your own equalizer presets: save them, or load them from files of Equalizer APO (such as those of AutoEq), Winamp, foobar2000 and EasyEffects
 - Skip silence plays the pauses in the sound at 4 times the speed, with the picture. Each file keeps this
 - The keys 1 to 9 seek to 10% to 90% of the file

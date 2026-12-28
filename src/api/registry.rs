@@ -72,7 +72,7 @@ impl Scope {
 /// The places where the keys of a command work.
 ///
 /// The keys of a block command also work in the playlist window of the block,
-/// except while the user types in a text field there.
+/// and those with ⌘ or Ctrl in its equalizer window, except while the user types in a text field there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reach {
     /// In every window, including Settings and About.

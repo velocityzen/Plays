@@ -173,11 +173,14 @@ fn the_users_presets_are_saved_and_deleted(cx: &mut TestAppContext) {
     assert_eq!(equalizers(&blocks, &cx), [bass]);
 }
 
-/// The bands of new files are a preset to save too, not those of a file.
+/// The bands in Settings are a preset to save too, not those of a block with
+/// its own.
 #[gpui::test]
-fn the_bands_for_new_files_are_saved_as_a_preset(cx: &mut TestAppContext) {
+fn the_bands_in_settings_are_saved_as_a_preset(cx: &mut TestAppContext) {
     let (blocks, cx) = playing(vec![fixture("tone.m4a")], cx);
     let bands = Bands::FLAT.with_gain(9, -3.0);
+    let own = json!({"band": "31", "gain": 2});
+    run("block.audio.equalizer.set_band", own, &cx).unwrap();
     let set = json!({"key": "equalizer.bands", "value": bands});
     run("app.settings.set", set, &cx).unwrap();
     let save = |name: &str| run("app.equalizer.save_preset", json!({"name": name}), &cx);
@@ -188,7 +191,15 @@ fn the_bands_for_new_files_are_saved_as_a_preset(cx: &mut TestAppContext) {
         own.map(|(name, bands)| (name.to_owned(), bands)).collect()
     });
     assert_eq!(own, [("Kitchen".to_owned(), bands)]);
-    assert_eq!(equalizers(&blocks, &cx), [Equalizer::default()]);
+    let bass = on(Bands::FLAT.with_gain(0, 2.0));
+    assert_eq!(equalizers(&blocks, &cx), [bass]);
+
+    // Without its own, it has that of Settings, however often it's told.
+    for _ in 0..2 {
+        run("block.audio.equalizer.use_settings", Value::Null, &cx).unwrap();
+        let in_settings = Equalizer { on: false, bands };
+        assert_eq!(equalizers(&blocks, &cx), [in_settings]);
+    }
 }
 
 /// A file with a preset is loaded for a block, or only added to the presets.

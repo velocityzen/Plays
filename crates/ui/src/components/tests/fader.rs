@@ -5,12 +5,13 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    Context, Modifiers, MouseButton, TestAppContext, VisualTestContext, Window, div, point, px,
+    Context, Modifiers, MouseButton, MouseDownEvent, TestAppContext, VisualTestContext, Window,
+    div, point, px,
 };
 
 use super::{Fader, SliderEvent};
 use crate::components::Slide;
-use crate::testing::{drag_by, find, hold_from, open_tabbed, press, ringed, set_up};
+use crate::testing::{double_click, drag_by, find, hold_from, open_tabbed, press, ringed, set_up};
 
 /// A fader, how it's dragged, and all that it reported.
 #[derive(Default)]
@@ -75,6 +76,42 @@ fn it_goes_up_and_down_with_the_mouse_and_lands_on_its_middle(cx: &mut TestAppCo
     }
     drag_by(cx, "gain-knob", point(px(0.), px(8.)));
     assert!(value(cx) < 0.5, "further away it's where the mouse is");
+}
+
+/// A double click puts it back in the middle, wherever on it, and what the
+/// mouse does before it's let go moves it no more.
+#[gpui::test]
+fn a_double_click_puts_it_back_in_the_middle(cx: &mut TestAppContext) {
+    cx.update(set_up);
+    let (gain, cx) = cx.add_window_view(|_, _| Gain::default());
+    let value = |cx: &VisualTestContext| gain.read_with(cx, |gain, _| gain.value);
+    drag_by(cx, "gain-knob", point(px(0.), px(-900.)));
+    for at in ["gain-knob", "gain"] {
+        drag_by(cx, "gain-knob", point(px(0.), px(30.)));
+        assert_ne!(value(cx), 0.5);
+        gain.read_with(cx, |gain, _| gain.told.take());
+        double_click(cx, at);
+        assert_eq!(value(cx), 0.5, "{at}");
+        let told = gain.read_with(cx, |gain, _| gain.told.take());
+        let last = told.last().unwrap();
+        assert_eq!((last.value, last.slide), (0.5, Slide::End), "{told:?}");
+        let ends = told.iter().filter(|event| event.slide == Slide::End);
+        assert_eq!(ends.count(), 2, "the first click's, and the second's");
+    }
+
+    let at = find(cx, "gain-knob").center();
+    cx.simulate_event(MouseDownEvent {
+        position: at,
+        modifiers: Modifiers::none(),
+        button: MouseButton::Left,
+        click_count: 2,
+        first_mouse: false,
+    });
+    assert!(!gain.read_with(cx, |gain, _| gain.dragging.get()));
+    let away = at + point(px(0.), px(-40.));
+    cx.simulate_mouse_move(away, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(away, MouseButton::Left, Modifiers::none());
+    assert_eq!(value(cx), 0.5);
 }
 
 #[gpui::test]

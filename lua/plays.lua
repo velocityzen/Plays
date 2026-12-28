@@ -434,7 +434,7 @@ function plays.exec.start(argv, options) end
 ---| "app.next_episode_countdown.toggle" # Show/Hide Next Episode Countdown
 ---| "app.next_episode_countdown.on" # Show Next Episode Countdown
 ---| "app.next_episode_countdown.off" # Hide Next Episode Countdown
----| "app.equalizer.save_preset" # Save Equalizer Preset for New Files
+---| "app.equalizer.save_preset" # Save Equalizer Preset of Settings
 ---| "app.equalizer.load_preset" # Add Equalizer Preset File
 ---| "app.equalizer.delete_preset" # Delete Equalizer Preset
 ---| "app.equalizer.reveal_presets" # Show Equalizer Preset Files
@@ -684,6 +684,7 @@ function plays.exec.start(argv, options) end
 ---| "block.audio.equalizer.toggle" # Equalizer
 ---| "block.audio.equalizer.on" # Start Equalizer
 ---| "block.audio.equalizer.off" # Stop Equalizer
+---| "block.audio.equalizer.use_settings" # Equalizer as in Settings
 ---| "block.audio.equalizer.set_preset" # Equalizer Preset
 ---| "block.audio.equalizer.set_band" # Equalizer Band
 ---| "block.audio.equalizer.save_preset" # Save Equalizer Preset
@@ -718,6 +719,7 @@ function plays.exec.start(argv, options) end
 ---| "window.audio.equalizer.toggle" # Equalizer in Window
 ---| "window.audio.equalizer.on" # Start Equalizer in Window
 ---| "window.audio.equalizer.off" # Stop Equalizer in Window
+---| "window.audio.equalizer.use_settings" # Equalizer as in Settings in Window
 ---| "window.audio.equalizer.set_preset" # Equalizer Preset in Window
 ---| "window.audio.equalizer.set_band" # Equalizer Band in Window
 ---| "app.audio.volume_up" # Volume Up in Every Window
@@ -747,6 +749,7 @@ function plays.exec.start(argv, options) end
 ---| "app.audio.equalizer.toggle" # Equalizer in Every Window
 ---| "app.audio.equalizer.on" # Start Equalizer in Every Window
 ---| "app.audio.equalizer.off" # Stop Equalizer in Every Window
+---| "app.audio.equalizer.use_settings" # Equalizer as in Settings in Every Window
 ---| "app.audio.equalizer.set_preset" # Equalizer Preset in Every Window
 ---| "app.audio.equalizer.set_band" # Equalizer Band in Every Window
 ---| "block.subtitles.next_track" # Next Subtitles
@@ -1253,6 +1256,13 @@ do
   ---@return string? why Why not, if it failed.
   function node.off() end
 
+  ---**Equalizer as in Settings in Every Window**
+  ---
+  ---Play every file in every window with the equalizer in Settings, and forget the bands of its own.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.use_settings() end
+
   ---**Equalizer Preset in Every Window**
   ---
   ---Set all bands of the equalizer of every file in every window as a preset says, and turn each equalizer on.
@@ -1404,9 +1414,9 @@ do
   ---@class plays.app.equalizer
   local node = {}
 
-  ---**Save Equalizer Preset for New Files**
+  ---**Save Equalizer Preset of Settings**
   ---
-  ---Save the equalizer bands that new files start with as a preset of your own. This replaces your preset with the same name.
+  ---Save the bands of the equalizer in Settings as a preset of your own. This replaces your preset with the same name.
   ---@param args plays.app.equalizer.save_preset.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2466,7 +2476,7 @@ do
 
   ---**Equalizer**
   ---
-  ---Change the sound as the bands of the equalizer say, or play it as it is. Plays keeps the bands with the file, also while the equalizer is off.
+  ---Change the sound as the bands of the equalizer say, or play it as it is, also without the equalizer in Settings. Plays keeps the bands with the file, also while the equalizer is off.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2488,9 +2498,17 @@ do
   ---@return string? why Why not, if it failed.
   function node.off(args) end
 
+  ---**Equalizer as in Settings**
+  ---
+  ---Play the block with the equalizer in Settings, and forget the bands of its own. A block does so until you change its equalizer.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.use_settings(args) end
+
   ---**Equalizer Preset**
   ---
-  ---Set all bands of the equalizer as a preset says, and turn the equalizer on.
+  ---Set all bands of the block's equalizer as a preset says, and turn it on. The block then no longer uses the equalizer in Settings.
   ---@param args plays.block.audio.equalizer.set_preset.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2498,7 +2516,7 @@ do
 
   ---**Equalizer Band**
   ---
-  ---Make one band of the sound louder or quieter, and turn the equalizer on.
+  ---Make one band of the sound louder or quieter, and turn the block's equalizer on. The block then no longer uses the equalizer in Settings.
   ---@param args plays.block.audio.equalizer.set_band.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4283,6 +4301,14 @@ do
   ---@return string? why Why not, if it failed.
   function node.off(args) end
 
+  ---**Equalizer as in Settings in Window**
+  ---
+  ---Play every file in the window with the equalizer in Settings, and forget the bands of its own.
+  ---@param args? plays.OnWindow
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.use_settings(args) end
+
   ---**Equalizer Preset in Window**
   ---
   ---Set all bands of the equalizer of every file in the window as a preset says, and turn each equalizer on.
@@ -5421,7 +5447,7 @@ do
 
   ---**Equalizer**
   ---
-  ---Change the sound as the bands of the equalizer say, or play it as it is. Plays keeps the bands with the file, also while the equalizer is off.
+  ---Change the sound as the bands of the equalizer say, or play it as it is, also without the equalizer in Settings. Plays keeps the bands with the file, also while the equalizer is off.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle() end
@@ -5440,9 +5466,16 @@ do
   ---@return string? why Why not, if it failed.
   function node.off() end
 
+  ---**Equalizer as in Settings**
+  ---
+  ---Play the block with the equalizer in Settings, and forget the bands of its own. A block does so until you change its equalizer.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.use_settings() end
+
   ---**Equalizer Preset**
   ---
-  ---Set all bands of the equalizer as a preset says, and turn the equalizer on.
+  ---Set all bands of the block's equalizer as a preset says, and turn it on. The block then no longer uses the equalizer in Settings.
   ---@param args plays.Block.audio.equalizer.set_preset.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -5450,7 +5483,7 @@ do
 
   ---**Equalizer Band**
   ---
-  ---Make one band of the sound louder or quieter, and turn the equalizer on.
+  ---Make one band of the sound louder or quieter, and turn the block's equalizer on. The block then no longer uses the equalizer in Settings.
   ---@param args plays.Block.audio.equalizer.set_band.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -7049,6 +7082,13 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off() end
+
+  ---**Equalizer as in Settings in Window**
+  ---
+  ---Play every file in the window with the equalizer in Settings, and forget the bands of its own.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.use_settings() end
 
   ---**Equalizer Preset in Window**
   ---

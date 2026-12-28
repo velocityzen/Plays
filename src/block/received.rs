@@ -8,6 +8,7 @@
 use gpui::Context;
 
 use super::Block;
+use crate::equalizer::BlockEqualizer;
 use crate::settings::Deblocking;
 use crate::time::Seconds;
 use media::Effects;
@@ -57,6 +58,8 @@ impl Block {
         self.playback
             .set_subtitle_delay(milliseconds(played.subtitle_delay));
         self.tone.set(played.tone);
+        // As the other Plays has it, whatever Settings say here.
+        self.equalizer = BlockEqualizer::fixed(played.effects.equalizer);
         self.set_effects(played.effects, cx);
         self.sent_loudness = played.loudness;
         self.refilter(

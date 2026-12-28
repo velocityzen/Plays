@@ -2,9 +2,10 @@
 //! band.
 //!
 //! The view is the same for the equalizer of a block, in its equalizer window,
-//! and for the one that new files start with, in Settings ([`Edits`]). The
-//! user can also save the bands as a preset, load a preset from a file, and
-//! delete a preset. All changes are commands or settings.
+//! and for the one of all blocks, in Settings ([`Edits`]). A change is heard at
+//! once, also while the user drags a fader. A double click on a fader sets its
+//! band to zero. The user can also save the bands as a preset, load a preset
+//! from a file, and delete a preset. All changes are commands or settings.
 
 use std::cell::Cell;
 use std::path::Path;
@@ -12,15 +13,17 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, AnyView, App, Context, Corner, Entity, FocusHandle, PathPromptOptions, PromptLevel,
-    SharedString, StyleRefinement, Subscription, WeakEntity, Window, div, point,
+    AnyElement, AnyView, App, Context, Corner, Entity, FocusHandle, PathPromptOptions, Pixels,
+    PromptLevel, SharedString, StyleRefinement, Subscription, WeakEntity, Window, div, point,
 };
 use serde_json::{Value, json};
 
 use super::Block;
 use crate::api::commands::equalizer::BAND_HERTZ;
 use crate::api::{self, Error, Invocation};
-use crate::equalizer::{OwnPresets, Preset, gain_label, own_name, preset, preset_of, presets};
+use crate::equalizer::{
+    BlockEqualizer, OwnPresets, Preset, gain_label, own_name, preset, preset_of, presets,
+};
 use crate::settings::fields::setting;
 use crate::settings::{Save, Settings};
 use media::{BANDS, Bands, Equalizer, MAX_BAND_GAIN};
@@ -29,11 +32,16 @@ use ui::components::{
     Button, ComponentSize, Fader, FormRow, MenuFade, MenuRow, Panel, Popover, Slide, SliderEvent,
     Switch,
 };
+use ui::frame;
 use ui::theme::Theme;
 use ui::theme::controls::{DISABLED, FADER_HEIGHT, SLIDER_KNOB};
-use ui::theme::equalizer::{BAND_SNAP, PRESET_MENU_WIDTH, SCALE_LINE, SCALE_WIDTH};
+use ui::theme::equalizer::{BAND_SNAP, PRESET_MENU_WIDTH, SCALE_LINE, SCALE_WIDTH, TOP};
+use ui::theme::layout::TOOLBAR_HEIGHT;
 use ui::theme::menu;
 use ui::theme::settings::MENU_TOP;
+
+/// What the menu of the presets calls the equalizer in Settings.
+const AS_IN_SETTINGS: &str = "As in Settings";
 
 /// How finely a fader sets a band, in decibels.
 const STEP: f32 = 0.5;
@@ -47,8 +55,8 @@ const SHORT_NAMES: [&str; BANDS] = [
 pub enum Edits {
     /// The equalizer of a block.
     Block(WeakEntity<Block>),
-    /// The equalizer that new files start with.
-    NewFiles,
+    /// The equalizer in Settings, for all blocks without one of their own.
+    Settings,
 }
 
 /// The view with the controls of an equalizer.
@@ -65,6 +73,13 @@ pub struct EqualizerView {
     naming: Option<Naming>,
     /// Draws it again as the presets change. As its block changes, gpui does.
     _changes: Subscription,
+}
+
+/// Whether a block has the equalizer that is on in Settings, or its own.
+#[derive(Clone, Copy, PartialEq)]
+enum Follows {
+    Yes,
+    No,
 }
 
 /// The sheet that asks what to call a new preset.
@@ -98,8 +113,24 @@ impl EqualizerView {
                 let block = block.read(cx);
                 Some((block.effects().equalizer, block.player().has_audio()))
             }
-            Edits::NewFiles => Some((cx.global::<Settings>().equalizer, true)),
+            Edits::Settings => Some((cx.global::<Settings>().equalizer, true)),
         }
+    }
+
+    /// How its block has the equalizer in Settings, if that is on: `None` for
+    /// the one in Settings itself.
+    fn follows_settings(&self, cx: &App) -> Option<Follows> {
+        let Edits::Block(block) = &self.edits else {
+            return None;
+        };
+        if !cx.global::<Settings>().equalizer.on {
+            return None;
+        }
+        let equalizer = block.upgrade()?.read(cx).equalizer();
+        Some(match equalizer {
+            BlockEqualizer::AsInSettings { .. } => Follows::Yes,
+            BlockEqualizer::On { .. } | BlockEqualizer::Off { .. } => Follows::No,
+        })
     }
 
     /// `command` with `args`, on its block if it has one.
@@ -124,7 +155,7 @@ impl EqualizerView {
                     api::dispatch(turn, cx);
                 }
             }
-            Edits::NewFiles => set_setting(&setting::EQUALIZER_ON, json!(on), cx),
+            Edits::Settings => set_setting(&setting::EQUALIZER_ON, json!(on), cx),
         }
     }
 
@@ -137,13 +168,13 @@ impl EqualizerView {
                     api::dispatch(set, cx);
                 }
             }
-            Edits::NewFiles => {
+            Edits::Settings => {
                 let bands = cx.global::<Settings>().equalizer.bands;
                 let bands = bands.with_gain(index, gain);
                 if slide == Slide::End {
-                    set_for_new_files(bands, cx);
+                    set_for_all(bands, cx);
                 } else {
-                    // Shown, but only saved once it's let go.
+                    // Heard and shown, but only saved once it's let go.
                     Settings::update(cx, Save::Later, |settings| {
                         settings.equalizer = Equalizer { on: true, bands };
                     });
@@ -167,7 +198,7 @@ impl EqualizerView {
                     api::dispatch(set, cx);
                 }
             }
-            Edits::NewFiles => set_for_new_files(preset.bands, cx),
+            Edits::Settings => set_for_all(preset.bands, cx),
         }
         cx.notify();
     }
@@ -181,9 +212,16 @@ impl EqualizerView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let room = window.viewport_size().height - menu::WINDOW_MARGIN * 2.;
-        let picked = preset_of(bands, OwnPresets::of(cx));
-        let name = (picked.as_ref()).map_or("Custom", |preset| preset.name.as_str());
+        let follows = self.follows_settings(cx);
+        let picked = match follows {
+            Some(Follows::Yes) => None,
+            _ => preset_of(bands, OwnPresets::of(cx)),
+        };
+        let name = match (follows, &picked) {
+            (Some(Follows::Yes), _) => AS_IN_SETTINGS,
+            (_, Some(preset)) => preset.name.as_str(),
+            (_, None) => "Custom",
+        };
         let button = Button::new("equalizer-preset", name.to_owned())
             .icon_right("chevron-up-down")
             .w(PRESET_MENU_WIDTH)
@@ -193,9 +231,10 @@ impl EqualizerView {
             }));
         let open = self.presets;
         let menu = Popover::new("equalizer-presets-backdrop", button)
-            .anchor(Corner::TopLeft, point(gpui::Pixels::ZERO, MENU_TOP))
+            .anchor(Corner::TopLeft, point(Pixels::ZERO, MENU_TOP))
             .when(open.is_visible(cx), |this| {
-                this.menu(self.preset_menu(picked, theme, cx).max_h(room), open)
+                let menu = self.preset_menu(picked, follows, theme, cx);
+                this.menu(menu.max_h(menu_room(window)), open)
             })
             .on_dismiss(cx.listener(|this, _, _, cx| this.open_presets(false, cx)));
         div()
@@ -219,8 +258,27 @@ impl EqualizerView {
     }
 
     /// All presets, `picked` checked, and what deletes it, if it's the user's,
-    /// or shows the files.
-    fn preset_menu(&self, picked: Option<Preset>, theme: &Theme, cx: &mut Context<Self>) -> Panel {
+    /// or shows the files. Before them, for a block, the equalizer in Settings
+    /// while it's on, checked if the block `follows` it.
+    fn preset_menu(
+        &self,
+        picked: Option<Preset>,
+        follows: Option<Follows>,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Panel {
+        let as_in_settings = follows.map(|follows| {
+            MenuRow::new("equalizer-as-in-settings", AS_IN_SETTINGS)
+                .checked(follows == Follows::Yes)
+                .mx_1()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.open_presets(false, cx);
+                    let command = "block.audio.equalizer.use_settings";
+                    if let Some(follow) = this.on_block(command, Value::Null, cx) {
+                        api::dispatch(follow, cx);
+                    }
+                }))
+        });
         let picked_name = picked.as_ref().map(|preset| preset.name.clone());
         let rows = presets(OwnPresets::of(cx)).into_iter();
         let rows = rows.map(|Preset { name, .. }| {
@@ -269,6 +327,7 @@ impl EqualizerView {
                     .max_h(menu::MAX_HEIGHT)
                     .overflow_y_scroll()
                     .py(menu::PADDING)
+                    .children(as_in_settings)
                     .children(rows),
             )
             .child(
@@ -406,7 +465,7 @@ impl EqualizerView {
         let args = json!({ "name": name });
         let save = match self.edits {
             Edits::Block(_) => self.on_block("block.audio.equalizer.save_preset", args, cx),
-            Edits::NewFiles => Some(Invocation::new("app.equalizer.save_preset").with_args(args)),
+            Edits::Settings => Some(Invocation::new("app.equalizer.save_preset").with_args(args)),
         };
         let Some(save) = save else {
             return;
@@ -438,13 +497,20 @@ impl EqualizerView {
     }
 }
 
+/// The height that the menu of the presets has in `window`: it stays under the
+/// title bar, whose buttons are over what the window draws.
+fn menu_room(window: &Window) -> Pixels {
+    let inside = frame::inside(window.viewport_size(), window.window_decorations());
+    inside.height - TOP.max(TOOLBAR_HEIGHT) - menu::WINDOW_MARGIN
+}
+
 /// `gain` as its label has it, without the unit.
 fn number(gain: f32) -> SharedString {
     gain_label(gain).replace(" dB", "").into()
 }
 
-/// Have new files start with the equalizer on, with these `bands`.
-fn set_for_new_files(bands: Bands, cx: &mut App) {
+/// Turn the equalizer in Settings on, with these `bands`.
+fn set_for_all(bands: Bands, cx: &mut App) {
     set_setting(&setting::EQUALIZER_BANDS, json!(bands), cx);
     if !cx.global::<Settings>().equalizer.on {
         set_setting(&setting::EQUALIZER_ON, json!(true), cx);
@@ -519,7 +585,10 @@ impl Render for EqualizerView {
         let (label, hint) = match self.edits {
             Edits::Block(_) if !has_sound => ("Equalizer", Some("This file has no sound")),
             Edits::Block(_) => ("Equalizer", None),
-            Edits::NewFiles => (setting::EQUALIZER_ON.title.as_ref(), None),
+            Edits::Settings => (
+                setting::EQUALIZER_ON.title.as_ref(),
+                Some("A block with its own equalizer does not use this one"),
+            ),
         };
         let switch = Switch::new("equalizer", on)
             .disabled(!has_sound)

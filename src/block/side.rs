@@ -2,8 +2,9 @@
 //! the playlist or the equalizer.
 //!
 //! A block has at most one window of each kind. This module opens and closes
-//! it (`turn`), makes its title from the name of the block (`title`), and
-//! closes it with the block (`follow`). When a window closes, the block
+//! it (`turn`), makes its title from the name of the block (`title`), runs the
+//! keys of the block that are pressed in it (`run`), and closes it with the
+//! block (`follow`). When a window closes, the block
 //! forgets it only if no newer window took its place.
 
 use gpui::prelude::*;
@@ -13,6 +14,8 @@ use gpui::{
 };
 
 use super::Block;
+use crate::api::{self, Invocation, Scope};
+use crate::id::Id;
 use crate::player_window::float_with_players;
 use crate::screens;
 use ui::APP_ID;
@@ -126,6 +129,18 @@ fn titlebar(title: SharedString) -> TitlebarOptions {
 /// block is called.
 pub(in crate::block) fn title<V: SideView>(block: &Block) -> SharedString {
     format!("{} — {}", V::NAME, block.header_title()).into()
+}
+
+/// A key or a menu item for a block, pressed in a window of the block `id`,
+/// is for that block, not for the one keys go to in the window in front.
+/// Others go on.
+pub(in crate::block) fn run(invocation: &Invocation, id: Id, cx: &mut App) {
+    let for_block = api::find(&invocation.command).is_some_and(|spec| spec.scope == Scope::Block);
+    if !for_block || !invocation.target.is_empty() {
+        cx.propagate();
+        return;
+    }
+    api::dispatch(invocation.clone().on_block(id.to_string()), cx);
 }
 
 /// Have `window`, a new one that the `V` being made fills, close as `block`

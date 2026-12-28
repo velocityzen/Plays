@@ -129,3 +129,38 @@ fn no_block_has_none(cx: &mut TestAppContext) {
     }
     assert!(equalizers(&cx).is_empty());
 }
+
+/// ⌘E opens the window from its block and closes it from itself, and ⌥⌘E turns
+/// the equalizer on and off from both. In the window they are for its block,
+/// not for the one in front in the player's window.
+#[gpui::test]
+fn its_keys_work_in_the_player_and_in_the_window(cx: &mut TestAppContext) {
+    let (mut cx, window, blocks) = playing(cx, &["clip.mp4", "tone.m4a"]);
+    let on = |cx: &VisualTestContext| {
+        [&blocks[0], &blocks[1]]
+            .map(|block| block.read_with(cx, |block, _| block.effects().equalizer.on))
+    };
+    let focused = id(&cx, &blocks[1]);
+    run(&mut cx, "block.focus", &focused).unwrap();
+    testing::press(&mut cx, "secondary-alt-e");
+    assert_eq!(on(&cx), [false, true]);
+    testing::press(&mut cx, "secondary-e");
+    cx.run_until_parked();
+    let opened = equalizers(&cx)[0];
+
+    // The keys go to the other block in the player's window.
+    let other = id(&cx, &blocks[0]);
+    run(&mut cx, "block.focus", &other).unwrap();
+    let mut inside = VisualTestContext::from_window(opened.into(), &cx);
+    inside.update(|window, _| window.activate_window());
+    inside.run_until_parked();
+    testing::press(&mut inside, "secondary-alt-e");
+    assert_eq!(on(&cx), [false, false]);
+    testing::press(&mut inside, "secondary-alt-e");
+    assert_eq!(on(&cx), [false, true]);
+    testing::press(&mut inside, "secondary-e");
+    cx.run_until_parked();
+    assert!(equalizers(&cx).is_empty());
+    let open = window.read_with(&cx, |player_window, _| player_window.all_blocks().len());
+    assert_eq!(open.unwrap(), 2, "the files stay");
+}

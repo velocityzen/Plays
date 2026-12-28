@@ -295,7 +295,7 @@ impl Case<'_> {
     /// Block commands run on every block first, so that it has something
     /// to change: what it turns on turned off, and the other way round,
     /// subtitles to show forced events of, a delay, speed or picture to set
-    /// back, an A-B loop to turn on or clear, something playing to pause, as
+    /// back, an equalizer of its own, an A-B loop to turn on or clear, something playing to pause, as
     /// slowly as it plays, so it's in its file still when the last is
     /// paused, and a time to go back from.
     fn before(&self) -> Vec<(String, Value)> {
@@ -332,6 +332,10 @@ impl Case<'_> {
                 steps.push(step("play", Value::Null));
             }
             "reset_picture" => steps.push(step("rotate_right", Value::Null)),
+            "equalizer.use_settings" => {
+                let args = json!({"band": "125", "gain": 3});
+                steps.push(step("equalizer.set_band", args));
+            }
             "restart" | "seek_backward" | "previous_chapter" | "previous_frame" => {
                 steps.push(step("seek", json!({"time": 1.5})));
             }

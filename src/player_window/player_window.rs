@@ -68,6 +68,7 @@ use crate::palette::Listing;
 use crate::progress;
 use crate::screens;
 use crate::settings::{Deblocking, OverVideo, Settings, Upscaling, VideoFit};
+use media::Equalizer;
 use media::picture;
 use media::picture::Tone;
 use ui::APP_ID;
@@ -190,7 +191,8 @@ pub struct PlayerWindow {
 }
 
 /// What Settings start blocks with: how their pictures look, whether they
-/// preview frames over the seek bar, and how loud they can be.
+/// preview frames over the seek bar, how loud they can be, and the equalizer
+/// of those without one of their own.
 #[derive(Clone, Copy, PartialEq)]
 struct Starting {
     /// Gamma for SDR and HDR video.
@@ -202,6 +204,7 @@ struct Starting {
     deblocking: Deblocking,
     previews: bool,
     max_volume: f32,
+    equalizer: Equalizer,
 }
 
 impl Starting {
@@ -215,6 +218,7 @@ impl Starting {
             deblocking: settings.deblocking,
             previews: settings.seek_preview,
             max_volume: settings.max_volume(),
+            equalizer: settings.equalizer,
         }
     }
 
@@ -244,6 +248,9 @@ impl Starting {
         }
         if self.max_volume != was.max_volume {
             block.set_max_volume_quietly(self.max_volume, cx);
+        }
+        if self.equalizer != was.equalizer {
+            block.follow_settings_equalizer(cx);
         }
     }
 }

@@ -256,6 +256,7 @@ fn ways(spec: &Spec, world: &World) -> Vec<Way> {
     let plan = Plan { id: spec.id, world };
     let ways = forced_ways(&plan)
         .or_else(|| dialogue_ways(&plan))
+        .or_else(|| own_equalizer_ways(&plan))
         .or_else(|| float_ways(&plan))
         .or_else(|| ab_loop_ways(&plan))
         .or_else(|| clip_ways(&plan))
@@ -315,6 +316,25 @@ fn dialogue_ways(plan: &Plan) -> Option<Vec<Way>> {
         before.push(command("block.audio.dialogue_boost.on"));
     }
     Some(vec![way(before, vec![plan.it(), plan.it()])])
+}
+
+/// The equalizer of Settings in place of a block's own, on, which goes off, and
+/// where Settings' is on, in place of none.
+fn own_equalizer_ways(plan: &Plan) -> Option<Vec<Way>> {
+    if !plan.id.ends_with(".audio.equalizer.use_settings") {
+        return None;
+    }
+    let set = |key: &str| {
+        let args = json!({"key": key, "value": true});
+        command("app.settings.set").with_args(args)
+    };
+    let band = json!({"band": "125", "gain": 3});
+    let own = command("block.audio.equalizer.set_band").with_args(band);
+    let none = command("block.audio.equalizer.off");
+    Some(vec![
+        way(vec![own], vec![plan.it(), plan.it()]),
+        way(vec![set("equalizer.on"), none], vec![plan.it(), plan.it()]),
+    ])
 }
 
 /// A point of the A-B loop set, and set again; the loop turned on and off,

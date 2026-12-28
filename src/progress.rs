@@ -20,6 +20,7 @@ use gpui::{App, Global};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::equalizer::BlockEqualizer;
 use crate::files::{self, Folder};
 use crate::settings::Settings;
 use media::Effects;
@@ -59,9 +60,12 @@ pub struct Kept {
     #[serde(with = "speed", skip_serializing_if = "speed::is_as_timed")]
     pub subtitle_speed: Speed,
     /// The sound effects that are on, if they are not the ones that Settings
-    /// give to new blocks.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// give to new blocks. This does not include the equalizer.
+    #[serde(with = "effects", skip_serializing_if = "Option::is_none")]
     pub effects: Option<Effects>,
+    /// The equalizer, if it is not the one in Settings.
+    #[serde(skip_serializing_if = "is_as_in_settings")]
+    pub equalizer: BlockEqualizer,
     /// The loudness that was measured of the sound.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub measured: Option<Measured>,
@@ -79,6 +83,48 @@ impl Kept {
 
 fn is_zero(value: &f64) -> bool {
     *value == 0.0
+}
+
+fn is_as_in_settings(equalizer: &BlockEqualizer) -> bool {
+    *equalizer == BlockEqualizer::default()
+}
+
+/// The sound effects as they're saved: all but the equalizer, which is beside
+/// them.
+mod effects {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use media::Effects;
+
+    #[derive(Default, Serialize, Deserialize)]
+    #[serde(default)]
+    struct Saved {
+        night_mode: bool,
+        dialogue_boost: bool,
+        same_loudness: bool,
+        skip_silence: bool,
+    }
+
+    pub fn serialize<S: Serializer>(effects: &Option<Effects>, to: S) -> Result<S::Ok, S::Error> {
+        let saved = effects.map(|effects| Saved {
+            night_mode: effects.night_mode,
+            dialogue_boost: effects.dialogue_boost,
+            same_loudness: effects.same_loudness,
+            skip_silence: effects.skip_silence,
+        });
+        saved.serialize(to)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Effects>, D::Error> {
+        let saved = Option::<Saved>::deserialize(from)?;
+        Ok(saved.map(|saved| Effects {
+            night_mode: saved.night_mode,
+            dialogue_boost: saved.dialogue_boost,
+            same_loudness: saved.same_loudness,
+            skip_silence: saved.skip_silence,
+            ..Effects::default()
+        }))
+    }
 }
 
 /// A picture's adjustments as they're saved: turned and mirrored, and the

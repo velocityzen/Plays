@@ -214,38 +214,117 @@ fn the_equalizer_is_set_saying_so(cx: &mut TestAppContext) {
     assert_eq!(effects(&block, &cx), set);
 }
 
-/// A new block has the equalizer that Settings say, and a file with one of its
-/// own keeps that.
+fn set_in_settings(on: bool, bands: Bands, cx: &mut VisualTestContext) {
+    cx.update(|_, cx| {
+        Settings::update(cx, Save::Later, |s| s.equalizer = Equalizer { on, bands });
+    });
+    cx.run_until_parked();
+}
+
+/// Each change of the equalizer in Settings is heard by an open block at once,
+/// without a note, until the block has one of its own.
+#[gpui::test]
+fn a_block_has_the_equalizer_in_settings_until_it_has_its_own(cx: &mut TestAppContext) {
+    let (block, mut cx) = playing(fixture("tone.m4a"), cx);
+    let bass = Bands::FLAT.with_gain(0, 6.0);
+    for (on, bands) in [(true, bass), (true, bass.with_gain(0, 7.0)), (false, bass)] {
+        set_in_settings(on, bands, &mut cx);
+        assert_eq!(effects(&block, &cx), (equalized(on, bands), None));
+    }
+
+    // Set for the block, from the bands it had, it's the block's own.
+    set_in_settings(true, bass, &mut cx);
+    block.update(&mut cx, |view, cx| view.set_equalizer_band(1, 3.0, cx));
+    let own = bass.with_gain(1, 3.0);
+    assert_eq!(effects(&block, &cx).0, equalized(true, own));
+    for on in [false, true] {
+        set_in_settings(on, Bands::FLAT.with_gain(9, 4.0), &mut cx);
+        assert_eq!(effects(&block, &cx).0, equalized(true, own), "not both");
+    }
+
+    // Off for the block, that in Settings isn't on in its place.
+    block.update(&mut cx, |view, cx| view.turn_equalizer(|on| !on, cx));
+    assert_eq!(effects(&block, &cx).0, equalized(false, own));
+    set_in_settings(true, bass, &mut cx);
+    assert_eq!(effects(&block, &cx).0, equalized(false, own));
+
+    block.update(&mut cx, |view, cx| view.use_settings_equalizer(cx));
+    let follows = (equalized(true, bass), said("Equalizer as in Settings"));
+    assert_eq!(effects(&block, &cx), follows);
+    set_in_settings(true, own, &mut cx);
+    assert_eq!(effects(&block, &cx).0, equalized(true, own));
+}
+
+/// Back in a file with an equalizer of its own, the block has that, and
+/// Settings no longer change it.
+#[gpui::test]
+fn a_block_that_goes_back_to_a_file_has_the_equalizer_of_that_file(cx: &mut TestAppContext) {
+    let (block, mut cx) = playing(fixture("tone.m4a"), cx);
+    let [own, bass, treble] = [5, 0, 9].map(|band| Bands::FLAT.with_gain(band, 6.0));
+    block.update(&mut cx, |view, cx| view.set_equalizer_band(5, 6.0, cx));
+    play(&block, fixture("western-tags.wav"), &mut cx);
+    set_in_settings(true, bass, &mut cx);
+    block.update(&mut cx, |view, cx| view.use_settings_equalizer(cx));
+    assert_eq!(effects(&block, &cx).0, equalized(true, bass));
+
+    play(&block, fixture("tone.m4a"), &mut cx);
+    assert_eq!(effects(&block, &cx).0, equalized(true, own));
+    set_in_settings(true, treble, &mut cx);
+    assert_eq!(effects(&block, &cx).0, equalized(true, own));
+    let kept = block.read_with(&cx, |view, cx| view.progress(cx).unwrap().kept.equalizer);
+    assert_eq!(kept, BlockEqualizer::On { bands: own });
+}
+
+/// Without sound there is no equalizer to have, of its own or of Settings.
+#[gpui::test]
+fn a_file_with_no_sound_says_so_when_told_to_use_settings(cx: &mut TestAppContext) {
+    let (block, mut cx) = playing(silent_clip(), cx);
+    block.update(&mut cx, |view, cx| view.use_settings_equalizer(cx));
+    assert_eq!(effects(&block, &cx), (NONE, said("No audio")));
+}
+
+/// A new block has the equalizer in Settings, and a file with one of its own
+/// keeps that.
 #[gpui::test]
 fn new_blocks_have_the_equalizer_that_settings_say(cx: &mut TestAppContext) {
     let (block, mut cx) = playing(fixture("tone.m4a"), cx);
     let opened = |on: bool, bands: Bands, cx: &mut VisualTestContext| {
+        set_in_settings(on, bands, cx);
         cx.update(|_, cx| {
-            Settings::update(cx, Save::Later, |s| s.equalizer = Equalizer { on, bands });
             let source = Source::File(fixture("tone.m4a"));
             Block::new(source, Vec::new(), false, None, cx).effects()
         })
     };
-    let own = Bands::FLAT.with_gain(0, 6.0);
-    assert_eq!(opened(true, own, &mut cx), equalized(true, own));
+    let bass = Bands::FLAT.with_gain(0, 6.0);
+    assert_eq!(opened(true, bass, &mut cx), equalized(true, bass));
     // Off, its bands are there once it's turned on.
-    assert_eq!(opened(false, own, &mut cx), equalized(false, own));
+    assert_eq!(opened(false, bass, &mut cx), equalized(false, bass));
     assert_eq!(opened(false, Bands::FLAT, &mut cx), NONE);
 
     let kept = |cx: &VisualTestContext| {
-        block.read_with(cx, |view, cx| view.progress(cx).unwrap().kept.effects)
+        block.read_with(cx, |view, cx| {
+            let kept = view.progress(cx).unwrap().kept;
+            (kept.effects, kept.equalizer)
+        })
     };
-    assert_eq!(kept(&cx), None);
+    set_in_settings(true, bass, &mut cx);
+    let nothing = (None, BlockEqualizer::default());
+    assert_eq!(kept(&cx), nothing, "that of Settings isn't the file's");
     let other = Bands::FLAT.with_gain(1, 6.0);
+    set_in_settings(false, Bands::FLAT, &mut cx);
     block.update(&mut cx, |view, cx| view.set_equalizer_band(1, 6.0, cx));
-    assert_eq!(kept(&cx), Some(equalized(true, other)));
+    assert_eq!(kept(&cx), (None, BlockEqualizer::On { bands: other }));
     let note = block.read_with(&cx, |view, cx| view.progress(cx));
     cx.update(|_, cx| crate::progress::note(note, true, cx));
-    assert_eq!(opened(true, own, &mut cx), equalized(true, other));
+    assert_eq!(opened(true, bass, &mut cx), equalized(true, other));
 
-    // The file after it in the block takes them over.
+    // The file after it in the block takes it over, until it's the one in
+    // Settings again.
     play(&block, fixture("western-tags.wav"), &mut cx);
     assert_eq!(effects(&block, &cx).0, equalized(true, other));
+    block.update(&mut cx, |view, cx| view.use_settings_equalizer(cx));
+    assert_eq!(effects(&block, &cx).0, equalized(true, bass));
+    assert_eq!(kept(&cx), nothing);
 }
 
 /// A file has the effects it had last, and those of the one before it.

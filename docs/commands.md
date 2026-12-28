@@ -1358,9 +1358,10 @@ Another track of a file plays, or no track of its kind plays.
 
 #### Equalizer
 
-`block.audio.equalizer.toggle`: Change the sound as the bands of the equalizer say, or play it as it is. Plays keeps the bands with the file, also while the equalizer is off.
+`block.audio.equalizer.toggle`: Change the sound as the bands of the equalizer say, or play it as it is, also without the equalizer in Settings. Plays keeps the bands with the file, also while the equalizer is off.
 
 - Acts on a block.
+- Keys: ⌥⌘E
 - Arguments: none.
 - Returns: nothing.
 - Events: [`block.audio.equalizer.on`](#blockaudioequalizeron), [`block.audio.equalizer.off`](#blockaudioequalizeroff).
@@ -1383,9 +1384,18 @@ Another track of a file plays, or no track of its kind plays.
 - Returns: nothing.
 - Events: [`block.audio.equalizer.off`](#blockaudioequalizeroff).
 
+#### Equalizer as in Settings
+
+`block.audio.equalizer.use_settings`: Play the block with the equalizer in Settings, and forget the bands of its own. A block does so until you change its equalizer.
+
+- Acts on a block.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.audio.equalizer_changed`](#blockaudioequalizer_changed), [`block.audio.equalizer.on`](#blockaudioequalizeron), [`block.audio.equalizer.off`](#blockaudioequalizeroff).
+
 #### Equalizer Preset
 
-`block.audio.equalizer.set_preset`: Set all bands of the equalizer as a preset says, and turn the equalizer on.
+`block.audio.equalizer.set_preset`: Set all bands of the block's equalizer as a preset says, and turn it on. The block then no longer uses the equalizer in Settings.
 
 - Acts on a block.
 - Arguments:
@@ -1395,7 +1405,7 @@ Another track of a file plays, or no track of its kind plays.
 
 #### Equalizer Band
 
-`block.audio.equalizer.set_band`: Make one band of the sound louder or quieter, and turn the equalizer on.
+`block.audio.equalizer.set_band`: Make one band of the sound louder or quieter, and turn the block's equalizer on. The block then no longer uses the equalizer in Settings.
 
 - Acts on a block.
 - Arguments:
@@ -1429,6 +1439,7 @@ Another track of a file plays, or no track of its kind plays.
 `block.audio.equalizer.window.toggle`: Show the block's equalizer window beside the window that the block is in, or close it. There you can set each band, and pick, save, load and delete presets.
 
 - Acts on a block.
+- Keys: ⌘E
 - Arguments: none.
 - Returns: nothing.
 - Events: [`block.audio.equalizer.window.on`](#blockaudioequalizerwindowon), [`block.audio.equalizer.window.off`](#blockaudioequalizerwindowoff).
@@ -1697,6 +1708,15 @@ Another track of a file plays, or no track of its kind plays.
 - Arguments: none.
 - Returns: nothing.
 - Events: [`block.audio.equalizer.off`](#blockaudioequalizeroff).
+
+#### Equalizer as in Settings in Window
+
+`window.audio.equalizer.use_settings`: Play every file in the window with the equalizer in Settings, and forget the bands of its own.
+
+- Acts on every block in a window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.audio.equalizer_changed`](#blockaudioequalizer_changed), [`block.audio.equalizer.on`](#blockaudioequalizeron), [`block.audio.equalizer.off`](#blockaudioequalizeroff).
 
 #### Equalizer Preset in Window
 
@@ -1969,6 +1989,15 @@ Another track of a file plays, or no track of its kind plays.
 - Returns: nothing.
 - Events: [`block.audio.equalizer.off`](#blockaudioequalizeroff).
 
+#### Equalizer as in Settings in Every Window
+
+`app.audio.equalizer.use_settings`: Play every file in every window with the equalizer in Settings, and forget the bands of its own.
+
+- Acts on every block in every window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.audio.equalizer_changed`](#blockaudioequalizer_changed), [`block.audio.equalizer.on`](#blockaudioequalizeron), [`block.audio.equalizer.off`](#blockaudioequalizeroff).
+
 #### Equalizer Preset in Every Window
 
 `app.audio.equalizer.set_preset`: Set all bands of the equalizer of every file in every window as a preset says, and turn each equalizer on.
@@ -2072,7 +2101,7 @@ The equalizer of a block was turned on.
 - Heard by listeners to the events of its window.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
-- Caused by: [`block.audio.equalizer.toggle`](#equalizer), [`block.audio.equalizer.on`](#start-equalizer), [`block.audio.equalizer.set_preset`](#equalizer-preset), [`block.audio.equalizer.set_band`](#equalizer-band), [`block.audio.equalizer.load_preset`](#load-equalizer-preset), [`window.audio.equalizer.toggle`](#equalizer-in-window), [`window.audio.equalizer.on`](#start-equalizer-in-window), [`window.audio.equalizer.set_preset`](#equalizer-preset-in-window), [`window.audio.equalizer.set_band`](#equalizer-band-in-window), [`app.audio.equalizer.toggle`](#equalizer-in-every-window), [`app.audio.equalizer.on`](#start-equalizer-in-every-window), [`app.audio.equalizer.set_preset`](#equalizer-preset-in-every-window), or [`app.audio.equalizer.set_band`](#equalizer-band-in-every-window).
+- Caused by: [`block.audio.equalizer.toggle`](#equalizer), [`block.audio.equalizer.on`](#start-equalizer), [`block.audio.equalizer.use_settings`](#equalizer-as-in-settings), [`block.audio.equalizer.set_preset`](#equalizer-preset), [`block.audio.equalizer.set_band`](#equalizer-band), [`block.audio.equalizer.load_preset`](#load-equalizer-preset), [`window.audio.equalizer.toggle`](#equalizer-in-window), [`window.audio.equalizer.on`](#start-equalizer-in-window), [`window.audio.equalizer.use_settings`](#equalizer-as-in-settings-in-window), [`window.audio.equalizer.set_preset`](#equalizer-preset-in-window), [`window.audio.equalizer.set_band`](#equalizer-band-in-window), [`app.audio.equalizer.toggle`](#equalizer-in-every-window), [`app.audio.equalizer.on`](#start-equalizer-in-every-window), [`app.audio.equalizer.use_settings`](#equalizer-as-in-settings-in-every-window), [`app.audio.equalizer.set_preset`](#equalizer-preset-in-every-window), or [`app.audio.equalizer.set_band`](#equalizer-band-in-every-window).
 
 #### block.audio.equalizer.off
 
@@ -2081,7 +2110,7 @@ The equalizer of a block was turned off.
 - Heard by listeners to the events of its window.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
-- Caused by: [`block.audio.equalizer.toggle`](#equalizer), [`block.audio.equalizer.off`](#stop-equalizer), [`window.audio.equalizer.toggle`](#equalizer-in-window), [`window.audio.equalizer.off`](#stop-equalizer-in-window), [`app.audio.equalizer.toggle`](#equalizer-in-every-window), or [`app.audio.equalizer.off`](#stop-equalizer-in-every-window).
+- Caused by: [`block.audio.equalizer.toggle`](#equalizer), [`block.audio.equalizer.off`](#stop-equalizer), [`block.audio.equalizer.use_settings`](#equalizer-as-in-settings), [`window.audio.equalizer.toggle`](#equalizer-in-window), [`window.audio.equalizer.off`](#stop-equalizer-in-window), [`window.audio.equalizer.use_settings`](#equalizer-as-in-settings-in-window), [`app.audio.equalizer.toggle`](#equalizer-in-every-window), [`app.audio.equalizer.off`](#stop-equalizer-in-every-window), or [`app.audio.equalizer.use_settings`](#equalizer-as-in-settings-in-every-window).
 
 #### block.audio.equalizer_changed
 
@@ -2091,7 +2120,7 @@ The bands of a block's equalizer changed.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
   - `bands`: The gain of each band in decibels, from 31 Hz to 16 kHz.
-- Caused by: [`block.audio.equalizer.set_preset`](#equalizer-preset), [`block.audio.equalizer.set_band`](#equalizer-band), [`block.audio.equalizer.load_preset`](#load-equalizer-preset), [`window.audio.equalizer.set_preset`](#equalizer-preset-in-window), [`window.audio.equalizer.set_band`](#equalizer-band-in-window), [`app.audio.equalizer.set_preset`](#equalizer-preset-in-every-window), or [`app.audio.equalizer.set_band`](#equalizer-band-in-every-window).
+- Caused by: [`block.audio.equalizer.use_settings`](#equalizer-as-in-settings), [`block.audio.equalizer.set_preset`](#equalizer-preset), [`block.audio.equalizer.set_band`](#equalizer-band), [`block.audio.equalizer.load_preset`](#load-equalizer-preset), [`window.audio.equalizer.use_settings`](#equalizer-as-in-settings-in-window), [`window.audio.equalizer.set_preset`](#equalizer-preset-in-window), [`window.audio.equalizer.set_band`](#equalizer-band-in-window), [`app.audio.equalizer.use_settings`](#equalizer-as-in-settings-in-every-window), [`app.audio.equalizer.set_preset`](#equalizer-preset-in-every-window), or [`app.audio.equalizer.set_band`](#equalizer-band-in-every-window).
 
 #### block.audio.equalizer.window.on
 
@@ -5703,9 +5732,9 @@ The keys that run commands changed.
 - Returns: nothing.
 - Events: [`app.settings.changed`](#appsettingschanged).
 
-#### Save Equalizer Preset for New Files
+#### Save Equalizer Preset of Settings
 
-`app.equalizer.save_preset`: Save the equalizer bands that new files start with as a preset of your own. This replaces your preset with the same name.
+`app.equalizer.save_preset`: Save the bands of the equalizer in Settings as a preset of your own. This replaces your preset with the same name.
 
 - Acts on the app.
 - Arguments:
@@ -5798,7 +5827,7 @@ Your own presets of the equalizer changed.
 - Heard by listeners to the events of the app.
 - Payload:
   - `own`: The names of your own presets, in the order of the alphabet.
-- Caused by: [`app.equalizer.save_preset`](#save-equalizer-preset-for-new-files), [`app.equalizer.load_preset`](#add-equalizer-preset-file), [`app.equalizer.delete_preset`](#delete-equalizer-preset), [`block.audio.equalizer.save_preset`](#save-equalizer-preset), [`block.audio.equalizer.load_preset`](#load-equalizer-preset), or a change that Plays finds in the folder of the presets.
+- Caused by: [`app.equalizer.save_preset`](#save-equalizer-preset-of-settings), [`app.equalizer.load_preset`](#add-equalizer-preset-file), [`app.equalizer.delete_preset`](#delete-equalizer-preset), [`block.audio.equalizer.save_preset`](#save-equalizer-preset), [`block.audio.equalizer.load_preset`](#load-equalizer-preset), or a change that Plays finds in the folder of the presets.
 
 ## Command line
 

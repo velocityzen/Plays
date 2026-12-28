@@ -615,10 +615,10 @@ settings! {
     ),
     SCREEN_SPEAKERS = ("screen_speakers", "Each screen's speakers", "Audio", Kind::Screens),
     LANGUAGES_AUDIO = ("languages.audio", "Audio languages", "Audio", Kind::Languages),
-    EQUALIZER_ON = ("equalizer.on", "Equalizer for new files", "Audio", Kind::Toggle),
+    EQUALIZER_ON = ("equalizer.on", "Equalizer for all blocks", "Audio", Kind::Toggle),
     EQUALIZER_BANDS = (
         "equalizer.bands",
-        "Equalizer bands for new files",
+        "Equalizer bands for all blocks",
         "Audio",
         Kind::Bands,
     ),

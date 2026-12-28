@@ -16,7 +16,7 @@ use crate::theme::controls::{
 ///
 /// The middle of the track is no gain. It has a notch, and the track is filled
 /// between it and the knob. During a drag, the fader follows the mouse, also
-/// outside its bounds.
+/// outside its bounds. A double click puts it back in the middle.
 ///
 /// In a window with keyboard navigation, each arrow key changes the value by
 /// 0.05.
@@ -69,8 +69,8 @@ impl Fader {
 
     /// Sets the function to call when the user changes the value.
     ///
-    /// It is called when a drag starts, moves and ends, and when an arrow key
-    /// changes the value.
+    /// It is called when a drag starts, moves and ends, when an arrow key
+    /// changes the value, and when a double click resets it.
     pub fn on_change(
         mut self,
         handler: impl Fn(&SliderEvent, &mut Window, &mut App) + 'static,
@@ -157,6 +157,7 @@ impl RenderOnce for Fader {
                 inset,
                 Some((vec![MIDDLE], self.snap)),
                 (self.dragging, None),
+                Some(MIDDLE),
                 None,
                 on_change,
             ))

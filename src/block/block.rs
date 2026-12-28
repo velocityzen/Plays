@@ -30,6 +30,7 @@ use crate::api::events::{self, cues};
 use crate::api::{self, Invocation, Run};
 use crate::audio::OutputLease;
 use crate::cast::Device;
+use crate::equalizer::BlockEqualizer;
 use crate::hooks::Unhooked;
 use crate::id::Id;
 use crate::progress::{self, Kept, Note};
@@ -236,6 +237,9 @@ pub struct Block {
     /// The languages picked in the files it played before this one, for
     /// those it plays in their place.
     carried: Carried,
+    /// Its equalizer, where that isn't the one in Settings, from one file to
+    /// the next.
+    equalizer: BlockEqualizer,
     /// How the picture is turned, reshaped and cropped.
     adjustments: Adjustments,
     /// The part of the frame the shot on screen fills, where it cuts its
@@ -459,7 +463,7 @@ impl Block {
         let (title, stem) = names(&source);
         let settings = cx.global::<Settings>();
         let kept = kept_of(&source, around.has_playlist(), cx);
-        let effects = kept.effects.unwrap_or_else(|| effects::as_set(cx));
+        let (effects, equalizer) = (effects::opened_with(&kept, cx), kept.equalizer);
         let wanted = wanted(kept, cx);
         let (picked, added) = (wanted.picked, wanted.added.clone());
         // As Settings start blocks; B and Shift+B change it from there.
@@ -510,6 +514,7 @@ impl Block {
             picked,
             added,
             carried: Carried::default(),
+            equalizer,
             adjustments: Adjustments::default(),
             cut_to: None,
             tone,
@@ -775,6 +780,7 @@ impl Block {
         self.carried = std::mem::take(&mut self.carried).updated_by(self.picked, tracks);
         let delays = Delays::of(player);
         let effects = self.effects_for(&source, cx);
+        self.equalizer = self.equalizer_for(&source, cx);
         let wanted = wanted(self.kept_of(&source, cx), cx);
         // Those picked in it, not those carried, are kept for it.
         self.picked = wanted.picked;
@@ -1127,7 +1133,8 @@ impl Block {
                 audio_delay: player.audio_delay(),
                 subtitle_delay: player.subtitle_delay(),
                 subtitle_speed: player.subtitle_speed(),
-                effects: Some(player.effects()).filter(|&effects| effects != effects::as_set(cx)),
+                effects: effects::to_keep(player.effects(), cx),
+                equalizer: self.equalizer,
                 measured: player.measured(),
                 added: self.added.clone(),
             },

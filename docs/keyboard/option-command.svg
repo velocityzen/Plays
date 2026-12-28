@@ -68,8 +68,9 @@
 <text class="legend" x="178" y="187">W</text>
 <text class="label" x="178" y="200">Close</text>
 <text class="label" x="178" y="210.5">Window</text>
-<rect class="cap free" x="236" y="172" width="60" height="76" rx="6"/>
+<rect class="cap audio" x="236" y="172" width="60" height="76" rx="6"/>
 <text class="legend" x="242" y="187">E</text>
+<text class="label" x="242" y="200">Equalizer</text>
 <rect class="cap free" x="300" y="172" width="60" height="76" rx="6"/>
 <text class="legend" x="306" y="187">R</text>
 <rect class="cap free" x="364" y="172" width="60" height="76" rx="6"/>
@@ -191,7 +192,8 @@
 <text class="label" x="978" y="461">the Right</text>
 <text class="label shifted" x="978" y="471.5">⇧ Move</text>
 <text class="label shifted" x="978" y="482">Block…</text>
-<rect class="cap blocks" x="16" y="501" width="14" height="14" rx="3"/><text class="note" x="36" y="512">Blocks</text>
-<rect class="cap windows" x="91.64" y="501" width="14" height="14" rx="3"/><text class="note" x="111.64" y="512">Windows</text>
+<rect class="cap audio" x="16" y="501" width="14" height="14" rx="3"/><text class="note" x="36" y="512">Audio</text>
+<rect class="cap blocks" x="85.479996" y="501" width="14" height="14" rx="3"/><text class="note" x="105.479996" y="512">Blocks</text>
+<rect class="cap windows" x="161.12" y="501" width="14" height="14" rx="3"/><text class="note" x="181.12" y="512">Windows</text>
 <text class="note shifted" x="1032" y="512" text-anchor="end">⇧ with Shift too</text>
 </svg>

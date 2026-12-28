@@ -72,8 +72,11 @@
 <text class="label" x="178" y="221">Close…</text>
 <text class="label shifted" x="178" y="231.5">⇧ Close</text>
 <text class="label shifted" x="178" y="242">All Files</text>
-<rect class="cap free" x="236" y="172" width="60" height="76" rx="6"/>
+<rect class="cap audio" x="236" y="172" width="60" height="76" rx="6"/>
 <text class="legend" x="242" y="187">E</text>
+<text class="label" x="242" y="200">Show/Hide</text>
+<text class="label" x="242" y="210.5">Equalizer</text>
+<text class="label" x="242" y="221">Window</text>
 <rect class="cap video" x="300" y="172" width="60" height="76" rx="6"/>
 <text class="legend" x="306" y="187">R</text>
 <text class="label" x="306" y="200">Rotate</text>
@@ -202,10 +205,11 @@
 <text class="legend" x="978" y="427">→</text>
 <text class="label" x="978" y="440">Next File</text>
 <rect class="cap playback" x="16" y="501" width="14" height="14" rx="3"/><text class="note" x="36" y="512">Playback</text>
-<rect class="cap subtitles" x="103.95999" y="501" width="14" height="14" rx="3"/><text class="note" x="123.95999" y="512">Subtitles</text>
-<rect class="cap video" x="190.15999" y="501" width="14" height="14" rx="3"/><text class="note" x="210.15999" y="512">Video</text>
-<rect class="cap blocks" x="259.63998" y="501" width="14" height="14" rx="3"/><text class="note" x="279.63998" y="512">Blocks</text>
-<rect class="cap windows" x="335.27997" y="501" width="14" height="14" rx="3"/><text class="note" x="355.27997" y="512">Windows</text>
-<rect class="cap other" x="422.36" y="501" width="14" height="14" rx="3"/><text class="note" x="442.36" y="512">App and Settings</text>
+<rect class="cap audio" x="103.95999" y="501" width="14" height="14" rx="3"/><text class="note" x="123.95999" y="512">Audio</text>
+<rect class="cap subtitles" x="173.43999" y="501" width="14" height="14" rx="3"/><text class="note" x="193.43999" y="512">Subtitles</text>
+<rect class="cap video" x="259.63998" y="501" width="14" height="14" rx="3"/><text class="note" x="279.63998" y="512">Video</text>
+<rect class="cap blocks" x="329.12" y="501" width="14" height="14" rx="3"/><text class="note" x="349.12" y="512">Blocks</text>
+<rect class="cap windows" x="404.76" y="501" width="14" height="14" rx="3"/><text class="note" x="424.76" y="512">Windows</text>
+<rect class="cap other" x="491.84003" y="501" width="14" height="14" rx="3"/><text class="note" x="511.84003" y="512">App and Settings</text>
 <text class="note shifted" x="1032" y="512" text-anchor="end">⇧ with Shift too</text>
 </svg>

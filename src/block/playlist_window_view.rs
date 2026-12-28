@@ -40,7 +40,7 @@ use super::playlist_selection::{Selection, next_after};
 use super::playlist_tags::{self, RowTags};
 use super::side::{self, Side, SideView};
 use crate::addresses::{self, AddressEvent, AddressSheet, Purpose};
-use crate::api::{self, Run, Scope};
+use crate::api::Run;
 use crate::id::Id;
 use crate::pattern::{self, Pattern, Run as LineRun};
 use crate::settings::Settings;
@@ -316,17 +316,9 @@ impl PlaylistWindowView {
             .collect()
     }
 
-    /// A key or menu item for a block, pressed here, is for its block,
-    /// not the one keys go to in the window in front; others go on.
+    /// Run a key or menu item for a block, pressed here, on its block.
     fn run(&mut self, Run(invocation): &Run, _: &mut Window, cx: &mut Context<Self>) {
-        let for_block =
-            api::find(&invocation.command).is_some_and(|spec| spec.scope == Scope::Block);
-        if !for_block || !invocation.target.is_empty() {
-            cx.propagate();
-            return;
-        }
-        let invocation = invocation.clone().on_block(self.id.to_string());
-        api::dispatch(invocation, cx);
+        side::run(invocation, self.id, cx);
     }
 
     /// The row at `at` clicked: picked alone, with ⌘ added or dropped, with

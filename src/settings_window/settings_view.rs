@@ -59,7 +59,7 @@ pub struct SettingsView {
     pub(super) font_menu: subtitles_view::FontMenu,
     /// Whether the menu of audio outputs is open.
     pub(super) device_menu: MenuFade,
-    /// The equalizer that new files start with.
+    /// The equalizer for all blocks.
     pub(super) equalizer: Entity<EqualizerView>,
     /// The menu of languages to add to a list, while it's open.
     pub(super) language_menu: Option<languages_view::Menu>,
@@ -189,7 +189,7 @@ impl SettingsView {
             selects: HashMap::new(),
             font_menu: subtitles_view::FontMenu::default(),
             device_menu: MenuFade::default(),
-            equalizer: cx.new(|cx| EqualizerView::new(Edits::NewFiles, cx)),
+            equalizer: cx.new(|cx| EqualizerView::new(Edits::Settings, cx)),
             language_menu: None,
             receive_name: None,
             row_pattern: None,

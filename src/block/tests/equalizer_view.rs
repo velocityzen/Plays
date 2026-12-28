@@ -8,10 +8,9 @@ use crate::files::{Folder, permissions_hold_here, test_folder};
 use crate::testing::{
     self, click, drag_by, find, fixture, open_settings, painted, press, scroll_to, shows,
 };
-use ui::theme::equalizer::WINDOW_MIN_SIZE;
+use ui::theme::equalizer::{TOP, WINDOW_MIN_SIZE};
 
-/// The equalizer of a block in its window, and the one for new files in
-/// Settings.
+/// The equalizer of a block in its window, and the one in Settings.
 struct Equalizers {
     block: Entity<Block>,
     window: VisualTestContext,
@@ -50,12 +49,12 @@ impl Equalizers {
         }
     }
 
-    /// The equalizer of the block, and that of new files.
+    /// The equalizer that the block plays with, and the one in Settings.
     fn now(&self) -> [Equalizer; 2] {
         let block = &self.block;
         let of_block = block.read_with(&self.window, |block, _| block.effects().equalizer);
-        let new_files = self.settings.read(|cx| cx.global::<Settings>().equalizer);
-        [of_block, new_files]
+        let in_settings = self.settings.read(|cx| cx.global::<Settings>().equalizer);
+        [of_block, in_settings]
     }
 
     /// Do `act` in the window of the block and in Settings, each in front as
@@ -197,8 +196,8 @@ fn a_new_preset_is_named_after_the_users_own_only(cx: &mut TestAppContext) {
     });
 }
 
-/// A drag in Settings shows as it goes on, and is one change of the settings,
-/// once it's let go.
+/// A drag in Settings shows and is heard as it goes on, and is one change of
+/// the settings, once it's let go.
 #[gpui::test]
 fn a_drag_in_settings_is_saved_once(cx: &mut TestAppContext) {
     let mut both = Equalizers::new(fixture("tone.m4a"), cx);
@@ -213,6 +212,8 @@ fn a_drag_in_settings_is_saved_once(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let held = cx.read(|cx| cx.global::<Settings>().equalizer);
     assert!(held.on && held.bands.gains()[4] > 1.0, "{held:?}");
+    let heard = both.block.read_with(cx, |block, _| block.effects());
+    assert_eq!(heard.equalizer, held, "while it's held");
     let set = |cx: &mut VisualTestContext| -> Vec<Value> {
         let recorded = cx.update(|_, cx| api::hooks::recorded(cx));
         let set = (recorded.into_iter()).filter(|run| run.command == "app.settings.set");
@@ -418,7 +419,8 @@ fn the_menu_of_many_presets_stays_in_the_window(cx: &mut TestAppContext) {
         let list = find(cx, "equalizer-presets");
         let delete = find(cx, "equalizer-delete-preset");
         let last = find(cx, "equalizer-reveal-presets");
-        assert!(list.top() >= menu::WINDOW_MARGIN, "{list:?}");
+        // Not over the title bar, where the buttons of the window are.
+        assert!(list.top() >= TOP, "{list:?}");
         assert!(list.bottom() <= delete.top() && delete.bottom() <= last.top());
         let bottom = last.bottom() + menu::WINDOW_MARGIN;
         assert!(bottom <= height, "{last:?} in {height}");
@@ -508,4 +510,63 @@ fn it_shows_what_changed_elsewhere(cx: &mut TestAppContext) {
     both.window.update(|_, cx| cx.set_global(presets));
     both.window.run_until_parked();
     drew(&mut both.window, "Mine");
+}
+
+/// A double click on a band sets it to zero, and the others stay.
+#[gpui::test]
+fn a_double_click_on_a_band_sets_it_to_zero(cx: &mut TestAppContext) {
+    let mut both = Equalizers::new(fixture("tone.m4a"), cx);
+    both.in_each(|cx| {
+        scroll_to(cx, "equalizer-bands");
+        for band in ["equalizer-band-62", "equalizer-band-500"] {
+            drag_by(cx, band, point(px(0.), px(-30.)));
+        }
+    });
+    let set = both.now();
+    // Below the knob, where one click alone makes the band quieter.
+    both.in_each(|cx| testing::double_click(cx, "equalizer-band-500"));
+    for (before, now) in set.into_iter().zip(both.now()) {
+        assert!(before.bands.gains()[4] > 1.0, "{before:?}");
+        let bands = before.bands.with_gain(4, 0.0);
+        assert_eq!(now, Equalizer { on: true, bands });
+    }
+}
+
+/// While the equalizer in Settings is on, a block has it or its own, and its
+/// menu says which and goes back to that in Settings.
+#[gpui::test]
+fn the_menu_of_a_block_has_the_equalizer_in_settings(cx: &mut TestAppContext) {
+    let mut both = Equalizers::new(fixture("tone.m4a"), cx);
+    let row = "equalizer-as-in-settings";
+    both.in_each(|cx| {
+        click(cx, "equalizer-preset");
+        cx.run_until_parked();
+        assert!(!shows(cx, row), "there is none to have");
+        press(cx, "escape");
+    });
+    pick(&mut both.settings, "equalizer-preset-Rock");
+    let [of_block, rock] = both.now();
+    assert!(of_block == rock && rock.on);
+    assert_eq!(picked(&mut both.window), "As in Settings");
+    assert_eq!(picked(&mut both.settings), "Rock");
+
+    pick(&mut both.window, "equalizer-preset-Jazz");
+    let [jazz, in_settings] = both.now();
+    assert!(jazz != rock && in_settings == rock);
+    assert_eq!(picked(&mut both.window), "Jazz");
+    let checked = |cx: &mut VisualTestContext| {
+        click(cx, "equalizer-preset");
+        cx.run_until_parked();
+        let checked = testing::checked(cx, row);
+        press(cx, "escape");
+        cx.run_until_parked();
+        checked
+    };
+    assert!(!checked(&mut both.window));
+    pick(&mut both.window, row);
+    assert_eq!(both.now(), [rock; 2]);
+    assert!(checked(&mut both.window));
+    click(&mut both.settings, "equalizer-preset");
+    both.settings.run_until_parked();
+    assert!(!shows(&mut both.settings, row), "it is that in Settings");
 }
