@@ -403,7 +403,7 @@ fn a_profile_and_a_title_do_not_repeat_what_is_said() {
 }
 
 #[test]
-fn an_mp4_is_not_called_quicktime() {
+fn the_brand_says_which_of_the_mp4_formats_it_is() {
     let format = |format: &str, brand: Option<&str>| {
         let brand = brand.map(|brand| ("major_brand".to_owned(), brand.to_owned()));
         let probe = Probe {
@@ -415,6 +415,9 @@ fn an_mp4_is_not_called_quicktime() {
     };
     assert_eq!(format("QuickTime / MOV", Some("isom")), text("MP4"));
     assert_eq!(format("QuickTime / MOV", Some("mp42")), text("MP4"));
+    assert_eq!(format("QuickTime / MOV", Some("M4V ")), text("MP4"));
+    assert_eq!(format("QuickTime / MOV", Some("3gp4")), text("3GP"));
+    assert_eq!(format("QuickTime / MOV", Some("3g2a")), text("3G2"));
     let movie = text("QuickTime / MOV");
     assert_eq!(format("QuickTime / MOV", Some("qt  ")), movie);
     assert_eq!(format("QuickTime / MOV", None), movie, "an old one");

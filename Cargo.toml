@@ -151,7 +151,7 @@ updater = { path = "crates/updater", default-features = false }
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = { workspace = true }
 core-video = { workspace = true }
-# The details of MP4 and MOV files, for Finder's Get Info.
+# The details of MP4, MOV and similar files, for Finder's Get Info.
 finder-details = { workspace = true }
 # The Metal gpui draws with, for Picture in Picture's frames
 # (`pip::compose`).

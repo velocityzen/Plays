@@ -451,6 +451,42 @@
 				com_2dubs_plays_container
 			</displayattrs>
 		</type>
+		<type name="public.3gpp">
+			<allattrs>
+				com_2dubs_plays_video
+				com_2dubs_plays_hdr
+				com_2dubs_plays_audio
+				com_2dubs_plays_subtitles
+				com_2dubs_plays_chapters
+				com_2dubs_plays_container
+			</allattrs>
+			<displayattrs>
+				com_2dubs_plays_video
+				com_2dubs_plays_hdr
+				com_2dubs_plays_audio
+				com_2dubs_plays_subtitles
+				com_2dubs_plays_chapters
+				com_2dubs_plays_container
+			</displayattrs>
+		</type>
+		<type name="com.apple.m4v-video">
+			<allattrs>
+				com_2dubs_plays_video
+				com_2dubs_plays_hdr
+				com_2dubs_plays_audio
+				com_2dubs_plays_subtitles
+				com_2dubs_plays_chapters
+				com_2dubs_plays_container
+			</allattrs>
+			<displayattrs>
+				com_2dubs_plays_video
+				com_2dubs_plays_hdr
+				com_2dubs_plays_audio
+				com_2dubs_plays_subtitles
+				com_2dubs_plays_chapters
+				com_2dubs_plays_container
+			</displayattrs>
+		</type>
 		<type name="com.apple.quicktime-movie">
 			<allattrs>
 				com_2dubs_plays_video
@@ -470,6 +506,24 @@
 			</displayattrs>
 		</type>
 		<type name="public.mpeg-4">
+			<allattrs>
+				com_2dubs_plays_video
+				com_2dubs_plays_hdr
+				com_2dubs_plays_audio
+				com_2dubs_plays_subtitles
+				com_2dubs_plays_chapters
+				com_2dubs_plays_container
+			</allattrs>
+			<displayattrs>
+				com_2dubs_plays_video
+				com_2dubs_plays_hdr
+				com_2dubs_plays_audio
+				com_2dubs_plays_subtitles
+				com_2dubs_plays_chapters
+				com_2dubs_plays_container
+			</displayattrs>
+		</type>
+		<type name="public.mpeg">
 			<allattrs>
 				com_2dubs_plays_video
 				com_2dubs_plays_hdr

@@ -450,7 +450,7 @@ settings! {
     LOOP_BY_DEFAULT = ("loop_by_default", "Loop new files", "Playback", Kind::Toggle),
     GET_INFO_DETAILS = (
         "get_info_details",
-        "Show details of MP4 and MOV in Get Info",
+        "Show video details in Get Info",
         "Playback",
         Kind::Toggle,
     ),

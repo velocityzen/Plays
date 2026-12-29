@@ -190,7 +190,7 @@ Plays is a Cargo workspace, with its crates in `crates/`.
 | `file-types` | The formats that Plays opens |
 | `quick-look` | The Quick Look extension in `Plays.app`: Finder previews with it. It uses `media` and the video layers of `gpui`, with AppKit controls |
 | `spotlight` | The Spotlight importer in `Plays.app`: Finder's Get Info shows the details of a file with it. It uses `finder-details` |
-| `finder-details` | What Get Info shows about a file, for the importer, and for the app, which writes it into MP4 and MOV files. It uses `media` |
+| `finder-details` | What Get Info shows about a file, for the importer, and for the app, which writes it into the files that macOS reads itself. It uses `media` |
 | `updater` | Updates the app, and creates the update files of a release |
 | `threads` | Threads with shared state, which report their end as their last action |
 | `keychain` | Stores secrets in the macOS keychain or the Secret Service |

@@ -5,7 +5,7 @@
 //!
 //! - The Spotlight importer of Plays returns the [`attributes`] of the formats
 //!   that macOS cannot read, such as MKV.
-//! - macOS reads MP4 and QuickTime files itself and never asks another
+//! - macOS reads MP4, QuickTime, 3GP and MPEG files itself and never asks another
 //!   importer. [`store`] writes the details of such a file into the extended
 //!   attributes of the file, where Spotlight finds them too.
 //!

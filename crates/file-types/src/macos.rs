@@ -123,9 +123,10 @@ pub fn preview_types() -> String {
     plist
 }
 
-/// The formats of [`PREVIEWED`] whose files macOS reads for Spotlight itself. It
-/// never asks another importer for them.
-const READ_BY_MACOS: &[&str] = &["3gp", "m4v", "mpg"];
+/// The video formats whose files macOS reads for Spotlight itself. It never asks
+/// another importer for them, so they get the rows of Plays in another way:
+/// Plays writes the details into the files.
+const READ_BY_MACOS: &[&str] = &["3gp", "m4v", "mov", "mp4", "mpg"];
 
 /// The formats that macOS previews as Plays does, but does not read for
 /// Spotlight.
@@ -151,14 +152,10 @@ pub fn imported() -> Vec<(&'static str, Kind)> {
         .collect()
 }
 
-/// The formats that macOS reads for Spotlight itself, and whose files can get the
-/// rows of Plays in another way: Plays writes the details into the files.
-const STORED: &[&str] = &["mov", "mp4"];
-
 /// Returns `true` if Plays can write the details of a file of this `format` into
 /// the file, for Finder's Get Info.
 pub fn stores_details(format: &Format) -> bool {
-    STORED.contains(&format.extension())
+    READ_BY_MACOS.contains(&format.extension())
 }
 
 /// Returns the type identifiers of the files that have the rows of Plays in Get

@@ -91,9 +91,9 @@ pub struct Settings {
     /// file.
     pub gapless: bool,
     pub loop_by_default: bool,
-    /// Whether the app writes the details of the MP4 and MOV files that it
-    /// opens into the files, so that Get Info of Finder shows them. This is
-    /// only for macOS.
+    /// Whether the app writes the details of the MP4, MOV, M4V, 3GP and MPG
+    /// files that it opens into the files, so that Get Info of Finder shows
+    /// them. This is only for macOS.
     ///
     /// The default is `false`, because this changes files of the user.
     pub get_info_details: bool,

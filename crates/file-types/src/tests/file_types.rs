@@ -208,7 +208,7 @@ fn details_are_written_only_into_what_macos_reads_itself() {
         .filter(|format| macos::stores_details(format))
         .collect();
     let extensions: Vec<_> = stored.iter().map(|format| format.extension()).collect();
-    assert_eq!(extensions, ["mov", "mp4"]);
+    assert_eq!(extensions, ["3gp", "m4v", "mov", "mp4", "mpg"]);
     let imported = macos::imported();
     let rows = macos::with_rows();
     for format in stored {
@@ -216,7 +216,7 @@ fn details_are_written_only_into_what_macos_reads_itself() {
         assert!(rows.contains(&row), "{}", format.name);
         assert!(!imported.contains(&row), "{}: read twice", format.name);
     }
-    for extension in ["mkv", "m4v", "ts", "mp3"] {
+    for extension in ["mkv", "avi", "ts", "m4a", "mp3"] {
         assert!(!macos::stores_details(format_of(extension).unwrap()));
     }
 }

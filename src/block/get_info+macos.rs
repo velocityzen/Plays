@@ -1,4 +1,5 @@
-//! The details of MP4 and MOV files for the Get Info window of Finder.
+//! The details of files for the Get Info window of Finder: of MP4, MOV, M4V, 3GP
+//! and MPG files, which macOS reads itself.
 //!
 //! If the setting is on, a block writes the details of each of these files into
 //! the file (the crate `finder-details`). It waits until the file is open, so

@@ -121,8 +121,16 @@ fn codecs(probe: &Probe) -> Vec<String> {
 fn container(probe: &Probe) -> String {
     let brand = probe.tags.get("major_brand").map(|brand| brand.trim());
     let format = match brand {
-        // FFmpeg has one name for both.
-        Some(brand) if brand != "qt" && probe.format == "QuickTime / MOV" => "MP4",
+        // FFmpeg has one name for all of these.
+        Some(brand) if probe.format == "QuickTime / MOV" && brand != "qt" => {
+            if brand.starts_with("3gp") {
+                "3GP"
+            } else if brand.starts_with("3g2") {
+                "3G2"
+            } else {
+                "MP4"
+            }
+        }
         _ => &probe.format,
     };
     joined([Some(format.to_owned()), probe.bit_rate.map(bit_rate)])

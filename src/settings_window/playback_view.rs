@@ -100,12 +100,12 @@ fn opening_rows(s: &Settings) -> Vec<Row> {
     rows
 }
 
-/// The details of MP4 and MOV files in Finder, which macOS shows only if the
-/// files have them.
+/// The details of the files that macOS reads itself, which Finder shows only if
+/// the files have them.
 fn get_info_row(s: &Settings) -> Row {
     row_for(
         &setting::GET_INFO_DETAILS,
-        Some("Plays writes them into the files that it opens, beside their content".into()),
+        Some("Written into the MP4, MOV, M4V, 3GP and MPG files that you open".into()),
         Switch::new("get-info-details", s.get_info_details)
             .on_toggle(|&on, _, cx| set(&setting::GET_INFO_DETAILS, on, cx)),
     )

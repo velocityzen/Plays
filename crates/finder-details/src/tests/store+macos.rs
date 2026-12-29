@@ -63,12 +63,40 @@ fn a_video_gets_its_details_and_keeps_its_content_and_date() {
     assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), date);
 }
 
+/// What Get Info says about the format of `film` once it has the name `name`.
+fn format_in(film: &Path, name: &str) -> String {
+    let path = copied(film, &format!("details-{name}"), name);
+    assert!(can_store(&path), "{name}");
+    assert_eq!(store(&path).unwrap(), Stored::Changed, "{name}");
+    assert!(value(&path, CODECS).is_some(), "{name}");
+    let format = text(&path, "com_2dubs_plays_container").unwrap();
+    format.split(" · ").next().unwrap().to_owned()
+}
+
 #[test]
 fn a_quicktime_movie_gets_its_details_too() {
-    let path = copied(&fixture("uncommon-order.mov"), "details-mov", "Film.MOV");
-    assert!(can_store(&path));
-    assert_eq!(store(&path).unwrap(), Stored::Changed);
-    assert!(text(&path, "com_2dubs_plays_container").is_some());
+    let film = fixture("uncommon-order.mov");
+    assert_eq!(format_in(&film, "Film.MOV"), "QuickTime / MOV");
+}
+
+#[test]
+fn the_other_films_that_macos_reads_get_theirs() {
+    let clip = fixture("clip.mp4");
+    let made = |name: &str, how: &str| {
+        let from = ["-i", clip.to_str().unwrap()];
+        media(
+            name,
+            &[&from[..], &how.split(' ').collect::<Vec<_>>()].concat(),
+        )
+    };
+    let film = made("details.m4v", "-c copy");
+    assert_eq!(format_in(&film, "film.m4v"), "MP4");
+    let film = made("details.3gp", "-c copy");
+    assert_eq!(format_in(&film, "film.3gp"), "3GP");
+    let film = made("details.mpg", "-r 25 -c:v mpeg2video -c:a mp2");
+    for name in ["film.mpg", "film.mpeg"] {
+        assert!(format_in(&film, name).starts_with("MPEG-PS"), "{name}");
+    }
 }
 
 #[test]
@@ -131,11 +159,11 @@ fn what_is_no_video_or_missing_gets_nothing() {
 }
 
 #[test]
-fn only_mp4_and_mov_can_get_details() {
-    for name in ["film.mp4", "FILM.MP4", "a.b.mov"] {
+fn only_what_macos_reads_itself_can_get_details() {
+    for name in ["film.mp4", "FILM.MP4", "a.b.mov", "film.m4v", "film.3gp"] {
         assert!(can_store(Path::new(name)), "{name}");
     }
-    for name in ["film.mkv", "film.m4v", "song.m4a", "mp4", "film", ".mp4"] {
+    for name in ["film.mkv", "film.avi", "song.m4a", "mp4", "film", ".mp4"] {
         assert!(!can_store(Path::new(name)), "{name}");
     }
 }
