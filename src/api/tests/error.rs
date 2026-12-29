@@ -31,6 +31,13 @@ fn each_kind_has_its_exit_status_and_says_what_went_wrong() {
             5,
             "control from the command line is off: turn it on in Settings → Command Line",
         ),
+        #[cfg(target_os = "macos")]
+        (
+            Error::control_off(),
+            5,
+            "control from other apps is off: turn on “Allow control from the command line” in \
+             Settings → Command Line",
+        ),
     ];
     for (error, status, message) in cases {
         assert_eq!(error.exit_status(), status, "{error:?}");

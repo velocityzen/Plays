@@ -24,6 +24,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
+use futures::channel::oneshot;
 use gpui::{
     App, AppContext as _, Context, Image, ImageFormat, OffscreenRenderer, SharedString, TextSystem,
     Window, WindowTextSystem,
@@ -46,17 +47,34 @@ use ui::theme::Theme;
 impl Block {
     /// Saves the current frame as a file in the background. A note says where
     /// the file is, or what went wrong.
-    pub fn take_screenshot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let request = match self.screenshot(window, cx) {
-            Ok(request) => request,
-            Err(why) => return self.note(why, cx),
-        };
-        let Some(folder) = request.settings.folder() else {
-            return self.note("No folder to save screenshots in", cx);
+    ///
+    /// Returns a channel that gets the path of the file, or what went wrong.
+    /// The file is saved even if nothing waits for it.
+    pub fn take_screenshot(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> oneshot::Receiver<Result<PathBuf, String>> {
+        let (tell, told) = oneshot::channel();
+        let asked = self.screenshot(window, cx).and_then(|request| {
+            let folder = request.settings.folder();
+            Ok((request, folder.ok_or("No folder to save screenshots in")?))
+        });
+        let (request, folder) = match asked {
+            Ok(asked) => asked,
+            Err(why) => {
+                self.note(why, cx);
+                tell.send(Err(why.to_owned())).ok();
+                return told;
+            }
         };
         let task = cx.background_spawn(async move { take(&request, &folder) });
         cx.spawn(async move |this, cx| {
             let taken = task.await;
+            let result = match &taken {
+                Ok(path) => Ok(path.clone()),
+                Err(err) => Err(format!("{err:#}")),
+            };
             this.update(cx, |this, cx| match taken {
                 Ok(path) => {
                     log::info!("saved a screenshot to {}", path.display());
@@ -65,8 +83,10 @@ impl Block {
                 Err(err) => this.note_failure(&err, cx),
             })
             .ok();
+            tell.send(result).ok();
         })
         .detach();
+        told
     }
 
     /// Copies the current frame to the clipboard as a PNG in the background,

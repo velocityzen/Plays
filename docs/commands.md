@@ -2840,7 +2840,7 @@ A block's subtitles show all their events. Before, they showed only their forced
 - Acts on a block.
 - Keys: Z
 - Arguments: none.
-- Returns: nothing.
+- Returns: {path}: the path of the file, which Plays sends once it is saved.
 - Events: none.
 
 #### Copy Screenshot
@@ -5798,7 +5798,7 @@ A command is about to run. Plays sends this event before the command changes any
 - Heard by listeners to the events of the app.
 - Payload:
   - `command`: The id of the command.
-  - `source`: Where the command was run from: action (a key, a menu item, or a control that sends an action), ui (a control that runs the command itself), palette, cli, speaker (an AirPlay speaker, by its buttons, its touch, Siri, or a remote), or system (the media keys, the buttons of headphones, or the media controls of the system).
+  - `source`: Where the command was run from: action (a key, a menu item, or a control that sends an action), ui (a control that runs the command itself), palette, cli, applescript, shortcuts (an action in Shortcuts, in Spotlight or by Siri), speaker (an AirPlay speaker, by its buttons, its touch, Siri, or a remote), or system (the media keys, the buttons of headphones, or the media controls of the system).
   - `args`, only sometimes: The arguments that the command got. Without arguments, this field is not there.
   - `target`, only sometimes: The window and the block that the command was aimed at, by name. Without a window or a block, this field is not there.
 - Caused by: every command as it runs.

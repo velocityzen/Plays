@@ -396,12 +396,6 @@ fn end_on_quit(socket: Rc<RefCell<Socket>>, clients: &Clients, cx: &mut App) {
     .detach();
 }
 
-/// Whether Settings has control from the command line on.
-fn allowed(cx: &App) -> bool {
-    cx.try_global::<Settings>()
-        .is_some_and(|settings| settings.command_line_control)
-}
-
 /// As Settings turns control from the command line off, let go of every
 /// client: each hears no more and is told nothing more, its connection
 /// closing once what it was sent is written. The socket stays, for files
@@ -410,9 +404,9 @@ fn allowed(cx: &App) -> bool {
 fn follow_control(socket: &Rc<RefCell<Socket>>, clients: &Clients, cx: &mut App) {
     let socket = Rc::clone(socket);
     let clients = Rc::clone(clients);
-    let mut was = allowed(cx);
+    let mut was = api::control_allowed(cx);
     cx.observe_global::<Settings>(move |cx| {
-        let now = allowed(cx);
+        let now = api::control_allowed(cx);
         if !was && now && socket.borrow().taken.is_none() {
             let why = socket.borrow_mut().claim();
             cx.set_global(NotListening(why));
@@ -704,7 +698,7 @@ fn handle(
 /// What `ask` comes back with, for `client`, numbered `id`: now, or once
 /// the command it calls has done what it started.
 fn answer(id: ClientId, ask: Ask, client: &mut Client, cx: &mut App) -> Answer {
-    if !matches!(ask, Ask::HandOver { .. }) && !allowed(cx) {
+    if !matches!(ask, Ask::HandOver { .. }) && !api::control_allowed(cx) {
         return Answer::Now(Err(Error::command_line_off()));
     }
     let done = match ask {

@@ -1177,6 +1177,10 @@ touchpad's scroll starts and ends (`TouchPhase`), where each event of it
 was a move, and `wl_seat` 9 says which way the fingers go. X11 and Windows
 say neither.
 
+`src/app/try_update.rs`: `AsyncApp::try_update` runs an update, or fails if
+the app is in the middle of one, where `update` panics. macOS calls Plays for
+AppleScript at any time, also while a menu is open that gpui waits for.
+
 The tone mapping and the Dolby Vision reshaping are Plays' `crates/hdr`'s,
 without FFmpeg: its curves, fitted to the screen, and its shaders' prelude,
 whose tests check it against the CPU, which Plays uses for software

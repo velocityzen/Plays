@@ -17,6 +17,13 @@ use ui::components::{Button, Switch};
 use ui::theme::Theme;
 use ui::theme::settings::COMMAND_LINE_COLOR;
 
+/// What the switch allows.
+const HINT: &str = if cfg!(target_os = "macos") {
+    "Lets scripts, Shortcuts, and plays in a terminal, run any command"
+} else {
+    "Lets scripts, and plays in a terminal, run any command"
+};
+
 pub(super) struct CommandLinePane;
 
 impl Pane for CommandLinePane {
@@ -42,7 +49,7 @@ impl Pane for CommandLinePane {
     ) -> Vec<Group> {
         let mut rows = vec![row_for(
             &setting::COMMAND_LINE_CONTROL,
-            Some("Lets scripts, and plays in a terminal, run any command".into()),
+            Some(HINT.into()),
             Switch::new("command-line-control", s.command_line_control)
                 .on_toggle(|&on, _, cx| set(&setting::COMMAND_LINE_CONTROL, on, cx)),
         )];

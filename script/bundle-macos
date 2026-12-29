@@ -16,7 +16,12 @@
 # In Plays.app is the Quick Look extension (crates/quick-look), which
 # Finder's space key previews with what macOS can't play, and the Spotlight
 # importer (crates/spotlight), which Finder's Get Info has the details of
-# these files from.
+# these files from. Its actions for the Shortcuts app are a library in it
+# (script/build-intents).
+#
+# The app is signed ad hoc, or as SIGN_IDENTITY, a certificate in the
+# keychain, says. macOS takes actions for Shortcuts only from an app signed
+# with a certificate.
 #
 # FFmpeg is built into the app (script/build-ffmpeg, which this runs the
 # first time), so it runs on any Mac, with nothing else installed.
@@ -54,6 +59,7 @@ else
     icon=assets/AppIcon.icon
     colors=resources/macos/icon-colors.tsv
 fi
+identity=${SIGN_IDENTITY:--}
 # The icon's fill for a build that isn't a release.
 local_fill="display-p3:1.00000,0.68000,0.00000,1.00000"
 
@@ -186,7 +192,7 @@ if [ "$playcast" = false ]; then
         -c "Merge $previews/PreviewTypes.plist :NSExtension:NSExtensionAttributes" \
         "$preview/Contents/Info.plist" >/dev/null
     plutil -lint "$preview/Contents/Info.plist" >/dev/null
-    codesign --force --sign - --entitlements "$previews/Entitlements.plist" "$preview"
+    codesign --force --sign "$identity" --entitlements "$previews/Entitlements.plist" "$preview"
 fi
 
 # The Spotlight importer, a bundle in the app's too, with the types it reads
@@ -203,13 +209,21 @@ if [ "$playcast" = false ]; then
         "$importer/Contents/Info.plist" >/dev/null
     plutil -lint "$importer/Contents/Info.plist" \
         "$importer/Contents/Resources/en.lproj/schema.strings" >/dev/null
-    codesign --force --sign - "$importer"
+    codesign --force --sign "$identity" "$importer"
+fi
+
+# What AppleScript can do with it, and its actions for Shortcuts, whose
+# library is signed first too.
+if [ "$playcast" = false ]; then
+    cp resources/macos/Plays.sdef "$app/Contents/Resources/"
+    script/build-intents "$app"
+    codesign --force --sign "$identity" "$app/Contents/Frameworks/libPlaysIntents.dylib"
 fi
 
 plutil -lint "$plist" >/dev/null
-# Sign the bundle as a whole (ad hoc), which seals Info.plist and the icon
-# with the binary.
-codesign --force --sign - "$app"
+# Sign the bundle as a whole, which seals Info.plist and the icon with the
+# binary.
+codesign --force --sign "$identity" "$app"
 
 echo "Built $app"
 if [ "$playcast" = false ]; then

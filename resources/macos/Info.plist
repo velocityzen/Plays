@@ -27,6 +27,11 @@
 	<string>10.15.7</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<!-- What AppleScript can do with Plays (src/scripting). -->
+	<key>NSAppleScriptEnabled</key>
+	<true/>
+	<key>OSAScriptingDefinition</key>
+	<string>Plays.sdef</string>
 	<key>NSSupportsAutomaticGraphicsSwitching</key>
 	<true/>
 	<!-- Without it, macOS stops Plays the moment it lists the Bluetooth

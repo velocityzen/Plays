@@ -3773,7 +3773,7 @@ do
   ---
   ---Save the frame that shows now as a file, and tell where the file is.
   ---@param args? plays.OnBlock
-  ---@return true? ok
+  ---@return plays.block.video.take_screenshot.Result? result {path}: the path of the file, which Plays sends once it is saved.
   ---@return string? why Why not, if it failed.
   function node.take_screenshot(args) end
 
@@ -6580,7 +6580,7 @@ do
   ---**Take Screenshot**
   ---
   ---Save the frame that shows now as a file, and tell where the file is.
-  ---@return true? ok
+  ---@return plays.block.video.take_screenshot.Result? result {path}: the path of the file, which Plays sends once it is saved.
   ---@return string? why Why not, if it failed.
   function node.take_screenshot() end
 
@@ -8479,6 +8479,9 @@ end
 ---@field speed? plays.block.subtitles.sync.Result.speed
 ---@field delay any
 
+---@class plays.block.video.take_screenshot.Result
+---@field path any
+
 ---@class plays.cast.ls.Result.Chromecast
 ---@field id any
 ---@field name any
@@ -8989,7 +8992,7 @@ end
 ---A command is about to run. Plays sends this event before the command changes anything.
 ---@class plays.Event.app.command_run
 ---@field command any The id of the command.
----@field source any Where the command was run from: action (a key, a menu item, or a control that sends an action), ui (a control that runs the command itself), palette, cli, speaker (an AirPlay speaker, by its buttons, its touch, Siri, or a remote), or system (the media keys, the buttons of headphones, or the media controls of the system).
+---@field source any Where the command was run from: action (a key, a menu item, or a control that sends an action), ui (a control that runs the command itself), palette, cli, applescript, shortcuts (an action in Shortcuts, in Spotlight or by Siri), speaker (an AirPlay speaker, by its buttons, its touch, Siri, or a remote), or system (the media keys, the buttons of headphones, or the media controls of the system).
 ---@field args? any The arguments that the command got. Without arguments, this field is not there.
 ---@field target? any The window and the block that the command was aimed at, by name. Without a window or a block, this field is not there.
 

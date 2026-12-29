@@ -39,7 +39,7 @@ fn video_with_alpha_is_saved_as_a_png_with_it_whatever_format_is_picked(cx: &mut
         testing::tick_and_check_started(window, 1, cx)
             && block.read_with(cx, |view, _| view.player().frame().is_some())
     });
-    block.update_in(&mut cx, |view, window, cx| view.take_screenshot(window, cx));
+    drop(block.update_in(&mut cx, |view, window, cx| view.take_screenshot(window, cx)));
     let saved = || fs::read_dir(&folder).map_or(0, |files| files.count());
     testing::wait_until(&mut cx, |cx| {
         saved() == 1 && block.read_with(cx, |view, _| view.noted().is_some())

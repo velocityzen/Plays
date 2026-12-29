@@ -209,6 +209,7 @@ Plays is a Cargo workspace, with its crates in `crates/`.
 | `main.rs`, and the files beside it | Start of the app, settings, progress, recent items, shortcuts, ids, times, private files, icons, and shared test hooks |
 | `api/` | All commands (`commands/`) and events (`events/`) by name, and the socket (`socket/`) |
 | `cli/` | The command line `plays`, which is a client of the socket, and Lua (`lua/`) |
+| `scripting/` | AppleScript and Shortcuts, on macOS. The actions of Shortcuts are in Swift (`intents/`) |
 | `app/` | Startup, menus, keymap, About, the default player, updates, smoke runs |
 | `audio/` | The audio engine and its outputs: devices, AirPlay speakers, Bluetooth |
 | `equalizer/` | The equalizer of a block, and the presets with their files |

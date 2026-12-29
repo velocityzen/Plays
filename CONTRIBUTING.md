@@ -111,6 +111,9 @@ asks, allow incoming connections. Without them, Plays cannot reach PlayCast.
   To try the Spotlight importer, open the app once, wait until
   `mdimport -L` lists it, which can take 10 minutes, and then run
   `mdimport FILE`.
+  To try the actions in Shortcuts, build with `SIGN_IDENTITY` set to the name
+  of a certificate, such as `Apple Development`, and open the app from
+  `/Applications` or `~/Applications` once.
 - `script/sign-macos APP|DMG` signs with the Developer ID and notarizes. The
   variable `NOTARY_PROFILE` contains the name of the `notarytool` profile.
 - `script/install-linux [--uninstall]` installs into `~/.local`, or into

@@ -117,7 +117,7 @@ GPU-accelerated UI framework of Zed.
 - Screenshots at full resolution, saved or copied, with HDR as 16-bit PNG and alpha kept in PNG
 - A console with format, streams, decoder, dropped frames and A/V offset
 - Command palette (`⇧⌘P`) and Go to (`⌘P`), and shortcuts that you can change: [docs/keyboard.md](docs/keyboard.md)
-- The `plays` command line
+- The `plays` command line, and AppleScript and Shortcuts on macOS
 - Settings in a JSON file that you can export, import and reset
 - A Settings window that you can use with the keyboard only
 - No animations while the system is set to reduce motion
@@ -228,6 +228,24 @@ plays completions lua > plays.lua        # for Lua scripts, beside them
 ```nu
 mkdir ($nu.user-autoload-dirs | first); plays completions nushell | save -f ($nu.user-autoload-dirs | first | path join plays.nu)
 ```
+
+### AppleScript and Shortcuts
+
+The same setting allows them, and both can run any command by its id.
+
+```applescript
+tell application "Plays"
+    set player position to 90
+    set sound volume of block 2 of window 1 to 40
+    get {name, duration, playing} of every block
+    playpause
+    run command "block.video.take_screenshot"
+    run command "app.open" with arguments {urls:{"https://example.com/live.m3u8"}}
+end tell
+```
+
+- Script Editor shows every verb and property: File → Open Dictionary → Plays
+- Actions in Shortcuts, in Spotlight and for Siri, on macOS 13 or later: Open File or URL, Play, Pause, Go to Time, Set Volume, Take Screenshot, Get What Plays Now, Run Command
 
 ## Limitations
 

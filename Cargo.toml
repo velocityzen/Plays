@@ -232,8 +232,10 @@ objc2-core-media = { version = "0.3", default-features = false, features = [
 ] }
 objc2-foundation = { version = "0.3", default-features = false, features = [
     "std",
+    "NSAppleEventDescriptor",
     "NSArray",
     "NSBundle",
+    "NSClassDescription",
     "NSData",
     "NSDate",
     "NSDateFormatter",
@@ -246,6 +248,10 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
     "NSObject",
     "NSProcessInfo",
     "NSRange",
+    "NSScriptClassDescription",
+    "NSScriptCommand",
+    "NSScriptCommandDescription",
+    "NSScriptObjectSpecifiers",
     "NSString",
     "NSURL",
     "NSValue",

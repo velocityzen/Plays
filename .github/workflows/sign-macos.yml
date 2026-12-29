@@ -115,10 +115,17 @@ jobs:
           paths: ${{ runner.temp }}/app/Plays.app/Contents/Library/Spotlight/Plays.mdimporter
           identity: ${{ steps.keychain.outputs.identity }}
           keychain: ${{ steps.keychain.outputs.keychain }}
+      # And the library with the actions for Shortcuts.
+      - name: Sign the actions for Shortcuts
+        uses: velocityzen/actions/codesign@b20afd382ff553ba3b801cf7b391f6f3a62ba34c # v1.1.0
+        with:
+          paths: ${{ runner.temp }}/app/Plays.app/Contents/Frameworks/libPlaysIntents.dylib
+          identity: ${{ steps.keychain.outputs.identity }}
+          keychain: ${{ steps.keychain.outputs.keychain }}
       # The bundle as a whole, its own executable with it; the hardened
       # runtime needs no exceptions, as Plays makes no code as it runs and
-      # loads no library it isn't built with. A secure timestamp, for
-      # notarizing.
+      # loads no library but that of the actions, which has the same
+      # signature. A secure timestamp, for notarizing.
       - name: Sign the app
         uses: velocityzen/actions/codesign@b20afd382ff553ba3b801cf7b391f6f3a62ba34c # v1.1.0
         with:

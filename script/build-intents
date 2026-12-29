@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Build the actions of Plays for the Shortcuts app (src/scripting/intents)
+# into an app: the library that Plays loads as it starts, in
+# Contents/Frameworks, and what macOS reads the actions from without running
+# Plays, Contents/Resources/Metadata.appintents. script/bundle-macos runs it.
+# It takes Xcode, as macOS has the tool for the metadata only there.
+#
+#     script/build-intents target/release/Plays.app
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [ $# -ne 1 ] || [ ! -d "$1/Contents" ]; then
+    echo "usage: script/build-intents APP" >&2
+    exit 2
+fi
+app=$1
+module=PlaysIntents
+library=lib$module.dylib
+# The first macOS with these actions. Plays runs on older ones without them.
+minimum=13.0
+target=$(uname -m)-apple-macos$minimum
+sdk=$(xcrun --sdk macosx --show-sdk-path)
+swiftc=$(xcrun --sdk macosx --find swiftc)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+# The protocols whose constants, such as an action's title, the compiler
+# writes out for the metadata.
+cat >"$work/protocols.json" <<'JSON'
+["AppIntent", "EntityQuery", "AppEntity", "TransientEntity", "AppEnum",
+ "AppShortcutProviding", "AppShortcutsProvider", "AnyResolverProviding",
+ "AppIntentsPackage", "DynamicOptionsProvider"]
+JSON
+sources=(src/scripting/intents/*.swift)
+"$swiftc" -swift-version 6 -O -wmo -target "$target" -sdk "$sdk" \
+    -module-name "$module" -emit-library -o "$work/$library" \
+    -Xlinker -install_name -Xlinker "@rpath/$library" \
+    -emit-const-values-path "$work/$module.swiftconstvalues" \
+    -Xfrontend -const-gather-protocols-file -Xfrontend "$work/protocols.json" \
+    "${sources[@]}"
+
+printf '%s\n' "${sources[@]}" >"$work/sources"
+echo "$work/$module.swiftconstvalues" >"$work/constants"
+if ! xcrun appintentsmetadataprocessor \
+    --output "$app/Contents/Resources" \
+    --toolchain-dir "$(dirname "$(dirname "$(dirname "$swiftc")")")" \
+    --module-name "$module" \
+    --sdk-root "$sdk" \
+    --xcode-version "$(xcodebuild -version | sed -n 's/^Build version //p')" \
+    --platform-family macOS \
+    --deployment-target "$minimum" \
+    --target-triple "$target" \
+    --source-file-list "$work/sources" \
+    --swift-const-vals-list "$work/constants" \
+    --force >"$work/metadata.log" 2>&1 ||
+    [ ! -d "$app/Contents/Resources/Metadata.appintents" ]; then
+    cat "$work/metadata.log" >&2
+    echo "no metadata of the actions" >&2
+    exit 1
+fi
+grep -E "(warning|error):" "$work/metadata.log" >&2 || true
+mkdir -p "$app/Contents/Frameworks"
+cp "$work/$library" "$app/Contents/Frameworks/"

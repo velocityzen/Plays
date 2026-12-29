@@ -364,6 +364,8 @@ fn a_command_knows_where_it_was_run_from(cx: &mut TestAppContext) {
         (Source::Ui, "ui"),
         (Source::Palette, "palette"),
         (Source::Cli, "cli"),
+        (Source::AppleScript, "applescript"),
+        (Source::Shortcuts, "shortcuts"),
     ] {
         let invocation = Invocation::new("test.source").from(source);
         let ran = TestAppContext::update(&cx, |cx| run_spec(&SOURCE, invocation, cx));

@@ -5,7 +5,7 @@
 //! fit the picture. They also set its aspect ratio, upscaling, deinterlacing,
 //! deblocking and tone mapping.
 
-use gpui::App;
+use gpui::{App, AppContext as _, Context, Window};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -14,11 +14,13 @@ use crate::api::args::{Arg, Kind};
 use crate::api::events::EventKind;
 use crate::api::registry::{Args, Outcome, Spec};
 use crate::api::target;
-use crate::api::{Error, Run};
+use crate::api::{self, Error, Run};
+use crate::block::Block;
 use crate::player_window::all::Blocks;
 use crate::settings::{Deblocking, Upscaling, VideoFit};
 use media::framing::{ASPECT_RATIOS, CROPS, Ratio};
 use media::picture::Tone;
+use media::source::address;
 use media::tracks::TrackKind;
 
 /// The commands for the picture of a block, except those for its fit.
@@ -214,13 +216,21 @@ pub const COMMANDS: &[Spec] = &[
         "block.video.take_screenshot",
         "Take Screenshot",
         "Save the frame that shows now as a file, and tell where the file is.",
-        |block, window, cx| block.take_screenshot(window, cx),
+        take_screenshot,
+    )
+    .returns(
+        "{path}: the path of the file, which Plays sends once it is saved.",
     )
     .keywords(&["capture", "image", "frame", "snapshot"])
     .keys(&["z"])
-    .in_window(
+    .in_window_by(
         "Save the frame that shows now in every file in {window} as a file, and tell where each \
          file is.",
+        |blocks, cx| {
+            blocks.each_in_window(cx, |block, window, cx| {
+                drop(block.take_screenshot(window, cx));
+            });
+        },
     ),
     Spec::block(
         "block.video.copy_screenshot",
@@ -576,6 +586,19 @@ struct DeblockingArgs {
 }
 
 /// The aspect ratio `args` name; none for the file's own.
+/// Save the frame that `block` shows, answering once it is.
+fn take_screenshot(block: &mut Block, window: &mut Window, cx: &mut Context<Block>) {
+    let taking = block.take_screenshot(window, cx);
+    let answer = cx.background_spawn(async move {
+        let taken = taking
+            .await
+            .map_err(|_| Error::failed("Plays quit before it saved the screenshot"))?;
+        let path = taken.map_err(Error::failed)?;
+        Ok(json!({"path": address(&path)}))
+    });
+    api::answer_later(answer, cx);
+}
+
 fn aspect(args: Args) -> Result<Option<Ratio>, Error> {
     let Aspect { ratio } = args.read()?;
     Ok(named(&ASPECT_RATIOS, ratio))

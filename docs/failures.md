@@ -96,6 +96,12 @@ mastering display into a screen's. Plays squeezes them toward gray in ICtCp,
 at the same intensity and hue. Colors up to 80% of the way to the screen's
 edge stay as they are.
 
+## Shortcuts
+
+- macOS takes actions for Shortcuts, Spotlight and Siri only from an app
+  signed with a certificate. A build signed ad hoc has none.
+- macOS 12 and older have no such actions.
+
 ## Prompts
 
 - The firewall can ask about Plays while it casts. While the stream server

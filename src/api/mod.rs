@@ -45,10 +45,13 @@ use serde_json::Value;
 
 pub use error::Error;
 pub use registry::{Reach, Scope, Spec, all, by_id, defined, find};
+#[cfg(target_os = "macos")]
+pub use target::window;
 pub use target::{Target, front_window, read_block};
 
 use crate::hooks::Unhooked;
 use crate::player_window::{self, PlayerWindow, PlayerWindowHandle};
+use crate::settings::Settings;
 
 /// The action that runs a command.
 ///
@@ -117,6 +120,13 @@ pub enum Source {
     /// The media keys, the buttons of headphones, or the media controls of the
     /// system.
     System,
+    /// A script in AppleScript, on macOS.
+    #[serde(rename = "applescript")]
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    AppleScript,
+    /// An action in the Shortcuts app, in Spotlight or by Siri, on macOS.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    Shortcuts,
 }
 
 impl Invocation {
@@ -158,6 +168,13 @@ impl Invocation {
         self.source = source;
         self
     }
+}
+
+/// Returns `true` if Settings allow other programs to run commands: the command
+/// line and, on macOS, AppleScript and Shortcuts.
+pub fn control_allowed(cx: &App) -> bool {
+    cx.try_global::<Settings>()
+        .is_some_and(|settings| settings.command_line_control)
 }
 
 /// The command run last, and the one run before it.

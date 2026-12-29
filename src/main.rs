@@ -23,6 +23,9 @@ mod progress;
 mod receiving;
 mod recents;
 mod screens;
+#[cfg(target_os = "macos")]
+#[path = "scripting/mod+macos.rs"]
+mod scripting;
 mod settings;
 mod settings_window;
 #[cfg(debug_assertions)]
@@ -104,8 +107,12 @@ fn main() {
         opened.unbounded_send(urls).ok();
     })
     .on_reopen(app::reopened);
+    #[cfg(target_os = "macos")]
+    let actions = scripting::load_actions();
     app.run(move |cx| {
         app::run(cx, settings, sources, opened_rx, listener);
+        #[cfg(target_os = "macos")]
+        scripting::start(actions, cx);
         #[cfg(feature = "smoke")]
         if let Some(scenario) = smoke {
             app::smoke::start(scenario, cx);

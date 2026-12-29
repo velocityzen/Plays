@@ -1,0 +1,191 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE dictionary SYSTEM "file://localhost/System/Library/DTDs/sdef.dtd">
+<!-- What AppleScript can do with Plays; Script Editor shows it. The classes
+     and the keys are in src/scripting. A verb with a specifier has to be under
+     responds-to of the classes that take it. -->
+<dictionary title="Plays Terminology">
+	<suite name="Standard Suite" code="core" description="Commands and classes that most applications have.">
+		<command name="open" code="aevtodoc" description="Open files and folders in the window in front, as Finder does. To open a URL, use run command &quot;app.open&quot;.">
+			<direct-parameter description="The files and folders to open.">
+				<type type="file"/>
+				<type type="file" list="yes"/>
+			</direct-parameter>
+		</command>
+		<command name="close" code="coreclos" description="Close a window and the files in it, or the file of a block.">
+			<cocoa class="PlaysScriptCommand"/>
+			<direct-parameter type="specifier" description="The window or the block to close."/>
+		</command>
+		<command name="count" code="corecnte" description="Count the windows, or the blocks.">
+			<cocoa class="NSCountCommand"/>
+			<direct-parameter type="specifier" requires-access="r" description="The objects to count."/>
+			<parameter name="each" code="kocl" type="type" optional="yes" description="The class of the objects to count." hidden="yes">
+				<cocoa key="ObjectClass"/>
+			</parameter>
+			<result type="integer" description="The count."/>
+		</command>
+		<command name="exists" code="coredoex" description="Find out if a window or a block is open.">
+			<cocoa class="NSExistsCommand"/>
+			<direct-parameter type="any" requires-access="r" description="The object to look for."/>
+			<result type="boolean" description="True if the object exists."/>
+		</command>
+		<command name="quit" code="aevtquit" description="Quit Plays.">
+			<cocoa class="NSQuitCommand"/>
+		</command>
+	</suite>
+
+	<suite name="Plays Suite" code="Plys" description="Windows, blocks and playback. A window has one block for each file that it plays. Turn on Settings → Command Line → Allow control from the command line first.">
+		<command name="play" code="PlysPlay" description="Play.">
+			<cocoa class="PlaysScriptCommand"/>
+			<direct-parameter type="specifier" optional="yes" description="The block to play, or a window to play every block in it. Without it, the block in front plays."/>
+		</command>
+		<command name="pause" code="PlysPaus" description="Pause.">
+			<cocoa class="PlaysScriptCommand"/>
+			<direct-parameter type="specifier" optional="yes" description="The block to pause, or a window to pause every block in it. Without it, the block in front pauses."/>
+		</command>
+		<command name="playpause" code="PlysPlPs" description="Pause what plays, or play what is paused.">
+			<cocoa class="PlaysScriptCommand"/>
+			<direct-parameter type="specifier" optional="yes" description="The block, or a window for every block in it. Without it, this is the block in front."/>
+		</command>
+		<command name="next track" code="PlysNext" description="Go to the next file in the folder or the playlist.">
+			<cocoa class="PlaysScriptCommand"/>
+			<direct-parameter type="specifier" optional="yes" description="The block, or a window for every block in it. Without it, this is the block in front."/>
+		</command>
+		<command name="previous track" code="PlysPrev" description="Go to the previous file in the folder or the playlist.">
+			<cocoa class="PlaysScriptCommand"/>
+			<direct-parameter type="specifier" optional="yes" description="The block, or a window for every block in it. Without it, this is the block in front."/>
+		</command>
+		<command name="run command" code="PlysRunC" description="Run any command of Plays by its id, such as run command &quot;block.playback.seek&quot; with arguments {time:90}. The command reference, docs/commands.md, has them all.">
+			<cocoa class="PlaysScriptCommand"/>
+			<direct-parameter type="text" description="The id of the command."/>
+			<parameter name="in" code="Targ" type="specifier" optional="yes" description="The window or the block that the command acts on. Without it, the command acts on the window or the block in front.">
+				<cocoa key="Target"/>
+			</parameter>
+			<parameter name="with arguments" code="Args" type="any" optional="yes" description="A record with the arguments. Write a name that is a word of AppleScript between bars, such as |from|.">
+				<cocoa key="Arguments"/>
+			</parameter>
+			<result type="any" description="What the command returns, if it returns something."/>
+		</command>
+
+		<class name="application" code="capp" description="Plays. Its playback properties are those of the block in front.">
+			<cocoa class="NSApplication"/>
+			<property name="name" code="pnam" type="text" access="r" description="The name of the application."/>
+			<property name="frontmost" code="pisf" type="boolean" access="r" description="Is this the active application?">
+				<cocoa key="isActive"/>
+			</property>
+			<property name="version" code="vers" type="text" access="r" description="The version of the application."/>
+			<property name="current block" code="pCBl" type="block" access="r" description="The block in front, which gets the keys.">
+				<cocoa key="playsCurrentBlock"/>
+			</property>
+			<property name="playing" code="pPly" type="boolean" access="r" description="Does the block in front play?">
+				<cocoa key="playsPlaying"/>
+			</property>
+			<property name="player position" code="pPos" type="real" description="The time in the file, in seconds.">
+				<cocoa key="playsPosition"/>
+			</property>
+			<property name="duration" code="pDur" type="real" access="r" description="The length of the file, in seconds. A live stream has none.">
+				<cocoa key="playsDuration"/>
+			</property>
+			<property name="sound volume" code="pVol" type="integer" description="The volume in percent. More than 100 makes the sound louder than in the file.">
+				<cocoa key="playsVolume"/>
+			</property>
+			<property name="muted" code="pMut" type="boolean" description="Is the sound off?">
+				<cocoa key="playsMuted"/>
+			</property>
+			<property name="playback speed" code="pSpd" type="real" description="The speed, from 0.25 to 4. The normal speed is 1.">
+				<cocoa key="playsSpeed"/>
+			</property>
+			<property name="full screen" code="pFSc" type="boolean" description="Is the window in front in full screen?">
+				<cocoa key="playsFullScreen"/>
+			</property>
+			<element type="window" access="r" description="The windows that play files, from front to back.">
+				<cocoa key="playsWindows"/>
+			</element>
+			<element type="block" access="r" description="The blocks of every window. Those of the window in front are first.">
+				<cocoa key="playsBlocks"/>
+			</element>
+			<responds-to command="open">
+				<cocoa method="handleOpenScriptCommand:"/>
+			</responds-to>
+			<responds-to command="quit">
+				<cocoa method="handleQuitScriptCommand:"/>
+			</responds-to>
+		</class>
+
+		<class name="window" code="cwin" description="A window that plays files.">
+			<cocoa class="PlaysScriptWindow"/>
+			<property name="id" code="ID  " type="text" access="r" description="The id, which the window keeps while it is open.">
+				<cocoa key="uniqueID"/>
+			</property>
+			<property name="name" code="pnam" type="text" access="r" description="The title.">
+				<cocoa key="playsName"/>
+			</property>
+			<property name="label" code="pLbl" type="text" description="The label that you gave the window. To remove it, set it to an empty text.">
+				<cocoa key="playsLabel"/>
+			</property>
+			<property name="index" code="pidx" type="integer" access="r" description="The place from front to back. The window in front is 1.">
+				<cocoa key="playsIndex"/>
+			</property>
+			<property name="full screen" code="pFSc" type="boolean" description="Is the window in full screen?">
+				<cocoa key="playsFullScreen"/>
+			</property>
+			<property name="current block" code="pCBl" type="block" access="r" description="The block that gets the keys while the window is in front.">
+				<cocoa key="playsCurrentBlock"/>
+			</property>
+			<element type="block" access="r" description="The blocks, in the order of the grid.">
+				<cocoa key="playsBlocks"/>
+			</element>
+			<responds-to command="close"><cocoa method="playsRun:"/></responds-to>
+			<responds-to command="play"><cocoa method="playsRun:"/></responds-to>
+			<responds-to command="pause"><cocoa method="playsRun:"/></responds-to>
+			<responds-to command="playpause"><cocoa method="playsRun:"/></responds-to>
+			<responds-to command="next track"><cocoa method="playsRun:"/></responds-to>
+			<responds-to command="previous track"><cocoa method="playsRun:"/></responds-to>
+		</class>
+
+		<class name="block" code="Blok" plural="blocks" description="A file that plays, or is paused, in a window.">
+			<cocoa class="PlaysScriptBlock"/>
+			<property name="id" code="ID  " type="text" access="r" description="The id, which the block keeps while it is open, in any window.">
+				<cocoa key="uniqueID"/>
+			</property>
+			<property name="name" code="pnam" type="text" access="r" description="The title of the file, or its name.">
+				<cocoa key="playsName"/>
+			</property>
+			<property name="label" code="pLbl" type="text" description="The label that you gave the block. To remove it, set it to an empty text.">
+				<cocoa key="playsLabel"/>
+			</property>
+			<property name="index" code="pidx" type="integer" access="r" description="The place in the window. The first block is 1.">
+				<cocoa key="playsIndex"/>
+			</property>
+			<property name="file" code="file" type="file" access="r" description="The file. A stream has none.">
+				<cocoa key="playsFile"/>
+			</property>
+			<property name="URL" code="pURL" type="text" access="r" description="The address of a stream, without a user name, a password or a query. A file has none.">
+				<cocoa key="playsURL"/>
+			</property>
+			<property name="playing" code="pPly" type="boolean" access="r" description="Does the block play?">
+				<cocoa key="playsPlaying"/>
+			</property>
+			<property name="player position" code="pPos" type="real" description="The time in the file, in seconds.">
+				<cocoa key="playsPosition"/>
+			</property>
+			<property name="duration" code="pDur" type="real" access="r" description="The length of the file, in seconds. A live stream has none.">
+				<cocoa key="playsDuration"/>
+			</property>
+			<property name="sound volume" code="pVol" type="integer" description="The volume in percent. More than 100 makes the sound louder than in the file.">
+				<cocoa key="playsVolume"/>
+			</property>
+			<property name="muted" code="pMut" type="boolean" description="Is the sound off?">
+				<cocoa key="playsMuted"/>
+			</property>
+			<property name="playback speed" code="pSpd" type="real" description="The speed, from 0.25 to 4. The normal speed is 1.">
+				<cocoa key="playsSpeed"/>
+			</property>
+			<responds-to command="close"><cocoa method="playsRun:"/></responds-to>
+			<responds-to command="play"><cocoa method="playsRun:"/></responds-to>
+			<responds-to command="pause"><cocoa method="playsRun:"/></responds-to>
+			<responds-to command="playpause"><cocoa method="playsRun:"/></responds-to>
+			<responds-to command="next track"><cocoa method="playsRun:"/></responds-to>
+			<responds-to command="previous track"><cocoa method="playsRun:"/></responds-to>
+		</class>
+	</suite>
+</dictionary>

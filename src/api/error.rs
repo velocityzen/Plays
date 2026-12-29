@@ -63,6 +63,17 @@ impl Error {
         }
     }
 
+    /// Creates the error for AppleScript and Shortcuts while control from the
+    /// command line is off in Settings, which allows them too.
+    #[cfg(target_os = "macos")]
+    pub fn control_off() -> Self {
+        Self::NotAllowed {
+            message: "control from other apps is off: turn on “Allow control from the command \
+                      line” in Settings → Command Line"
+                .to_owned(),
+        }
+    }
+
     /// Returns the exit status of the command line for this error.
     ///
     /// - 1: there is no such command, or the command failed.

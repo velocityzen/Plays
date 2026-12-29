@@ -99,13 +99,15 @@ fn a_blocks_screenshot_is_saved_as_the_format_picked(cx: &mut TestAppContext) {
                 s.screenshots.format = format;
             })
         });
-        block.update_in(&mut cx, |view, window, cx| view.take_screenshot(window, cx));
-        testing::wait_until(&mut cx, |_| saved() == taken + 1);
+        let told = block.update_in(&mut cx, |view, window, cx| view.take_screenshot(window, cx));
+        let told = when_told(told, &mut cx);
+        assert_eq!(saved(), taken + 1);
         let file = fs::read_dir(&folder)
             .unwrap()
             .map(|file| file.unwrap().path())
             .find(|file| file.extension().unwrap() == format.extension())
             .expect("named for its format");
+        assert_eq!(told.as_ref(), Ok(&file), "where it is");
         let bytes = fs::read(&file).unwrap();
         assert_eq!(image::guess_format(&bytes).unwrap(), encoded, "{format:?}");
     }
@@ -155,7 +157,7 @@ fn a_live_stream_is_screenshotted_as_it_shows(cx: &mut TestAppContext) {
     // Gone from the server, as a live stream's past is: it can't be opened
     // again where it was.
     fs::remove_file(served.join("live.m3u8")).unwrap();
-    block.update_in(&mut cx, |view, window, cx| view.take_screenshot(window, cx));
+    drop(block.update_in(&mut cx, |view, window, cx| view.take_screenshot(window, cx)));
     let saved = || fs::read_dir(&folder).map_or(0, |files| files.count());
     testing::wait_until(&mut cx, |cx| {
         saved() == 1 && block.read_with(cx, |view, _| view.noted().is_some())
@@ -177,6 +179,42 @@ fn a_live_stream_is_screenshotted_as_it_shows(cx: &mut TestAppContext) {
     );
     let _ = fs::remove_dir_all(&folder);
     let _ = fs::remove_dir_all(&served);
+}
+
+/// What `take_screenshot` tells, once it does.
+fn when_told(
+    mut told: oneshot::Receiver<Result<PathBuf, String>>,
+    cx: &mut VisualTestContext,
+) -> Result<PathBuf, String> {
+    let mut result = None;
+    testing::wait_until(cx, |_| {
+        result = result.take().or_else(|| told.try_recv().unwrap());
+        result.is_some()
+    });
+    result.unwrap()
+}
+
+/// The one who asked gets the reason, and so does the note of the block.
+#[gpui::test]
+fn a_screenshot_that_is_not_taken_tells_why(cx: &mut TestAppContext) {
+    let (sound, mut cx) = playing(testing::fixture("tune.flac"), cx);
+    let told = sound.update_in(&mut cx, |view, window, cx| view.take_screenshot(window, cx));
+    assert_eq!(when_told(told, &mut cx).unwrap_err(), "No video");
+    assert_eq!(note(&sound, &cx).as_deref(), Some("No video"));
+}
+
+#[gpui::test]
+fn a_screenshot_that_cannot_be_saved_tells_why(cx: &mut TestAppContext) {
+    let (block, mut cx) = showing(testing::fixture("clip.mp4"), cx);
+    // A file where the folder has to be.
+    let folder = test_folder("no-folder-for-screenshots");
+    fs::create_dir_all(&folder).unwrap();
+    let taken = folder.join("taken");
+    fs::write(&taken, "").unwrap();
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.screenshots.folder = Some(taken)));
+    let told = block.update_in(&mut cx, |view, window, cx| view.take_screenshot(window, cx));
+    let why = when_told(told, &mut cx).unwrap_err();
+    assert!(!why.is_empty() && note(&block, &cx).is_some(), "{why}");
 }
 
 /// A block that shows a frame of `file`.
