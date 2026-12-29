@@ -59,6 +59,9 @@ pub(super) trait Hooks {
     /// A demux thread is to start, to fill `demuxer`.
     fn demux_starts(&self, _demuxer: &Arc<Demuxer>) {}
 
+    /// The decode thread is to open `source`.
+    fn opening(&self, _source: &Source) {}
+
     /// The decode thread knows what's in `source`, and has read none of
     /// its packets yet.
     fn known(&self, _source: &Source) {}

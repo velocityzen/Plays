@@ -178,6 +178,7 @@ pub(super) fn open_playing(
     shared: &Arc<Shared>,
     stop: impl Fn() -> bool + Clone + Send + Sync + 'static,
 ) -> Result<(ffmpeg::format::context::Input, Option<Switching>)> {
+    shared.hooks().opening(source);
     let Some((master, reach)) = ladder::read(source, stop.clone())? else {
         let options = ffmpeg::Dictionary::new();
         return Ok((open(source.location(), source, stop, options)?, None));

@@ -8,6 +8,7 @@ use crate::testing::{self, fixture};
 use media::fitting::speeds;
 use media::framing::{ASPECT_RATIOS, CROPS};
 use media::hdr::ToneCurve;
+use media::testing::held_media;
 use media::{Bands, Equalizer, Orientation};
 
 /// The file as it is.
@@ -132,6 +133,7 @@ fn a_file_is_as_loud_as_the_other_plays_says(cx: &mut TestAppContext) {
     };
     // As it's played before it's open.
     let mut heard = |file: std::path::PathBuf, track: usize| {
+        let held = held_media(file.clone());
         block.update(&mut cx, |block, cx| {
             block.open_in_place(media::Source::File(file), cx);
             let played = PlayedAs {
@@ -145,6 +147,7 @@ fn a_file_is_as_loud_as_the_other_plays_says(cx: &mut TestAppContext) {
             assert!(!block.player().is_known());
             block.play_as(played, cx);
         });
+        held.open();
         testing::wait_until(&mut cx, |cx| {
             block.update(cx, |block, cx| {
                 block.background_tick(cx);

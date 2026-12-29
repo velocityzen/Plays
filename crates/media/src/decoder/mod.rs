@@ -88,7 +88,7 @@ pub use preview::{Preview, Previewed, Previewing, Thumbnail};
 pub(crate) use shared::FIRST_SERIAL;
 use shared::Found;
 #[cfg(any(test, feature = "testing"))]
-pub use shared::hooks::{HELD_COVERS, HELD_KNOWN};
+pub use shared::hooks::{HELD_COVERS, HELD_KNOWN, HELD_MEDIA};
 pub use shared::{Shared, VideoFrame};
 pub(super) use video::{Threading, open_video, thread_count};
 

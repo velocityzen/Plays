@@ -186,6 +186,14 @@ pub fn held_open(path: PathBuf) -> Arc<Gate> {
     gate
 }
 
+/// Makes the player that opens the file at `path` wait before it does, until
+/// you open the returned gate. It simulates a slow disk or network share.
+pub fn held_media(path: PathBuf) -> Arc<Gate> {
+    let gate = Arc::new(Gate::default());
+    (crate::decoder::HELD_MEDIA.lock().unwrap()).push((path, gate.clone()));
+    gate
+}
+
 /// Makes the cover file at `path` wait when it is opened, until you open the
 /// returned gate. It simulates a slow disk or network share.
 pub fn held_cover(path: PathBuf) -> Arc<Gate> {

@@ -25,6 +25,11 @@ use crate::testing::{Gate, Work};
 pub static HELD_KNOWN: std::sync::Mutex<Vec<(PathBuf, Arc<Gate>)>> =
     std::sync::Mutex::new(Vec::new());
 
+/// Files a test holds shut at a gate (`testing::held_media`), before their
+/// decode thread opens them.
+pub static HELD_MEDIA: std::sync::Mutex<Vec<(PathBuf, Arc<Gate>)>> =
+    std::sync::Mutex::new(Vec::new());
+
 /// Cover files a test holds shut at a gate (`testing::held_cover`).
 pub static HELD_COVERS: std::sync::Mutex<Vec<(PathBuf, Arc<Gate>)>> =
     std::sync::Mutex::new(Vec::new());
@@ -159,6 +164,12 @@ impl Hooks for Hooked {
         let mut demuxers = self.demuxers.lock();
         demuxers.retain(|demuxer| demuxer.strong_count() > 0);
         demuxers.push(Arc::downgrade(demuxer));
+    }
+
+    fn opening(&self, source: &Source) {
+        if let Source::File(path) = source {
+            crate::external::hooks::held(&HELD_MEDIA, path);
+        }
     }
 
     fn known(&self, source: &Source) {
