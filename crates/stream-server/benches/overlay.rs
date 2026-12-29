@@ -55,6 +55,7 @@ fn text_line() -> (Vec<Paint>, Arc<gpui::TextSystem>, TestAppContext) {
                 font: &SharedString::from(FONT),
                 framing: None,
                 places: &mut Places::default(),
+                controls_top: None,
                 text_system: window.text_system(),
             },
             (SIZE.0 as f32, SIZE.1 as f32),

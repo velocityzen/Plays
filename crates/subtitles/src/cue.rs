@@ -1103,6 +1103,15 @@ const SAME_START: f64 = 0.001;
 /// The contents of all cues that show at one moment, with the oldest first.
 pub type Showing = Arc<[Arc<CueContent>]>;
 
+/// Returns `true` if both lists have the same cues, so that a picture of the
+/// one is also a picture of the other.
+///
+/// This compares the pointers and not the contents. A cue that shows for some
+/// time keeps its pointer.
+pub fn same_cues(some: &[Arc<CueContent>], others: &[Arc<CueContent>]) -> bool {
+    some.len() == others.len() && some.iter().zip(others).all(|(a, b)| Arc::ptr_eq(a, b))
+}
+
 #[cfg(test)]
 thread_local! {
     /// How many cues a queue has looked at, ending those open before one

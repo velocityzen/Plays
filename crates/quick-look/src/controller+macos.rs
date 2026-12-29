@@ -16,7 +16,9 @@ use objc2::runtime::{NSObject, NSObjectProtocol};
 use objc2::{
     ClassType, DefinedClass, Encode, MainThreadOnly, define_class, extern_protocol, msg_send, sel,
 };
-use objc2_app_kit::{NSApplication, NSEventType, NSScreen, NSSlider, NSViewController};
+use objc2_app_kit::{
+    NSApplication, NSButton, NSEventType, NSMenu, NSMenuItem, NSScreen, NSSlider, NSViewController,
+};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{
     NSBundle, NSError, NSRunLoop, NSRunLoopCommonModes, NSString, NSTimer, NSURL,
@@ -24,9 +26,11 @@ use objc2_foundation::{
 
 use crate::controls::{Move, Place, plays_by_itself};
 use crate::layout::wanted_size;
+use crate::menus::{Menu, Pick};
+use crate::popup;
 use crate::preview::{Content, Preview};
 use crate::sound::Sound;
-use crate::view::PreviewView;
+use crate::view::{Actions, PreviewView};
 
 /// The seconds between two looks at the player. Its frames do not wait for
 /// this: the video layer draws each of them when it is due.
@@ -80,6 +84,9 @@ pub struct Ivars {
     preview: RefCell<Option<Playing>>,
     timer: RefCell<Option<Retained<NSTimer>>>,
     place: Cell<Place>,
+    /// The open menu, and what each of its items changes.
+    menu: RefCell<Option<Retained<NSMenu>>>,
+    picks: RefCell<Vec<Pick>>,
 }
 
 /// The preview of a file.
@@ -123,8 +130,12 @@ define_class!(
         fn load_view(&self) {
             let size = wanted_size(&Content::Opening, self.screen_size());
             let frame = CGRect::new(CGPoint::ZERO, size);
-            let (toggle, move_to) = (sel!(togglePlaying:), sel!(moveTo:));
-            let view = PreviewView::new(frame, self, toggle, move_to, self.mtm());
+            let actions = Actions {
+                toggle: sel!(togglePlaying:),
+                move_to: sel!(moveTo:),
+                open_menu: sel!(openMenu:),
+            };
+            let view = PreviewView::new(frame, self, &actions, self.mtm());
             self.setView(&view);
             self.setPreferredContentSize(size);
         }
@@ -174,6 +185,25 @@ define_class!(
                 } else {
                     playing.preview.seek(to);
                 }
+            }
+            self.tick();
+        }
+
+        #[unsafe(method(openMenu:))]
+        fn open_menu(&self, button: &NSButton) {
+            if let Some(&menu) = usize::try_from(button.tag()).ok().and_then(|at| Menu::ALL.get(at)) {
+                self.show_menu(menu, button);
+            }
+        }
+
+        #[unsafe(method(pick:))]
+        fn pick(&self, item: &NSMenuItem) {
+            let at = usize::try_from(item.tag()).ok();
+            let pick = at.and_then(|at| self.ivars().picks.borrow().get(at).copied());
+            if let Some(pick) = pick
+                && let Some(playing) = self.ivars().preview.borrow_mut().as_mut()
+            {
+                playing.preview.pick(pick);
             }
             self.tick();
         }
@@ -227,7 +257,10 @@ impl PreviewController {
         self.ivars().place.set(place);
         match moved {
             Some(Move::In) if plays_by_itself(self.mode(), view.bounds().size.width) => self.play(),
-            Some(Move::Out) => self.pause(),
+            Some(Move::Out) => {
+                self.close_menu();
+                self.pause();
+            }
             Some(Move::In) | None => {}
         }
     }
@@ -243,6 +276,29 @@ impl PreviewController {
         if let Some(playing) = self.ivars().preview.borrow_mut().as_mut() {
             playing.sound.play();
             playing.preview.play();
+        }
+    }
+
+    /// Shows the items of `menu` over its `button`, until the menu closes.
+    fn show_menu(&self, menu: Menu, button: &NSButton) {
+        let items = (self.ivars().preview.borrow().as_ref())
+            .map_or(Vec::new(), |playing| playing.preview.items(menu));
+        let Some(view) = self.preview_view().filter(|_| !items.is_empty()) else {
+            return;
+        };
+        let menu = popup::menu(&items, self, sel!(pick:), self.mtm());
+        (self.ivars().picks).replace(items.into_iter().map(|item| item.pick).collect());
+        self.ivars().menu.replace(Some(menu.clone()));
+        view.menu_opened();
+        popup::open(&menu, button);
+        view.menu_closed(Instant::now());
+        self.ivars().menu.take();
+    }
+
+    /// Closes the menu that is open.
+    fn close_menu(&self) {
+        if let Some(menu) = self.ivars().menu.take() {
+            menu.cancelTrackingWithoutAnimation();
         }
     }
 
@@ -271,6 +327,7 @@ impl PreviewController {
     /// Ends the player, its sound and the timer.
     fn close(&self) {
         self.stop_ticking();
+        self.close_menu();
         let Some(mut playing) = self.ivars().preview.take() else {
             return;
         };

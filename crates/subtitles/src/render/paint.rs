@@ -16,7 +16,7 @@ use gpui::{
     Window, WindowTextSystem, canvas, fill, point, px, size,
 };
 
-use crate::cue::{Bitmap, CueContent, Showing};
+use crate::cue::{Bitmap, CueContent, Showing, same_cues};
 use crate::placing::lift;
 use crate::render::layout::{Framing, TextMark, TextPlace, family, font_size, lowest, text_marks};
 use crate::render::styled::Places;
@@ -196,18 +196,7 @@ impl Laid {
 
     /// Whether it's laid out for `cues` in `layout` and `place`.
     fn fits(&self, cues: &Showing, layout: &Layout, place: &TextPlace) -> bool {
-        self.shows(cues) && self.is_in(layout, place)
-    }
-
-    /// Whether it's laid out for `cues`.
-    fn shows(&self, cues: &Showing) -> bool {
-        Arc::ptr_eq(&self.cues, cues)
-            || (self.cues.len() == cues.len()
-                && self
-                    .cues
-                    .iter()
-                    .zip(cues.iter())
-                    .all(|(a, b)| Arc::ptr_eq(a, b)))
+        same_cues(&self.cues, cues) && self.is_in(layout, place)
     }
 
     /// Whether it's laid out in `layout` and `place`.
@@ -371,6 +360,12 @@ pub struct CueLayout<'a> {
     /// Pass the same value for each frame, so that the lines keep their places
     /// while they show.
     pub places: &'a mut Places,
+    /// The top of the player controls, if they show over the picture. The text
+    /// at the bottom stays above it.
+    ///
+    /// This is a position in the pixels of the layout, which is
+    /// `LAYOUT_HEIGHT` pixels tall.
+    pub controls_top: Option<Pixels>,
     /// Text system that lays out the text.
     ///
     /// Use the one of the window, or create one with `WindowTextSystem::new`
@@ -418,6 +413,7 @@ pub(crate) fn picture_marks(
         font,
         framing,
         places,
+        controls_top,
         text_system,
     } = layout;
     if block.size.width <= px(0.)
@@ -432,7 +428,7 @@ pub(crate) fn picture_marks(
         framing,
         visible: block,
         area: block,
-        controls_top: None,
+        controls_top,
         as_shapes,
     };
     let family = family(&style, font);

@@ -1080,6 +1080,7 @@ fn painted_both_ways(cues: Showing) -> (String, String) {
                 font: &font,
                 framing: None,
                 places,
+                controls_top: None,
                 text_system: window.text_system(),
             },
             &mut painter,

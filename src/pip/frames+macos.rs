@@ -222,6 +222,7 @@ impl Fitting {
                 font: subtitles.font,
                 framing: Some(subtitles.framing),
                 places: subtitles.places,
+                controls_top: None,
                 text_system: subtitles.text_system,
             },
             &mut painter,

@@ -70,8 +70,8 @@ impl Place {
 
 /// Decides when the controls over a video show.
 ///
-/// They show while the video is paused, while the pointer is over them, and
-/// for a short time after the pointer moved.
+/// They show while the video is paused, while the pointer is over them or in
+/// one of their menus, and for a short time after the pointer moved.
 #[derive(Clone, Copy, Debug)]
 pub struct Fade {
     /// When the pointer last moved over the preview.
@@ -86,6 +86,8 @@ pub enum Pointer {
     Controls,
     /// Over the picture, or outside the preview.
     Elsewhere,
+    /// In an open menu of the controls.
+    Menu,
 }
 
 impl Fade {
@@ -99,20 +101,38 @@ impl Fade {
     }
 
     /// Reports that the pointer moved at `now`, and where it is.
+    ///
+    /// While a menu is open, only [`menu_closed`](Self::menu_closed) changes
+    /// the place.
     pub fn pointer_moved(&mut self, pointer: Pointer, now: Instant) {
         self.moved = now;
-        self.pointer = pointer;
+        if self.pointer != Pointer::Menu {
+            self.pointer = pointer;
+        }
     }
 
     /// Reports that the pointer left the preview.
     pub fn pointer_left(&mut self) {
+        if self.pointer != Pointer::Menu {
+            self.pointer = Pointer::Elsewhere;
+        }
+    }
+
+    /// Reports that a menu of the controls opened.
+    pub fn menu_opened(&mut self) {
+        self.pointer = Pointer::Menu;
+    }
+
+    /// Reports that the menu closed at `now`.
+    pub fn menu_closed(&mut self, now: Instant) {
+        self.moved = now;
         self.pointer = Pointer::Elsewhere;
     }
 
     /// Returns `true` if the controls show at `now`.
     pub fn is_shown(&self, playing: bool, now: Instant) -> bool {
         !playing
-            || self.pointer == Pointer::Controls
+            || self.pointer != Pointer::Elsewhere
             || now.saturating_duration_since(self.moved) < LINGER
     }
 }

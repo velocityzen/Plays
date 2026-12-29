@@ -13,7 +13,12 @@ use media::picking::Wanted;
 use media::picture::{Frame, Picture, SharedTone};
 use media::player::os::PlayerFeed;
 use media::time::Seconds;
+use media::tracks::TrackKind;
 use media::{Effects, Mixer, Player, PlayerOptions, Source};
+use subtitles::Showing;
+
+use crate::badge::badge;
+use crate::menus::{Item, Menu, Pick};
 
 /// How long Quick Look shows its own spinner at most. The preview then shows,
 /// and continues to open the file.
@@ -132,6 +137,41 @@ impl Preview {
         }
     }
 
+    /// Returns the text of the badge for HDR, or `None` if the file has none.
+    pub fn badge(&self) -> Option<String> {
+        let info = self.player.info()?;
+        badge(info.video_details.as_ref()?, self.tone.offered())
+    }
+
+    /// Returns the menus that have something to choose from.
+    pub fn menus(&self) -> Vec<Menu> {
+        let Some(info) = self.player.info() else {
+            return Vec::new();
+        };
+        let mut menus = Menu::ALL.to_vec();
+        menus.retain(|menu| menu.is_offered(&info));
+        menus
+    }
+
+    /// Returns the items of `menu`.
+    pub fn items(&self, menu: Menu) -> Vec<Item> {
+        (self.player.info()).map_or(Vec::new(), |info| menu.items(&info, self.player.speed()))
+    }
+
+    /// Changes what the user picked in a menu.
+    pub fn pick(&mut self, pick: Pick) {
+        match pick {
+            Pick::Audio(index) => self.player.select_track(TrackKind::Audio, Some(index)),
+            Pick::Subtitles(index) => self.player.select_track(TrackKind::Subtitle, index),
+            Pick::Speed(speed) => self.player.set_speed(speed),
+        }
+    }
+
+    /// Returns the subtitles to show now.
+    pub fn subtitles(&self) -> Showing {
+        self.player.subtitles()
+    }
+
     /// Returns the picture on screen, or `None` if there is none yet.
     pub fn shown(&self) -> Option<Shown> {
         let info = self.player.info()?;
@@ -141,7 +181,8 @@ impl Preview {
         Some(Shown {
             frame,
             tone: self.tone.get().mapping(),
-            framing: Framing::new(info.video_size?, info.orientation, &Adjustments::default())?,
+            framing: Framing::new(info.video_size?, info.orientation, &Adjustments::default())?
+                .with_ycbcr(info.video_details.as_ref().and_then(|video| video.ycbcr)),
             feed: self.player.feed(),
         })
     }

@@ -775,6 +775,7 @@ fn a_line_bordered_shadowed_and_blurred_however_far_is_drawn(tc: TestCase) {
                     font: &"Helvetica".into(),
                     framing: None,
                     places: &mut crate::render::Places::default(),
+                    controls_top: None,
                     text_system: window.text_system(),
                 },
                 (width as f32, height as f32),

@@ -19,6 +19,9 @@ mod video_layers;
 // Plays: a video in a view of an app without a gpui window.
 #[cfg(not(feature = "macos-blade"))]
 mod hosted_video;
+// Plays: a scene in a view of an app without a gpui window.
+#[cfg(all(not(feature = "macos-blade"), feature = "font-kit"))]
+mod hosted_scene;
 
 use core_video::image_buffer::CVImageBuffer;
 #[cfg(not(feature = "macos-blade"))]
@@ -65,6 +68,8 @@ pub(crate) use display::*;
 pub(crate) use display_link::*;
 #[cfg(not(feature = "macos-blade"))]
 pub use hosted_video::HostedVideo;
+#[cfg(all(not(feature = "macos-blade"), feature = "font-kit"))]
+pub use hosted_scene::HostedScene;
 pub(crate) use keyboard::*;
 pub(crate) use platform::*;
 pub(crate) use window::*;

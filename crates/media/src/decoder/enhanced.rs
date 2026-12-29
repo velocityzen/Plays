@@ -9,6 +9,8 @@ use enhancement::{Composing, Found, Layers};
 use ffmpeg::{Packet, frame};
 use ffmpeg_next as ffmpeg;
 
+use super::Session;
+use crate::details::Enhancement;
 use crate::picture;
 
 /// Frames waiting for their enhancement layer at most, past which the
@@ -36,6 +38,8 @@ pub(super) struct Enhanced {
     composing: Composing,
     /// Whether composing has failed, said once.
     failed: bool,
+    /// The kind of the layers, as last reported.
+    said: Option<Enhancement>,
 }
 
 impl Enhanced {
@@ -46,6 +50,7 @@ impl Enhanced {
             composed: frame::Video::empty(),
             composing: Composing::default(),
             failed: false,
+            said: None,
         }
     }
 
@@ -90,13 +95,13 @@ impl Enhanced {
         Some((self.waiting.pop_front()?, layer))
     }
 
-    /// `base`, in memory, composed with its `layer`, for the player
-    /// `name`; `None` if they don't compose.
+    /// `base`, in memory, composed with its `layer`; `None` if they don't
+    /// compose.
     pub(super) fn compose(
         &mut self,
         base: &frame::Video,
         layer: &frame::Video,
-        name: &str,
+        session: &Session,
     ) -> Option<&frame::Video> {
         // The RPU comes with the base layer in one track, with the
         // enhancement layer in two.
@@ -104,14 +109,37 @@ impl Enhanced {
             Some(composer) => composer,
             None => self.composing.of(layer)?,
         };
+        let kind = kind(self.said, composer.changes_picture());
+        if self.said.replace(kind) != Some(kind) {
+            session.shared.update_info(|info| {
+                if let Some(video) = &mut info.video_details {
+                    video.enhancement = Some(kind);
+                }
+            });
+        }
         // On the threads that convert pictures.
         let composed = &mut self.composed;
         if let Err(err) = picture::in_pool(|| composer.compose(base, layer, composed)) {
             if !std::mem::replace(&mut self.failed, true) {
-                log::warn!("{name}: {err:#}; showing the base layer");
+                log::warn!("{}: {err:#}; showing the base layer", session.name);
             }
             return None;
         }
         Some(&self.composed)
     }
 }
+
+/// The kind of the layers after a picture that its layer `changes` or not,
+/// where the ones before it `said` theirs. A full layer can leave the
+/// pictures of a shot as they are.
+fn kind(said: Option<Enhancement>, changes: bool) -> Enhancement {
+    if changes {
+        Enhancement::Full
+    } else {
+        said.unwrap_or(Enhancement::Minimal)
+    }
+}
+
+#[cfg(test)]
+#[path = "tests/enhanced.rs"]
+mod tests;

@@ -70,6 +70,7 @@ impl Typesetting {
             font: &self.font,
             framing: Some(&self.picture),
             places: &mut self.places,
+            controls_top: None,
             text_system: &self.text_system,
         }
     }

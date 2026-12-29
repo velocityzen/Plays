@@ -335,6 +335,7 @@ impl Subtitles {
                 font: &self.font,
                 framing: Some(framing),
                 places: &mut Places::default(),
+                controls_top: None,
                 text_system: &WindowTextSystem::new(text_system.clone()),
             },
             &mut painter,

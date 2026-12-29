@@ -512,7 +512,7 @@ fn hdr_name(
 }
 
 impl DolbyVision {
-    fn of(configuration: ffmpeg_safe::DolbyVision) -> Self {
+    pub(crate) fn of(configuration: ffmpeg_safe::DolbyVision) -> Self {
         // Profiles 8 to 10 have a base layer of a choice of kinds.
         let name = match configuration.profile {
             8..=10 => format!("{}.{}", configuration.profile, configuration.compatibility),

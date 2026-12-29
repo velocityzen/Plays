@@ -7,7 +7,6 @@
 //! back to this module.
 
 use std::iter;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures::StreamExt;
@@ -16,7 +15,7 @@ use futures::future::{self, Either};
 use gpui::{Bounds, Context, Point, Task, Window};
 use serde_json::{Value, json};
 use subtitles::render::Places;
-use subtitles::{CueContent, Showing};
+use subtitles::{Showing, same_cues};
 
 use super::block::PictureInPicture;
 use super::block_view::{BlockView, BlockViewEvent};
@@ -326,11 +325,6 @@ fn bring_back(window: &mut Window, cx: &mut Context<BlockView>) {
     cx.activate(true);
     window.activate_window();
     cx.emit(BlockViewEvent::Activate);
-}
-
-/// Whether `laid` are the cues `showing`, each the very one.
-fn same_cues(laid: &[Arc<CueContent>], showing: &[Arc<CueContent>]) -> bool {
-    laid.len() == showing.len() && laid.iter().zip(showing).all(|(a, b)| Arc::ptr_eq(a, b))
 }
 
 #[cfg(test)]

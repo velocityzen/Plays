@@ -88,6 +88,22 @@ fn the_pointer_brings_the_controls_back() {
 }
 
 #[test]
+fn the_controls_stay_while_a_menu_is_open() {
+    let start = Instant::now();
+    let mut fade = Fade::new(start);
+    fade.pointer_moved(Pointer::Controls, start);
+    fade.menu_opened();
+    // The menu is over the picture, or outside the preview.
+    fade.pointer_moved(Pointer::Elsewhere, after(start, 100));
+    fade.pointer_left();
+    assert!(fade.is_shown(true, after(start, 60_000)));
+
+    fade.menu_closed(after(start, 60_000));
+    assert!(fade.is_shown(true, after(start, 61_999)));
+    assert!(!fade.is_shown(true, after(start, 62_000)));
+}
+
+#[test]
 fn a_time_before_the_last_move_shows_the_controls() {
     let start = Instant::now();
     let mut fade = Fade::new(start);

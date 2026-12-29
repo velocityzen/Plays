@@ -82,9 +82,13 @@ fn no_part_leaves_the_preview(tc: TestCase) {
             assert!(is_inside(part, size), "{content:?}: {part:?} in {size:?}");
         }
         let panel = places.controls.size;
-        let bar = Bar::new(panel);
-        for part in [bar.play, bar.slider, bar.times] {
-            assert!(is_inside(part, panel), "{part:?} in {panel:?}");
+        let bar = Bar::new(panel, tc.draw(gs::integers::<usize>().max_value(3)));
+        let mut end = 0.0;
+        for part in [bar.play, bar.slider, bar.times].iter().chain(&bar.menus) {
+            // Under 200 points, the last buttons are cut off.
+            assert!(size.width < 200.0 || is_inside(*part, panel), "{part:?}");
+            assert!(part.origin.x >= end || size.width < 200.0, "{bar:?}");
+            end = part.origin.x + part.size.width;
         }
     }
 }
@@ -108,13 +112,36 @@ fn a_preview_without_room_has_no_cover() {
 
 #[test]
 fn narrow_controls_have_no_times() {
-    let bar = Bar::new(CGSize::new(520.0, 40.0));
+    let bar = Bar::new(CGSize::new(520.0, 40.0), 0);
     assert_eq!(bar.times.size, TIMES_SIZE);
     assert!(bar.slider.origin.x + bar.slider.size.width < bar.times.origin.x);
 
-    let narrow = Bar::new(CGSize::new(200.0, 40.0));
+    let narrow = Bar::new(CGSize::new(200.0, 40.0), 0);
     assert_eq!(narrow.times.size.width, 0.0);
     assert!(narrow.slider.size.width > 0.0);
     // Without any room, nothing has a size under zero.
-    assert_eq!(Bar::new(CGSize::ZERO).slider.size.width, 0.0);
+    assert_eq!(Bar::new(CGSize::ZERO, 3).slider.size.width, 0.0);
+}
+
+#[test]
+fn the_menus_are_at_the_right_end_of_the_controls() {
+    let size = CGSize::new(520.0, 40.0);
+    let bar = Bar::new(size, 3);
+    let lefts: Vec<_> = bar.menus.iter().map(|menu| menu.origin.x).collect();
+    assert_eq!(lefts, [420.0, 452.0, 484.0]);
+    assert!(bar.times.origin.x + bar.times.size.width < lefts[0]);
+    // A button that goes leaves its room to the slider.
+    let fewer = Bar::new(size, 1);
+    assert_eq!(fewer.menus[0], bar.menus[2]);
+    assert_eq!(fewer.slider.size.width, bar.slider.size.width + 64.0);
+}
+
+#[test]
+fn the_badge_is_in_the_top_left_corner_around_its_text() {
+    let text = CGSize::new(58.4, 14.0);
+    let place = badge(text);
+    assert_eq!(place.origin, CGPoint::new(MARGIN, MARGIN));
+    assert_eq!(place.size, CGSize::new(75.0, 22.0));
+    let inside = badge_text(place.size, text);
+    assert!(is_inside(inside, place.size) && inside.size.width >= text.width);
 }

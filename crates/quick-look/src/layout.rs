@@ -28,6 +28,9 @@ const BUTTON: f64 = 24.0;
 const GAP: f64 = 8.0;
 /// The size of the text with the times.
 const TIMES_SIZE: CGSize = CGSize::new(104.0, 16.0);
+/// The height of the badge, and the space beside its text.
+const BADGE_HEIGHT: f64 = 22.0;
+const BADGE_SIDE: f64 = 8.0;
 /// The heights of the title, and of the line under it.
 const TITLE_HEIGHT: f64 = 22.0;
 const LINE_HEIGHT: f64 = 18.0;
@@ -103,25 +106,50 @@ impl Places {
     }
 }
 
+/// Returns the place of the badge, whose text has the size `text`.
+pub fn badge(text: CGSize) -> CGRect {
+    CGRect::new(
+        CGPoint::new(MARGIN, MARGIN),
+        CGSize::new((text.width + 2.0 * BADGE_SIDE).ceil(), BADGE_HEIGHT),
+    )
+}
+
+/// Returns the place of the text in the badge, which has the size `badge`.
+pub fn badge_text(badge: CGSize, text: CGSize) -> CGRect {
+    CGRect::new(
+        CGPoint::new(BADGE_SIDE, (badge.height - text.height) / 2.0),
+        CGSize::new(badge.width - 2.0 * BADGE_SIDE, text.height),
+    )
+}
+
 /// The places of the controls in their panel.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Bar {
     pub play: CGRect,
     pub slider: CGRect,
     pub times: CGRect,
+    /// The buttons of the menus.
+    pub menus: Vec<CGRect>,
 }
 
 impl Bar {
-    /// Places the controls in a panel of the size `size`. If it is too narrow
-    /// for all of them, there is no text with the times.
-    pub fn new(size: CGSize) -> Self {
+    /// Places the controls in a panel of the size `size`, with buttons for as
+    /// many menus as `menus`. If it is too narrow for all of them, there is no
+    /// text with the times.
+    pub fn new(size: CGSize, menus: usize) -> Self {
         let middle = |height: f64| (size.height - height) / 2.0;
-        let play = CGRect::new(
-            CGPoint::new(MARGIN, middle(BUTTON)),
-            CGSize::new(BUTTON, BUTTON),
-        );
+        let button = |left: f64| {
+            CGRect::new(
+                CGPoint::new(left, middle(BUTTON)),
+                CGSize::new(BUTTON, BUTTON),
+            )
+        };
+        let play = button(MARGIN);
         let left = MARGIN + BUTTON + GAP;
-        let right = (size.width - MARGIN).max(left);
+        let from_right = |at: usize| (menus - at) as f64 * (BUTTON + GAP);
+        let end = size.width - MARGIN + GAP;
+        let buttons = (0..menus).map(|at| button((end - from_right(at)).max(left)));
+        let right = (size.width - MARGIN - from_right(0)).max(left);
         let has_times = right - left >= 2.0 * TIMES_SIZE.width;
         let times = if has_times { TIMES_SIZE.width } else { 0.0 };
         let gap = if has_times { GAP } else { 0.0 };
@@ -136,6 +164,7 @@ impl Bar {
                 CGPoint::new(right - times, middle(TIMES_SIZE.height)),
                 CGSize::new(times, TIMES_SIZE.height),
             ),
+            menus: buttons.collect(),
         }
     }
 }

@@ -1,7 +1,8 @@
 use std::fs;
 
+use enhancement::testing::{Layout, profile_7_media};
 use media::output;
-use media::testing::made::media;
+use media::testing::made::{made_from, media};
 use media::testing::{fixture, test_folder, until};
 
 use super::*;
@@ -90,6 +91,84 @@ fn a_file_that_is_gone_says_so() {
     let preview = ready(&test_folder("quick-look-gone").join("gone.mkv"));
     let gone = "could not open gone.mkv: No such file or directory";
     assert_eq!(preview.content(), Content::Failed(gone.into()));
+}
+
+const LINES: &str = "1\n00:00:00,000 --> 00:00:02,000\nHello\n";
+
+/// A video with English and French sound, and with English and German
+/// subtitles, none of which show by themselves.
+fn with_tracks() -> Preview {
+    let args = "-f lavfi -i testsrc=size=160x120:rate=25:duration=2 \
+        -f lavfi -i sine=440:duration=2 -f lavfi -i sine=880:duration=2 -i lines.srt \
+        -map 0 -map 1 -map 2 -map 3 -map 3 -c:v libx264 -c:a aac -c:s srt \
+        -metadata:s:a:0 language=eng -metadata:s:a:1 language=fre \
+        -metadata:s:s:0 language=eng -metadata:s:s:1 language=ger \
+        -disposition:s 0";
+    let args: Vec<_> = args.split_whitespace().collect();
+    let files = [("lines.srt", LINES)];
+    ready(&made_from("ffmpeg", "quick-look-tracks.mkv", &files, &args))
+}
+
+/// The title of the present choice in `menu`.
+fn picked(preview: &Preview, menu: Menu) -> String {
+    let items = preview.items(menu);
+    let picked = items.into_iter().find(|item| item.is_picked);
+    picked.expect("a choice").title
+}
+
+#[test]
+fn the_menus_change_the_tracks_and_the_speed() {
+    let mut preview = with_tracks();
+    assert_eq!(preview.menus(), Menu::ALL);
+    let now = |preview: &Preview| Menu::ALL.map(|menu| picked(preview, menu));
+    assert_eq!(now(&preview), ["English", "Off", "1×"]);
+    assert!(preview.subtitles().is_empty());
+
+    let last = |preview: &Preview, menu| preview.items(menu).last().unwrap().pick;
+    preview.pick(last(&preview, Menu::Audio));
+    preview.pick(last(&preview, Menu::Subtitles));
+    preview.pick(Pick::Speed(1.5));
+    assert_eq!(now(&preview), ["French", "German", "1.5×"]);
+    until(|| {
+        preview.tick();
+        !preview.subtitles().is_empty()
+    });
+    let text = &preview.subtitles()[0].texts[0].text;
+    assert_eq!(&**text, "Hello");
+
+    preview.pick(Pick::Subtitles(None));
+    assert_eq!(picked(&preview, Menu::Subtitles), "Off");
+    assert!(preview.subtitles().is_empty());
+}
+
+#[test]
+fn a_file_with_one_sound_has_only_the_speed_to_choose() {
+    let preview = ready(&fixture("clip-chapters.mkv"));
+    assert_eq!(preview.menus(), [Menu::Speed]);
+    let preview = ready(&test_folder("quick-look-gone").join("gone.mkv"));
+    assert_eq!(preview.menus(), [], "it cannot play");
+    assert_eq!(preview.items(Menu::Speed), []);
+}
+
+#[test]
+fn the_badge_names_the_layers_of_dolby_vision() {
+    let mut preview = ready(&profile_7_media(Layout::OneTrack));
+    until(|| {
+        preview.tick();
+        preview.badge().as_deref() == Some("Dolby Vision 7 FEL")
+    });
+    // Its layer has a track of its own.
+    let mut preview = ready(&profile_7_media(Layout::TwoTracks));
+    until(|| {
+        preview.tick();
+        preview.badge().as_deref() == Some("Dolby Vision 7 FEL")
+    });
+}
+
+#[test]
+fn a_file_without_hdr_has_no_badge() {
+    assert_eq!(ready(&fixture("clip-chapters.mkv")).badge(), None);
+    assert_eq!(ready(&fixture("tune.flac")).badge(), None);
 }
 
 #[test]

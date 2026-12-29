@@ -40,6 +40,8 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSImage",
     "NSImageCell",
     "NSImageView",
+    "NSMenu",
+    "NSMenuItem",
     "NSNibDeclarations",
     "NSParagraphStyle",
     "NSResponder",
@@ -79,8 +81,12 @@ objc2-quartz-core = { version = "0.3", default-features = false, features = [
     "std",
     "CALayer",
 ] }
+# The subtitles over the picture.
+subtitles = { workspace = true, features = ["gpui"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
+# A video with the two layers of Dolby Vision.
+enhancement = { workspace = true, features = ["testing"] }
 # Random sizes, for the places of the parts.
 hegeltest = { workspace = true }
 # The files the tests play.

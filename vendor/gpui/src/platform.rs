@@ -91,6 +91,8 @@ pub(crate) use mac::*;
 /// Plays: a video in an app that draws no gpui window.
 #[cfg(all(target_os = "macos", not(feature = "macos-blade")))]
 pub use mac::HostedVideo;
+#[cfg(all(target_os = "macos", not(feature = "macos-blade"), feature = "font-kit"))]
+pub use mac::HostedScene;
 pub use semantic_version::SemanticVersion;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use test::*;

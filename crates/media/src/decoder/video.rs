@@ -1388,7 +1388,7 @@ impl Pictures {
         } else {
             base
         };
-        let composed = enhanced.compose(base, layer, session.name)?;
+        let composed = enhanced.compose(base, layer, session)?;
         self.show.in_memory(composed, session)
     }
 }

@@ -353,6 +353,10 @@ and `build.rs`; macOS's `display_link.rs`; macOS, not Blade):
   from the view's window (`light_of`, which the renderer reads its own
   window's with). While the view is resized, its frames go with the
   transaction, and `VideoLayers::settle` ends that.
+- `HostedScene` (`src/platform/mac/hosted_scene.rs`) is an `NSView` for such
+  a program too, which shows a `ScenePainter`'s scene, such as subtitles over
+  the video: `MetalRenderer` draws it into the view's own layer. It has a text
+  system of its own.
 
 A window that has nothing to draw stands still (`src/window.rs`,
 `src/platform.rs`, `src/platform/mac/window.rs`, `video_layers.rs`,

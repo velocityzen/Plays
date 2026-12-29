@@ -8,10 +8,10 @@ use ffmpeg::util::{color, format::Pixel, format::Sample};
 use ffmpeg::{codec, ffi};
 use ffmpeg_next as ffmpeg;
 
-use ffmpeg_safe::{Colors, DolbyVision, Layout};
+use ffmpeg_safe::{Colors, Layout};
 use subtitles::{Matrix, YCbCr};
 
-use super::probe::first_field;
+use super::probe::{DolbyVision, first_field};
 use super::raw::Developed;
 
 /// Details of the file or stream as a whole.
@@ -58,15 +58,30 @@ pub struct VideoDetails {
     /// Whether the stream says that its pictures are interlaced. Deinterlaced,
     /// each of them becomes two frames.
     pub interlaced: bool,
-    /// Whether the video is Dolby Vision.
+    /// The Dolby Vision configuration of the stream, or `None` if it has none.
     ///
-    /// Plays then shows it as HDR, whatever `transfer` says. Profile 5, for
-    /// example, gives no transfer function.
-    pub dolby_vision: bool,
+    /// Plays shows Dolby Vision as HDR, whatever `transfer` says. Profile 5,
+    /// for example, gives no transfer function.
+    pub dolby_vision: Option<DolbyVision>,
+    /// The enhancement layer of Dolby Vision profile 7 that the pictures are
+    /// combined with. `None` for other videos, and until the first picture is
+    /// combined.
+    ///
+    /// If the layer has a track of its own, `dolby_vision` is `None`.
+    pub enhancement: Option<Enhancement>,
     /// The format of the developed pictures of ProRes RAW, which stores sensor
     /// data. `None` for other codecs, and until the first picture is
     /// developed.
     pub developed: Option<Developed>,
+}
+
+/// The kind of an enhancement layer of Dolby Vision profile 7.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Enhancement {
+    /// A minimal enhancement layer (MEL), which changes nothing in the picture.
+    Minimal,
+    /// A full enhancement layer (FEL), which changes the picture.
+    Full,
 }
 
 /// Details of the audio stream that plays.
@@ -131,7 +146,8 @@ impl VideoDetails {
             ycbcr: ycbcr(decoder.format(), colors, decoder.height()),
             bit_rate: positive(decoder.bit_rate() as i64),
             interlaced: first_field(ffmpeg_safe::field_order(&parameters)).is_some(),
-            dolby_vision: DolbyVision::of(&parameters).is_some(),
+            dolby_vision: ffmpeg_safe::DolbyVision::of(&parameters).map(DolbyVision::of),
+            enhancement: None,
             developed: None,
         }
     }
@@ -149,7 +165,8 @@ impl VideoDetails {
     ///
     /// This is the case for PQ, HLG, Dolby Vision and developed ProRes RAW.
     pub fn hdr(&self) -> bool {
-        self.dolby_vision
+        self.dolby_vision.is_some()
+            || self.enhancement.is_some()
             || self.developed.is_some()
             || matches!(self.transfer, Some("smpte2084" | "arib-std-b67"))
     }

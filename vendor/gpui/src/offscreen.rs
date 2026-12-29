@@ -8,7 +8,8 @@ use std::sync::Arc;
 use anyhow::Result;
 
 use crate::{
-    DevicePixels, PlatformOffscreen, RenderImage, RenderImageParams, ScenePainter, Size, TextSystem,
+    DevicePixels, PlatformAtlas, PlatformOffscreen, RenderImage, RenderImageParams, ScenePainter,
+    Size, TextSystem,
 };
 
 /// Draws what a `ScenePainter` paints into a texture, with the renderer a
@@ -70,16 +71,20 @@ impl OffscreenRenderer {
     /// Let go of `image`'s frames, kept from one render to the next while
     /// they're painted.
     pub fn drop_image(&self, image: &RenderImage) {
-        let atlas = self.platform.sprite_atlas();
-        for frame_index in 0..image.frame_count() {
-            atlas.remove(
-                &RenderImageParams {
-                    image_id: image.id,
-                    frame_index,
-                }
-                .into(),
-            );
-        }
+        drop_frames(&*self.platform.sprite_atlas(), image);
+    }
+}
+
+/// Remove `image`'s frames from `atlas`.
+pub(crate) fn drop_frames(atlas: &dyn PlatformAtlas, image: &RenderImage) {
+    for frame_index in 0..image.frame_count() {
+        atlas.remove(
+            &RenderImageParams {
+                image_id: image.id,
+                frame_index,
+            }
+            .into(),
+        );
     }
 }
 

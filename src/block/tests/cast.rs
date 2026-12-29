@@ -9,6 +9,7 @@ use hdr::ActiveArea;
 use media::details::VideoDetails;
 use media::framing::{ASPECT_RATIOS, BARS_CUT, CROPS};
 use media::picking::Wanted;
+use media::probe::DolbyVision;
 use media::tracks::{FileStream, Track};
 use media::{Effects, Orientation};
 
@@ -111,7 +112,14 @@ fn bends_the_picture_there_by_the_gamma_for_its_kind_of_video() {
     // Dolby Vision profile 5, whose transfer says nothing, shows here as
     // HDR, reshaped.
     let mut profile_5 = sideways(None);
-    profile_5.video_details.as_mut().unwrap().dolby_vision = true;
+    profile_5.video_details.as_mut().unwrap().dolby_vision = Some(DolbyVision {
+        name: "5".into(),
+        profile: 5,
+        level: 6,
+        compatibility: 0,
+        base_layer: true,
+        enhancement_layer: false,
+    });
     assert_eq!(bent(&profile_5), Some(f64::from(0.8_f32)));
     // Turned as the file says once it is bent: the device is sent the
     // picture as it shows.

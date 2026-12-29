@@ -22,10 +22,12 @@ fn of_file(path: &Path) -> VideoDetails {
 #[test]
 fn a_video_says_if_its_dolby_vision() {
     let profile_20 = of("clip-dv-ipt.mp4");
-    assert!(profile_20.dolby_vision);
+    let configuration = profile_20.dolby_vision.as_ref();
+    assert_eq!(configuration.map(|dolby| dolby.profile), Some(20));
+    assert_eq!(profile_20.enhancement, None);
     assert_eq!(profile_20.transfer, Some("smpte2084"));
-    assert!(!of("clip-hdr10.mkv").dolby_vision);
-    assert!(!of("clip.mp4").dolby_vision);
+    assert!(of("clip-hdr10.mkv").dolby_vision.is_none());
+    assert!(of("clip.mp4").dolby_vision.is_none());
 }
 
 #[test]
@@ -36,9 +38,17 @@ fn a_video_says_if_its_pictures_are_interlaced() {
 
 #[test]
 fn hdr_is_pq_hlg_or_dolby_vision_whatever_its_transfer() {
-    let with = |transfer, dolby_vision| VideoDetails {
+    let dolby_vision = DolbyVision {
+        name: "5".into(),
+        profile: 5,
+        level: 6,
+        compatibility: 0,
+        base_layer: true,
+        enhancement_layer: false,
+    };
+    let with = |transfer, is_dolby_vision: bool| VideoDetails {
         transfer,
-        dolby_vision,
+        dolby_vision: is_dolby_vision.then(|| dolby_vision.clone()),
         ..VideoDetails::default()
     };
     assert!(with(Some("smpte2084"), false).hdr());
@@ -47,6 +57,11 @@ fn hdr_is_pq_hlg_or_dolby_vision_whatever_its_transfer() {
     assert!(with(Some("bt709"), true).hdr(), "profile 8.2's SDR base");
     assert!(!with(Some("bt709"), false).hdr());
     assert!(!with(None, false).hdr());
+    let enhanced = VideoDetails {
+        enhancement: Some(Enhancement::Minimal),
+        ..VideoDetails::default()
+    };
+    assert!(enhanced.hdr(), "its layer in a track of its own");
 }
 
 #[test]

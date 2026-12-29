@@ -8,6 +8,7 @@ use super::*;
 use crate::cue::Span;
 use crate::placing::MIN_BOTTOM;
 use crate::render::testing::{Canvas, GREY, canvas, extent, installed};
+use crate::render::theme::LAYOUT_HEIGHT;
 use crate::render::{CueLayout, raster};
 #[cfg(target_os = "macos")]
 use crate::style::SubtitleWeight;
@@ -22,7 +23,13 @@ fn subtitled(width: usize, height: usize, text: &str, style: &SubtitleStyle) -> 
 }
 
 /// Those in the font `family`.
-fn subtitled_in(
+fn subtitled_in(family: &str, size: (usize, usize), text: &str, style: &SubtitleStyle) -> Canvas {
+    subtitled_over(None, family, size, text, style)
+}
+
+/// Those with the player controls from `controls_top` down.
+fn subtitled_over(
+    controls_top: Option<f32>,
     family: &str,
     (width, height): (usize, usize),
     text: &str,
@@ -57,6 +64,7 @@ fn subtitled_in(
                 font: &font,
                 framing: None,
                 places: &mut Places::default(),
+                controls_top: controls_top.map(px),
                 text_system: window.text_system(),
             },
             (width as f32, height as f32),
@@ -83,6 +91,21 @@ fn plain() -> SubtitleStyle {
         edge: SubtitleEdge::None,
         ..SubtitleStyle::default()
     }
+}
+
+#[test]
+fn text_over_a_picture_alone_stays_above_the_controls() {
+    let bottom = |controls_top| {
+        let shot = subtitled_over(controls_top, FONT, (640, 360), "HHHH", &plain());
+        ink(&shot).expect("drawn")[3]
+    };
+    let free = bottom(None);
+    // In the pixels of the layout, whatever the size of the picture.
+    let half = LAYOUT_HEIGHT / 2.0;
+    let lifted = bottom(Some(half));
+    assert!(lifted < 180.0 && lifted > 150.0, "{lifted}");
+    // Controls under the text leave it where it is.
+    assert_eq!(bottom(Some(LAYOUT_HEIGHT)), free);
 }
 
 #[test]
@@ -716,6 +739,7 @@ fn a_webvtt_cues_boxes_line_up_with_its_rows() {
                 font: &font,
                 framing: None,
                 places: &mut Places::default(),
+                controls_top: None,
                 text_system: window.text_system(),
             },
             (640.0, 360.0),
@@ -1171,6 +1195,7 @@ fn a_tags_color_is_drawn_under_file_styles() {
                     font: &font,
                     framing: None,
                     places: &mut Places::default(),
+                    controls_top: None,
                     text_system: window.text_system(),
                 },
                 (640.0, 360.0),

@@ -106,6 +106,7 @@ fn lay_out(cues: &[Arc<CueContent>], window: &mut Window) -> Vec<Paint> {
             font: &font,
             framing: None,
             places: &mut Places::default(),
+            controls_top: None,
             text_system: window.text_system(),
         },
         picture,
