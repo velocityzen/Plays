@@ -18,7 +18,7 @@ use crate::{Backdrop, BackdropStyle, Background, ContentTransform, Upscaling, Vi
 
 /// A `width`×`height` frame on the GPU, grey, as bright as `luma` says, as
 /// a decoder hands one over.
-fn grey_frame(width: usize, height: usize, luma: u8) -> CVPixelBuffer {
+pub(crate) fn grey_frame(width: usize, height: usize, luma: u8) -> CVPixelBuffer {
     let key = |key| unsafe { CFString::wrap_under_get_rule(key) };
     let none: CFDictionary<CFString, CFType> = CFDictionary::from_CFType_pairs(&[]);
     let options = CFDictionary::from_CFType_pairs(&[
@@ -47,7 +47,7 @@ fn grey_frame(width: usize, height: usize, luma: u8) -> CVPixelBuffer {
 }
 
 /// Hands over one frame, again and again.
-struct Still(CVPixelBuffer);
+pub(crate) struct Still(pub(crate) CVPixelBuffer);
 
 // SAFETY: a pixel buffer is a CoreFoundation object, retained and released
 // atomically; its pixels aren't touched once it's made.
@@ -518,7 +518,7 @@ unsafe fn content_view(width: f64, height: f64) -> id {
 }
 
 /// Do `f`, then let go of what it autoreleased.
-fn drained(f: impl FnOnce()) {
+pub(crate) fn drained(f: impl FnOnce()) {
     unsafe {
         let pool = NSAutoreleasePool::new(nil);
         f();
@@ -527,7 +527,7 @@ fn drained(f: impl FnOnce()) {
 }
 
 /// How many views are in `view`, their list let go of, as it holds them.
-fn subviews(view: id) -> u64 {
+pub(crate) fn subviews(view: id) -> u64 {
     let mut count = 0;
     drained(|| unsafe {
         let subviews: id = msg_send![view, subviews];
@@ -539,7 +539,7 @@ fn subviews(view: id) -> u64 {
 /// How many hold `object`. Off the main thread, where tests run, AppKit
 /// holds each view a few times over and frees none, so only how this
 /// changes says anything.
-unsafe fn holders(object: id) -> u64 {
+pub(crate) unsafe fn holders(object: id) -> u64 {
     unsafe { msg_send![object, retainCount] }
 }
 

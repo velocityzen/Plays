@@ -346,6 +346,13 @@ and `build.rs`; macOS's `display_link.rs`; macOS, not Blade):
   twice.
 - Test support: `Window::painted_videos` lists the videos the last frame
   painted, their bounds, keys and what they're drawn over.
+- `HostedVideo` (`src/platform/mac/hosted_video.rs`) is an `NSView` with one
+  such video, for a program that draws no gpui window, such as a Quick Look
+  extension: `show` takes what `paint_video` does, and puts it with
+  `VideoLayers::place`, reading the screen's scale, headroom and primaries
+  from the view's window (`light_of`, which the renderer reads its own
+  window's with). While the view is resized, its frames go with the
+  transaction, and `VideoLayers::settle` ends that.
 
 A window that has nothing to draw stands still (`src/window.rs`,
 `src/platform.rs`, `src/platform/mac/window.rs`, `video_layers.rs`,

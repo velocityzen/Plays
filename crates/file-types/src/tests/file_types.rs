@@ -95,6 +95,54 @@ fn the_document_types_are_a_property_list_of_each_format() {
 }
 
 #[test]
+fn quick_look_previews_what_macos_cannot() {
+    let previewed = macos::previewed();
+    for extension in ["mkv", "webm", "avi", "flv", "wmv", "mka", "wv"] {
+        let id = format_of(extension).unwrap().mac.unwrap().id();
+        assert!(previewed.contains(&id), "{extension}");
+    }
+    // macOS plays these itself.
+    for extension in [
+        "mp4", "mov", "m4v", "mpg", "ts", "mp3", "m4a", "flac", "wav",
+    ] {
+        let id = format_of(extension).unwrap().mac.unwrap().id();
+        assert!(!previewed.contains(&id), "{extension}");
+    }
+    let unique: HashSet<_> = previewed.iter().collect();
+    assert_eq!(unique.len(), previewed.len());
+    // Quick Look takes no groups of types.
+    assert!(
+        previewed
+            .iter()
+            .all(|id| !["public.movie", "public.audio"].contains(id))
+    );
+}
+
+#[test]
+fn each_format_that_declares_a_type_is_previewed_or_plays_on_macos() {
+    let previewed = macos::previewed();
+    let left_out: Vec<_> = (FORMATS.iter())
+        .filter(
+            |format| matches!(format.mac, Some(MacType::Declared(id)) if !previewed.contains(&id)),
+        )
+        .map(Format::extension)
+        .collect();
+    assert_eq!(left_out, ["flac", "ogg", "opus"]);
+}
+
+#[test]
+fn the_preview_types_are_a_property_list_of_their_ids() {
+    let plist = plist::Value::from_reader_xml(macos::preview_types().as_bytes()).unwrap();
+    let types = plist.as_dictionary().unwrap()["QLSupportedContentTypes"].as_array();
+    let types: Vec<_> = types
+        .unwrap()
+        .iter()
+        .filter_map(plist::Value::as_string)
+        .collect();
+    assert_eq!(types, macos::previewed());
+}
+
+#[test]
 fn the_mime_types_are_every_formats_in_order() {
     let mime = linux::mime_types();
     assert!(

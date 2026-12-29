@@ -65,6 +65,7 @@ GPU-accelerated UI framework of Zed.
 - The menu of the Dock icon has the same controls as the menu bar icon (macOS)
 - Video only (`H` Hide _all_ of UI): no panel and no window buttons
 - Picture in Picture (macOS 26 and later)
+- Quick Look: the space key in Finder plays the formats that macOS cannot play, such as MKV and WebM (macOS)
 
 ### Picture
 

@@ -95,7 +95,20 @@ jobs:
           password: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
       - name: The app
         run: ditto -x -k "$RUNNER_TEMP/unsigned/Plays.zip" "$RUNNER_TEMP/app"
-      # The bundle as a whole, its one executable with it; the hardened
+      # The Quick Look extension first, as the app's signature seals it,
+      # with the entitlements bundle-macos signed it with.
+      - name: The Quick Look extension's entitlements
+        run: >-
+          codesign --display --xml --entitlements "$RUNNER_TEMP/entitlements.plist"
+          "$RUNNER_TEMP/app/Plays.app/Contents/PlugIns/PlaysPreview.appex"
+      - name: Sign the Quick Look extension
+        uses: velocityzen/actions/codesign@b20afd382ff553ba3b801cf7b391f6f3a62ba34c # v1.1.0
+        with:
+          paths: ${{ runner.temp }}/app/Plays.app/Contents/PlugIns/PlaysPreview.appex
+          entitlements: ${{ runner.temp }}/entitlements.plist
+          identity: ${{ steps.keychain.outputs.identity }}
+          keychain: ${{ steps.keychain.outputs.keychain }}
+      # The bundle as a whole, its own executable with it; the hardened
       # runtime needs no exceptions, as Plays makes no code as it runs and
       # loads no library it isn't built with. A secure timestamp, for
       # notarizing.

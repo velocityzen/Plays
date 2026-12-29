@@ -13,6 +13,9 @@
 # Plays to show. The document icons come from resources/file-types.
 # PlayCast's icon is crates/playcast/assets/AppIcon.icon, as it is.
 #
+# In Plays.app is the Quick Look extension (crates/quick-look), which
+# Finder's space key previews with what macOS can't play.
+#
 # FFmpeg is built into the app (script/build-ffmpeg, which this runs the
 # first time), so it runs on any Mac, with nothing else installed.
 set -euo pipefail
@@ -79,6 +82,8 @@ if [ "$release" = true ]; then
 fi
 if [ "$playcast" = true ]; then
     build+=(-p playcast)
+else
+    build+=(-p plays -p quick-look)
 fi
 "${build[@]}"
 
@@ -165,6 +170,23 @@ if [ "$playcast" = false ]; then
     done
 fi
 
+# The Quick Look extension, a bundle in the app's, with the types it
+# previews (script/file-types writes them). Signed first, as the app's
+# signature seals it, and with its entitlements: macOS runs it only in a
+# sandbox.
+if [ "$playcast" = false ]; then
+    preview=$app/Contents/PlugIns/PlaysPreview.appex
+    previews=crates/quick-look/resources/macos
+    mkdir -p "$preview/Contents/MacOS"
+    cp target/release/quick-look "$preview/Contents/MacOS/PlaysPreview"
+    sed "s/@VERSION@/$version/g" "$previews/Info.plist" >"$preview/Contents/Info.plist"
+    /usr/libexec/PlistBuddy \
+        -c "Merge $previews/PreviewTypes.plist :NSExtension:NSExtensionAttributes" \
+        "$preview/Contents/Info.plist" >/dev/null
+    plutil -lint "$preview/Contents/Info.plist" >/dev/null
+    codesign --force --sign - --entitlements "$previews/Entitlements.plist" "$preview"
+fi
+
 plutil -lint "$plist" >/dev/null
 # Sign the bundle as a whole (ad hoc), which seals Info.plist and the icon
 # with the binary.
@@ -172,5 +194,6 @@ codesign --force --sign - "$app"
 
 echo "Built $app"
 if [ "$playcast" = false ]; then
-    echo "Move it to /Applications, or open it once, for Finder to offer it under Open With."
+    echo "Move it to /Applications, or open it once, for Finder to offer it under Open With"
+    echo "and to preview files with it."
 fi

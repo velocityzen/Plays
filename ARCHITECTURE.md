@@ -188,6 +188,7 @@ Plays is a Cargo workspace, with its crates in `crates/`.
 | `ffmpeg-safe` | Memory-safe access to FFmpeg data that `ffmpeg-next` does not read safely, or does not read |
 | `ffmpeg-link` | Links the static FFmpeg |
 | `file-types` | The formats that Plays opens |
+| `quick-look` | The Quick Look extension in `Plays.app`: Finder previews with it. It uses `media` and the video layers of `gpui`, with AppKit controls |
 | `updater` | Updates the app, and creates the update files of a release |
 | `threads` | Threads with shared state, which report their end as their last action |
 | `keychain` | Stores secrets in the macOS keychain or the Secret Service |

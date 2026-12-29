@@ -1,6 +1,6 @@
 // Plays: HDR video, see `hdr_video.rs`.
 mod hdr_video;
-pub(crate) use hdr_video::is_hdr;
+pub(crate) use hdr_video::{is_hdr, light_of};
 use hdr_video::{HdrSurfaceParams, gamut_squeeze};
 /// Plays: Dolby Vision's colors squeezed into the screen's gamut, see
 /// `gamut.rs`.
@@ -1702,7 +1702,7 @@ fn new_command_encoder<'a>(
 /// Plays: the GPU to draw with: a low-power integrated one on an Intel
 /// Mac. On Apple Silicon, there is only ever one GPU, so this is
 /// `metal::Device::system_default()`.
-fn default_device() -> Option<metal::Device> {
+pub(crate) fn default_device() -> Option<metal::Device> {
     let mut devices = metal::Device::all();
     devices.sort_by_key(|device| (device.is_removable(), device.is_low_power()));
     devices.pop()

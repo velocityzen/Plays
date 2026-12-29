@@ -2891,7 +2891,7 @@ where
     }
 }
 
-unsafe fn display_id_for_screen(screen: id) -> CGDirectDisplayID {
+pub(crate) unsafe fn display_id_for_screen(screen: id) -> CGDirectDisplayID {
     unsafe {
         let device_description = NSScreen::deviceDescription(screen);
         let screen_number_key: id = NSString::alloc(nil).init_str("NSScreenNumber");

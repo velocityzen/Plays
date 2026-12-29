@@ -3,10 +3,13 @@
 //! The property list of an app contains its document types. Finder offers the
 //! app for files of these types, and shows their icons. The property list also
 //! declares the type identifiers that macOS does not always know.
+//!
+//! The Quick Look extension has a list of its own, with the types that it
+//! previews.
 
 use std::fmt::Write;
 
-use crate::{FORMATS, Format, Kind, MacType};
+use crate::{FORMATS, Format, Kind, MacType, format_of};
 
 /// Returns the names of the icons for the document types, with the kind of
 /// each format.
@@ -59,6 +62,66 @@ pub fn document_types() -> String {
     plist.push_str("\t</array>\n</dict>\n</plist>\n");
     plist
 }
+
+/// The formats that the Quick Look extension previews, by extension, with the
+/// type identifiers that other apps declare for them.
+///
+/// macOS cannot preview these formats, or only some of the files. It asks the
+/// extension only for the exact identifiers, so the identifiers of the other
+/// apps are necessary: if such an app is installed, its files have them.
+const PREVIEWED: &[(&str, &[&str])] = &[
+    // macOS plays few of the codecs that these files have.
+    ("avi", &["io.iina.avi"]),
+    ("flv", &["io.iina.flash"]),
+    ("mkv", &["com.firecore.fileformat.mkv", "io.iina.mkv"]),
+    ("mxf", &[]),
+    ("ogv", &["io.iina.ogg-video"]),
+    ("vob", &["io.iina.vob"]),
+    ("webm", &["io.iina.webm"]),
+    ("wmv", &["io.iina.wmv"]),
+    ("ape", &["io.iina.ape"]),
+    ("mka", &["io.iina.mka"]),
+    ("weba", &[]),
+    ("wma", &["io.iina.wma"]),
+    ("wv", &["io.iina.wv"]),
+];
+
+/// Returns the type identifiers of the files that the Quick Look extension
+/// previews. macOS previews the files of all other formats itself.
+pub fn previewed() -> Vec<&'static str> {
+    PREVIEWED
+        .iter()
+        .flat_map(|(extension, others)| {
+            let own = format_of(extension).and_then(|format| format.mac);
+            own.map(MacType::id)
+                .into_iter()
+                .chain(others.iter().copied())
+        })
+        .collect()
+}
+
+/// Returns the types that the Quick Look extension previews as an XML property
+/// list.
+///
+/// Merge the result into the `NSExtensionAttributes` in the `Info.plist` of
+/// the extension.
+pub fn preview_types() -> String {
+    let mut plist = String::from(PREVIEW_HEADER);
+    list(&mut plist, 1, "QLSupportedContentTypes", &previewed());
+    plist.push_str("</dict>\n</plist>\n");
+    plist
+}
+
+const PREVIEW_HEADER: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Written by script/file-types from crates/file-types; merged into the
+     Quick Look extension's Info.plist by script/bundle-macos.
+
+     The files the space key in Finder previews with Plays: macOS can't play
+     them. Quick Look takes only exact type IDs, so other apps' are here. -->
+<plist version="1.0">
+<dict>
+"#;
 
 const HEADER: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

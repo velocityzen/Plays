@@ -1,7 +1,7 @@
 //! Writes the files that macOS and Linux need to offer Plays for its formats.
 //!
 //! ```text
-//! file-types write ICONS MIME_ICONS DOCUMENT_TYPES DESKTOP_FILE [--font FILE]
+//! file-types write ICONS MIME_ICONS DOCUMENT_TYPES PREVIEW_TYPES DESKTOP_FILE [--font FILE]
 //! file-types iconsets ICONS FOLDER
 //! ```
 //!
@@ -10,6 +10,8 @@
 //! - an SVG icon for each format in the folder `ICONS`
 //! - an SVG icon for each MIME type in the folder `MIME_ICONS`
 //! - the document types for macOS in the file `DOCUMENT_TYPES`
+//! - the types that the Quick Look extension previews in the file
+//!   `PREVIEW_TYPES`
 //! - the MIME types in the existing desktop file `DESKTOP_FILE`
 //!
 //! All other SVG files in the two folders are removed. The labels on the icons
@@ -35,15 +37,16 @@ use crate::icon::Labels;
 
 type Result<T> = std::result::Result<T, String>;
 
-const USAGE: &str = "usage: file-types write ICONS MIME_ICONS DOCUMENT_TYPES DESKTOP_FILE \
-                     [--font FILE]\n       file-types iconsets ICONS FOLDER";
+const USAGE: &str = "usage: file-types write ICONS MIME_ICONS DOCUMENT_TYPES PREVIEW_TYPES \
+                     DESKTOP_FILE [--font FILE]\n       file-types iconsets ICONS FOLDER";
 
 /// Where `write` writes: the folders of the formats' icons and the MIME
-/// types', the document types and the desktop file.
+/// types', the document types, the types previewed and the desktop file.
 struct Written<'a> {
     icons: &'a Path,
     mime_icons: &'a Path,
     document_types: &'a Path,
+    preview_types: &'a Path,
     desktop_file: &'a Path,
 }
 
@@ -56,6 +59,7 @@ fn main() -> ExitCode {
             icons,
             mime_icons,
             document_types,
+            preview_types,
             desktop_file,
             font @ ..,
         ] => {
@@ -63,6 +67,7 @@ fn main() -> ExitCode {
                 icons: Path::new(icons),
                 mime_icons: Path::new(mime_icons),
                 document_types: Path::new(document_types),
+                preview_types: Path::new(preview_types),
                 desktop_file: Path::new(desktop_file),
             };
             match font {
@@ -110,14 +115,17 @@ fn write(to: &Written, font: Option<&Path>) -> Result<()> {
     replace_svgs(to.mime_icons, by_mime)?;
     let document_types = to.document_types;
     fs::write(document_types, macos::document_types()).map_err(at(document_types))?;
+    let preview_types = to.preview_types;
+    fs::write(preview_types, macos::preview_types()).map_err(at(preview_types))?;
     let desktop = to.desktop_file;
     let desktop_file = fs::read_to_string(desktop).map_err(at(desktop))?;
     fs::write(desktop, linux::desktop_file(&desktop_file)).map_err(at(desktop))?;
     println!(
-        "Wrote {} icons, {} for Linux's MIME types, {} and {}",
+        "Wrote {} icons, {} for Linux's MIME types, {}, {} and {}",
         icons.len(),
         linux::icons().len(),
         document_types.display(),
+        preview_types.display(),
         desktop.display()
     );
     Ok(())

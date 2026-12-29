@@ -106,6 +106,8 @@ asks, allow incoming connections. Without them, Plays cannot reach PlayCast.
 - `script/bundle-macos` creates `target/release/Plays.app`, which includes
   FFmpeg. Its icon is orange-yellow, unless you add `--release`. Xcode 26 or
   later compiles the icon in each color of `resources/macos/icon-colors.tsv`.
+  To try the Quick Look extension, open the app once, and then run
+  `qlmanage -r cache`.
 - `script/sign-macos APP|DMG` signs with the Developer ID and notarizes. The
   variable `NOTARY_PROFILE` contains the name of the `notarytool` profile.
 - `script/install-linux [--uninstall]` installs into `~/.local`, or into

@@ -1,0 +1,91 @@
+[package]
+name = "quick-look"
+version = "0.1.0"
+edition = "2024"
+description = "The Quick Look extension of Plays: the space key in Finder plays the formats macOS can't (macOS)"
+license = "MIT"
+publish = false
+
+[lints]
+workspace = true
+
+# It's empty on other systems.
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+# The texts of its errors.
+ffmpeg-safe = { workspace = true }
+# The video in a view of its own, without a window of gpui's.
+gpui = { workspace = true }
+log = { workspace = true }
+# The player, as the app has it.
+media = { workspace = true }
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "objc2-core-foundation",
+    "objc2-quartz-core",
+    "NSAccessibilityProtocols",
+    "NSAnimation",
+    "NSAppearance",
+    "NSApplication",
+    "NSButton",
+    "NSButtonCell",
+    "NSCell",
+    "NSColor",
+    "NSControl",
+    "NSEvent",
+    "NSFont",
+    "NSFontDescriptor",
+    "NSGraphics",
+    "NSImage",
+    "NSImageCell",
+    "NSImageView",
+    "NSNibDeclarations",
+    "NSParagraphStyle",
+    "NSResponder",
+    "NSScreen",
+    "NSSlider",
+    "NSText",
+    "NSTextField",
+    "NSTrackingArea",
+    "NSUserInterfaceItemIdentification",
+    "NSView",
+    "NSViewController",
+    "NSVisualEffectView",
+    "NSWindow",
+] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "CFCGTypes",
+] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "block2",
+    "objc2-core-foundation",
+    "NSArray",
+    "NSBundle",
+    "NSCoder",
+    "NSData",
+    "NSDate",
+    "NSError",
+    "NSGeometry",
+    "NSNotification",
+    "NSObject",
+    "NSRunLoop",
+    "NSString",
+    "NSTimer",
+    "NSURL",
+] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = [
+    "std",
+    "CALayer",
+] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+# Random sizes, for the places of the parts.
+hegeltest = { workspace = true }
+# The files the tests play.
+media = { workspace = true, features = ["testing"] }
+
+[build-dependencies]
+ffmpeg-link = { workspace = true }

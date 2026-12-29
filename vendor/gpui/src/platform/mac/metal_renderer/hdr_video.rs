@@ -39,6 +39,25 @@ const EDR_LINGER_FRAMES: u32 = 120;
 /// AppKit's `NSDisplayGamutP3`, a screen that shows P3's colors.
 const DISPLAY_GAMUT_P3: i64 = 2;
 
+/// Plays: how many times brighter than SDR white `screen`, an `NSScreen`,
+/// can show right now, and its primaries, P3's where it shows them, BT.709's
+/// otherwise. Without a screen, 1 and BT.709's.
+pub(crate) fn light_of(screen: cocoa::base::id) -> (f32, Primaries) {
+    if screen.is_null() {
+        return (1.0, Primaries::Bt709);
+    }
+    unsafe {
+        let headroom: f64 = msg_send![screen, maximumExtendedDynamicRangeColorComponentValue];
+        let p3: cocoa::base::BOOL = msg_send![screen, canRepresentDisplayGamut: DISPLAY_GAMUT_P3];
+        let primaries = if p3 == YES {
+            Primaries::DisplayP3
+        } else {
+            Primaries::Bt709
+        };
+        ((headroom as f32).max(1.0), primaries)
+    }
+}
+
 impl MetalRenderer {
     /// Plays: how bright the screen can go now, relative to SDR white, as
     /// last read.
@@ -64,22 +83,7 @@ impl MetalRenderer {
     /// P3's where it shows them, BT.709's otherwise. Without a screen, 1
     /// and BT.709's.
     pub(super) fn read_screen(&mut self) {
-        let screen = self.screen();
-        if screen.is_null() {
-            (self.edr_headroom, self.screen_primaries) = (1.0, Primaries::Bt709);
-            return;
-        }
-        unsafe {
-            let headroom: f64 = msg_send![screen, maximumExtendedDynamicRangeColorComponentValue];
-            self.edr_headroom = (headroom as f32).max(1.0);
-            let p3: cocoa::base::BOOL =
-                msg_send![screen, canRepresentDisplayGamut: DISPLAY_GAMUT_P3];
-            self.screen_primaries = if p3 == YES {
-                Primaries::DisplayP3
-            } else {
-                Primaries::Bt709
-            };
-        }
+        (self.edr_headroom, self.screen_primaries) = light_of(self.screen());
     }
 
     /// The screen the window is on, or nil.

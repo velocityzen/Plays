@@ -5490,6 +5490,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a993555f31e5a609f617c12db6250dedcac1b0a85076912c436e6fc9b2c8e6a3"
 
 [[package]]
+name = "quick-look"
+version = "0.1.0"
+dependencies = [
+ "block2",
+ "ffmpeg-link",
+ "ffmpeg-safe",
+ "gpui",
+ "hegeltest",
+ "log",
+ "media",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-core-foundation",
+ "objc2-foundation",
+ "objc2-quartz-core",
+]
+
+[[package]]
 name = "quick-xml"
 version = "0.41.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

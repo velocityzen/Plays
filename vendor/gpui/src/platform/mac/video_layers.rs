@@ -224,6 +224,12 @@ impl VideoLayers {
         shown
     }
 
+    /// Draw frames as the screen refreshes again, once those a `place` put
+    /// `with_transaction` are where they stay.
+    pub(crate) fn settle(&mut self) {
+        self.state.lock().resizing = false;
+    }
+
     /// Draw the layers' frames as `display` refreshes, while there are
     /// any; none to stop, as while the window doesn't show.
     pub(crate) fn follow(&mut self, display: Option<CGDirectDisplayID>) {
@@ -582,4 +588,4 @@ pub(crate) fn scene_of(
 
 #[cfg(test)]
 #[path = "tests/video_layers.rs"]
-mod tests;
+pub(super) mod tests;

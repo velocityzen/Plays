@@ -16,6 +16,9 @@ pub mod metal_renderer;
 // Plays: videos drawn in layers of their own, off the main thread.
 #[cfg(not(feature = "macos-blade"))]
 mod video_layers;
+// Plays: a video in a view of an app without a gpui window.
+#[cfg(not(feature = "macos-blade"))]
+mod hosted_video;
 
 use core_video::image_buffer::CVImageBuffer;
 #[cfg(not(feature = "macos-blade"))]
@@ -60,6 +63,8 @@ use std::{
 pub(crate) use dispatcher::*;
 pub(crate) use display::*;
 pub(crate) use display_link::*;
+#[cfg(not(feature = "macos-blade"))]
+pub use hosted_video::HostedVideo;
 pub(crate) use keyboard::*;
 pub(crate) use platform::*;
 pub(crate) use window::*;

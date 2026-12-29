@@ -43,10 +43,17 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 if [ "${target##*.}" = app ]; then
-    # The bundle as a whole, its one executable with it; the hardened
-    # runtime needs no exceptions, as Plays makes no code as it runs and
-    # loads no library it isn't built with. A secure timestamp, for
-    # notarizing.
+    # The Quick Look extension first, as the app's signature seals it, with
+    # the entitlements script/bundle-macos signed it with. Then the bundle as
+    # a whole, its own executable with it. The hardened runtime needs no
+    # exceptions, as Plays makes no code as it runs and loads no library it
+    # isn't built with. A secure timestamp, for notarizing.
+    preview=$target/Contents/PlugIns/PlaysPreview.appex
+    if [ -d "$preview" ]; then
+        codesign --display --xml --entitlements "$work/entitlements.plist" "$preview"
+        codesign --force --options runtime --timestamp --sign "$identity" \
+            --entitlements "$work/entitlements.plist" ${keychain[@]+"${keychain[@]}"} "$preview"
+    fi
     codesign --force --options runtime --timestamp --sign "$identity" \
         ${keychain[@]+"${keychain[@]}"} "$target"
     codesign --verify --strict --deep --verbose=2 "$target"
