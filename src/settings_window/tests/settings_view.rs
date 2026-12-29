@@ -416,6 +416,7 @@ fn every_setting_shows_on_its_pane_by_its_title_in_the_order_listed() {
                 &fields::setting::FULL_SCREEN,
                 &fields::setting::MENU_BAR_ICON,
                 &fields::setting::HIDE_FROM_DOCK,
+                &fields::setting::GET_INFO_DETAILS,
             ];
             if !cfg!(target_os = "macos") && mac.iter().any(|mac| mac.key == field.key) {
                 continue;

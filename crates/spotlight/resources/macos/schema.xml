@@ -1,9 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Written by script/file-types from crates/file-types.
 
-     What the Spotlight importer of Plays says about a file, besides what macOS
-     defines (crates/spotlight/src/attributes.rs). Finder's Get Info shows the
-     attributes under displayattrs. Their names are in en.lproj/schema.strings. -->
+     What Plays says about a file, besides what macOS defines
+     (crates/finder-details/src/attributes.rs). Finder's Get Info shows the
+     attributes under displayattrs. Their names are in en.lproj/schema.strings.
+
+     The importer does not read the last types, which macOS keeps for itself:
+     Plays writes the values into those files. -->
 <schema version="1.0" xmlns="http://www.apple.com/metadata"
 	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
 	xsi:schemaLocation="http://www.apple.com/metadata file:///System/Library/Frameworks/CoreServices.framework/Frameworks/Metadata.framework/Resources/MetadataSchema.xsd">
@@ -444,6 +447,42 @@
 			</allattrs>
 			<displayattrs>
 				com_2dubs_plays_audio
+				com_2dubs_plays_chapters
+				com_2dubs_plays_container
+			</displayattrs>
+		</type>
+		<type name="com.apple.quicktime-movie">
+			<allattrs>
+				com_2dubs_plays_video
+				com_2dubs_plays_hdr
+				com_2dubs_plays_audio
+				com_2dubs_plays_subtitles
+				com_2dubs_plays_chapters
+				com_2dubs_plays_container
+			</allattrs>
+			<displayattrs>
+				com_2dubs_plays_video
+				com_2dubs_plays_hdr
+				com_2dubs_plays_audio
+				com_2dubs_plays_subtitles
+				com_2dubs_plays_chapters
+				com_2dubs_plays_container
+			</displayattrs>
+		</type>
+		<type name="public.mpeg-4">
+			<allattrs>
+				com_2dubs_plays_video
+				com_2dubs_plays_hdr
+				com_2dubs_plays_audio
+				com_2dubs_plays_subtitles
+				com_2dubs_plays_chapters
+				com_2dubs_plays_container
+			</allattrs>
+			<displayattrs>
+				com_2dubs_plays_video
+				com_2dubs_plays_hdr
+				com_2dubs_plays_audio
+				com_2dubs_plays_subtitles
 				com_2dubs_plays_chapters
 				com_2dubs_plays_container
 			</displayattrs>

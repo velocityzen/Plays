@@ -2337,6 +2337,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c66915cc5391097de7a2b0b972e8505aa33c0df401fd3a6811dbdb32881ba48"
 
 [[package]]
+name = "finder-details"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "ffmpeg-link",
+ "file-types",
+ "libc",
+ "media",
+ "plist",
+ "test-hooks",
+]
+
+[[package]]
 name = "flate2"
 version = "1.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5204,6 +5217,7 @@ dependencies = [
  "ffmpeg-safe",
  "file-types",
  "filters",
+ "finder-details",
  "full_moon",
  "futures",
  "gpui",
@@ -6728,6 +6742,7 @@ dependencies = [
  "ffmpeg-link",
  "ffmpeg-next",
  "ffmpeg-safe",
+ "finder-details",
  "media",
  "objc2-core-foundation",
 ]

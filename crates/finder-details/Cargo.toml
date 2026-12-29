@@ -1,0 +1,29 @@
+[package]
+name = "finder-details"
+version = "0.1.0"
+edition = "2024"
+description = "What Finder's Get Info shows about a video or a song: the texts, and writing them into the files that macOS reads itself (macOS)"
+license = "MIT"
+publish = false
+
+[lints]
+workspace = true
+
+# It's empty on other systems.
+[target.'cfg(target_os = "macos")'.dependencies]
+anyhow = { workspace = true }
+# Which files macOS reads itself.
+file-types = { workspace = true }
+libc = { workspace = true }
+# What a file contains, as `plays info` says it.
+media = { workspace = true }
+# The values, as Spotlight reads them.
+plist = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+# The files the tests read.
+media = { workspace = true, features = ["testing"] }
+test-hooks = { workspace = true, features = ["testing"] }
+
+[build-dependencies]
+ffmpeg-link = { workspace = true }

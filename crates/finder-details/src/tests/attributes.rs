@@ -205,8 +205,8 @@ fn a_film_says_its_size_colors_tracks_and_chapters() {
 
 #[test]
 fn finder_knows_the_rows_of_plays_and_their_names() {
-    let schema = include_str!("../../resources/macos/schema.xml");
-    let names = include_str!("../../resources/macos/en.lproj/schema.strings");
+    let schema = include_str!("../../../spotlight/resources/macos/schema.xml");
+    let names = include_str!("../../../spotlight/resources/macos/en.lproj/schema.strings");
     let film = attributes(&film());
     let own: Vec<_> = film
         .iter()
@@ -399,6 +399,40 @@ fn a_profile_and_a_title_do_not_repeat_what_is_said() {
     assert_eq!(
         line("aac", Some("LC"), Some("")),
         "English · AAC LC 7.1 · 48 kHz"
+    );
+}
+
+#[test]
+fn an_mp4_is_not_called_quicktime() {
+    let format = |format: &str, brand: Option<&str>| {
+        let brand = brand.map(|brand| ("major_brand".to_owned(), brand.to_owned()));
+        let probe = Probe {
+            format: format.into(),
+            tags: brand.into_iter().collect(),
+            ..file(Vec::new())
+        };
+        of(&probe, "com_2dubs_plays_container")
+    };
+    assert_eq!(format("QuickTime / MOV", Some("isom")), text("MP4"));
+    assert_eq!(format("QuickTime / MOV", Some("mp42")), text("MP4"));
+    let movie = text("QuickTime / MOV");
+    assert_eq!(format("QuickTime / MOV", Some("qt  ")), movie);
+    assert_eq!(format("QuickTime / MOV", None), movie, "an old one");
+    let other = text("Matroska / WebM");
+    assert_eq!(format("Matroska / WebM", Some("isom")), other);
+}
+
+#[test]
+fn channels_in_an_uncommon_order_are_counted() {
+    let film = file(vec![sound(
+        "pcm_s16le",
+        Some("2 channels (FR+FL)"),
+        2,
+        8000,
+    )]);
+    assert_eq!(
+        of(&film, "com_2dubs_plays_audio"),
+        text("PCM 2 channels · 8 kHz")
     );
 }
 

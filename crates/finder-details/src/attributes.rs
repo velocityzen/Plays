@@ -119,7 +119,13 @@ fn codecs(probe: &Probe) -> Vec<String> {
 
 /// The format of the file and its bit rate: `Matroska / WebM · 23.9 Mb/s`.
 fn container(probe: &Probe) -> String {
-    joined([Some(probe.format.clone()), probe.bit_rate.map(bit_rate)])
+    let brand = probe.tags.get("major_brand").map(|brand| brand.trim());
+    let format = match brand {
+        // FFmpeg has one name for both.
+        Some(brand) if brand != "qt" && probe.format == "QuickTime / MOV" => "MP4",
+        _ => &probe.format,
+    };
+    joined([Some(format.to_owned()), probe.bit_rate.map(bit_rate)])
 }
 
 /// The colors as macOS names them for other videos: `BT.2020 PQ`.
@@ -232,7 +238,7 @@ fn channels(audio: &AudioProbe) -> Option<String> {
         return (audio.channels > 0).then(|| format!("{} channels", audio.channels));
     };
     // Where the speakers at the side stand does not matter here.
-    let name = layout.split('(').next().unwrap_or(layout);
+    let name = layout.split('(').next().unwrap_or(layout).trim_end();
     Some(match name {
         "mono" => "Mono".to_owned(),
         "stereo" => "Stereo".to_owned(),

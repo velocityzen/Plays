@@ -63,9 +63,10 @@ impl Pane for PlaybackPane {
     }
 }
 
-/// What files do as they open, several at once too.
+/// What files do as they open, several at once too; and on macOS, whether
+/// Finder shows their details.
 fn opening_rows(s: &Settings) -> Vec<Row> {
-    vec![
+    let mut rows = vec![
         row_for(
             &setting::AUTOPLAY,
             None,
@@ -92,7 +93,23 @@ fn opening_rows(s: &Settings) -> Vec<Row> {
             Switch::new("loop", s.loop_by_default)
                 .on_toggle(|&on, _, cx| set(&setting::LOOP_BY_DEFAULT, on, cx)),
         ),
-    ]
+    ];
+    if cfg!(target_os = "macos") {
+        rows.push(get_info_row(s));
+    }
+    rows
+}
+
+/// The details of MP4 and MOV files in Finder, which macOS shows only if the
+/// files have them.
+fn get_info_row(s: &Settings) -> Row {
+    row_for(
+        &setting::GET_INFO_DETAILS,
+        Some("Plays writes them into the files that it opens, beside their content".into()),
+        Switch::new("get-info-details", s.get_info_details)
+            .on_toggle(|&on, _, cx| set(&setting::GET_INFO_DETAILS, on, cx)),
+    )
+    .found_by(["finder", "codecs", "metadata", "spotlight"])
 }
 
 /// Whether the next episode plays once a video ends, and the countdown to

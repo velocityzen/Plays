@@ -174,7 +174,7 @@ fn the_importer_reads_what_macos_does_not() {
 }
 
 #[test]
-fn get_info_has_the_rows_of_each_imported_type() {
+fn get_info_has_the_rows_of_each_type_that_gets_details() {
     let schema = macos::importer_schema();
     let rows = |id: &str| -> Vec<&str> {
         let start = format!("<type name=\"{id}\">");
@@ -186,7 +186,7 @@ fn get_info_has_the_rows_of_each_imported_type() {
         let shown = shown.split("</displayattrs>").next().unwrap();
         shown.split_whitespace().collect()
     };
-    for (id, kind) in macos::imported() {
+    for (id, kind) in macos::with_rows() {
         let rows = rows(id);
         assert!(rows.contains(&"com_2dubs_plays_audio"), "{id}");
         let film = rows.contains(&"com_2dubs_plays_video");
@@ -199,7 +199,26 @@ fn get_info_has_the_rows_of_each_imported_type() {
         }
     }
     let types = schema.matches("<type name=").count();
-    assert_eq!(types, macos::imported().len(), "and no other");
+    assert_eq!(types, macos::with_rows().len(), "and no other");
+}
+
+#[test]
+fn details_are_written_only_into_what_macos_reads_itself() {
+    let stored: Vec<_> = (FORMATS.iter())
+        .filter(|format| macos::stores_details(format))
+        .collect();
+    let extensions: Vec<_> = stored.iter().map(|format| format.extension()).collect();
+    assert_eq!(extensions, ["mov", "mp4"]);
+    let imported = macos::imported();
+    let rows = macos::with_rows();
+    for format in stored {
+        let row = (format.mac.unwrap().id(), format.kind);
+        assert!(rows.contains(&row), "{}", format.name);
+        assert!(!imported.contains(&row), "{}: read twice", format.name);
+    }
+    for extension in ["mkv", "m4v", "ts", "mp3"] {
+        assert!(!macos::stores_details(format_of(extension).unwrap()));
+    }
 }
 
 #[test]

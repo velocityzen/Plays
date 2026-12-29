@@ -39,6 +39,23 @@ fn turning_the_countdown_to_the_next_episode_off_and_on_sets_it(cx: &mut TestApp
     assert!(on(&mut settings), "on again");
 }
 
+/// It changes files of the user, so only they turn it on.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn details_in_get_info_are_off_until_turned_on(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let mut settings = open_settings(&mut cx);
+    let on =
+        |cx: &mut VisualTestContext| cx.update(|_, cx| cx.global::<Settings>().get_info_details);
+    click(&mut settings, "pane-Playback");
+    testing::scroll_to(&mut settings, "get-info-details");
+    assert!(!on(&mut settings), "off by default");
+    click(&mut settings, "get-info-details");
+    assert!(on(&mut settings));
+    click(&mut settings, "get-info-details");
+    assert!(!on(&mut settings), "off again");
+}
+
 #[gpui::test]
 fn several_files_open_as_a_playlist_blocks_or_windows_as_picked(cx: &mut TestAppContext) {
     let (_, mut cx) = testing::start(cx);

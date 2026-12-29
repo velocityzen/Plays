@@ -16,6 +16,8 @@ workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 ffmpeg-next = { workspace = true }
 ffmpeg-safe = { workspace = true }
+# The texts for the rows.
+finder-details = { workspace = true }
 # What a file contains, as `plays info` says it.
 media = { workspace = true }
 objc2-core-foundation = { version = "0.3", default-features = false, features = [

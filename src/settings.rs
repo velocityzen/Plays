@@ -91,6 +91,12 @@ pub struct Settings {
     /// file.
     pub gapless: bool,
     pub loop_by_default: bool,
+    /// Whether the app writes the details of the MP4 and MOV files that it
+    /// opens into the files, so that Get Info of Finder shows them. This is
+    /// only for macOS.
+    ///
+    /// The default is `false`, because this changes files of the user.
+    pub get_info_details: bool,
     /// Whether new blocks play every file at the same loudness.
     pub same_loudness: bool,
     /// The equalizer that new blocks start with.
@@ -230,6 +236,7 @@ impl Default for Settings {
             next_episode_countdown: true,
             gapless: true,
             loop_by_default: false,
+            get_info_details: false,
             same_loudness: false,
             equalizer: media::Equalizer::default(),
             resume_files: true,

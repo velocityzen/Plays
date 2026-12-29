@@ -17,9 +17,8 @@ use objc2_core_foundation::{
     CFUUIDBytes, HRESULT, LPVOID, ULONG,
 };
 
+use finder_details::{Value, attributes};
 use media::probe::Probe;
-
-use crate::attributes::{Value, attributes};
 
 /// The id of the factory function, which `Info.plist` has too.
 const FACTORY: [u8; 16] = [

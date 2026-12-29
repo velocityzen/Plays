@@ -74,6 +74,9 @@ pub(super) mod effects;
 pub(super) mod equalizer_window;
 #[path = "failed.rs"]
 pub(super) mod failed;
+#[cfg(target_os = "macos")]
+#[path = "get_info+macos.rs"]
+mod get_info;
 #[path = "inspect.rs"]
 pub(super) mod inspect;
 #[path = "loudness.rs"]
@@ -225,6 +228,10 @@ pub struct Block {
     pub(super) syncing: Option<sync::Syncing>,
     /// The sounds whose loudness is measured, stopped as they're let go of.
     measuring: Vec<loudness::Measuring>,
+    /// The opening ([`openings`](Self::openings)) whose file has its details
+    /// for Finder, or gets them now (`follow_get_info`).
+    #[cfg(target_os = "macos")]
+    details_stored: Option<u64>,
     /// The clip being saved, whatever it plays meanwhile, stopped as it's
     /// let go.
     clip: Option<clip::Saving>,
@@ -510,6 +517,8 @@ impl Block {
             recap: recap::Recap::default(),
             syncing: None,
             measuring: Vec::new(),
+            #[cfg(target_os = "macos")]
+            details_stored: None,
             clip: None,
             picked,
             added,
@@ -1024,6 +1033,8 @@ impl Block {
         self.watch_cues(cx);
         self.tell_changes(cx);
         self.follow_loudness(cx);
+        #[cfg(target_os = "macos")]
+        self.follow_get_info(cx);
         if events::positions_wanted(cx) {
             events::moved(self.id, self.position(), cx);
         }

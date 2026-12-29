@@ -448,6 +448,12 @@ settings! {
     OPEN_IN_NEW_WINDOW = ("open_in_new_window", "Open in a new window", "Playback", Kind::Toggle),
     RESUME_FILES = ("resume_files", "Resume files where they were left", "Playback", Kind::Toggle),
     LOOP_BY_DEFAULT = ("loop_by_default", "Loop new files", "Playback", Kind::Toggle),
+    GET_INFO_DETAILS = (
+        "get_info_details",
+        "Show details of MP4 and MOV in Get Info",
+        "Playback",
+        Kind::Toggle,
+    ),
     PLAY_NEXT_EPISODE = ("play_next_episode", "Play the next episode", "Playback", Kind::Toggle),
     NEXT_EPISODE_COUNTDOWN = (
         "next_episode_countdown",

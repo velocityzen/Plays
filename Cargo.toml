@@ -56,6 +56,7 @@ ffmpeg-safe = { path = "crates/ffmpeg-safe" }
 # Without the tool.
 file-types = { path = "crates/file-types", default-features = false }
 filters = { path = "crates/filters" }
+finder-details = { path = "crates/finder-details" }
 hdr = { path = "crates/hdr" }
 keychain = { path = "crates/keychain" }
 network = { path = "crates/network" }
@@ -150,6 +151,8 @@ updater = { path = "crates/updater", default-features = false }
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = { workspace = true }
 core-video = { workspace = true }
+# The details of MP4 and MOV files, for Finder's Get Info.
+finder-details = { workspace = true }
 # The Metal gpui draws with, for Picture in Picture's frames
 # (`pip::compose`).
 metal = { workspace = true }

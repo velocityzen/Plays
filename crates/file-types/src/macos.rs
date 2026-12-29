@@ -6,7 +6,8 @@
 //!
 //! The Quick Look extension has a list of its own, with the types that it
 //! previews. The Spotlight importer has one with the types that it reads, and a
-//! schema with the rows that Finder's Get Info shows for them.
+//! schema with the rows that Finder's Get Info shows for them, and for the files
+//! that Plays writes the details into.
 
 use std::fmt::Write;
 
@@ -150,6 +151,25 @@ pub fn imported() -> Vec<(&'static str, Kind)> {
         .collect()
 }
 
+/// The formats that macOS reads for Spotlight itself, and whose files can get the
+/// rows of Plays in another way: Plays writes the details into the files.
+const STORED: &[&str] = &["mov", "mp4"];
+
+/// Returns `true` if Plays can write the details of a file of this `format` into
+/// the file, for Finder's Get Info.
+pub fn stores_details(format: &Format) -> bool {
+    STORED.contains(&format.extension())
+}
+
+/// Returns the type identifiers of the files that have the rows of Plays in Get
+/// Info, and the kind of each one: those that the importer reads, and those that
+/// Plays writes the details into.
+pub fn with_rows() -> Vec<(&'static str, Kind)> {
+    let stored = FORMATS.iter().filter(|format| stores_details(format));
+    let stored = stored.filter_map(|format| Some((format.mac?.id(), format.kind)));
+    imported().into_iter().chain(stored).collect()
+}
+
 /// Returns the types that the Spotlight importer reads as an XML property list.
 ///
 /// Merge the result into the `Info.plist` of the importer.
@@ -190,7 +210,7 @@ const ROWS: &[(&str, &str, bool)] = &[
 ///
 /// A type has the rows of the types it belongs to as well, such as
 /// `public.movie`. macOS defines those itself, and takes no second definition,
-/// so each type that the importer reads has one here.
+/// so each type [with rows](with_rows) has one here.
 pub fn importer_schema() -> String {
     let mut schema = String::from(SCHEMA_HEADER);
     schema.push_str("\t<attributes>\n");
@@ -201,7 +221,7 @@ pub fn importer_schema() -> String {
         );
     }
     schema.push_str("\t</attributes>\n\t<types>\n");
-    for (id, kind) in imported() {
+    for (id, kind) in with_rows() {
         let _ = writeln!(schema, "\t\t<type name=\"{id}\">");
         for list in ["allattrs", "displayattrs"] {
             let _ = writeln!(schema, "\t\t\t<{list}>");
@@ -221,9 +241,12 @@ pub fn importer_schema() -> String {
 const SCHEMA_HEADER: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <!-- Written by script/file-types from crates/file-types.
 
-     What the Spotlight importer of Plays says about a file, besides what macOS
-     defines (crates/spotlight/src/attributes.rs). Finder's Get Info shows the
-     attributes under displayattrs. Their names are in en.lproj/schema.strings. -->
+     What Plays says about a file, besides what macOS defines
+     (crates/finder-details/src/attributes.rs). Finder's Get Info shows the
+     attributes under displayattrs. Their names are in en.lproj/schema.strings.
+
+     The importer does not read the last types, which macOS keeps for itself:
+     Plays writes the values into those files. -->
 <schema version="1.0" xmlns="http://www.apple.com/metadata"
 	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
 	xsi:schemaLocation="http://www.apple.com/metadata file:///System/Library/Frameworks/CoreServices.framework/Frameworks/Metadata.framework/Resources/MetadataSchema.xsd">
