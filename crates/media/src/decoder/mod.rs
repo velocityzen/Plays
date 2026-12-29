@@ -612,14 +612,6 @@ fn run(
     if decoders.video.is_none() && decoders.audio.is_none() {
         bail!("no playable audio or video streams");
     }
-    // Sound with no picture FFmpeg reads shows one in its tags that FFmpeg
-    // passes over, else the one kept beside it. Video has none.
-    if cover.is_none() && decoders.video.is_none() {
-        let mp4 = cover_tag::is_mp4(input.format().name());
-        cover_file::show(source, shared, options.max_short_side, mp4);
-    } else if cover.is_none() {
-        shared.found_cover(None);
-    }
     // Picked once the files it's looking for are found, if it is.
     if looking.is_none() {
         let audio = decoders.selected(TrackKind::Audio);
@@ -648,6 +640,16 @@ fn run(
     shared.set_partway((switching.as_ref()).and_then(|switching| switching.partway));
     shared.set_info(info);
     shared.hooks().known(source);
+    // Sound with no picture FFmpeg reads shows one in its tags that FFmpeg
+    // passes over, else the one kept beside it. Video has none. Looked for
+    // only now, on a thread of its own: whoever sees its cover known, found
+    // or not, sees what the file holds too.
+    if cover.is_none() && decoders.video.is_none() {
+        let mp4 = cover_tag::is_mp4(input.format().name());
+        cover_file::show(source, shared, options.max_short_side, mp4);
+    } else if cover.is_none() {
+        shared.found_cover(None);
+    }
     if let Some(audio) = &mut decoders.audio {
         audio.due_from_the_start = start_offset.is_some();
     }

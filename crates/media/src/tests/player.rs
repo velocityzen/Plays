@@ -3087,6 +3087,35 @@ fn a_file_known_has_where_it_starts_known_and_so_its_previews() {
     gate.open();
 }
 
+/// Whether a file has a cover, found or not, is known only once what the
+/// file holds is: whoever finds its cover known can show it as what it is.
+#[test]
+fn a_file_is_known_before_its_cover_is_looked_for() {
+    let picture = crate::testing::root().join("resources/macos/dmg-background.tiff");
+    let beside = [("cover.tiff", fs::read(picture).unwrap())];
+    // Sound with a picture beside it, sound with none, and video, which
+    // has none to look for.
+    for (test, name, files) in [
+        ("known-covered", "tone.m4a", &beside[..]),
+        ("known-coverless", "tone.m4a", &[]),
+        ("known-video", "clip.mp4", &[]),
+    ] {
+        let path = made::in_own_folder(&crate::testing::fixture(name), test, files);
+        let gate = Arc::new(Gate::default());
+        (crate::decoder::HELD_KNOWN.lock().unwrap()).push((path.clone(), gate.clone()));
+        let mixer = Mixer::detached(48_000);
+        let player = Player::open(Source::File(path), Some(mixer), stepped(false, false));
+        gate.wait_reached(1);
+        let known = player.is_known();
+        let looked = (player.shared.covers_looked_for(), player.cover_known());
+        gate.open();
+        assert!(known, "{test}");
+        assert_eq!(looked, (0, false), "{test}: as the file is known");
+        crate::testing::until(|| player.cover_known());
+        assert_eq!(player.cover().is_some(), !files.is_empty(), "{test}");
+    }
+}
+
 /// Without a test's hooks, a player's previews look in its frame cache
 /// first. A test's look there as its thread's switch says.
 #[test]

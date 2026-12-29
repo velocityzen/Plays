@@ -638,7 +638,9 @@ impl Player {
     }
 
     /// Returns `true` if the player has finished its search for cover art.
-    /// Before that, a cover can still appear.
+    /// Before that, a cover can still appear. The search starts after
+    /// [`info`](Self::info) is known, so the information is always there when
+    /// this is `true`.
     pub fn cover_known(&self) -> bool {
         self.shared.cover_known()
     }

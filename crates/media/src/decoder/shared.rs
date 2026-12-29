@@ -933,7 +933,8 @@ impl Shared {
     }
 
     /// Returns `true` if the search for cover art is finished. Until then, a
-    /// cover can still appear.
+    /// cover can still appear. The search starts after [`info`](Self::info) is
+    /// known, so the information is always there when this is `true`.
     pub fn cover_known(&self) -> bool {
         self.cover_known.load(Ordering::Acquire)
     }

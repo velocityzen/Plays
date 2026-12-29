@@ -66,6 +66,10 @@ pub(super) trait Hooks {
     /// its packets yet.
     fn known(&self, _source: &Source) {}
 
+    /// The decode thread is to look for the cover of its file, one of sound
+    /// with none in its tags that FFmpeg reads.
+    fn looking_for_cover(&self) {}
+
     /// The cover file at `path` is to be opened.
     fn opening_cover(&self, _path: &Path) {}
 

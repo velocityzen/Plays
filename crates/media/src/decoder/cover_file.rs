@@ -38,6 +38,7 @@ const EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "tif", "tiff"];
 /// (`mp4`), else beside it. `shared` knows its cover once it has looked,
 /// found or not.
 pub(super) fn show(source: &Source, shared: &Arc<Shared>, max_short_side: Option<u32>, mp4: bool) {
+    shared.hooks().looking_for_cover();
     let Source::File(file) = source else {
         shared.found_cover(None);
         return;

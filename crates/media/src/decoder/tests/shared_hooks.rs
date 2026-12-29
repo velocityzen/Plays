@@ -90,6 +90,8 @@ pub(in crate::decoder) struct Hooked {
     followed: AtomicU64,
     /// How many times how long a refresh lasts was worked out.
     refreshes: AtomicUsize,
+    /// How many times it looked for the cover of its file.
+    covers_looked_for: AtomicUsize,
     /// Its search for the files beside its file, while there's one.
     looking: Mutex<Option<Arc<Work>>>,
     /// What its demux threads fill, while they're there.
@@ -176,6 +178,10 @@ impl Hooks for Hooked {
         if let Source::File(path) = source {
             crate::external::hooks::held(&HELD_KNOWN, path);
         }
+    }
+
+    fn looking_for_cover(&self) {
+        self.covers_looked_for.fetch_add(1, Ordering::Relaxed);
     }
 
     fn opening_cover(&self, path: &Path) {
@@ -403,6 +409,11 @@ impl Shared {
     /// reading a file on (`Demuxer::has_work`).
     pub fn demuxing(&self) -> bool {
         self.hooks().works_on(Demuxer::has_work)
+    }
+
+    /// How many times it started to look for the cover of its file.
+    pub fn covers_looked_for(&self) -> usize {
+        self.hooks().covers_looked_for.load(Ordering::Relaxed)
     }
 
     /// Whether its search for the files beside its file is done, or a
