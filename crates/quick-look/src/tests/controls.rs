@@ -25,6 +25,38 @@ fn the_width_decides_if_the_mode_is_not_known() {
     assert!(!plays_by_itself(None, 0.0));
 }
 
+/// The moves of a preview that is `place`, with a window of these levels.
+fn moves(mut place: Place, levels: &[isize]) -> Vec<Move> {
+    let mut moves = Vec::new();
+    for &level in levels {
+        let (next, moved) = place.at_level(level);
+        place = next;
+        moves.extend(moved);
+    }
+    moves
+}
+
+#[test]
+fn a_preview_leaves_the_panel_with_its_level() {
+    assert_eq!(moves(Place::Shown, &[0, 9, 9, 0, 0]), [Move::In, Move::Out]);
+    // The panel on the full screen.
+    assert_eq!(moves(Place::Shown, &[19, 19, 0]), [Move::In, Move::Out]);
+}
+
+#[test]
+fn a_preview_comes_back_into_the_panel() {
+    let there_and_back = [Move::In, Move::Out, Move::In];
+    assert_eq!(moves(Place::Shown, &[9, 0, 0, 9]), there_and_back);
+}
+
+#[test]
+fn a_preview_that_the_panel_never_had_does_not_move() {
+    // The user moved on before it was there, or it is in a window of an app.
+    assert_eq!(moves(Place::Shown, &[0, 0, 0]), []);
+    // Prepared in advance.
+    assert_eq!(moves(Place::Away, &[0, 9, 0]), []);
+}
+
 #[test]
 fn the_controls_leave_a_video_that_plays() {
     let start = Instant::now();

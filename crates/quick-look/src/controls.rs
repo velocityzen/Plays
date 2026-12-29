@@ -25,6 +25,49 @@ pub fn plays_by_itself(mode: Option<i32>, width: f64) -> bool {
     })
 }
 
+/// Where a preview is.
+///
+/// Quick Look tells a preview when it shows it. If the panel then shows the
+/// file of another extension, Quick Look says nothing, and it keeps the window
+/// of the preview, which still counts as visible. But the window then has the
+/// level of a normal window. In the panel, it has the level of the panel,
+/// which floats above all other windows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Place {
+    /// Quick Look does not show it, or prepares it in advance.
+    #[default]
+    Away,
+    /// Quick Look shows it, and it is not in the panel. It is in a window of
+    /// an app, or the panel does not have it yet.
+    Shown,
+    /// In the panel.
+    Panel,
+    /// The panel shows another file and keeps this preview, for when the user
+    /// comes back.
+    Left,
+}
+
+/// How a preview moved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Move {
+    /// Into the panel.
+    In,
+    /// Out of the panel.
+    Out,
+}
+
+impl Place {
+    /// Returns the place of a preview whose window has the level `level` now,
+    /// and how it moved there.
+    pub fn at_level(self, level: isize) -> (Self, Option<Move>) {
+        match (self, level > 0) {
+            (Self::Shown | Self::Left, true) => (Self::Panel, Some(Move::In)),
+            (Self::Panel, false) => (Self::Left, Some(Move::Out)),
+            _ => (self, None),
+        }
+    }
+}
+
 /// Decides when the controls over a video show.
 ///
 /// They show while the video is paused, while the pointer is over them, and

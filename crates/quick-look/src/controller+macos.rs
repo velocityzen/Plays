@@ -16,17 +16,13 @@ use objc2::runtime::{NSObject, NSObjectProtocol};
 use objc2::{
     ClassType, DefinedClass, Encode, MainThreadOnly, define_class, extern_protocol, msg_send, sel,
 };
-use objc2_app_kit::{
-    NSApplication, NSEventType, NSScreen, NSSlider, NSViewController, NSWindow,
-    NSWindowDidChangeOcclusionStateNotification, NSWindowOcclusionState,
-};
+use objc2_app_kit::{NSApplication, NSEventType, NSScreen, NSSlider, NSViewController};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{
-    NSBundle, NSError, NSNotification, NSNotificationCenter, NSRunLoop, NSRunLoopCommonModes,
-    NSString, NSTimer, NSURL,
+    NSBundle, NSError, NSRunLoop, NSRunLoopCommonModes, NSString, NSTimer, NSURL,
 };
 
-use crate::controls::plays_by_itself;
+use crate::controls::{Move, Place, plays_by_itself};
 use crate::layout::wanted_size;
 use crate::preview::{Content, Preview};
 use crate::sound::Sound;
@@ -83,20 +79,7 @@ pub struct Ivars {
     file: RefCell<Option<PathBuf>>,
     preview: RefCell<Option<Playing>>,
     timer: RefCell<Option<Retained<NSTimer>>>,
-    stage: Cell<Stage>,
-}
-
-/// Where the preview is.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum Stage {
-    /// Quick Look does not show it, or prepares it in advance.
-    #[default]
-    Away,
-    /// The user sees it.
-    OnScreen,
-    /// Another preview plays instead. The panel can keep this one, and come
-    /// back to it. The view does not disappear for AppKit.
-    Behind,
+    place: Cell<Place>,
 }
 
 /// The preview of a file.
@@ -144,16 +127,6 @@ define_class!(
             let view = PreviewView::new(frame, self, toggle, move_to, self.mtm());
             self.setView(&view);
             self.setPreferredContentSize(size);
-            // SAFETY: the method is below. The notification center lets go of
-            // the controller when the controller goes.
-            unsafe {
-                NSNotificationCenter::defaultCenter().addObserver_selector_name_object(
-                    self,
-                    sel!(windowSeen:),
-                    Some(NSWindowDidChangeOcclusionStateNotification),
-                    None,
-                );
-            }
         }
 
         #[unsafe(method(preparePreviewOfFileAtURL:completionHandler:))]
@@ -172,26 +145,8 @@ define_class!(
         fn view_will_disappear(&self) {
             // SAFETY: NSViewController's own.
             let _: () = unsafe { msg_send![super(self), viewWillDisappear] };
-            self.ivars().stage.set(Stage::Away);
+            self.ivars().place.set(Place::Away);
             self.close();
-        }
-
-        /// The panel shows a preview again that it kept. This is all that it
-        /// tells the preview.
-        #[unsafe(method(windowSeen:))]
-        fn window_seen(&self, notification: &NSNotification) {
-            if self.ivars().stage.get() != Stage::Behind {
-                return;
-            }
-            let Some(window) = self.view().window() else {
-                return;
-            };
-            let sender = notification.object();
-            if sender.is_some_and(|sender| ptr::eq(&*sender, (&raw const *window).cast()))
-                && is_seen(&window)
-            {
-                self.appear();
-            }
         }
 
         #[unsafe(method(togglePlaying:))]
@@ -250,9 +205,10 @@ impl PreviewController {
         self.start_ticking();
     }
 
-    /// The user sees the preview now. In the panel, the file plays.
+    /// Quick Look shows the preview. In the panel, the file plays once its
+    /// window is there, as the panel can move on before that.
     fn appear(&self) {
-        self.ivars().stage.set(Stage::OnScreen);
+        self.ivars().place.set(Place::Shown);
         let file = self.ivars().file.borrow().clone();
         if let Some(path) = file
             && self.ivars().preview.borrow().is_none()
@@ -260,8 +216,19 @@ impl PreviewController {
             self.start(&path, None);
         }
         self.start_ticking();
-        if plays_by_itself(self.mode(), self.view().bounds().size.width) {
-            self.play();
+    }
+
+    /// Plays or pauses if the preview came into the panel, or left it. Quick
+    /// Look does not tell the preview that the panel shows another file.
+    fn follow_panel(&self) {
+        let view = self.view();
+        let level = view.window().map_or(0, |window| window.level());
+        let (place, moved) = self.ivars().place.get().at_level(level);
+        self.ivars().place.set(place);
+        match moved {
+            Some(Move::In) if plays_by_itself(self.mode(), view.bounds().size.width) => self.play(),
+            Some(Move::Out) => self.pause(),
+            Some(Move::In) | None => {}
         }
     }
 
@@ -272,9 +239,7 @@ impl PreviewController {
             && !ptr::eq(&*before, self)
         {
             before.pause();
-            before.ivars().stage.set(Stage::Behind);
         }
-        self.ivars().stage.set(Stage::OnScreen);
         if let Some(playing) = self.ivars().preview.borrow_mut().as_mut() {
             playing.sound.play();
             playing.preview.play();
@@ -346,6 +311,10 @@ impl PreviewController {
         let Some(view) = self.preview_view() else {
             return;
         };
+        self.follow_panel();
+        if self.ivars().place.get() == Place::Left {
+            return;
+        }
         let now = Instant::now();
         let done = {
             let mut playing = self.ivars().preview.borrow_mut();
@@ -363,7 +332,7 @@ impl PreviewController {
         };
         if let Some(done) = done {
             done.call((ptr::null_mut(),));
-            if self.ivars().stage.get() == Stage::Away {
+            if self.ivars().place.get() == Place::Away {
                 // Prepared in advance: its first picture stays.
                 self.stop_ticking();
             }
@@ -380,14 +349,4 @@ impl PreviewController {
     fn screen_size(&self) -> CGSize {
         NSScreen::mainScreen(self.mtm()).map_or(NO_SCREEN, |screen| screen.visibleFrame().size)
     }
-}
-
-/// Returns `true` if the user sees `window`, which has the view of a preview.
-/// While the panel keeps a preview behind another one, that window waits in the
-/// corner of the panel.
-fn is_seen(window: &NSWindow) -> bool {
-    window
-        .occlusionState()
-        .contains(NSWindowOcclusionState::Visible)
-        && window.frame().origin != CGPoint::ZERO
 }
