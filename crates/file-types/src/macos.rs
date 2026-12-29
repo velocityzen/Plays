@@ -235,7 +235,8 @@ const PREVIEW_HEADER: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
      Quick Look extension's Info.plist by script/bundle-macos.
 
      The files the space key in Finder previews with Plays. Quick Look takes
-     only exact type IDs, so other apps' are here. -->
+     only exact type IDs, so other apps' are here. MP4 and QuickTime movies
+     are left out: macOS always shows them itself and asks no extension. -->
 <plist version="1.0">
 <dict>
 "#;
