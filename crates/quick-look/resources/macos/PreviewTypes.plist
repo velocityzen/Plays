@@ -3,19 +3,23 @@
 <!-- Written by script/file-types from crates/file-types; merged into the
      Quick Look extension's Info.plist by script/bundle-macos.
 
-     The files the space key in Finder previews with Plays: macOS can't play
-     them. Quick Look takes only exact type IDs, so other apps' are here. -->
+     The files the space key in Finder previews with Plays. Quick Look takes
+     only exact type IDs, so other apps' are here. -->
 <plist version="1.0">
 <dict>
 	<key>QLSupportedContentTypes</key>
 	<array>
+		<string>public.3gpp</string>
 		<string>public.avi</string>
 		<string>io.iina.avi</string>
 		<string>com.adobe.flash.video</string>
 		<string>io.iina.flash</string>
+		<string>public.avchd-mpeg-2-transport-stream</string>
+		<string>com.apple.m4v-video</string>
 		<string>org.matroska.mkv</string>
 		<string>com.firecore.fileformat.mkv</string>
 		<string>io.iina.mkv</string>
+		<string>public.mpeg</string>
 		<string>org.smpte.mxf</string>
 		<string>org.xiph.ogv</string>
 		<string>io.iina.ogg-video</string>

@@ -95,16 +95,17 @@ fn the_document_types_are_a_property_list_of_each_format() {
 }
 
 #[test]
-fn quick_look_previews_what_macos_cannot() {
+fn quick_look_previews_what_macos_leaves_to_it() {
     let previewed = macos::previewed();
-    for extension in ["mkv", "webm", "avi", "flv", "wmv", "mka", "wv"] {
+    for extension in [
+        "mkv", "webm", "avi", "flv", "wmv", "m4v", "mpg", "m2ts", "mka", "wv",
+    ] {
         let id = format_of(extension).unwrap().mac.unwrap().id();
         assert!(previewed.contains(&id), "{extension}");
     }
-    // macOS plays these itself.
-    for extension in [
-        "mp4", "mov", "m4v", "mpg", "ts", "mp3", "m4a", "flac", "wav",
-    ] {
+    // macOS never asks for the first two, and TypeScript files are ts too. The
+    // sounds are the same in macOS's own preview.
+    for extension in ["mp4", "mov", "ts", "mp3", "m4a", "flac", "wav"] {
         let id = format_of(extension).unwrap().mac.unwrap().id();
         assert!(!previewed.contains(&id), "{extension}");
     }

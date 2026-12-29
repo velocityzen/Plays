@@ -66,14 +66,23 @@ pub fn document_types() -> String {
 /// The formats that the Quick Look extension previews, by extension, with the
 /// type identifiers that other apps declare for them.
 ///
-/// macOS cannot preview these formats, or only some of the files. It asks the
+/// macOS cannot preview most of these formats, or only some of the files. It
+/// can play the others, but not with the colors of Plays. It asks the
 /// extension only for the exact identifiers, so the identifiers of the other
 /// apps are necessary: if such an app is installed, its files have them.
+///
+/// Three video formats are left out. macOS always shows MP4 and QuickTime
+/// movies itself, and never asks an extension. The extension `ts` is also the
+/// one of TypeScript source files, which have the same type identifier.
 const PREVIEWED: &[(&str, &[&str])] = &[
+    ("3gp", &[]),
     // macOS plays few of the codecs that these files have.
     ("avi", &["io.iina.avi"]),
     ("flv", &["io.iina.flash"]),
+    ("m2ts", &[]),
+    ("m4v", &[]),
     ("mkv", &["com.firecore.fileformat.mkv", "io.iina.mkv"]),
+    ("mpg", &[]),
     ("mxf", &[]),
     ("ogv", &["io.iina.ogg-video"]),
     ("vob", &["io.iina.vob"]),
@@ -117,8 +126,8 @@ const PREVIEW_HEADER: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <!-- Written by script/file-types from crates/file-types; merged into the
      Quick Look extension's Info.plist by script/bundle-macos.
 
-     The files the space key in Finder previews with Plays: macOS can't play
-     them. Quick Look takes only exact type IDs, so other apps' are here. -->
+     The files the space key in Finder previews with Plays. Quick Look takes
+     only exact type IDs, so other apps' are here. -->
 <plist version="1.0">
 <dict>
 "#;
