@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::ffi::c_int;
+use std::path::Path;
 use std::ptr;
 
 use anyhow::Result;
@@ -21,6 +22,7 @@ use subtitles::demuxed::Demuxed;
 
 use super::chapters::Chapter;
 use super::decoder;
+use super::details::Enhancement;
 use super::orientation::Orientation;
 use super::raw::Developed;
 use super::source::Source;
@@ -171,6 +173,10 @@ pub struct VideoProbe {
     /// The field of interlaced video that shows first: "top" or "bottom".
     /// `None` for progressive video, and if the video does not state it.
     pub first_field: Option<&'static str>,
+    /// The kind of the enhancement layer of Dolby Vision profile 7, from its
+    /// first picture. The layer can be in a track of its own. `None` for other
+    /// videos, and if Plays cannot combine the layer with the video.
+    pub enhancement: Option<Enhancement>,
     /// The pictures that ProRes RAW video is developed into, from its first
     /// frame. `None` for other codecs.
     pub developed: Option<Developed>,
@@ -247,16 +253,33 @@ impl Probe {
     ///
     /// Returns an error if FFmpeg cannot open the source.
     pub fn of(source: &Source) -> Result<Self> {
+        let mut probe = Self::opened(source)?;
+        if let Source::File(path) = source {
+            probe.subtitle_files = external::tracks(path)
+                .iter()
+                .map(SubtitleFile::of)
+                .collect();
+        }
+        Ok(probe)
+    }
+
+    /// Reads the contents of the file at `path` as [`Probe::of`] does, but
+    /// leaves [`subtitle_files`](Self::subtitle_files) empty. The files next
+    /// to it are not read.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if FFmpeg cannot open the file.
+    pub fn of_file_alone(path: &Path) -> Result<Self> {
+        Self::opened(&Source::File(path.to_owned()))
+    }
+
+    /// The contents of `source`, without the files next to it.
+    fn opened(source: &Source) -> Result<Self> {
         let mut input = decoder::open_input(source, None, || false)?;
-        let (size, subtitle_files) = match source {
-            Source::File(path) => (
-                std::fs::metadata(path).ok().map(|file| file.len()),
-                external::tracks(path)
-                    .iter()
-                    .map(SubtitleFile::of)
-                    .collect(),
-            ),
-            Source::Url(_) => (None, Vec::new()),
+        let size = match source {
+            Source::File(path) => std::fs::metadata(path).ok().map(|file| file.len()),
+            Source::Url(_) => None,
         };
         let mut probe = Self {
             source: source.to_string(),
@@ -270,19 +293,51 @@ impl Probe {
                 .map(|stream| StreamProbe::of(&stream))
                 .collect(),
             chapters: decoder::chapters(&input, 0.0),
-            subtitle_files,
+            subtitle_files: Vec::new(),
         };
+        if let Some((index, layer)) = enhancement(&mut input, &probe.streams)
+            && let Some(video) = probe.video_mut(index)
+        {
+            video.enhancement = Some(layer);
+        }
         for (index, developed) in developed(&mut input) {
-            let stream = probe
-                .streams
-                .iter_mut()
-                .find(|stream| stream.index == index);
-            if let Some(video) = stream.and_then(|stream| stream.video.as_mut()) {
+            if let Some(video) = probe.video_mut(index) {
                 video.developed = Some(developed);
             }
         }
         Ok(probe)
     }
+
+    /// The pictures of the stream with the index `index`, if it is a video.
+    fn video_mut(&mut self, index: usize) -> Option<&mut VideoProbe> {
+        self.streams
+            .iter_mut()
+            .find(|stream| stream.index == index)?
+            .video
+            .as_mut()
+    }
+}
+
+/// The enhancement layer of the video of `input`, whose streams are `streams`,
+/// by the index of that video: `None` without one. Its first picture is
+/// decoded, and `input` is at its start again after.
+fn enhancement(input: &mut Input, streams: &[StreamProbe]) -> Option<(usize, Enhancement)> {
+    let visions = || {
+        streams.iter().filter_map(|stream| {
+            let video = stream.video.as_ref().filter(|_| !stream.cover)?;
+            Some((stream.index, video.dolby_vision.as_ref()))
+        })
+    };
+    visions().find(|(_, vision)| vision.is_some_and(|vision| vision.enhancement_layer))?;
+    // Not the layer's own track.
+    let (index, _) = visions().find(|(_, vision)| vision.is_none_or(|vision| vision.base_layer))?;
+    let changes = enhancement::changes_picture(input, index)?;
+    let layer = if changes {
+        Enhancement::Full
+    } else {
+        Enhancement::Minimal
+    };
+    Some((index, layer))
 }
 
 /// What each ProRes RAW stream of `input` develops into, by its index, as
@@ -440,6 +495,7 @@ impl VideoProbe {
             rotation: u16::from(orientation.clockwise_turns()) * 90,
             mirrored: orientation.is_mirrored(),
             first_field: first_field(ffmpeg_safe::field_order(parameters)),
+            enhancement: None,
             developed: None,
         }
     }

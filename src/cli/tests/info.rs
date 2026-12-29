@@ -56,6 +56,7 @@ fn pictures(width: u32, height: u32) -> VideoProbe {
         rotation: 0,
         mirrored: false,
         first_field: None,
+        enhancement: None,
         developed: None,
     }
 }
@@ -445,6 +446,25 @@ fn hdr_pictures_say_their_dolby_vision_and_light() {
         dolby_vision("7", false, true),
         ["Dolby Vision 7 enhancement layer"]
     );
+    for (enhancement, layer) in [
+        (Enhancement::Full, "full enhancement layer (FEL)"),
+        (Enhancement::Minimal, "minimal enhancement layer (MEL)"),
+    ] {
+        let dolby_vision = DolbyVision {
+            name: "7".into(),
+            profile: 7,
+            level: 6,
+            compatibility: 6,
+            base_layer: true,
+            enhancement_layer: true,
+        };
+        let video = VideoProbe {
+            dolby_vision: Some(dolby_vision),
+            enhancement: Some(enhancement),
+            ..pictures(320, 240)
+        };
+        assert_eq!(shown(video), [format!("Dolby Vision 7 with its {layer}")]);
+    }
     assert_eq!(dolby_vision("8.1", true, false), ["Dolby Vision 8.1"]);
     assert_eq!(dolby_vision("5", false, false), ["Dolby Vision 5"]);
 
@@ -550,26 +570,5 @@ fn times_sizes_and_rates_are_said_as_people_read_them() {
         (2_540_000_000_000, "2540 GB"),
     ] {
         assert_eq!(bytes(size), shown, "{size}");
-    }
-    for (rate, shown) in [
-        (0, "0 b/s"),
-        (999, "999 b/s"),
-        (1000, "1 kb/s"),
-        (190_400, "190 kb/s"),
-        (999_499, "999 kb/s"),
-        (1_000_000, "1 Mb/s"),
-        (12_340_000, "12.3 Mb/s"),
-    ] {
-        assert_eq!(bit_rate(rate), shown, "{rate}");
-    }
-    for (value, places, shown) in [
-        (25.0, 3, "25"),
-        (100.0, 0, "100"),
-        (10.0, 1, "10"),
-        (23.976_023, 3, "23.976"),
-        (44.1, 3, "44.1"),
-        (0.04, 1, "0"),
-    ] {
-        assert_eq!(number(value, places), shown, "{value} to {places}");
     }
 }

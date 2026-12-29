@@ -4,8 +4,8 @@ use super::*;
 use crate::testing::{Layout, pq_media, profile_7_media};
 
 /// Whether the enhancement layer of the video stream `index` of the file at
-/// `path` adds to it, the file read from its start again after.
-fn adds(path: &std::path::Path, index: usize) -> bool {
+/// `path` adds to it, if it has one, the file read from its start again after.
+fn adds(path: &std::path::Path, index: usize) -> Option<bool> {
     ffmpeg::init().unwrap();
     let mut input = ffmpeg_safe::input_file(path).unwrap();
     let adds = changes_picture(&mut input, index);
@@ -17,17 +17,18 @@ fn adds(path: &std::path::Path, index: usize) -> bool {
 #[test]
 fn a_full_enhancement_layer_adds_in_a_track_of_its_own_or_the_videos() {
     // The base layer second, where the enhancement layer has its own.
-    assert!(adds(&profile_7_media(Layout::TwoTracks), 1));
-    assert!(adds(&profile_7_media(Layout::OneTrack), 0));
+    assert_eq!(adds(&profile_7_media(Layout::TwoTracks), 1), Some(true));
+    assert_eq!(adds(&profile_7_media(Layout::OneTrack), 0), Some(true));
 }
 
 #[test]
 fn nothing_adds_without_an_enhancement_layer_there() {
-    assert!(
-        !adds(&profile_7_media(Layout::Missing), 0),
+    assert_eq!(
+        adds(&profile_7_media(Layout::Missing), 0),
+        None,
         "said, not there"
     );
-    assert!(!adds(&profile_7_media(Layout::TwoTracks), 0), "itself");
+    assert_eq!(adds(&profile_7_media(Layout::TwoTracks), 0), None, "itself");
     let pq = pq_media();
     let video = ffmpeg_safe::input_file(&pq)
         .unwrap()
@@ -35,6 +36,6 @@ fn nothing_adds_without_an_enhancement_layer_there() {
         .best(Type::Video)
         .unwrap()
         .index();
-    assert!(!adds(&pq, video), "HDR10 alone");
-    assert!(!adds(&pq, 7), "no such stream");
+    assert_eq!(adds(&pq, video), None, "HDR10 alone");
+    assert_eq!(adds(&pq, 7), None, "no such stream");
 }

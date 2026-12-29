@@ -108,6 +108,9 @@ asks, allow incoming connections. Without them, Plays cannot reach PlayCast.
   later compiles the icon in each color of `resources/macos/icon-colors.tsv`.
   To try the Quick Look extension, open the app once, and then run
   `qlmanage -r cache`.
+  To try the Spotlight importer, open the app once, wait until
+  `mdimport -L` lists it, which can take 10 minutes, and then run
+  `mdimport FILE`.
 - `script/sign-macos APP|DMG` signs with the Developer ID and notarizes. The
   variable `NOTARY_PROFILE` contains the name of the `notarytool` profile.
 - `script/install-linux [--uninstall]` installs into `~/.local`, or into

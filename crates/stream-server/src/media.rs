@@ -485,7 +485,7 @@ impl MediaInfo {
                 && !video.layer_only
                 && !video.picture
             {
-                video.enhanced = enhancement::changes_picture(input, stream.index);
+                video.enhanced = enhancement::changes_picture(input, stream.index).unwrap_or(false);
             }
         }
     }

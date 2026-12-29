@@ -1,0 +1,38 @@
+[package]
+name = "spotlight"
+version = "0.1.0"
+edition = "2024"
+description = "The Spotlight importer of Plays: what a video or a song contains, for the Get Info window of Finder (macOS)"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[lints]
+workspace = true
+
+# It's empty on other systems.
+[target.'cfg(target_os = "macos")'.dependencies]
+ffmpeg-next = { workspace = true }
+ffmpeg-safe = { workspace = true }
+# What a file contains, as `plays info` says it.
+media = { workspace = true }
+objc2-core-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "CFArray",
+    "CFDictionary",
+    "CFNumber",
+    "CFPlugIn",
+    "CFPlugInCOM",
+    "CFString",
+    "CFURL",
+    "CFUUID",
+] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+# The files the tests read.
+media = { workspace = true, features = ["testing"] }
+
+[build-dependencies]
+ffmpeg-link = { workspace = true }

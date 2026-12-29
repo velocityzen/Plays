@@ -3,9 +3,10 @@
 
 use gpui::SharedString;
 
-use super::console::{bit_rate, joined, sample_rate, with_profile};
+use super::console::{joined, sample_rate, with_profile};
 use media::Tags;
 use media::decoder::MediaInfo;
+use media::units::bit_rate;
 use ui::sentence::capitalized;
 
 /// The lines under a sound file's cover, each there only if the file says.

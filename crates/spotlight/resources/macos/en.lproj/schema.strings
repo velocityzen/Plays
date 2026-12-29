@@ -1,0 +1,13 @@
+/* The names of the rows in Finder's Get Info, and what each one is. */
+"com_2dubs_plays_video" = "Video";
+"com_2dubs_plays_video.Description" = "The codec, the frame rate and the samples of the video";
+"com_2dubs_plays_hdr" = "HDR";
+"com_2dubs_plays_hdr.Description" = "The kinds of HDR in the video, and its brightness";
+"com_2dubs_plays_audio" = "Audio";
+"com_2dubs_plays_audio.Description" = "The sound tracks";
+"com_2dubs_plays_subtitles" = "Subtitles";
+"com_2dubs_plays_subtitles.Description" = "The subtitle tracks, by their format";
+"com_2dubs_plays_chapters" = "Chapters";
+"com_2dubs_plays_chapters.Description" = "The number of chapters";
+"com_2dubs_plays_container" = "Format";
+"com_2dubs_plays_container.Description" = "The format of the file, and its bit rate";

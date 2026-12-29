@@ -283,7 +283,9 @@ pub fn codec_display_name(codec: &str) -> String {
         "eia_608" => "CEA-608",
         "realtext" => "RealText",
         "jacosub" => "JACOsub",
+        "rawvideo" => "Uncompressed",
         other if other.starts_with("pcm_") => "PCM",
+        other if other.starts_with("adpcm_") => "ADPCM",
         other => return other.to_uppercase(),
     };
     name.to_owned()

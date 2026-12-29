@@ -5,7 +5,8 @@
 //! declares the type identifiers that macOS does not always know.
 //!
 //! The Quick Look extension has a list of its own, with the types that it
-//! previews.
+//! previews. The Spotlight importer has one with the types that it reads, and a
+//! schema with the rows that Finder's Get Info shows for them.
 
 use std::fmt::Write;
 
@@ -120,6 +121,113 @@ pub fn preview_types() -> String {
     plist.push_str("</dict>\n</plist>\n");
     plist
 }
+
+/// The formats of [`PREVIEWED`] whose files macOS reads for Spotlight itself. It
+/// never asks another importer for them.
+const READ_BY_MACOS: &[&str] = &["3gp", "m4v", "mpg"];
+
+/// The formats that macOS previews as Plays does, but does not read for
+/// Spotlight.
+const ONLY_IMPORTED: &[&str] = &["mp2", "ogg", "opus"];
+
+/// Returns the type identifiers of the files that the Spotlight importer reads,
+/// and the kind of each one. macOS reads the files of all other formats itself.
+///
+/// The extension `ts` is left out here too, for the TypeScript source files.
+pub fn imported() -> Vec<(&'static str, Kind)> {
+    PREVIEWED
+        .iter()
+        .filter(|(extension, _)| !READ_BY_MACOS.contains(extension))
+        .copied()
+        .chain(ONLY_IMPORTED.iter().map(|extension| (*extension, &[][..])))
+        .filter_map(|(extension, others)| Some((format_of(extension)?, others)))
+        .flat_map(|(format, others)| {
+            let own = format.mac.map(MacType::id);
+            own.into_iter()
+                .chain(others.iter().copied())
+                .map(|id| (id, format.kind))
+        })
+        .collect()
+}
+
+/// Returns the types that the Spotlight importer reads as an XML property list.
+///
+/// Merge the result into the `Info.plist` of the importer.
+pub fn imported_types() -> String {
+    let mut plist = String::from(IMPORTED_HEADER);
+    plist.push_str("\t<key>CFBundleDocumentTypes</key>\n\t<array>\n\t\t<dict>\n");
+    entry(&mut plist, 3, "CFBundleTypeRole", "MDImporter");
+    let ids: Vec<_> = imported().into_iter().map(|(id, _)| id).collect();
+    list(&mut plist, 3, "LSItemContentTypes", &ids);
+    plist.push_str("\t\t</dict>\n\t</array>\n</dict>\n</plist>\n");
+    plist
+}
+
+const IMPORTED_HEADER: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Written by script/file-types from crates/file-types; merged into the
+     Spotlight importer's Info.plist by script/bundle-macos.
+
+     The files whose details Finder's Get Info shows from Plays. Spotlight
+     takes only exact type IDs, so other apps' are here. -->
+<plist version="1.0">
+<dict>
+"#;
+
+/// The rows of Get Info that the Spotlight importer adds, in their order: the
+/// attribute, its type, and whether the files of a sound format have it too.
+const ROWS: &[(&str, &str, bool)] = &[
+    ("com_2dubs_plays_video", "CFString", false),
+    ("com_2dubs_plays_hdr", "CFString", false),
+    ("com_2dubs_plays_audio", "CFString", true),
+    ("com_2dubs_plays_subtitles", "CFString", false),
+    ("com_2dubs_plays_chapters", "CFNumber", true),
+    ("com_2dubs_plays_container", "CFString", true),
+];
+
+/// Returns the schema of the Spotlight importer: the attributes that it adds to
+/// those of macOS, and which of them Finder shows for each type.
+///
+/// A type has the rows of the types it belongs to as well, such as
+/// `public.movie`. macOS defines those itself, and takes no second definition,
+/// so each type that the importer reads has one here.
+pub fn importer_schema() -> String {
+    let mut schema = String::from(SCHEMA_HEADER);
+    schema.push_str("\t<attributes>\n");
+    for (name, kind, _) in ROWS {
+        let _ = writeln!(
+            schema,
+            "\t\t<attribute name=\"{name}\" multivalued=\"false\" type=\"{kind}\"/>"
+        );
+    }
+    schema.push_str("\t</attributes>\n\t<types>\n");
+    for (id, kind) in imported() {
+        let _ = writeln!(schema, "\t\t<type name=\"{id}\">");
+        for list in ["allattrs", "displayattrs"] {
+            let _ = writeln!(schema, "\t\t\t<{list}>");
+            for (name, _, of_sound) in ROWS {
+                if *of_sound || kind == Kind::Video {
+                    let _ = writeln!(schema, "\t\t\t\t{name}");
+                }
+            }
+            let _ = writeln!(schema, "\t\t\t</{list}>");
+        }
+        schema.push_str("\t\t</type>\n");
+    }
+    schema.push_str("\t</types>\n</schema>\n");
+    schema
+}
+
+const SCHEMA_HEADER: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!-- Written by script/file-types from crates/file-types.
+
+     What the Spotlight importer of Plays says about a file, besides what macOS
+     defines (crates/spotlight/src/attributes.rs). Finder's Get Info shows the
+     attributes under displayattrs. Their names are in en.lproj/schema.strings. -->
+<schema version="1.0" xmlns="http://www.apple.com/metadata"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xsi:schemaLocation="http://www.apple.com/metadata file:///System/Library/Frameworks/CoreServices.framework/Frameworks/Metadata.framework/Resources/MetadataSchema.xsd">
+"#;
 
 const PREVIEW_HEADER: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

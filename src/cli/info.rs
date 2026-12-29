@@ -14,8 +14,10 @@ use serde_json::Value;
 use super::{Done, Stop, show};
 use crate::time::Seconds;
 use media::Source;
+use media::details::Enhancement;
 use media::probe::{Kind, Probe, StreamProbe, VideoProbe};
 use media::tracks::{codec_display_name, language_name};
+use media::units::{bit_rate, decimals};
 
 /// Prints what each of `paths` contains to `out`, as JSON if `json` is `true`.
 ///
@@ -147,7 +149,7 @@ fn stream_line(stream: &StreamProbe, widest: usize) -> String {
         if audio.sample_rate > 0 {
             parts.push(format!(
                 "{} kHz",
-                number(f64::from(audio.sample_rate) / 1000.0, 3)
+                decimals(f64::from(audio.sample_rate) / 1000.0, 3)
             ));
         }
         parts.extend(
@@ -196,7 +198,7 @@ fn video_parts(video: &VideoProbe) -> Vec<String> {
     parts.extend(
         video
             .frame_rate
-            .map(|rate| format!("{} fps", number(rate, 3))),
+            .map(|rate| format!("{} fps", decimals(rate, 3))),
     );
     parts.extend(
         video
@@ -218,7 +220,11 @@ fn video_parts(video: &VideoProbe) -> Vec<String> {
     parts.extend(video.hdr.map(str::to_owned));
     if let Some(dolby_vision) = &video.dolby_vision {
         let layers = match (dolby_vision.base_layer, dolby_vision.enhancement_layer) {
-            (true, true) => " with its enhancement layer",
+            (true, true) => match video.enhancement {
+                Some(Enhancement::Full) => " with its full enhancement layer (FEL)",
+                Some(Enhancement::Minimal) => " with its minimal enhancement layer (MEL)",
+                None => " with its enhancement layer",
+            },
             (false, true) => " enhancement layer",
             _ => "",
         };
@@ -227,7 +233,7 @@ fn video_parts(video: &VideoProbe) -> Vec<String> {
     parts.extend(
         video
             .mastering_peak
-            .map(|nits| format!("mastered at {} nits", number(nits, 1))),
+            .map(|nits| format!("mastered at {} nits", decimals(nits, 1))),
     );
     let light: Vec<String> = [("MaxCLL", video.max_cll), ("MaxFALL", video.max_fall)]
         .into_iter()
@@ -293,32 +299,9 @@ fn bytes(size: u64) -> String {
     let size = size as f64;
     match size {
         _ if size < 1e3 => format!("{size} bytes"),
-        _ if size < 1e6 => format!("{} kB", number(size / 1e3, 1)),
-        _ if size < 1e9 => format!("{} MB", number(size / 1e6, 1)),
-        _ => format!("{} GB", number(size / 1e9, 1)),
-    }
-}
-
-/// Bits a second, in kilobits or megabits.
-fn bit_rate(rate: u64) -> String {
-    let rate = rate as f64;
-    if rate < 1e3 {
-        format!("{rate} b/s")
-    } else if rate < 1e6 {
-        format!("{} kb/s", number(rate / 1e3, 0))
-    } else {
-        format!("{} Mb/s", number(rate / 1e6, 1))
-    }
-}
-
-/// `value` to `places` decimal places at most, without the zeros after
-/// its last digit that counts.
-fn number(value: f64, places: usize) -> String {
-    let text = format!("{value:.places$}");
-    if text.contains('.') {
-        text.trim_end_matches('0').trim_end_matches('.').to_owned()
-    } else {
-        text
+        _ if size < 1e6 => format!("{} kB", decimals(size / 1e3, 1)),
+        _ if size < 1e9 => format!("{} MB", decimals(size / 1e6, 1)),
+        _ => format!("{} GB", decimals(size / 1e9, 1)),
     }
 }
 

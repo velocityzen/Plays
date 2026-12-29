@@ -11,24 +11,22 @@ use crate::{Composer, Found, Layers};
 /// Packets read at most for the first picture of both layers.
 const MAX_READ: usize = 256;
 
-/// Returns `true` if the enhancement layer of a video changes the picture.
+/// Returns whether the enhancement layer of a video changes the picture.
 ///
 /// `stream` is the index of the video in `input`. The answer comes from the RPU
 /// of the first picture, as in [`Composer::changes_picture`]. The result is
-/// `false` if there is no enhancement layer, or if this crate cannot compose
+/// `None` if there is no enhancement layer, or if this crate cannot compose
 /// it.
 ///
 /// If the video has an enhancement layer, the function reads packets from the
 /// start of `input`, and then seeks to the start again.
-pub fn changes_picture(input: &mut Input, stream: usize) -> bool {
-    let Some((base, layer)) = first_pictures(input, stream) else {
-        return false;
-    };
+pub fn changes_picture(input: &mut Input, stream: usize) -> Option<bool> {
+    let (base, layer) = first_pictures(input, stream)?;
     // The RPU comes with the base layer in one track, with the
     // enhancement layer in two.
     Composer::of(&base)
         .or_else(|| Composer::of(&layer))
-        .is_some_and(|composer| composer.changes_picture())
+        .map(|composer| composer.changes_picture())
 }
 
 /// The first picture of `input`'s video `stream`, and of its enhancement

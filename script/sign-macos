@@ -44,7 +44,8 @@ trap 'rm -rf "$work"' EXIT
 
 if [ "${target##*.}" = app ]; then
     # The Quick Look extension first, as the app's signature seals it, with
-    # the entitlements script/bundle-macos signed it with. Then the bundle as
+    # the entitlements script/bundle-macos signed it with. The Spotlight
+    # importer next, which the signature seals too. Then the bundle as
     # a whole, its own executable with it. The hardened runtime needs no
     # exceptions, as Plays makes no code as it runs and loads no library it
     # isn't built with. A secure timestamp, for notarizing.
@@ -53,6 +54,11 @@ if [ "${target##*.}" = app ]; then
         codesign --display --xml --entitlements "$work/entitlements.plist" "$preview"
         codesign --force --options runtime --timestamp --sign "$identity" \
             --entitlements "$work/entitlements.plist" ${keychain[@]+"${keychain[@]}"} "$preview"
+    fi
+    importer=$target/Contents/Library/Spotlight/Plays.mdimporter
+    if [ -d "$importer" ]; then
+        codesign --force --options runtime --timestamp --sign "$identity" \
+            ${keychain[@]+"${keychain[@]}"} "$importer"
     fi
     codesign --force --options runtime --timestamp --sign "$identity" \
         ${keychain[@]+"${keychain[@]}"} "$target"

@@ -2,8 +2,9 @@
 # Write, from the formats Plays opens (crates/file-types), what macOS and
 # Linux offer Plays for: the document types merged into Info.plist
 # (resources/macos/DocumentTypes.plist), the types the Quick Look extension
-# previews (crates/quick-look), the desktop file's MimeType=, and
-# an icon for each format (resources/file-types, and by MIME type in
+# previews (crates/quick-look), the types the Spotlight importer reads and
+# its schema (crates/spotlight), the desktop file's MimeType=, and an icon
+# for each format (resources/file-types, and by MIME type in
 # resources/linux/icons). The extensions on the icons are in Fira Sans, or
 # another Fira font installed; --font FILE names one.
 set -euo pipefail
@@ -13,4 +14,4 @@ cd "$(dirname "$0")/.."
 exec cargo run -q --release -p file-types -- write resources/file-types \
     resources/linux/icons/hicolor/scalable/mimetypes \
     resources/macos/DocumentTypes.plist crates/quick-look/resources/macos/PreviewTypes.plist \
-    resources/linux/plays.desktop "$@"
+    crates/spotlight/resources/macos resources/linux/plays.desktop "$@"

@@ -108,6 +108,13 @@ jobs:
           entitlements: ${{ runner.temp }}/entitlements.plist
           identity: ${{ steps.keychain.outputs.identity }}
           keychain: ${{ steps.keychain.outputs.keychain }}
+      # The Spotlight importer too, which the app's signature seals as well.
+      - name: Sign the Spotlight importer
+        uses: velocityzen/actions/codesign@b20afd382ff553ba3b801cf7b391f6f3a62ba34c # v1.1.0
+        with:
+          paths: ${{ runner.temp }}/app/Plays.app/Contents/Library/Spotlight/Plays.mdimporter
+          identity: ${{ steps.keychain.outputs.identity }}
+          keychain: ${{ steps.keychain.outputs.keychain }}
       # The bundle as a whole, its own executable with it; the hardened
       # runtime needs no exceptions, as Plays makes no code as it runs and
       # loads no library it isn't built with. A secure timestamp, for

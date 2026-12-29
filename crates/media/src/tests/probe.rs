@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use enhancement::testing::{Layout, profile_7_media};
 use ffmpeg_next::{Rational, codec, ffi};
 use serde_json::{Value, json};
 
@@ -316,6 +317,7 @@ fn each_kind_of_stream_in_a_file_is_read() {
                 "rotation": 0,
                 "mirrored": false,
                 "first_field": null,
+                "enhancement": null,
                 "developed": null,
             },
         })
@@ -461,6 +463,44 @@ fn hdr_its_light_and_dolby_vision_are_read() {
         })
     );
     assert_eq!(stream(&layered, 1)["video"]["dolby_vision"], Value::Null);
+}
+
+#[test]
+fn an_enhancement_layer_that_changes_the_picture_is_full() {
+    let kinds = |path: &Path| -> Vec<Value> {
+        let probe = probed(path);
+        let streams = probe["streams"].as_array().unwrap();
+        streams
+            .iter()
+            .map(|stream| stream["video"]["enhancement"].clone())
+            .collect()
+    };
+    assert_eq!(kinds(&profile_7_media(Layout::OneTrack)), [json!("full")]);
+    assert_eq!(
+        kinds(&profile_7_media(Layout::TwoTracks)),
+        [Value::Null, json!("full")],
+        "of the video, not of the layer's own track"
+    );
+    let missing = kinds(&profile_7_media(Layout::Missing));
+    assert_eq!(missing, [Value::Null], "said, not there");
+    assert_eq!(kinds(&hdr10()), [Value::Null], "none in profile 8");
+}
+
+#[test]
+fn a_file_alone_is_read_without_the_subtitles_beside_it() {
+    let path = everything();
+    let with = Probe::of(&Source::File(path.clone())).unwrap();
+    let alone = Probe::of_file_alone(&path).unwrap();
+    assert!(alone.subtitle_files.is_empty());
+    let subtitle_files = with.subtitle_files.clone();
+    assert_eq!(
+        Probe {
+            subtitle_files,
+            ..alone
+        },
+        with
+    );
+    assert!(Probe::of_file_alone(&path.with_extension("missing")).is_err());
 }
 
 #[test]

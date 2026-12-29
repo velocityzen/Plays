@@ -7,6 +7,7 @@ use std::ffi::{CStr, c_char, c_int};
 use ffmpeg::util::{color, format::Pixel, format::Sample};
 use ffmpeg::{codec, ffi};
 use ffmpeg_next as ffmpeg;
+use serde::Serialize;
 
 use ffmpeg_safe::{Colors, Layout};
 use subtitles::{Matrix, YCbCr};
@@ -76,7 +77,8 @@ pub struct VideoDetails {
 }
 
 /// The kind of an enhancement layer of Dolby Vision profile 7.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Enhancement {
     /// A minimal enhancement layer (MEL), which changes nothing in the picture.
     Minimal,

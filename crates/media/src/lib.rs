@@ -122,6 +122,7 @@ pub mod testing;
 mod tests;
 pub mod time;
 pub mod tracks;
+pub mod units;
 #[cfg(target_os = "macos")]
 pub mod videotoolbox;
 // Its math is tested on macOS too, where frames are surfaces instead.

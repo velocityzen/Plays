@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Written by script/file-types from crates/file-types; merged into the
+     Spotlight importer's Info.plist by script/bundle-macos.
+
+     The files whose details Finder's Get Info shows from Plays. Spotlight
+     takes only exact type IDs, so other apps' are here. -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>MDImporter</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.avi</string>
+				<string>io.iina.avi</string>
+				<string>com.adobe.flash.video</string>
+				<string>io.iina.flash</string>
+				<string>public.avchd-mpeg-2-transport-stream</string>
+				<string>org.matroska.mkv</string>
+				<string>com.firecore.fileformat.mkv</string>
+				<string>io.iina.mkv</string>
+				<string>org.smpte.mxf</string>
+				<string>org.xiph.ogv</string>
+				<string>io.iina.ogg-video</string>
+				<string>io.iina.vob</string>
+				<string>org.webmproject.webm</string>
+				<string>io.iina.webm</string>
+				<string>com.microsoft.windows-media-wmv</string>
+				<string>io.iina.wmv</string>
+				<string>com.monkeysaudio.ape</string>
+				<string>io.iina.ape</string>
+				<string>org.matroska.mka</string>
+				<string>io.iina.mka</string>
+				<string>org.webmproject.weba</string>
+				<string>com.microsoft.windows-media-wma</string>
+				<string>io.iina.wma</string>
+				<string>com.wavpack.wv</string>
+				<string>io.iina.wv</string>
+				<string>public.mp2</string>
+				<string>org.xiph.ogg-audio</string>
+				<string>org.xiph.opus</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

@@ -14,7 +14,9 @@
 # PlayCast's icon is crates/playcast/assets/AppIcon.icon, as it is.
 #
 # In Plays.app is the Quick Look extension (crates/quick-look), which
-# Finder's space key previews with what macOS can't play.
+# Finder's space key previews with what macOS can't play, and the Spotlight
+# importer (crates/spotlight), which Finder's Get Info has the details of
+# these files from.
 #
 # FFmpeg is built into the app (script/build-ffmpeg, which this runs the
 # first time), so it runs on any Mac, with nothing else installed.
@@ -83,7 +85,7 @@ fi
 if [ "$playcast" = true ]; then
     build+=(-p playcast)
 else
-    build+=(-p plays -p quick-look)
+    build+=(-p plays -p quick-look -p spotlight)
 fi
 "${build[@]}"
 
@@ -187,6 +189,23 @@ if [ "$playcast" = false ]; then
     codesign --force --sign - --entitlements "$previews/Entitlements.plist" "$preview"
 fi
 
+# The Spotlight importer, a bundle in the app's too, with the types it reads
+# (script/file-types writes them) and the rows it adds to Get Info. Signed
+# first, as the extension is, but it needs no entitlements.
+if [ "$playcast" = false ]; then
+    importer=$app/Contents/Library/Spotlight/Plays.mdimporter
+    imports=crates/spotlight/resources/macos
+    mkdir -p "$importer/Contents/MacOS" "$importer/Contents/Resources"
+    cp target/release/libspotlight.dylib "$importer/Contents/MacOS/PlaysImporter"
+    cp -R "$imports/schema.xml" "$imports/en.lproj" "$importer/Contents/Resources/"
+    sed "s/@VERSION@/$version/g" "$imports/Info.plist" >"$importer/Contents/Info.plist"
+    /usr/libexec/PlistBuddy -c "Merge $imports/ImportedTypes.plist" \
+        "$importer/Contents/Info.plist" >/dev/null
+    plutil -lint "$importer/Contents/Info.plist" \
+        "$importer/Contents/Resources/en.lproj/schema.strings" >/dev/null
+    codesign --force --sign - "$importer"
+fi
+
 plutil -lint "$plist" >/dev/null
 # Sign the bundle as a whole (ad hoc), which seals Info.plist and the icon
 # with the binary.
@@ -195,5 +214,5 @@ codesign --force --sign - "$app"
 echo "Built $app"
 if [ "$playcast" = false ]; then
     echo "Move it to /Applications, or open it once, for Finder to offer it under Open With"
-    echo "and to preview files with it."
+    echo "and to preview files and show their details with it."
 fi

@@ -66,6 +66,7 @@ GPU-accelerated UI framework of Zed.
 - Video only (`H` Hide _all_ of UI): no panel and no window buttons
 - Picture in Picture (macOS 26 and later)
 - Quick Look: the space key in Finder plays MKV, WebM, AVI, M4V and other formats, with menus for the tracks and the speed, and a badge for HDR. macOS shows MP4 and MOV with its own viewer (macOS)
+- Get Info in Finder shows the codecs, the size, the HDR formats and the tracks of MKV, WebM, AVI and other files that macOS cannot read (macOS)
 
 ### Picture
 

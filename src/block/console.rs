@@ -15,6 +15,7 @@ use media::fitting::Speed;
 use media::picture::Frame;
 use media::player::PlaybackStats;
 use media::raw::Developed;
+use media::units::{bit_rate, decimals};
 use media::{Effects, Picture, tracks::TrackKind};
 use ui::theme::console::REFRESH;
 
@@ -385,24 +386,6 @@ pub(in crate::block) fn with_profile(codec: String, profile: Option<&str>) -> St
     match profile {
         Some(profile) => format!("{codec} {profile}"),
         None => codec,
-    }
-}
-
-/// `value` with up to `places` decimals, and none it doesn't need.
-fn decimals(value: f64, places: usize) -> String {
-    let text = format!("{value:.places$}");
-    if text.contains('.') {
-        text.trim_end_matches('0').trim_end_matches('.').to_owned()
-    } else {
-        text
-    }
-}
-
-pub(in crate::block) fn bit_rate(bits: u64) -> String {
-    if bits >= 1_000_000 {
-        format!("{} Mb/s", decimals(bits as f64 / 1e6, 1))
-    } else {
-        format!("{} kb/s", (bits as f64 / 1e3).round())
     }
 }
 

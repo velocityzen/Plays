@@ -4,13 +4,8 @@ use media::tracks::Track;
 
 #[test]
 fn numbers_read_as_people_write_them() {
-    assert_eq!(bit_rate(128_000), "128 kb/s");
-    assert_eq!(bit_rate(2_410_000), "2.4 Mb/s");
-    assert_eq!(bit_rate(3_000_000), "3 Mb/s");
     assert_eq!(sample_rate(48_000), "48 kHz");
     assert_eq!(sample_rate(44_100), "44.1 kHz");
-    assert_eq!(decimals(29.97002997, 3), "29.97");
-    assert_eq!(decimals(25.0, 3), "25");
     assert_eq!(milliseconds(0.0021), "+2 ms");
     assert_eq!(milliseconds(-0.0001), "+0 ms");
     assert_eq!(milliseconds(-0.003), "-3 ms");

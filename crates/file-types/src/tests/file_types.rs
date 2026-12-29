@@ -144,6 +144,65 @@ fn the_preview_types_are_a_property_list_of_their_ids() {
 }
 
 #[test]
+fn the_importer_reads_what_macos_does_not() {
+    let imported: Vec<_> = macos::imported().into_iter().map(|(id, _)| id).collect();
+    let id = |extension| format_of(extension).unwrap().mac.unwrap().id();
+    for extension in ["mkv", "webm", "avi", "m2ts", "wmv", "mka", "ogg", "opus"] {
+        assert!(imported.contains(&id(extension)), "{extension}");
+    }
+    // macOS reads them, and TypeScript files are ts too.
+    for extension in ["mp4", "mov", "m4v", "3gp", "mpg", "ts", "mp3", "flac"] {
+        assert!(!imported.contains(&id(extension)), "{extension}");
+    }
+    let unique: HashSet<_> = imported.iter().collect();
+    assert_eq!(unique.len(), imported.len());
+
+    let plist = plist::Value::from_reader_xml(macos::imported_types().as_bytes()).unwrap();
+    let types = plist.as_dictionary().unwrap()["CFBundleDocumentTypes"].as_array();
+    let [importer] = types.unwrap().as_slice() else {
+        panic!("one list");
+    };
+    let importer = importer.as_dictionary().unwrap();
+    assert_eq!(
+        importer["CFBundleTypeRole"].as_string(),
+        Some("MDImporter"),
+        "what makes it an importer"
+    );
+    let types = importer["LSItemContentTypes"].as_array().unwrap();
+    let types: Vec<_> = types.iter().filter_map(plist::Value::as_string).collect();
+    assert_eq!(types, imported);
+}
+
+#[test]
+fn get_info_has_the_rows_of_each_imported_type() {
+    let schema = macos::importer_schema();
+    let rows = |id: &str| -> Vec<&str> {
+        let start = format!("<type name=\"{id}\">");
+        let [_, after] = schema.split(&start).collect::<Vec<_>>()[..] else {
+            panic!("{id} once");
+        };
+        let of_type = after.split("</type>").next().unwrap();
+        let shown = of_type.split("<displayattrs>").nth(1).unwrap();
+        let shown = shown.split("</displayattrs>").next().unwrap();
+        shown.split_whitespace().collect()
+    };
+    for (id, kind) in macos::imported() {
+        let rows = rows(id);
+        assert!(rows.contains(&"com_2dubs_plays_audio"), "{id}");
+        let film = rows.contains(&"com_2dubs_plays_video");
+        assert_eq!(film, kind == Kind::Video, "{id}");
+        for row in rows {
+            assert!(
+                schema.contains(&format!("<attribute name=\"{row}\"")),
+                "{row}"
+            );
+        }
+    }
+    let types = schema.matches("<type name=").count();
+    assert_eq!(types, macos::imported().len(), "and no other");
+}
+
+#[test]
 fn the_mime_types_are_every_formats_in_order() {
     let mime = linux::mime_types();
     assert!(
