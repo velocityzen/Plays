@@ -170,8 +170,8 @@ pub(super) trait PreviewHooks {
     /// It's to decode a packet to a spot, on `time`.
     fn decoding(&self, _time: &Time) {}
 
-    /// It seeks.
-    fn seeking(&self) {}
+    /// It decodes afresh, from a keyframe.
+    fn starting(&self) {}
 
     /// Its thread did all it had to, and is to say that it ended.
     fn ending(&self) {}

@@ -3,8 +3,9 @@
 //! It shows the frame at the pointer, rotated and cropped as the block shows
 //! its own picture. It does not show during a drag, because the picture of the
 //! block follows the drag. The previous preview stays until the next one is
-//! ready. If there is no picture for a position, no preview shows. Old
-//! previews are removed from the texture atlas of gpui.
+//! ready. A picture from far away shows only in place of another one. If there
+//! is no picture for a position, no preview shows. Old previews are removed
+//! from the texture atlas of gpui.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -75,14 +76,8 @@ impl SeekPicture {
             let previewed = previews.at(f64::from(at) * duration);
             let mut drawn = drawn.borrow_mut();
             drawn.now = true;
-            match previewed {
-                Previewed::Coming => window.request_animation_frame(),
-                Previewed::Near(near) => {
-                    window.request_animation_frame();
-                    drawn.show(near, &graveyard);
-                }
-                Previewed::Exact(exact) => drawn.show(exact, &graveyard),
-                Previewed::Nothing => drawn.clear(&graveyard),
+            if drawn.follow(previewed, &graveyard) {
+                window.request_animation_frame();
             }
             let image = drawn.shown.as_ref()?.image.clone();
             Some(render(image, framing))
@@ -91,6 +86,28 @@ impl SeekPicture {
 }
 
 impl Drawn {
+    /// Draw what's `previewed` where the pointer is from now on: whether a
+    /// better picture's to come. One from far away isn't drawn where none
+    /// is, as the pointer comes to the bar.
+    fn follow(&mut self, previewed: Previewed, graveyard: &Graveyard) -> bool {
+        match previewed {
+            Previewed::Coming => return true,
+            Previewed::Near(near) => {
+                self.show(near, graveyard);
+                return true;
+            }
+            Previewed::Far(far) => {
+                if self.shown.is_some() {
+                    self.show(far, graveyard);
+                }
+                return true;
+            }
+            Previewed::Exact(exact) => self.show(exact, graveyard),
+            Previewed::Nothing => self.clear(graveyard),
+        }
+        false
+    }
+
     /// Draw `thumbnail` from now on, burying the picture drawn before it:
     /// taken back out of `graveyard` where it was buried a moment ago, as
     /// a picture kept is when the pointer turns back onto its frame.

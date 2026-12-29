@@ -21,8 +21,8 @@ use serde_json::json;
 
 use super::bench::usage::Watched;
 use super::bench::{
-    AV1_4K, AV1_8K60, AVC_4K30_LONG_GOP, Clip, HEVC_4K60, HEVC10_4K60, median, path_of, percentile,
-    record,
+    AV1_4K, AV1_8K60, AVC_4K30_LONG_GOP, Clip, HEVC_4K60, HEVC10_4K60, HEVC10_1080P, median,
+    path_of, percentile, record,
 };
 use super::pool;
 use super::preview::{self, Previewed};
@@ -346,7 +346,7 @@ fn scenario_preview_sweep() {
                                     return Some(start.elapsed().as_secs_f64() * 1000.0);
                                 }
                                 Previewed::Nothing => return None,
-                                Previewed::Coming | Previewed::Near(_) => {}
+                                Previewed::Coming | Previewed::Near(_) | Previewed::Far(_) => {}
                             }
                             if start.elapsed() > Duration::from_secs(10) {
                                 return None;
@@ -379,9 +379,169 @@ fn scenario_preview_sweep() {
                     "near_ms": near_ms,
                     "far_ms": far_ms,
                     "cached": cached,
-                    "seeks": previews.seeks(),
+                    "starts": previews.starts(),
                 }),
             );
+            drop(previews);
+            drop(players);
+            thread::sleep(Duration::from_millis(300));
+        }
+    }
+    preview::hooks::set_from_cache(false);
+    set_up(Sharing::APART, Policy::NONE);
+}
+
+/// How the preview kept up with a pointer that moved along the seek bar and
+/// then stopped.
+struct Swept {
+    /// From the first spot to the first picture, in milliseconds.
+    first_ms: Option<f64>,
+    /// How many different pictures showed while it moved.
+    pictures: usize,
+    /// The longest time one picture stayed while it moved, or none showed.
+    stale_ms: f64,
+    /// How far the picture was from the pointer as it moved, in seconds.
+    off: Vec<f64>,
+    /// From where it stopped to a picture made for that spot, near or
+    /// exact.
+    near_ms: Option<f64>,
+    /// From where it stopped to the frame there.
+    exact_ms: Option<f64>,
+}
+
+/// Move over `spots` as the app's frames do, one each 120th of a second,
+/// then rest on the last, `player` going on meanwhile.
+fn sweep_bar(player: &mut Player, previews: &preview::Previewing, spots: &[f64]) -> Swept {
+    let frame = Duration::from_secs_f64(1.0 / 120.0);
+    let start = Instant::now();
+    let ms = |since: Instant| since.elapsed().as_secs_f64() * 1000.0;
+    let mut swept = Swept {
+        first_ms: None,
+        pictures: 0,
+        stale_ms: 0.0,
+        off: Vec::new(),
+        near_ms: None,
+        exact_ms: None,
+    };
+    let mut drawn: Option<f64> = None;
+    let mut since = start;
+    for (index, &spot) in spots.iter().enumerate() {
+        thread::sleep((start + frame * index as u32).saturating_duration_since(Instant::now()));
+        player.tick();
+        // As the seek bar draws them.
+        let shown = match previews.at(spot) {
+            Previewed::Near(shown) | Previewed::Exact(shown) => Some(shown),
+            Previewed::Far(shown) => drawn.map(|_| shown),
+            Previewed::Coming | Previewed::Nothing => None,
+        };
+        if let Some(shown) = shown
+            && drawn != Some(shown.time)
+        {
+            swept.first_ms.get_or_insert(ms(start));
+            swept.stale_ms = swept.stale_ms.max(ms(since));
+            swept.pictures += 1;
+            since = Instant::now();
+            drawn = Some(shown.time);
+        }
+        if let Some(time) = drawn {
+            swept.off.push((time - spot).abs());
+        }
+    }
+    swept.stale_ms = swept.stale_ms.max(ms(since));
+    let stopped = Instant::now();
+    let last = spots[spots.len() - 1];
+    while stopped.elapsed() < Duration::from_secs(20) {
+        player.tick();
+        match previews.at(last) {
+            Previewed::Near(_) => {
+                swept.near_ms.get_or_insert(ms(stopped));
+            }
+            Previewed::Exact(_) => {
+                swept.near_ms.get_or_insert(ms(stopped));
+                swept.exact_ms = Some(ms(stopped));
+                break;
+            }
+            Previewed::Nothing => break,
+            Previewed::Coming | Previewed::Far(_) => {}
+        }
+        swept.first_ms = swept.first_ms.or(swept.near_ms.map(|_| ms(start)));
+        thread::sleep(Duration::from_millis(1));
+    }
+    swept
+}
+
+/// The seek bar's previews under a pointer that moves along the bar, a
+/// thousand points wide, and stops: with nothing open yet ("cold"), again
+/// elsewhere ("warm"), and back over the same way ("back").
+#[test]
+#[ignore = "a benchmark"]
+fn scenario_preview_moves() {
+    println!(
+        "{:<18} {:<8} {:<5} {:>8} {:>5} {:>9} {:>8} {:>8} {:>9}",
+        "clip", "playing", "way", "first ms", "pics", "stale ms", "off s", "near ms", "exact ms"
+    );
+    let shown = |ms: Option<f64>| ms.map_or("-".to_owned(), |ms| format!("{ms:.0}"));
+    for (clip, path) in clips(&[
+        HEVC10_1080P,
+        AVC_4K30_LONG_GOP,
+        HEVC_4K60,
+        HEVC10_4K60,
+        AV1_4K,
+    ]) {
+        for playing in [false, true] {
+            set_up(Sharing::SHARED, pool::POLICY);
+            preview::hooks::set_from_cache(true);
+            let mut players = vec![open(&path, false, playing, true)];
+            tick_until(&mut players, Duration::from_secs(20), |p| landed(&p[0]));
+            let duration = players[0].duration().expect("a file's");
+            let Some(previews) = players[0].previews() else {
+                eprintln!("{}: no previews", clip.name);
+                continue;
+            };
+            // 180 points in a second and a half, as a hand moves.
+            let way = |from: f64, to: f64| -> Vec<f64> {
+                (0..180)
+                    .map(|k| {
+                        let along = from + (to - from) * f64::from(k) / 179.0;
+                        (along * 1000.0).round() / 1000.0 * duration
+                    })
+                    .collect()
+            };
+            for (name, spots) in [
+                ("cold", way(0.3, 0.45)),
+                ("warm", way(0.55, 0.8)),
+                ("back", way(0.8, 0.6)),
+            ] {
+                let mut swept = sweep_bar(&mut players[0], &previews, &spots);
+                let off = median(&mut swept.off);
+                println!(
+                    "{:<18} {:<8} {:<5} {:>8} {:>5} {:>9.0} {:>8.2} {:>8} {:>9}",
+                    clip.name,
+                    playing,
+                    name,
+                    shown(swept.first_ms),
+                    swept.pictures,
+                    swept.stale_ms,
+                    off,
+                    shown(swept.near_ms),
+                    shown(swept.exact_ms),
+                );
+                record(
+                    "scenario_preview_moves",
+                    json!({
+                        "clip": clip.name,
+                        "playing": playing,
+                        "way": name,
+                        "first_ms": swept.first_ms,
+                        "pictures": swept.pictures,
+                        "stale_ms": swept.stale_ms,
+                        "off": off,
+                        "near_ms": swept.near_ms,
+                        "exact_ms": swept.exact_ms,
+                        "starts": previews.starts(),
+                    }),
+                );
+            }
             drop(previews);
             drop(players);
             thread::sleep(Duration::from_millis(300));

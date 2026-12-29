@@ -53,8 +53,97 @@ pub(super) fn exact(previewing: &Previewing, time: f64) -> Thumbnail {
     }
 }
 
+/// Previewing done on the test's own thread, a spot at a time.
+pub(super) struct ByHand {
+    preview: Preview,
+    previewer: Previewer,
+    end: f64,
+}
+
+impl ByHand {
+    /// Of `name`'s video, `end` long.
+    pub(super) fn new(name: &str, end: f64, hardware: bool) -> Self {
+        let (preview, _) = previewing(name, end, hardware);
+        let previewer = Previewer::new(preview.control.clone());
+        Self {
+            preview,
+            previewer,
+            end,
+        }
+    }
+
+    fn ask(&self, time: f64) -> Ask {
+        Ask {
+            time,
+            stream: 0,
+            pick: 0,
+            start: 0.0,
+            end: Some(self.end),
+        }
+    }
+
+    /// Work on the spot at `time`, asked for last, or `left` for another
+    /// before the work starts.
+    fn work_on(&mut self, time: f64, left: bool) {
+        let ask = self.ask(time);
+        let control = self.preview.control.clone();
+        let changes = {
+            let mut state = control.state.lock();
+            state.asked = Some(ask);
+            state.changes += 1;
+            let changes = state.changes;
+            state.changes += u64::from(left);
+            changes
+        };
+        self.previewer.open(0).unwrap();
+        let work = self.previewer.work.as_mut().unwrap();
+        work.preview(ask, changes, &control, "by hand");
+    }
+
+    /// The pointer passes `time`, elsewhere before a picture's made.
+    pub(super) fn pass(&mut self, time: f64) {
+        self.work_on(time, true);
+    }
+
+    /// The frame shown with the pointer resting at `time`.
+    #[track_caller]
+    pub(super) fn rest(&mut self, time: f64) -> Thumbnail {
+        self.work_on(time, false);
+        match self.showing(time) {
+            Previewed::Exact(thumbnail) => thumbnail,
+            other => panic!("no picture at {time}: {other:?}"),
+        }
+    }
+
+    /// What shows at `time` as it's asked for, nothing made for it yet.
+    fn showing_new(&self, time: f64) -> Previewed {
+        self.preview.control.state.lock().changes += 1;
+        self.showing(time)
+    }
+
+    /// What shows at `time` now.
+    fn showing(&self, time: f64) -> Previewed {
+        let control = &self.preview.control;
+        let state = control.state.lock();
+        state.showing(self.ask(time), control.tone.get())
+    }
+
+    /// The frames whose pictures are kept, in the order they were made.
+    fn kept(&self) -> Vec<i64> {
+        let state = self.preview.control.state.lock();
+        (state.kept.pictures.iter())
+            .map(|kept| frame(&kept.thumbnail))
+            .collect()
+    }
+
+    /// How many times it decoded afresh, from a keyframe.
+    fn starts(&self) -> usize {
+        self.preview.of(0, 0, 0.0, Some(self.end)).starts()
+    }
+}
+
 /// When the frame `thumbnail` is of shows, to the frame of 25 a second.
-fn frame(thumbnail: &Thumbnail) -> i64 {
+pub(super) fn frame(thumbnail: &Thumbnail) -> i64 {
     (thumbnail.time * 25.0).round() as i64
 }
 
@@ -119,7 +208,9 @@ fn a_quick_move_shows_only_the_latest_spots_picture() {
         spots += 1;
         match previewing.at(time) {
             Previewed::Coming | Previewed::Nothing => {}
-            Previewed::Near(near) => assert!(near.time <= time, "{} at {time}", near.time),
+            Previewed::Near(near) | Previewed::Far(near) => {
+                assert!(near.time <= time, "{} at {time}", near.time);
+            }
             Previewed::Exact(exact) => assert!(
                 exact.time <= time + 1e-9 && time < exact.time + 0.04 + 1e-9,
                 "{} at {time}",
@@ -150,19 +241,111 @@ fn a_picture_coming_for_a_spot_no_longer_asked_for_isnt_shown() {
 }
 
 #[test]
-fn a_spot_a_little_ahead_is_decoded_on_to_and_any_other_sought() {
-    let (_preview, previewing) = previewing("clip-one-key.mp4", 6.0, false);
-    assert_eq!(frame(&exact(&previewing, 3.02)), 75);
-    assert_eq!(previewing.seeks(), 1);
-    // A little ahead, without seeking.
-    assert_eq!(frame(&exact(&previewing, 3.5)), 87);
-    assert_eq!(frame(&exact(&previewing, 5.42)), 135);
-    assert_eq!(previewing.seeks(), 1);
-    // Behind, and far ahead, it seeks.
-    assert_eq!(frame(&exact(&previewing, 1.02)), 25);
-    assert_eq!(previewing.seeks(), 2);
-    assert_eq!(frame(&exact(&previewing, 3.22)), 80);
-    assert_eq!(previewing.seeks(), 3);
+fn a_pointer_that_keeps_moving_has_a_picture_near_each_spot() {
+    for hardware in [false, true] {
+        // A keyframe a second, both ways along it, near keyframes and far.
+        let mut keyed = ByHand::new("clip-no-duration.mkv", 12.0, hardware);
+        let there = [0.1, 1.9, 3.2, 4.6, 6.5, 8.04, 10.9];
+        let back = [9.7, 7.3, 5.5, 2.4];
+        for &time in there.iter().chain(&back) {
+            keyed.pass(time);
+            let kept = keyed.kept();
+            let nearest = (kept.iter())
+                .map(|&frame| (frame as f64 / 25.0 - time).abs())
+                .fold(f64::INFINITY, f64::min);
+            // No further off than its keyframe.
+            assert!(
+                nearest <= time.fract() + 1e-6,
+                "{nearest} s off {time}: {kept:?}, on the GPU {hardware}"
+            );
+        }
+        // One keyframe for all of it: further on each few frames, though
+        // it's given a packet or so at each spot.
+        let mut whole = ByHand::new("clip-one-key.mp4", 6.0, hardware);
+        for spot in 0..100 {
+            whole.pass(1.0 + f64::from(spot) * 0.05);
+        }
+        let kept = whole.kept();
+        assert!(
+            (15..=26).contains(&kept.len()),
+            "{kept:?}, on the GPU {hardware}"
+        );
+        assert!(kept.is_sorted() && kept.last() >= Some(&75), "{kept:?}");
+        // For its keyframe's picture, then from there on.
+        assert_eq!(whole.starts(), 2);
+        // Back over them: none of the way to them, further off.
+        whole.pass(2.5);
+        assert_eq!(whole.kept(), kept);
+    }
+}
+
+#[test]
+fn a_spot_near_one_shown_has_that_picture_till_its_own_is_made() {
+    let mut by_hand = ByHand::new("clip-one-key.mp4", 6.0, false);
+    assert!(matches!(by_hand.showing(3.0), Previewed::Coming));
+    by_hand.rest(3.02);
+    by_hand.rest(3.3);
+    // The nearest, before the spot or after it.
+    for (time, nearest) in [(2.9, 75), (3.1, 75), (3.2, 82), (3.5, 82)] {
+        match by_hand.showing_new(time) {
+            Previewed::Near(near) => assert_eq!(frame(&near), nearest, "at {time}"),
+            other => panic!("{other:?} at {time}"),
+        }
+    }
+    // Further off, it's said to be far.
+    for (time, nearest) in [(0.5, 0), (2.6, 75), (3.7, 82), (5.9, 82)] {
+        match by_hand.showing_new(time) {
+            Previewed::Far(far) => assert_eq!(frame(&far), nearest, "at {time}"),
+            other => panic!("{other:?} at {time}"),
+        }
+    }
+    // But nearer than its keyframe, as the thread finds: none is made of
+    // that.
+    let made = by_hand.kept();
+    let control = by_hand.preview.control.clone();
+    for (time, key, stands_in) in [(5.9, 0.0, true), (5.9, 5.0, false)] {
+        assert!(matches!(by_hand.showing_new(time), Previewed::Far(_)));
+        let changes = control.state.lock().changes;
+        assert_eq!(
+            control.stands_in(by_hand.ask(time), changes, key),
+            stands_in
+        );
+        let near = matches!(by_hand.showing(time), Previewed::Near(near) if frame(&near) == 82);
+        assert_eq!(near, stands_in, "{time}, its keyframe at {key}");
+    }
+    assert_eq!(by_hand.kept(), made);
+}
+
+#[test]
+fn a_spot_ahead_with_the_same_keyframe_is_decoded_on_to_and_any_other_afresh() {
+    // One keyframe: just ahead, far ahead, and past ones left on the way.
+    let mut whole = ByHand::new("clip-one-key.mp4", 6.0, false);
+    assert_eq!(frame(&whole.rest(1.02)), 25);
+    assert_eq!(frame(&whole.rest(1.1)), 27);
+    assert_eq!(frame(&whole.rest(3.5)), 87);
+    whole.pass(4.5);
+    whole.pass(5.0);
+    assert_eq!(frame(&whole.rest(5.42)), 135);
+    assert_eq!(whole.starts(), 1);
+    // Behind, and back at the frame shown last.
+    assert_eq!(frame(&whole.rest(1.02)), 25);
+    assert_eq!(whole.starts(), 2);
+    assert_eq!(frame(&whole.rest(1.02)), 25);
+    assert_eq!(whole.starts(), 3);
+    // Behind a spot left, though past what's decoded: not every frame
+    // before that is.
+    whole.pass(4.5);
+    assert_eq!(whole.starts(), 3);
+    assert_eq!(frame(&whole.rest(4.0)), 100);
+    assert_eq!(whole.starts(), 4);
+
+    // A keyframe a second: on from a nearer one.
+    let mut keyed = ByHand::new("clip-no-duration.mkv", 12.0, false);
+    assert_eq!(frame(&keyed.rest(3.1)), 77);
+    assert_eq!(frame(&keyed.rest(3.9)), 97);
+    assert_eq!(keyed.starts(), 1);
+    assert_eq!(frame(&keyed.rest(4.9)), 122);
+    assert_eq!(keyed.starts(), 2);
 }
 
 /// Ask for `time` till its keyframe's picture shows, its own decoding.
@@ -188,32 +371,26 @@ fn stepped_exact(previewing: &Previewing, clock: &Time, each: Duration, time: f6
 }
 
 #[test]
-fn a_spot_asked_for_while_one_decodes_is_decoded_on_to_if_a_little_ahead_of_it() {
-    // A keyframe a second, decoded slowly, on a time the test steps.
+fn a_spot_asked_for_while_one_decodes_shows_its_own_frame() {
+    // Decoded slowly, on a time the test steps.
     let clock = Time::stepped(Instant::now());
-    let path = fixture("clip-no-duration.mkv");
-    let (_preview, previewing) = previewing_with(&path, 12.0, false, (IDLE, clock.clone()));
+    let path = fixture("clip-one-key.mp4");
+    let (_preview, previewing) = previewing_with(&path, 6.0, false, (IDLE, clock.clone()));
     let each = Duration::from_millis(20);
     previewing.slow(each);
     let exact = |time| stepped_exact(&previewing, &clock, each, time);
     assert!(!previewing.taking(), "not asked yet");
-    // A little ahead: decoded on to, each packet waiting for the test to
-    // step its time.
-    decoding(&previewing, 0.9);
+    // Ahead: decoded on to, each packet waiting for the test to step its
+    // time.
+    decoding(&previewing, 2.9);
     until(|| previewing.taking());
-    assert_eq!(frame(&exact(1.42)), 35);
-    assert_eq!(previewing.seeks(), 1);
-    // Far ahead: sought.
-    decoding(&previewing, 3.9);
-    assert_eq!(previewing.seeks(), 2);
-    assert_eq!(frame(&exact(9.5)), 237);
-    assert_eq!(previewing.seeks(), 3);
-    // Behind it, though ahead of what's decoded: sought, as frames before
-    // where it's going aren't all decoded.
+    assert_eq!(frame(&exact(4.42)), 110);
+    assert_eq!(previewing.starts(), 1);
+    // Behind where it's going.
     decoding(&previewing, 5.9);
-    assert_eq!(previewing.seeks(), 4);
+    until(|| previewing.taking());
     assert_eq!(frame(&exact(5.5)), 137);
-    assert_eq!(previewing.seeks(), 5);
+    assert_eq!(previewing.starts(), 2);
 }
 
 #[test]
@@ -221,7 +398,7 @@ fn a_picture_shown_again_shows_at_once() {
     let (_preview, previewing) = previewing("clip.mp4", 2.0, false);
     exact(&previewing, 0.5);
     exact(&previewing, 1.5);
-    let seeks = previewing.seeks();
+    let starts = previewing.starts();
     // Within the frame shown, as it shows there.
     for time in [0.5, 0.49, 1.51] {
         assert!(
@@ -229,8 +406,9 @@ fn a_picture_shown_again_shows_at_once() {
             "at {time}"
         );
     }
-    assert_eq!(previewing.seeks(), seeks);
-    assert_eq!(previewing.kept(), 2);
+    assert_eq!(previewing.starts(), starts);
+    // Those of its two keyframes too.
+    assert_eq!(previewing.kept(), 4);
 }
 
 /// A picture `width` by `height`, as kept, of the frame at `time`.
@@ -279,6 +457,24 @@ fn pictures_are_kept_within_a_bound_the_least_lately_shown_going_first() {
 }
 
 #[test]
+fn the_nearest_picture_kept_is_of_the_same_stream_and_tone() {
+    let mut kept = Kept::default();
+    let (own, other) = (Tone::Auto, Tone::Curve(ToneCurve::default()));
+    assert!(kept.nearest(0, own, 1.0).is_none());
+    for (stream, tone, time) in [(0, own, 1.0), (0, own, 3.0), (1, own, 2.0), (0, other, 2.1)] {
+        kept.keep(stream, tone, 0.04, picture(2, 2, time));
+    }
+    let nearest = |stream, tone, time| kept.nearest(stream, tone, time).map(|near| near.time);
+    assert_eq!(nearest(0, own, 0.0), Some(1.0));
+    assert_eq!(nearest(0, own, 1.9), Some(1.0));
+    assert_eq!(nearest(0, own, 2.1), Some(3.0));
+    assert_eq!(nearest(0, own, 9.0), Some(3.0));
+    assert_eq!(nearest(1, own, 9.0), Some(2.0));
+    assert_eq!(nearest(0, other, 9.0), Some(2.1));
+    assert_eq!(nearest(1, other, 2.0), None);
+}
+
+#[test]
 fn a_spot_that_wont_decode_shows_no_picture() {
     // Its second keyframe on written over.
     let path = damaged("clip.mp4", 1.0);
@@ -293,7 +489,8 @@ fn a_spot_that_wont_decode_shows_no_picture() {
         }
         // Not the one before it shown there, nor what's damaged kept.
         assert_eq!(frame(&exact(&previewing, 0.9)), 22);
-        assert_eq!(previewing.kept(), 2);
+        // Its keyframe's, and the two shown.
+        assert_eq!(previewing.kept(), 3);
     }
     std::fs::remove_file(path).unwrap();
 }
@@ -335,7 +532,7 @@ fn idle_it_lets_go_of_its_decoder_then_of_its_pictures_and_thread() {
     assert!(!previewing.taking(), "not slowed");
     time.step(idle.decoder);
     until(|| !previewing.holds_decoder());
-    assert!(previewing.is_running() && previewing.kept() == 1);
+    assert!(previewing.is_running() && previewing.kept() == 2);
     // Shown again from what's kept, without its decoder.
     assert!(matches!(previewing.at(0.5), Previewed::Exact(_)));
     assert!(!previewing.holds_decoder());
@@ -350,7 +547,7 @@ fn idle_it_lets_go_of_its_decoder_then_of_its_pictures_and_thread() {
         exact(&previewing, 0.5);
     }
     assert!(previewing.holds_decoder());
-    assert!(previewing.is_running() && previewing.kept() == 1);
+    assert!(previewing.is_running() && previewing.kept() == 2);
 }
 
 /// A spot asked for once its thread found nothing more to do, but didn't
@@ -477,7 +674,7 @@ fn a_frame_the_cache_keeps_shows_scaled_down_without_decoding_one() {
     let thumbnail = exact(&previewing, 0.5);
     assert_eq!(frame(&thumbnail), 12);
     assert_eq!(size(&thumbnail.image), (384, 192), "within its long side");
-    assert_eq!((previewing.cached(), previewing.seeks()), (1, 0));
+    assert_eq!((previewing.cached(), previewing.starts()), (1, 0));
     assert!(!previewing.holds_decoder(), "none opened");
 }
 
@@ -485,12 +682,12 @@ fn a_frame_the_cache_keeps_shows_scaled_down_without_decoding_one() {
 fn where_the_cache_keeps_none_it_decodes_its_own() {
     let (_preview, previewing) = previewing_kept(keeping_one(), (IDLE, Time::System));
     assert_eq!(frame(&exact(&previewing, 1.5)), 37);
-    assert_eq!((previewing.cached(), previewing.seeks()), (0, 1));
+    assert_eq!((previewing.cached(), previewing.starts()), (0, 1));
     // Nor another pick's, the track picked again.
     let (preview, _) = previewing_kept(keeping_one(), (IDLE, Time::System));
     let another = preview.of(0, 8, 0.0, Some(2.0));
     assert_eq!(frame(&exact(&another, 0.5)), 12);
-    assert_eq!((another.cached(), another.seeks()), (0, 1));
+    assert_eq!((another.cached(), another.starts()), (0, 1));
 }
 
 #[test]
@@ -505,7 +702,7 @@ fn looking_in_the_cache_it_keeps_its_pictures_till_let_go_of() {
     exact(&previewing, 1.5);
     time.step(idle.pictures);
     until(|| !previewing.is_running() && !previewing.holds_decoder());
-    assert_eq!(previewing.kept(), 2, "kept past its idle");
+    assert_eq!(previewing.kept(), 3, "kept past its idle");
     assert!(matches!(previewing.at(1.5), Previewed::Exact(_)), "at once");
     drop(preview);
     assert!(

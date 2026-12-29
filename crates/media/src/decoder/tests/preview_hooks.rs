@@ -35,8 +35,8 @@ pub fn set_from_cache(on: bool) {
 /// What a test slows in a player's previewing, and what that counts.
 #[derive(Default)]
 pub(in crate::decoder) struct PreviewHooked {
-    /// How many times it's sought.
-    seeks: AtomicUsize,
+    /// How many times it decoded afresh, from a keyframe.
+    starts: AtomicUsize,
     /// How many spots it showed from the frame cache.
     cached: AtomicUsize,
     /// What it showed for each spot, as the spot asked for then, counted.
@@ -90,8 +90,8 @@ impl PreviewHooks for PreviewHooked {
         *self.taking.lock() = None;
     }
 
-    fn seeking(&self) {
-        self.seeks.fetch_add(1, Ordering::Relaxed);
+    fn starting(&self) {
+        self.starts.fetch_add(1, Ordering::Relaxed);
     }
 
     fn ending(&self) {
@@ -118,9 +118,9 @@ impl Previewing {
         self.control.state.lock().kept.pictures.len()
     }
 
-    /// How many times it's sought.
-    pub fn seeks(&self) -> usize {
-        self.control.hooks.seeks.load(Ordering::Relaxed)
+    /// How many times it decoded afresh, from a keyframe.
+    pub fn starts(&self) -> usize {
+        self.control.hooks.starts.load(Ordering::Relaxed)
     }
 
     /// How many spots it showed from the frame cache.

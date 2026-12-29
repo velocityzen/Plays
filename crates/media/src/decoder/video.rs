@@ -61,9 +61,8 @@ const VIDEO_QUEUE_MAX_FRAMES: usize = 16;
 /// from there rather than seeking again.
 const SCRUB_AHEAD: f64 = 2.0;
 /// How far past the keyframe decoding starts from a frame is, in seconds,
-/// for that keyframe's picture to show first while it decodes: a scrub's,
-/// and a spot's along the seek bar.
-pub(super) const KEYFRAME_FIRST: f64 = 0.5;
+/// for that keyframe's picture to show first while a scrub decodes to it.
+const KEYFRAME_FIRST: f64 = 0.5;
 /// How far into a frame, in frames, the media's time is cut into
 /// refreshes' from (`superseded`): no ratio of whole frames to refreshes
 /// lines up with it.

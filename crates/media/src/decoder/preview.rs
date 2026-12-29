@@ -2,10 +2,16 @@
 //! bar.
 //!
 //! A separate thread opens the file again and decodes it with its own decoder.
-//! Only the latest requested position counts. An earlier request is dropped,
-//! or decoding continues from it if the new position is a little ahead. If the
-//! keyframe is far before the position, the picture of the keyframe shows
-//! first.
+//! It works on the latest requested position. If the keyframe is far before the
+//! position, the picture of the keyframe shows first.
+//!
+//! A pointer that moves asks for another position every few milliseconds,
+//! before the frame at the last one is ready. Pictures are therefore also made
+//! of frames on the way, if they are nearer to the pointer than the finished
+//! ones. Until the frame at a position is decoded, the nearest finished picture
+//! shows.
+//! Decoding goes on from where it stopped if the new position is ahead and has
+//! the same keyframe.
 //!
 //! Finished pictures are kept, so that a position shows immediately the next
 //! time. The decoder closes 3 seconds after the last request. The pictures are
@@ -30,7 +36,7 @@ use super::demux::{next_packet_of, packet_time};
 use super::hooks::{PreviewHooked, PreviewHooks as _, changed};
 use super::pool;
 use super::prefetch;
-use super::video::{KEYFRAME_FIRST, Threading, VideoDecoder};
+use super::video::{Threading, VideoDecoder};
 use super::{DecodeOptions, Session, Shared, StreamInfo, VideoFrame, open_input};
 use crate::clock::{Time, Wake};
 use crate::frame_cache::Place;
@@ -43,6 +49,16 @@ pub const LONG_SIDE: u32 = 384;
 /// How far past a spot it reads for the frame there, in seconds, before
 /// taking it as one that won't decode.
 const MISSING_REACH: f64 = 1.0;
+/// Decoding this many frames takes about as long as going to a keyframe and
+/// making a picture of it: a spot no further on is decoded to at once.
+const CLOSE_FRAMES: f64 = 8.0;
+/// How many packets are decoded from one picture on the way to a spot to the
+/// next at least: making each takes as long as decoding one or two.
+const PICTURE_EVERY: usize = 4;
+/// How far from a spot a picture made for another one can be for that spot,
+/// as a share of the media's length: 50 points along a bar of a thousand.
+/// Further off it's `Previewed::Far`.
+const NEAR_SHARE: f64 = 0.05;
 /// How much of the pictures it keeps, in bytes.
 const KEPT_BYTES: usize = 32 << 20;
 /// How long after the last spot asked for it lets go of its decoder, then
@@ -74,8 +90,13 @@ pub struct Thumbnail {
 pub enum Previewed {
     /// There is no picture yet. Ask again later.
     Coming,
-    /// The keyframe before the position. The exact frame is not decoded yet.
+    /// The nearest picture that is ready: of the keyframe before the position,
+    /// or of a position near it. The exact frame is not decoded yet.
     Near(Thumbnail),
+    /// The nearest picture that is ready, but of a position far away. Show it
+    /// only in place of another preview, so that the picture follows a pointer
+    /// that moves fast. Ask again later.
+    Far(Thumbnail),
     /// The frame at the position.
     Exact(Thumbnail),
     /// There is no picture for the position, because the video cannot be
@@ -126,6 +147,13 @@ struct Ask {
     end: Option<f64>,
 }
 
+impl Ask {
+    /// Whether the frame at `time` is near this spot.
+    fn is_near(&self, time: f64) -> bool {
+        (self.end).is_none_or(|end| (time - self.time).abs() <= end * NEAR_SHARE)
+    }
+}
+
 struct State {
     asked: Option<Ask>,
     /// Counts each spot asked for.
@@ -148,6 +176,28 @@ impl State {
             &self.result,
             Some((at, Previewed::Exact(_) | Previewed::Nothing)) if *at == self.changes
         )
+    }
+
+    /// What shows now for the spot asked for, `ask`, with `tone`: till
+    /// that's settled, the nearest picture kept.
+    fn showing(&self, ask: Ask, tone: Tone) -> Previewed {
+        let own = (self.result.as_ref())
+            .filter(|(at, _)| *at == self.changes)
+            .map(|(_, previewed)| previewed);
+        let keyframe = match own {
+            Some(settled @ (Previewed::Exact(_) | Previewed::Nothing)) => return settled.clone(),
+            Some(Previewed::Near(keyframe)) => Some(keyframe),
+            Some(Previewed::Coming | Previewed::Far(_)) | None => None,
+        };
+        let nearest = match keyframe {
+            Some(keyframe) => (self.kept).no_further(ask.stream, tone, ask.time, keyframe.time),
+            None => self.kept.nearest(ask.stream, tone, ask.time),
+        };
+        match (nearest.or(keyframe).cloned(), keyframe) {
+            (None, _) => Previewed::Coming,
+            (Some(nearest), None) if !ask.is_near(nearest.time) => Previewed::Far(nearest),
+            (Some(nearest), _) => Previewed::Near(nearest),
+        }
     }
 }
 
@@ -263,12 +313,12 @@ impl Previewing {
             end: self.end,
         };
         let now = control.time.now();
+        let tone = control.tone.get();
         let mut state = control.state.lock();
         state.last = now;
         if state.asked != Some(ask) {
             state.asked = Some(ask);
             state.changes += 1;
-            let tone = control.tone.get();
             let changes = state.changes;
             state.result = (state.kept.find(ask.stream, tone, time))
                 .map(|kept| (changes, Previewed::Exact(kept)));
@@ -277,10 +327,7 @@ impl Previewing {
         if !state.runs.any() && !state.answered() {
             control.start(&mut state);
         }
-        match &state.result {
-            Some((at, previewed)) if *at == state.changes => previewed.clone(),
-            _ => Previewed::Coming,
-        }
+        state.showing(ask, tone)
     }
 }
 
@@ -332,13 +379,43 @@ impl Control {
         (state.changes != changes).then(|| state.asked.map(|ask| (ask, state.changes)))
     }
 
+    /// Whether a picture of the frame at `time` would be nearer to the spot
+    /// `ask` than those kept.
+    fn lacks(&self, ask: Ask, time: f64) -> bool {
+        let tone = self.tone.get();
+        let state = self.state.lock();
+        (state.kept.no_further(ask.stream, tone, ask.time, time)).is_none()
+    }
+
+    /// Have the nearest picture kept show for the spot `ask`, counted
+    /// `changes`, till its own is made, however far off: whether it does,
+    /// being no further off than the spot's keyframe, at `key`.
+    fn stands_in(&self, ask: Ask, changes: u64, key: f64) -> bool {
+        let tone = self.tone.get();
+        let mut state = self.state.lock();
+        let nearest = state.kept.no_further(ask.stream, tone, ask.time, key);
+        let Some(nearest) = nearest.cloned() else {
+            return false;
+        };
+        if state.changes == changes {
+            state.result = Some((changes, Previewed::Near(nearest)));
+        }
+        changed();
+        true
+    }
+
     /// Show `previewed` for the spot counted `changes`, if it's still the
     /// one asked for. A frame's picture is kept either way, as made for
-    /// video stream `stream`, a frame `duration` long.
+    /// video stream `stream`, a frame `duration` long, to show near where
+    /// the pointer is by now.
     fn show(&self, changes: u64, previewed: Previewed, kept: Option<(usize, f64)>) {
         let tone = self.tone.get();
         let mut state = self.state.lock();
-        if let (Previewed::Exact(thumbnail), Some((stream, duration))) = (&previewed, kept) {
+        if let (
+            Previewed::Exact(thumbnail) | Previewed::Near(thumbnail),
+            Some((stream, duration)),
+        ) = (&previewed, kept)
+        {
             state.kept.keep(stream, tone, duration, thumbnail.clone());
         }
         if state.changes == changes {
@@ -385,6 +462,22 @@ impl Kept {
         let thumbnail = kept.thumbnail.clone();
         self.pictures.push_back(kept);
         Some(thumbnail)
+    }
+
+    /// The picture kept of the frame nearest to `time` in video stream
+    /// `stream`, as made with `tone`.
+    fn nearest(&self, stream: usize, tone: Tone, time: f64) -> Option<&Thumbnail> {
+        let off = |thumbnail: &Thumbnail| (thumbnail.time - time).abs();
+        (self.pictures.iter())
+            .filter(|kept| kept.stream == stream && kept.tone == tone)
+            .map(|kept| &kept.thumbnail)
+            .min_by(|a, b| off(a).total_cmp(&off(b)))
+    }
+
+    /// As `nearest`, if it's no further from `time` than `other` is.
+    fn no_further(&self, stream: usize, tone: Tone, time: f64, other: f64) -> Option<&Thumbnail> {
+        (self.nearest(stream, tone, time))
+            .filter(|kept| (kept.time - time).abs() <= (other - time).abs())
     }
 
     /// Keep `thumbnail`, of a frame `duration` long in video stream
@@ -443,9 +536,24 @@ struct Work {
     decoder: VideoDecoder,
     /// Takes the decoder's frames.
     shared: Arc<Shared>,
-    /// Decoding may go on from the frame shown last without seeking: it
-    /// was decoded to, and nothing's been sent to the decoder since.
-    goes_on: bool,
+    /// What the decoder was given since it was last reset, the file read
+    /// up to there: none where decoding can't go on from it.
+    run: Option<Run>,
+}
+
+/// The packets a decoder was given, from a keyframe on.
+#[derive(Clone, Copy, Debug)]
+struct Run {
+    /// The keyframe's time, if its packet says it.
+    key: Option<f64>,
+    /// How many of the stream's packets, the keyframe's too.
+    given: usize,
+    /// How many of them it had been given at its last picture, if it made
+    /// one: the keyframe's, or a nearer one kept, counts.
+    pictured: Option<usize>,
+    /// The spot it was going to last: not every frame before it is
+    /// decoded.
+    target: f64,
 }
 
 impl Previewer {
@@ -548,10 +656,6 @@ impl Previewer {
         let kept = Some((ask.stream, till - found.pts));
         self.control
             .show(changes, Previewed::Exact(thumbnail), kept);
-        // Whatever it decoded, it has to seek from now.
-        if let Some(work) = &mut self.work {
-            work.goes_on = false;
-        }
         true
     }
 
@@ -588,7 +692,7 @@ impl Previewer {
             input,
             decoder,
             shared,
-            goes_on: false,
+            run: None,
         });
         control.state.lock().open = true;
         changed();
@@ -598,10 +702,11 @@ impl Previewer {
 
 impl Work {
     /// Show the frame at the spot `ask`, counted `changes`, or that it
-    /// won't, unless another's asked for meanwhile: one a little ahead is
-    /// decoded on to, the frames between not made into pictures.
-    fn preview(&mut self, ask: Ask, mut changes: u64, control: &Control, name: &str) {
-        let mut target = self.clamped(ask);
+    /// won't. Another spot asked for meanwhile ends it, a picture of a
+    /// frame on the way made first where one's due: a pointer that keeps
+    /// moving would never show one else.
+    fn preview(&mut self, ask: Ask, changes: u64, control: &Control, name: &str) {
+        let target = self.clamped(ask);
         let shared = self.shared.clone();
         let mut session = Session {
             shared: &shared,
@@ -615,32 +720,40 @@ impl Work {
             leads: false,
             converts_apart: false,
         };
-        if self.goes_on_to(target) {
-            self.decoder.retarget();
-        } else if !self.start(ask, target, changes, control, &mut session) {
+        if !self.goes_on_to(target) && !self.start(ask, target, changes, control, &mut session) {
             return;
         }
-        self.goes_on = false;
+        if let Some(run) = &mut self.run {
+            run.target = target;
+        }
+        self.decoder.retarget();
+        // Whether it got any further.
+        let mut further = false;
         loop {
             if let Some(frame) = self.take() {
-                self.goes_on = self.shown(&frame, target, changes, control);
+                if let Some(run) = &mut self.run {
+                    run.pictured = Some(run.given);
+                }
+                if session.seek_target.is_none() {
+                    self.passed(&frame, changes, control);
+                } else if !self.shown(&frame, target, changes, control) {
+                    self.run = None;
+                }
                 return;
             }
             match control.changed(changes) {
-                None => {}
-                Some(Some((next, now)))
-                    if (next.stream, next.start) == (ask.stream, ask.start)
-                        && self.clamped(next) >= target
-                        && self.decoder.reaches(self.clamped(next), Some(target)) =>
-                {
-                    // Ahead of where it's going: it goes on there.
-                    target = self.clamped(next);
-                    changes = now;
-                    session.seek_target = Some(target);
+                Some(None) => return,
+                Some(Some((next, _))) if further && session.seek_target.is_some() => {
+                    if !self.is_due(next, control) {
+                        return;
+                    }
+                    // The next frame out, whichever it is.
+                    session.seek_target = None;
                 }
-                Some(_) => return,
+                _ => {}
             }
             let Some(packet) = next_packet_of(&mut self.input, self.stream) else {
+                self.run = None;
                 self.decoder.finish(&session);
                 match self.take() {
                     Some(frame) => {
@@ -653,19 +766,26 @@ impl Work {
             let read = packet_time(&packet, self.time_base).map(|time| time - ask.start);
             control.hooks.read(read);
             if read.is_some_and(|read| read > target + MISSING_REACH) {
+                self.run = None;
                 control.show(changes, Previewed::Nothing, None);
                 return;
             }
             control.hooks.decoding(&control.time);
             let _room = pool::global().admit();
             self.decoder.decode(&packet, &session);
+            if let Some(run) = &mut self.run {
+                run.given += 1;
+            }
+            further = true;
         }
     }
 
     /// Seek to the keyframe before `target`, the spot `ask` counted
-    /// `changes` as clamped, and give the decoder its packet: its picture
-    /// shown first where the spot is far past it. Whether it got there:
-    /// else it's shown nothing will show, unless another spot's asked for.
+    /// `changes` as clamped, and have the decoder decode from there: on
+    /// from its run, where that started at the same keyframe, else from
+    /// the keyframe's packet, its picture shown first where the spot is
+    /// far past it and no nearer one is kept. Whether it got there: else
+    /// it's shown nothing will show, or another spot's asked for.
     fn start(
         &mut self,
         ask: Ask,
@@ -674,20 +794,27 @@ impl Work {
         control: &Control,
         session: &mut Session,
     ) -> bool {
-        self.reset();
+        // The file's read from elsewhere from now.
+        let run = self.run.take();
         let at = prefetch::target(target, ask.start);
-        control.hooks.seeking();
         if let Err(err) = self.input.seek(at, ..at) {
             log::debug!("{}: previewing {target:.2}s: {err}", session.name);
             control.show(changes, Previewed::Nothing, None);
             return false;
         }
+        let time_base = self.time_base;
+        let time_of = |packet: &_| packet_time(packet, time_base).map(|time| time - ask.start);
         let key = loop {
-            if control.changed(changes).is_some() {
-                return false;
-            }
             match next_packet_of(&mut self.input, self.stream) {
                 Some(packet) if packet.is_key() => break packet,
+                // None before the spot: another asked for goes first.
+                Some(packet)
+                    if time_of(&packet).is_none_or(|time| time > target)
+                        && control.changed(changes).is_some() =>
+                {
+                    return false;
+                }
+                Some(_) if control.stopped() => return false,
                 Some(_) => {}
                 None => {
                     control.show(changes, Previewed::Nothing, None);
@@ -695,24 +822,63 @@ impl Work {
                 }
             }
         };
-        let key_time = packet_time(&key, self.time_base).map(|time| time - ask.start);
-        if key_time.is_some_and(|key| target - key >= KEYFRAME_FIRST) {
+        let key_time = time_of(&key);
+        let far = key_time.filter(|_| !self.is_close(key_time, target));
+        let first = far.is_some_and(|key| !control.stands_in(ask, changes, key));
+        if let Some(run) = run
+            && run.key.is_some()
+            && run.key == key_time
+            && self.leads_to(run, target)
+        {
+            for _ in 1..run.given {
+                if next_packet_of(&mut self.input, self.stream).is_none() {
+                    break;
+                }
+            }
+            self.run = Some(run);
+            return true;
+        }
+        control.hooks.starting();
+        self.reset();
+        let mut pictured = far.filter(|_| !first).map(|_| 1);
+        if first {
             // The keyframe alone, taken out at once.
             session.seek_target = None;
-            let _room = pool::global().admit();
+            let room = pool::global().admit();
             self.decoder.decode(&key, session);
             self.decoder.finish(session);
+            drop(room);
             if let Some(frame) = self.take()
                 && let Some(thumbnail) = thumbnail_of(&frame)
             {
-                control.show(changes, Previewed::Near(thumbnail), None);
+                let kept = Some((self.stream, self.decoder.frame_duration));
+                control.show(changes, Previewed::Near(thumbnail), kept);
+                pictured = Some(1);
             }
             self.reset();
             session.seek_target = Some(target);
+            if pictured.is_some() && control.changed(changes).is_some() {
+                return false;
+            }
         }
         let _room = pool::global().admit();
         self.decoder.decode(&key, session);
+        self.run = Some(Run {
+            key: key_time,
+            given: 1,
+            pictured,
+            target,
+        });
         true
+    }
+
+    /// Keep the picture of `frame`, on the way to the spot counted
+    /// `changes`, to show near where the pointer is by now.
+    fn passed(&self, frame: &VideoFrame, changes: u64, control: &Control) {
+        if let Some(thumbnail) = thumbnail_of(frame) {
+            let kept = Some((self.stream, self.decoder.frame_duration));
+            control.show(changes, Previewed::Near(thumbnail), kept);
+        }
     }
 
     /// Show `frame`, decoded for the spot `target` counted `changes`: its
@@ -734,13 +900,38 @@ impl Work {
         shown
     }
 
-    /// Whether decoding goes on to `target` from the frame shown last,
-    /// without seeking: it's past that frame, and not far.
+    /// Whether decoding goes on to `target` from its run without looking
+    /// for a nearer keyframe: it's just ahead.
     fn goes_on_to(&self, target: f64) -> bool {
+        self.run.is_some_and(|run| {
+            self.leads_to(run, target) && self.is_close(self.decoder.position().or(run.key), target)
+        })
+    }
+
+    /// Whether the next frame out is to be made into a picture, for the
+    /// pointer at `next` by now: a few came out since the last one, and
+    /// it's nearer than those kept.
+    fn is_due(&self, next: Ask, control: &Control) -> bool {
+        self.run.is_some_and(|run| {
+            let since = run.pictured.map(|at| run.given - at);
+            since.is_none_or(|since| since >= PICTURE_EVERY)
+                && (self.decoder.position().or(run.key)).is_none_or(|at| control.lacks(next, at))
+        })
+    }
+
+    /// Whether `target` is so few frames past `from`, if that's known, that
+    /// it's decoded to at once.
+    fn is_close(&self, from: Option<f64>, target: f64) -> bool {
+        from.is_some_and(|from| target - from < CLOSE_FRAMES * self.decoder.frame_duration)
+    }
+
+    /// Whether the frame at `target` is still to come out of the decoder
+    /// after `run`: it's past the frame out last, and past where the run
+    /// was going, as not every frame before that is decoded.
+    fn leads_to(&self, run: Run, target: f64) -> bool {
         let duration = self.decoder.frame_duration;
-        self.goes_on
-            && (self.decoder.position()).is_some_and(|shown| target >= shown + duration)
-            && self.decoder.reaches(target, None)
+        target >= run.target
+            && (self.decoder.position()).is_none_or(|shown| target >= shown + duration)
     }
 
     /// Where the frame at `ask` is looked for: no further on than half a
@@ -753,7 +944,7 @@ impl Work {
     /// Start decoding afresh, letting go of what's queued.
     fn reset(&mut self) {
         self.decoder.reset();
-        self.goes_on = false;
+        self.run = None;
         self.shared.reset_queues(self.shared.serial());
     }
 
@@ -830,6 +1021,10 @@ pub mod hooks;
 #[cfg(test)]
 #[path = "tests/preview.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/preview_properties.rs"]
+mod properties;
 
 #[cfg(test)]
 #[path = "tests/preview_samples.rs"]

@@ -233,6 +233,33 @@ fn a_picture_shown_again_before_it_goes_from_the_atlas_stays_in_it(cx: &mut Test
 }
 
 #[gpui::test]
+fn a_picture_from_far_away_is_drawn_only_in_place_of_another(cx: &mut TestAppContext) {
+    let graveyard = Graveyard::new(&cx.executor());
+    let picture = |time: f64| Thumbnail {
+        image: Arc::new(RenderImage::new(vec![image::Frame::new(
+            image::RgbaImage::new(2, 2),
+        )])),
+        time,
+    };
+    let mut drawn = Drawn::default();
+    let mut follow = |previewed| {
+        let more = drawn.follow(previewed, &graveyard);
+        (more, drawn.shown.as_ref().map(|shown| shown.time))
+    };
+    // As the pointer comes to the bar, none.
+    assert_eq!(follow(Previewed::Coming), (true, None));
+    assert_eq!(follow(Previewed::Far(picture(1.0))), (true, None));
+    assert_eq!(follow(Previewed::Near(picture(8.0))), (true, Some(8.0)));
+    // On its way along it, each nearer one.
+    assert_eq!(follow(Previewed::Coming), (true, Some(8.0)));
+    assert_eq!(follow(Previewed::Far(picture(12.0))), (true, Some(12.0)));
+    assert_eq!(follow(Previewed::Exact(picture(20.0))), (false, Some(20.0)));
+    // Where nothing decodes, none, nor one from elsewhere after it.
+    assert_eq!(follow(Previewed::Nothing), (false, None));
+    assert_eq!(follow(Previewed::Far(picture(20.0))), (true, None));
+}
+
+#[gpui::test]
 fn pictures_no_longer_drawn_go_from_the_atlas(cx: &mut TestAppContext) {
     let (mut cx, block, view) = opened(cx, fixture("clip.mp4"));
     hover_at(&mut cx, &block, 0.5);
