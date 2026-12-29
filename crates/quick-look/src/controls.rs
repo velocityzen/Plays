@@ -5,19 +5,24 @@ use std::time::{Duration, Instant};
 /// How long the controls stay after the pointer rests or leaves.
 pub const LINGER: Duration = Duration::from_secs(2);
 
-/// The mode of a preview in the panel, which the space key opens.
-const PANEL: i32 = 0;
+/// The modes of a preview in the panel, which the space key opens: in its
+/// window, and on the full screen. A view in the window of an app has mode 0,
+/// and a small view, as in the columns of Finder, has mode 1.
+const PANEL: i32 = 5;
+const FULL_SCREEN: i32 = 3;
 /// The width that the panel gives a preview at least.
 const PANEL_WIDTH: f64 = 360.0;
 
 /// Returns `true` if a preview plays as soon as it shows, in Quick Look's mode
 /// `mode`, and `width` points wide.
 ///
-/// Only the panel plays. In the columns of a Finder window, a file would play
-/// each time that the user selects it. If the mode is not known, the width
-/// decides.
+/// Only the panel plays, also on the full screen. In the columns of a Finder
+/// window, a file would play each time that the user selects it. If the mode
+/// is not known, the width decides.
 pub fn plays_by_itself(mode: Option<i32>, width: f64) -> bool {
-    mode.map_or(width >= PANEL_WIDTH, |mode| mode == PANEL)
+    mode.map_or(width >= PANEL_WIDTH, |mode| {
+        matches!(mode, PANEL | FULL_SCREEN)
+    })
 }
 
 /// Decides when the controls over a video show.

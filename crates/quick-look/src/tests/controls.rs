@@ -7,9 +7,13 @@ fn after(start: Instant, millis: u64) -> Instant {
 
 #[test]
 fn only_the_panel_plays_by_itself() {
-    assert!(plays_by_itself(Some(PANEL), 640.0));
-    assert!(plays_by_itself(Some(PANEL), 100.0));
-    for mode in [1, 2, 5, -1] {
+    // The modes that macOS gives: the panel, and the panel on the full screen.
+    for mode in [5, 3] {
+        assert!(plays_by_itself(Some(mode), 640.0), "mode {mode}");
+        assert!(plays_by_itself(Some(mode), 100.0), "mode {mode}");
+    }
+    // A view in an app, a small view, and modes that are not known.
+    for mode in [0, 1, 2, 4, -1] {
         assert!(!plays_by_itself(Some(mode), 640.0), "mode {mode}");
     }
 }
