@@ -49,9 +49,9 @@ impl Menu {
     /// this version of macOS has is the right one.
     pub fn symbols(self) -> &'static [&'static str] {
         match self {
-            Self::Audio => &["waveform"],
+            Self::Audio => &["waveform.circle"],
             Self::Subtitles => &["captions.bubble"],
-            Self::Speed => &["gauge.with.dots.needle.50percent", "speedometer"],
+            Self::Speed => &["gauge.with.dots.needle.67percent", "speedometer"],
         }
     }
 

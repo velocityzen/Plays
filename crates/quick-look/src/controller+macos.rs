@@ -31,10 +31,13 @@ use crate::popup;
 use crate::preview::{Content, Preview};
 use crate::sound::Sound;
 use crate::view::{Actions, PreviewView};
+use crate::volume;
 
 /// The seconds between two looks at the player. Its frames do not wait for
 /// this: the video layer draws each of them when it is due.
 const TICK: f64 = 1.0 / 30.0;
+/// The seconds that the buttons skip back and forward.
+const SKIP: f64 = 15.0;
 /// The size of a screen, if there is none.
 const NO_SCREEN: CGSize = CGSize::new(1440.0, 900.0);
 
@@ -132,8 +135,11 @@ define_class!(
             let frame = CGRect::new(CGPoint::ZERO, size);
             let actions = Actions {
                 toggle: sel!(togglePlaying:),
+                skips: [sel!(skipBack:), sel!(skipForward:)],
                 move_to: sel!(moveTo:),
                 open_menu: sel!(openMenu:),
+                toggle_volume: sel!(toggleVolume:),
+                set_volume: sel!(setVolume:),
             };
             let view = PreviewView::new(frame, self, &actions, self.mtm());
             self.setView(&view);
@@ -168,6 +174,36 @@ define_class!(
                 self.pause();
             } else {
                 self.play();
+            }
+            self.tick();
+        }
+
+        #[unsafe(method(skipBack:))]
+        fn skip_back(&self, _sender: &NSObject) {
+            self.skip(-SKIP);
+        }
+
+        #[unsafe(method(skipForward:))]
+        fn skip_forward(&self, _sender: &NSObject) {
+            self.skip(SKIP);
+        }
+
+        #[unsafe(method(toggleVolume:))]
+        fn toggle_volume(&self, _sender: &NSObject) {
+            if let Some(view) = self.preview_view() {
+                view.toggle_volume(Instant::now());
+            }
+        }
+
+        #[unsafe(method(setVolume:))]
+        fn set_volume(&self, slider: &NSSlider) {
+            let volume = slider.doubleValue() as f32;
+            if let Some(playing) = self.ivars().preview.borrow_mut().as_mut() {
+                playing.preview.set_volume(volume);
+            }
+            volume::keep(volume);
+            if let Some(view) = self.preview_view() {
+                view.volume_changed(Instant::now());
             }
             self.tick();
         }
@@ -226,7 +262,7 @@ impl PreviewController {
     /// Starts a player for the file at `path`. It waits on its first frame.
     fn start(&self, path: &Path, done: Option<Done>) {
         let sound = Sound::new();
-        let preview = Preview::open(path, sound.mixer(), Instant::now());
+        let preview = Preview::open(path, sound.mixer(), volume::last(), Instant::now());
         self.ivars().preview.replace(Some(Playing {
             preview,
             sound,
@@ -300,6 +336,13 @@ impl PreviewController {
         if let Some(menu) = self.ivars().menu.take() {
             menu.cancelTrackingWithoutAnimation();
         }
+    }
+
+    fn skip(&self, seconds: f64) {
+        if let Some(playing) = self.ivars().preview.borrow_mut().as_mut() {
+            playing.preview.skip(seconds);
+        }
+        self.tick();
     }
 
     fn pause(&self) {

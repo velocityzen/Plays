@@ -7,10 +7,13 @@ use media::testing::{fixture, test_folder, until};
 
 use super::*;
 
+/// The volume of the previews when they open.
+const VOLUME: f32 = 0.5;
+
 /// The file at `path`, without a sound device, once it can show.
 fn ready(path: &Path) -> Preview {
     let now = Instant::now();
-    let mut preview = Preview::open(path, output::mixer(Time::System), now);
+    let mut preview = Preview::open(path, output::mixer(Time::System), VOLUME, now);
     until(|| {
         preview.tick();
         preview.is_ready(now)
@@ -190,8 +193,54 @@ fn a_reason_is_one_line_without_the_folder() {
 }
 
 #[test]
+fn the_times_are_written_as_macos_writes_them() {
+    assert_eq!(times(12.9, Some(225.0)), ["00:12", "03:45"]);
+    assert_eq!(times(12.0, Some(7200.0)), ["00:00:12", "02:00:00"]);
+    assert_eq!(times(3725.0, Some(7200.0)), ["01:02:05", "02:00:00"]);
+}
+
+#[test]
 fn the_times_leave_out_an_unknown_length() {
-    assert_eq!(times(12.0, Some(225.0)), "0:12 / 3:45");
-    assert_eq!(times(3725.0, Some(7200.0)), "1:02:05 / 2:00:00");
-    assert_eq!(times(12.0, None), "0:12");
+    assert_eq!(times(12.0, None), ["00:12", ""]);
+    assert_eq!(times(3725.0, None), ["01:02:05", ""]);
+    // Not a time.
+    assert_eq!(times(-1.0, Some(f64::NAN)), ["00:00", "00:00"]);
+}
+
+#[test]
+fn the_volume_changes_up_to_the_volume_of_the_file() {
+    let mut preview = ready(&fixture("tune.flac"));
+    assert!(preview.has_sound());
+    assert_eq!(preview.volume(), VOLUME);
+    preview.set_volume(0.25);
+    assert_eq!(preview.volume(), 0.25);
+    preview.set_volume(0.0);
+    assert_eq!(preview.volume(), 0.0);
+    // The app can be louder, a preview cannot.
+    preview.set_volume(3.0);
+    assert_eq!(preview.volume(), 1.0);
+    preview.set_volume(-1.0);
+    assert_eq!(preview.volume(), 0.0);
+}
+
+#[test]
+fn a_video_without_a_sound_has_no_volume() {
+    let clip = fixture("clip.mp4");
+    let silent = ["-i", clip.to_str().unwrap(), "-c", "copy", "-an"];
+    assert!(!ready(&media("silent.mkv", &silent)).has_sound());
+}
+
+#[test]
+fn a_skip_moves_forward_and_back() {
+    let mut preview = ready(&fixture("clip-chapters.mkv"));
+    let duration = preview.duration().unwrap();
+    preview.skip(15.0);
+    let forward = preview.position();
+    assert!(forward > 0.0 && forward <= duration, "{forward}");
+    // It starts once the skip before it shows its picture.
+    preview.skip(-15.0);
+    until(|| {
+        preview.tick();
+        preview.position() == 0.0
+    });
 }

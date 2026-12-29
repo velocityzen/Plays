@@ -6,13 +6,16 @@ use std::time::Instant;
 use gpui::{Background, Bounds, HostedVideo, Pixels, Upscaling, Video, black, point, px, size};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol, Sel};
-use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2::{
+    AnyThread, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
+    sel,
+};
 use objc2_app_kit::{
     NSAccessibility, NSAnimatablePropertyContainer, NSAppearance, NSAppearanceCustomization,
-    NSAppearanceNameDarkAqua, NSButton, NSColor, NSEvent, NSFont, NSImage, NSImageScaling,
-    NSImageView, NSLineBreakMode, NSSlider, NSTextAlignment, NSTextField, NSTrackingArea,
-    NSTrackingAreaOptions, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial,
-    NSVisualEffectState, NSVisualEffectView,
+    NSAppearanceNameDarkAqua, NSAppearanceNameVibrantDark, NSButton, NSColor, NSEvent, NSFont,
+    NSFontWeightMedium, NSFontWeightRegular, NSImage, NSImageScaling, NSImageSymbolConfiguration,
+    NSImageSymbolScale, NSImageView, NSLineBreakMode, NSSlider, NSTextAlignment, NSTextField,
+    NSTrackingArea, NSTrackingAreaOptions, NSView,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{NSData, NSRect, NSString};
@@ -21,25 +24,49 @@ use crate::controls::{Fade, Pointer};
 use crate::layout::{self, Bar, Places};
 use crate::menus::Menu;
 use crate::overlay::{Cues, Overlay};
+use crate::panel::Panel;
 use crate::preview::{Content, Preview, Shown, Track};
+use crate::volume;
 
+/// What the button and the slider of the volume are for.
+const VOLUME: &str = "Volume";
 /// The heading over the reason that a file cannot play, as in the app.
 const CANT_PLAY: &str = "Can't play this file";
 /// The symbol for a sound without a cover.
 const NO_COVER: &str = "music.note";
-/// The roundness of the panel with the controls, and of the badge.
-const CORNER: f64 = 10.0;
+/// The roundness of the badge.
 const BADGE_CORNER: f64 = 6.0;
+/// The size of the symbols in the bar and of its texts, as in the bar of macOS.
+const SYMBOL_POINTS: f64 = 13.0;
+const TIME_POINTS: f64 = 12.0;
+/// The symbols of the buttons that skip back and forward, the names of macOS 26
+/// first, and what they do.
+const SKIPS: [(&[&str], &str); 2] = [
+    (
+        &["15.arrow.trianglehead.counterclockwise", "gobackward.15"],
+        "Skip Back 15 Seconds",
+    ),
+    (
+        &["15.arrow.trianglehead.clockwise", "goforward.15"],
+        "Skip Forward 15 Seconds",
+    ),
+];
 
 /// The methods of the controller that the controls call.
 pub struct Actions {
     /// Plays or pauses.
     pub toggle: Sel,
+    /// Skip back and forward.
+    pub skips: [Sel; 2],
     /// Moves to the position of the slider.
     pub move_to: Sel,
     /// Opens the menu of a button. The tag of the button is the place of its
     /// menu in [`Menu::ALL`].
     pub open_menu: Sel,
+    /// Opens or closes the panel with the volume.
+    pub toggle_volume: Sel,
+    /// Sets the volume of the slider in that panel.
+    pub set_volume: Sel,
 }
 
 /// The parts of a preview's view, from the back to the front.
@@ -50,13 +77,20 @@ pub struct Parts {
     cover: Retained<NSImageView>,
     title: Retained<NSTextField>,
     line: Retained<NSTextField>,
-    controls: Retained<NSVisualEffectView>,
+    controls: Panel,
     play: Retained<NSButton>,
+    /// Back and forward.
+    skips: [Retained<NSButton>; 2],
     slider: Retained<NSSlider>,
-    times: Retained<NSTextField>,
+    /// The position and the length.
+    times: [Retained<NSTextField>; 2],
+    /// Opens the panel with the volume.
+    volume: Retained<NSButton>,
     /// The buttons of [`Menu::ALL`].
     menus: [Retained<NSButton>; 3],
-    badge: Retained<NSVisualEffectView>,
+    volume_panel: Panel,
+    volume_slider: Retained<NSSlider>,
+    badge: Panel,
     badge_text: Retained<NSTextField>,
 }
 
@@ -64,8 +98,10 @@ pub struct Parts {
 pub struct Ivars {
     parts: OnceCell<Parts>,
     content: RefCell<Content>,
-    /// The menus that have a button now.
-    menus: RefCell<Vec<Menu>>,
+    /// The buttons at the right end of the bar.
+    buttons: RefCell<Buttons>,
+    /// The volume that its button shows.
+    shown_volume: Cell<Option<f32>>,
     /// The text on the badge.
     badge: RefCell<Option<String>>,
     fade: Cell<Fade>,
@@ -73,6 +109,13 @@ pub struct Ivars {
     says_pause: Cell<Option<bool>>,
     /// Whether the controls are faded in.
     faded_in: Cell<bool>,
+}
+
+/// What has a button at the right end of the bar, from the left to the right.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Buttons {
+    has_volume: bool,
+    menus: Vec<Menu>,
 }
 
 define_class!(
@@ -111,11 +154,20 @@ define_class!(
             self.pointer_moved(event);
         }
 
+        /// Closes the panel with the volume, unless the click is in it.
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, event: &NSEvent) {
+            if !self.is_over(&self.parts().volume_panel, event) {
+                self.change_fade(Fade::close_volume);
+                self.show_volume(Instant::now());
+            }
+            // SAFETY: NSView's own.
+            let _: () = unsafe { msg_send![super(self), mouseDown: event] };
+        }
+
         #[unsafe(method(mouseExited:))]
         fn mouse_exited(&self, _event: &NSEvent) {
-            let mut fade = self.ivars().fade.get();
-            fade.pointer_left();
-            self.ivars().fade.set(fade);
+            self.change_fade(Fade::pointer_left);
         }
     }
 );
@@ -132,7 +184,8 @@ impl PreviewView {
         let this = Self::alloc(mtm).set_ivars(Ivars {
             parts: OnceCell::new(),
             content: RefCell::new(Content::Opening),
-            menus: RefCell::default(),
+            buttons: RefCell::default(),
+            shown_volume: Cell::new(None),
             badge: RefCell::default(),
             fade: Cell::new(Fade::new(Instant::now())),
             says_pause: Cell::new(None),
@@ -148,8 +201,9 @@ impl PreviewView {
         this.addSubview(&parts.cover);
         this.addSubview(&parts.title);
         this.addSubview(&parts.line);
-        this.addSubview(&parts.badge);
-        this.addSubview(&parts.controls);
+        this.addSubview(parts.badge.view());
+        this.addSubview(parts.controls.view());
+        this.addSubview(parts.volume_panel.view());
         let _ = this.ivars().parts.set(parts);
         this.follow_pointer();
         this.show_content(&Content::Opening);
@@ -166,7 +220,10 @@ impl PreviewView {
         if *self.ivars().content.borrow() != content {
             self.show_content(&content);
         }
-        self.show_menus(preview.menus());
+        self.show_buttons(Buttons {
+            has_volume: preview.has_sound(),
+            menus: preview.menus(),
+        });
         self.show_badge(preview.badge());
         let playing = preview.is_playing();
         self.update_controls(preview, playing);
@@ -176,9 +233,11 @@ impl PreviewView {
         };
         if self.ivars().faded_in.replace(is_shown) != is_shown {
             let alpha = if is_shown { 1.0 } else { 0.0 };
-            self.parts().controls.animator().setAlphaValue(alpha);
-            self.parts().badge.animator().setAlphaValue(alpha);
+            for panel in [&self.parts().controls, &self.parts().badge] {
+                panel.view().animator().setAlphaValue(alpha);
+            }
         }
+        self.show_volume(now);
         if let Some(shown) = preview.shown() {
             self.show_picture(&shown, preview, is_shown);
         }
@@ -186,16 +245,12 @@ impl PreviewView {
 
     /// Keeps the controls on screen while one of their menus is open.
     pub fn menu_opened(&self) {
-        let mut fade = self.ivars().fade.get();
-        fade.menu_opened();
-        self.ivars().fade.set(fade);
+        self.change_fade(Fade::menu_opened);
     }
 
     /// Reports that the menu closed.
     pub fn menu_closed(&self, now: Instant) {
-        let mut fade = self.ivars().fade.get();
-        fade.menu_closed(now);
-        self.ivars().fade.set(fade);
+        self.change_fade(|fade| fade.menu_closed(now));
     }
 
     /// Takes the picture away, as its player ends.
@@ -204,17 +259,44 @@ impl PreviewView {
             video.clear();
         }
         self.parts().subtitles.borrow_mut().clear();
+        self.change_fade(Fade::close_volume);
+        self.show_volume(Instant::now());
     }
 
-    /// Shows the buttons of `menus`, and hides the others.
-    fn show_menus(&self, menus: Vec<Menu>) {
-        if *self.ivars().menus.borrow() == menus {
+    /// Opens the panel with the volume at `now`, or closes it.
+    pub fn toggle_volume(&self, now: Instant) {
+        self.change_fade(|fade| fade.toggle_volume(now));
+        self.show_volume(now);
+    }
+
+    /// Reports that the user changed the volume at `now`.
+    pub fn volume_changed(&self, now: Instant) {
+        self.change_fade(|fade| fade.volume_changed(now));
+    }
+
+    /// Shows or hides the panel with the volume, as it is at `now`.
+    fn show_volume(&self, now: Instant) {
+        let is_shown = self.ivars().fade.get().is_volume_shown(now);
+        self.parts().volume_panel.view().setHidden(!is_shown);
+    }
+
+    fn change_fade(&self, change: impl FnOnce(&mut Fade)) {
+        let mut fade = self.ivars().fade.get();
+        change(&mut fade);
+        self.ivars().fade.set(fade);
+    }
+
+    /// Shows `buttons`, and hides the others.
+    fn show_buttons(&self, buttons: Buttons) {
+        if *self.ivars().buttons.borrow() == buttons {
             return;
         }
-        for (menu, button) in Menu::ALL.iter().zip(&self.parts().menus) {
-            button.setHidden(!menus.contains(menu));
+        let parts = self.parts();
+        parts.volume.setHidden(!buttons.has_volume);
+        for (menu, button) in Menu::ALL.iter().zip(&parts.menus) {
+            button.setHidden(!buttons.menus.contains(menu));
         }
-        self.ivars().menus.replace(menus);
+        self.ivars().buttons.replace(buttons);
         self.arrange();
     }
 
@@ -224,7 +306,7 @@ impl PreviewView {
             return;
         }
         let parts = self.parts();
-        parts.badge.setHidden(text.is_none());
+        parts.badge.view().setHidden(text.is_none());
         set_text(&parts.badge_text, text.as_deref());
         self.ivars().badge.replace(text);
         self.arrange();
@@ -250,13 +332,27 @@ impl PreviewView {
             parts.cover.setImage(cover(track).as_deref());
         }
         let plays = matches!(content, Content::Video(..) | Content::Sound(_));
-        parts.controls.setHidden(!plays);
+        parts.controls.view().setHidden(!plays);
         // Over a picture, the controls are dark in the light appearance too.
-        let dark = matches!(content, Content::Video(..));
+        let is_dark = matches!(content, Content::Video(..));
         // SAFETY: the name is a constant of AppKit.
-        let dark = dark.then_some(unsafe { NSAppearanceNameDarkAqua });
+        let dark = is_dark.then_some(unsafe { NSAppearanceNameVibrantDark });
         let appearance = dark.and_then(NSAppearance::appearanceNamed);
-        parts.controls.setAppearance(appearance.as_deref());
+        for panel in [&parts.controls, &parts.volume_panel] {
+            panel.set_appearance(appearance.as_deref());
+        }
+        // SAFETY: as above.
+        let dark = is_dark.then_some(unsafe { NSAppearanceNameDarkAqua });
+        let appearance = dark.and_then(NSAppearance::appearanceNamed);
+        let fill = match is_dark {
+            true => NSColor::whiteColor(),
+            false => NSColor::labelColor(),
+        };
+        for slider in [&parts.slider, &parts.volume_slider] {
+            // The other appearance makes the white of the slider see-through.
+            slider.setAppearance(appearance.as_deref());
+            slider.setTrackFillColor(Some(&fill));
+        }
         self.arrange();
     }
 
@@ -273,21 +369,38 @@ impl PreviewView {
         parts.cover.setFrame(places.cover);
         parts.title.setFrame(places.title);
         parts.line.setFrame(places.line);
-        parts.controls.setFrame(places.controls);
-        let menus = self.ivars().menus.borrow();
-        let bar = Bar::new(places.controls.size, menus.len());
-        parts.play.setFrame(bar.play);
-        parts.slider.setFrame(bar.slider);
-        parts.times.setFrame(bar.times);
-        let buttons = Menu::ALL.iter().zip(&parts.menus);
-        let shown = buttons.filter(|(menu, _)| menus.contains(menu));
-        for ((_, button), place) in shown.zip(bar.menus) {
-            button.setFrame(place);
-        }
+        self.arrange_controls(parts, places.controls);
         let text = parts.badge_text.sizeThatFits(bounds.size);
         let badge = layout::badge(text);
-        parts.badge.setFrame(badge);
+        parts.badge.arrange(badge, Some(BADGE_CORNER));
         (parts.badge_text).setFrame(layout::badge_text(badge.size, text));
+    }
+
+    /// Puts the controls into the bar at `place`, and the panel with the volume
+    /// over its button.
+    fn arrange_controls(&self, parts: &Parts, place: CGRect) {
+        parts.controls.arrange(place, None);
+        let buttons = self.ivars().buttons.borrow();
+        let widths = (parts.times.iter()).map(|time| time.sizeThatFits(place.size).width.ceil());
+        let count = usize::from(buttons.has_volume) + buttons.menus.len();
+        let bar = Bar::new(place.size, widths.fold(0.0, f64::max), count);
+        parts.play.setFrame(bar.play);
+        parts.slider.setFrame(bar.slider);
+        place_or_hide(&parts.skips, bar.skips);
+        place_or_hide(&parts.times, bar.times);
+        let mut places = bar.buttons.into_iter();
+        if let Some(button) = buttons.has_volume.then(|| places.next()).flatten() {
+            parts.volume.setFrame(button);
+            let on_view = CGPoint::new(place.origin.x + button.origin.x, place.origin.y);
+            let panel = layout::volume(place, CGRect::new(on_view, button.size));
+            parts.volume_panel.arrange(panel, None);
+            (parts.volume_slider).setFrame(layout::volume_slider(panel.size));
+        }
+        let menus = Menu::ALL.iter().zip(&parts.menus);
+        let shown = menus.filter(|(menu, _)| buttons.menus.contains(menu));
+        for ((_, button), place) in shown.zip(places) {
+            button.setFrame(place);
+        }
     }
 
     /// Draws the picture, and the ones after it when they are due, with the
@@ -307,7 +420,7 @@ impl PreviewView {
             cues: preview.subtitles(),
             picture: rect(picture),
             framing: shown.framing,
-            controls_top: has_controls.then(|| self.parts().controls.frame().origin.y),
+            controls_top: has_controls.then(|| self.parts().controls.view().frame().origin.y),
         };
         let mut subtitles = self.parts().subtitles.borrow_mut();
         subtitles.show(&cues, self, &video_view(video));
@@ -333,15 +446,31 @@ impl PreviewView {
             } else {
                 ("play.fill", "Play")
             };
-            parts.play.setImage(self::symbol(symbol, says).as_deref());
+            parts.play.setImage(control(&[symbol], says).as_deref());
         }
         let duration = preview.duration();
+        for skip in &parts.skips {
+            skip.setEnabled(duration.is_some());
+        }
         parts.slider.setEnabled(duration.is_some());
         parts.slider.setMaxValue(duration.unwrap_or(1.0));
         parts.slider.setDoubleValue(preview.position());
-        let times = NSString::from_str(&preview.times());
-        if !parts.times.stringValue().isEqualToString(&times) {
-            parts.times.setStringValue(&times);
+        let mut has_new_size = false;
+        for (label, time) in parts.times.iter().zip(preview.times()) {
+            let (before, time) = (label.stringValue(), NSString::from_str(&time));
+            if !before.isEqualToString(&time) {
+                label.setStringValue(&time);
+                // All digits have the same width.
+                has_new_size |= before.length() != time.length();
+            }
+        }
+        if has_new_size {
+            self.arrange();
+        }
+        let volume = preview.volume();
+        parts.volume_slider.setDoubleValue(volume.into());
+        if self.ivars().shown_volume.replace(Some(volume)) != Some(volume) {
+            parts.volume.setImage(speaker(volume).as_deref());
         }
     }
 
@@ -364,17 +493,22 @@ impl PreviewView {
         self.addTrackingArea(&area);
     }
 
-    fn pointer_moved(&self, event: &NSEvent) {
+    /// Whether the pointer is over `panel`, which shows.
+    fn is_over(&self, panel: &Panel, event: &NSEvent) -> bool {
         let at = self.convertPoint_fromView(event.locationInWindow(), None);
-        let controls = self.parts().controls.frame();
-        let pointer = if self.mouse_inRect(at, controls) {
+        let view = panel.view();
+        !view.isHidden() && self.mouse_inRect(at, view.frame())
+    }
+
+    fn pointer_moved(&self, event: &NSEvent) {
+        let parts = self.parts();
+        let controls = [&parts.controls, &parts.volume_panel];
+        let pointer = if controls.iter().any(|panel| self.is_over(panel, event)) {
             Pointer::Controls
         } else {
             Pointer::Elsewhere
         };
-        let mut fade = self.ivars().fade.get();
-        fade.pointer_moved(pointer, Instant::now());
-        self.ivars().fade.set(fade);
+        self.change_fade(|fade| fade.pointer_moved(pointer, Instant::now()));
     }
 }
 
@@ -389,48 +523,58 @@ impl Parts {
         line.setLineBreakMode(NSLineBreakMode::ByWordWrapping);
         line.setMaximumNumberOfLines(3);
 
-        let controls = panel(CORNER, mtm);
+        let controls = Panel::glass(mtm);
         let play = button(target, actions.toggle, mtm);
-        let slider = NSSlider::new(mtm);
-        slider.setContinuous(true);
-        slider.setAccessibilityLabel(Some(&NSString::from_str("Position")));
-        // SAFETY: as for the buttons.
-        unsafe {
-            slider.setTarget(Some(target));
-            slider.setAction(Some(actions.move_to));
-        }
-        let times = label(
-            &NSFont::monospacedDigitSystemFontOfSize_weight(11.0, 0.0),
-            mtm,
-        );
-        times.setAlignment(NSTextAlignment::Right);
-        controls.addSubview(&play);
-        controls.addSubview(&slider);
-        controls.addSubview(&times);
+        controls.add(&play);
+        let mut skips = SKIPS.iter().zip(actions.skips);
+        let skips = [(); 2].map(|()| {
+            let ((symbols, says), action) = skips.next().expect("two");
+            let button = button(target, action, mtm);
+            button.setImage(control(symbols, says).as_deref());
+            button.setToolTip(Some(&NSString::from_str(says)));
+            controls.add(&button);
+            button
+        });
+        let slider = slider("Position", target, actions.move_to, mtm);
+        controls.add(&slider);
+        // SAFETY: the weight is a constant of AppKit.
+        let weight = unsafe { NSFontWeightRegular };
+        let font = NSFont::monospacedDigitSystemFontOfSize_weight(TIME_POINTS, weight);
+        let times = [NSTextAlignment::Left, NSTextAlignment::Right].map(|alignment| {
+            let time = label(&font, mtm);
+            time.setAlignment(alignment);
+            time.setTextColor(Some(&NSColor::secondaryLabelColor()));
+            controls.add(&time);
+            time
+        });
+        let volume = button(target, actions.toggle_volume, mtm);
+        volume.setToolTip(Some(&NSString::from_str(VOLUME)));
+        volume.setHidden(true);
+        controls.add(&volume);
         let mut tag = 0;
         let menus = Menu::ALL.map(|menu| {
             let button = button(target, actions.open_menu, mtm);
-            let mut symbols = menu.symbols().iter();
-            button.setImage(
-                symbols
-                    .find_map(|name| symbol(name, menu.name()))
-                    .as_deref(),
-            );
+            button.setImage(control(menu.symbols(), menu.name()).as_deref());
             button.setToolTip(Some(&NSString::from_str(menu.name())));
             button.setTag(tag);
             tag += 1;
             button.setHidden(true);
-            controls.addSubview(&button);
+            controls.add(&button);
             button
         });
-        let badge = panel(BADGE_CORNER, mtm);
-        badge.setHidden(true);
+        let volume_panel = Panel::glass(mtm);
+        volume_panel.view().setHidden(true);
+        let volume_slider = self::slider(VOLUME, target, actions.set_volume, mtm);
+        volume_slider.setVertical(true);
+        volume_panel.add(&volume_slider);
+        let badge = Panel::blur(mtm);
+        badge.view().setHidden(true);
         // The badge is always over a picture.
         // SAFETY: the name is a constant of AppKit.
         let dark = NSAppearance::appearanceNamed(unsafe { NSAppearanceNameDarkAqua });
-        badge.setAppearance(dark.as_deref());
+        badge.set_appearance(dark.as_deref());
         let badge_text = label(&NSFont::boldSystemFontOfSize(11.0), mtm);
-        badge.addSubview(&badge_text);
+        badge.add(&badge_text);
         Self {
             video: RefCell::new(HostedVideo::new()),
             subtitles: RefCell::default(),
@@ -439,27 +583,47 @@ impl Parts {
             line,
             controls,
             play,
+            skips,
             slider,
             times,
+            volume,
             menus,
+            volume_panel,
+            volume_slider,
             badge,
             badge_text,
         }
     }
 }
 
-/// A panel with round corners, which blurs what is behind it.
-fn panel(corner: f64, mtm: MainThreadMarker) -> Retained<NSVisualEffectView> {
-    let panel = NSVisualEffectView::new(mtm);
-    panel.setMaterial(NSVisualEffectMaterial::Popover);
-    panel.setBlendingMode(NSVisualEffectBlendingMode::WithinWindow);
-    panel.setState(NSVisualEffectState::Active);
-    panel.setWantsLayer(true);
-    if let Some(layer) = panel.layer() {
-        layer.setCornerRadius(corner);
-        layer.setMasksToBounds(true);
+/// Puts the `parts` at their `places`, or hides them if they have none.
+fn place_or_hide<T: AsRef<NSView>>(parts: &[Retained<T>; 2], places: Option<[CGRect; 2]>) {
+    for (at, part) in parts.iter().enumerate() {
+        let part: &NSView = (**part).as_ref();
+        part.setHidden(places.is_none());
+        if let Some(places) = places {
+            part.setFrame(places[at]);
+        }
     }
-    panel
+}
+
+/// A slider from 0 to 1, which `says` describes for VoiceOver. `target` gets
+/// `action` each time it moves.
+fn slider(
+    says: &str,
+    target: &AnyObject,
+    action: Sel,
+    mtm: MainThreadMarker,
+) -> Retained<NSSlider> {
+    let slider = NSSlider::new(mtm);
+    slider.setContinuous(true);
+    slider.setAccessibilityLabel(Some(&NSString::from_str(says)));
+    // SAFETY: as for the buttons.
+    unsafe {
+        slider.setTarget(Some(target));
+        slider.setAction(Some(action));
+    }
+    slider
 }
 
 /// A button with a symbol. `target` gets `action` when the user presses it.
@@ -519,5 +683,42 @@ fn symbol(name: &str, says: &str) -> Option<Retained<NSImage>> {
     NSImage::imageWithSystemSymbolName_accessibilityDescription(
         &NSString::from_str(name),
         Some(&NSString::from_str(says)),
+    )
+}
+
+/// The symbol of a control, which `says` describes for VoiceOver. It is the
+/// first one of `names` that this version of macOS has.
+fn control(names: &[&str], says: &str) -> Option<Retained<NSImage>> {
+    let image = names.iter().find_map(|name| symbol(name, says))?;
+    sized(&image, NSImageSymbolScale::Large)
+}
+
+/// The symbol of the volume `volume`. Before macOS 13, all of its waves show at
+/// each volume that is not 0.
+fn speaker(volume: f32) -> Option<Retained<NSImage>> {
+    let name = volume::symbol(volume);
+    let method = sel!(imageWithSystemSymbolName:variableValue:accessibilityDescription:);
+    let image = if NSImage::class().class_method(method).is_some() {
+        NSImage::imageWithSystemSymbolName_variableValue_accessibilityDescription(
+            &NSString::from_str(name),
+            volume.into(),
+            Some(&NSString::from_str(VOLUME)),
+        )
+    } else {
+        symbol(name, VOLUME)
+    };
+    image.and_then(|image| sized(&image, NSImageSymbolScale::Medium))
+}
+
+/// `symbol` in the size and weight of the symbols of the bar.
+fn sized(symbol: &NSImage, scale: NSImageSymbolScale) -> Option<Retained<NSImage>> {
+    // SAFETY: the weight is a constant of AppKit.
+    let weight = unsafe { NSFontWeightMedium };
+    symbol.imageWithSymbolConfiguration(
+        &NSImageSymbolConfiguration::configurationWithPointSize_weight_scale(
+            SYMBOL_POINTS,
+            weight,
+            scale,
+        ),
     )
 }

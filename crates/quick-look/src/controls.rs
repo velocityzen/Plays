@@ -72,17 +72,23 @@ impl Place {
 ///
 /// They show while the video is paused, while the pointer is over them or in
 /// one of their menus, and for a short time after the pointer moved.
+///
+/// The panel with the volume is open from a click on its button to the next
+/// one. It also closes when the user leaves the controls alone, even if the
+/// video is paused.
 #[derive(Clone, Copy, Debug)]
 pub struct Fade {
     /// When the pointer last moved over the preview.
     moved: Instant,
     pointer: Pointer,
+    /// Whether the panel with the volume is open.
+    has_volume: bool,
 }
 
 /// Where the pointer is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pointer {
-    /// Over the controls.
+    /// Over the controls, or over the panel with the volume.
     Controls,
     /// Over the picture, or outside the preview.
     Elsewhere,
@@ -97,6 +103,7 @@ impl Fade {
         Self {
             moved: now,
             pointer: Pointer::Elsewhere,
+            has_volume: false,
         }
     }
 
@@ -105,6 +112,7 @@ impl Fade {
     /// While a menu is open, only [`menu_closed`](Self::menu_closed) changes
     /// the place.
     pub fn pointer_moved(&mut self, pointer: Pointer, now: Instant) {
+        self.has_volume = self.is_volume_shown(now);
         self.moved = now;
         if self.pointer != Pointer::Menu {
             self.pointer = pointer;
@@ -118,8 +126,10 @@ impl Fade {
         }
     }
 
-    /// Reports that a menu of the controls opened.
+    /// Reports that a menu of the controls opened. The panel with the volume
+    /// closes.
     pub fn menu_opened(&mut self) {
+        self.has_volume = false;
         self.pointer = Pointer::Menu;
     }
 
@@ -129,11 +139,37 @@ impl Fade {
         self.pointer = Pointer::Elsewhere;
     }
 
+    /// Opens the panel with the volume at `now`, or closes it. It opens without
+    /// a pointer too, for example with VoiceOver.
+    pub fn toggle_volume(&mut self, now: Instant) {
+        self.has_volume = !self.is_volume_shown(now);
+        self.moved = now;
+    }
+
+    /// Closes the panel with the volume.
+    pub fn close_volume(&mut self) {
+        self.has_volume = false;
+    }
+
+    /// Reports that the user changed the volume at `now`.
+    pub fn volume_changed(&mut self, now: Instant) {
+        self.moved = now;
+    }
+
+    /// Returns `true` if the panel with the volume shows at `now`.
+    pub fn is_volume_shown(&self, now: Instant) -> bool {
+        self.has_volume && self.is_in_use(now)
+    }
+
     /// Returns `true` if the controls show at `now`.
     pub fn is_shown(&self, playing: bool, now: Instant) -> bool {
-        !playing
-            || self.pointer != Pointer::Elsewhere
-            || now.saturating_duration_since(self.moved) < LINGER
+        !playing || self.is_in_use(now)
+    }
+
+    /// Whether the pointer is over the controls at `now`, or moved a short time
+    /// ago.
+    fn is_in_use(&self, now: Instant) -> bool {
+        self.pointer != Pointer::Elsewhere || now.saturating_duration_since(self.moved) < LINGER
     }
 }
 

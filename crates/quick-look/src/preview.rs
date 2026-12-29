@@ -67,8 +67,9 @@ pub struct Preview {
 
 impl Preview {
     /// Opens the file at `path`, at the time `now`. It stays on its first
-    /// frame until [`play`](Self::play). Its sound goes to `mixer`.
-    pub fn open(path: &Path, mixer: Arc<Mixer>, now: Instant) -> Self {
+    /// frame until [`play`](Self::play). Its sound goes to `mixer`, with the
+    /// volume `volume` from 0 to 1.
+    pub fn open(path: &Path, mixer: Arc<Mixer>, volume: f32, now: Instant) -> Self {
         // Without this, FFmpeg's errors have no text.
         if let Err(error) = ffmpeg_safe::init() {
             log::error!("FFmpeg does not start: {error}");
@@ -79,7 +80,7 @@ impl Preview {
         let options = PlayerOptions {
             autoplay: false,
             looping: false,
-            volume: 1.0,
+            volume,
             effects: Effects::default(),
             max_short_side: None,
             hardware_decoding: true,
@@ -222,9 +223,30 @@ impl Preview {
         self.player.duration()
     }
 
-    /// Returns the position and the length as text, such as `0:12 / 3:45`.
-    pub fn times(&self) -> String {
+    /// Returns the position and the length as text, such as `00:12` and `03:45`.
+    /// The second one is empty if the file does not give its length.
+    pub fn times(&self) -> [String; 2] {
         times(self.position(), self.duration())
+    }
+
+    /// Moves by `seconds`, which are less than 0 to move back.
+    pub fn skip(&mut self, seconds: f64) {
+        self.player.seek_by(Seconds(seconds));
+    }
+
+    /// Returns `true` if the file has a sound, which has a volume.
+    pub fn has_sound(&self) -> bool {
+        (self.player.info()).is_some_and(|info| info.tracks(TrackKind::Audio).next().is_some())
+    }
+
+    /// Returns the volume, from 0 to 1.
+    pub fn volume(&self) -> f32 {
+        self.player.volume()
+    }
+
+    /// Sets the volume, from 0 to 1.
+    pub fn set_volume(&mut self, volume: f32) {
+        self.player.set_volume(volume.min(1.0));
     }
 }
 
@@ -241,14 +263,21 @@ fn reason(error: &str, path: &str, name: &str) -> String {
     lines.join(" ")
 }
 
-/// The position and the length as text. A length that is not known is left
-/// out.
-fn times(position: f64, duration: Option<f64>) -> String {
-    let position = Seconds(position);
-    match duration {
-        Some(duration) => format!("{position} / {}", Seconds(duration)),
-        None => position.to_string(),
-    }
+/// The position and the length as text, as macOS writes them. Both have hours
+/// if one of them has.
+fn times(position: f64, duration: Option<f64>) -> [String; 2] {
+    const HOUR: u64 = 3600;
+    let position = position.max(0.0) as u64;
+    let duration = duration.map(|duration| duration.max(0.0) as u64);
+    let has_hours = duration.unwrap_or(0).max(position) >= HOUR;
+    let text = |time: u64| {
+        let (minutes, seconds) = (time / 60, time % 60);
+        match has_hours {
+            true => format!("{:02}:{:02}:{seconds:02}", time / HOUR, minutes % 60),
+            false => format!("{minutes:02}:{seconds:02}"),
+        }
+    };
+    [text(position), duration.map(text).unwrap_or_default()]
 }
 
 #[cfg(test)]

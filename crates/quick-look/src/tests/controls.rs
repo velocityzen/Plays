@@ -110,3 +110,61 @@ fn a_time_before_the_last_move_shows_the_controls() {
     fade.pointer_moved(Pointer::Elsewhere, after(start, 5000));
     assert!(fade.is_shown(true, start));
 }
+
+#[test]
+fn the_volume_opens_and_closes_with_its_button() {
+    let start = Instant::now();
+    let mut fade = Fade::new(start);
+    fade.pointer_moved(Pointer::Controls, start);
+    assert!(!fade.is_volume_shown(start));
+    fade.toggle_volume(after(start, 100));
+    // The pointer is on the slider, and does not move.
+    assert!(fade.is_volume_shown(after(start, 60_000)));
+    fade.toggle_volume(after(start, 60_000));
+    assert!(!fade.is_volume_shown(after(start, 60_000)));
+}
+
+#[test]
+fn the_volume_closes_a_short_time_after_the_pointer_left() {
+    let start = Instant::now();
+    let mut fade = Fade::new(start);
+    fade.pointer_moved(Pointer::Controls, start);
+    fade.toggle_volume(start);
+    fade.pointer_moved(Pointer::Elsewhere, after(start, 1000));
+    assert!(fade.is_volume_shown(after(start, 2999)));
+    assert!(!fade.is_volume_shown(after(start, 3000)));
+    // A paused video keeps its controls, but not the volume.
+    assert!(fade.is_shown(false, after(start, 3000)));
+
+    // It does not come back with the pointer, only with its button.
+    fade.pointer_moved(Pointer::Controls, after(start, 4000));
+    assert!(!fade.is_volume_shown(after(start, 4000)));
+    fade.toggle_volume(after(start, 4000));
+    assert!(fade.is_volume_shown(after(start, 4000)));
+}
+
+#[test]
+fn the_volume_opens_without_a_pointer() {
+    let start = Instant::now();
+    let mut fade = Fade::new(start);
+    fade.toggle_volume(after(start, 60_000));
+    assert!(fade.is_volume_shown(after(start, 61_999)));
+    fade.volume_changed(after(start, 61_000));
+    assert!(fade.is_volume_shown(after(start, 62_999)));
+    assert!(!fade.is_volume_shown(after(start, 63_000)));
+}
+
+#[test]
+fn a_menu_and_a_click_on_the_picture_close_the_volume() {
+    let start = Instant::now();
+    let mut fade = Fade::new(start);
+    fade.toggle_volume(start);
+    fade.menu_opened();
+    assert!(!fade.is_volume_shown(start));
+    fade.menu_closed(start);
+    assert!(!fade.is_volume_shown(start));
+
+    fade.toggle_volume(start);
+    fade.close_volume();
+    assert!(!fade.is_volume_shown(start));
+}

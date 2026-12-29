@@ -20,14 +20,31 @@ const SCREEN_PART: f64 = 0.8;
 
 /// The space around the parts.
 const MARGIN: f64 = 12.0;
-/// The size of the panel with the controls.
-const CONTROLS_SIZE: CGSize = CGSize::new(520.0, 40.0);
-/// The sides of the play button, and the height of the slider.
-const BUTTON: f64 = 24.0;
-/// The space between the controls.
-const GAP: f64 = 8.0;
-/// The size of the text with the times.
-const TIMES_SIZE: CGSize = CGSize::new(104.0, 16.0);
+/// The size of the bar with the controls, at most, and the space between it and
+/// the edges of the preview. All sizes of the bar are those of the bar in the
+/// previews of macOS.
+const BAR_SIZE: CGSize = CGSize::new(750.0, 36.0);
+const BAR_EDGE: f64 = 6.0;
+/// The space between an end of the bar and the button there.
+const BAR_END: f64 = 10.0;
+/// The size of a button.
+const BUTTON: CGSize = CGSize::new(32.0, 28.0);
+/// The space between the buttons at the left end.
+const BUTTON_GAP: f64 = 3.5;
+/// The space between the skip buttons and the position, between a time and the
+/// slider, and between the length and the buttons at the right end.
+const TIME_GAP: f64 = 12.0;
+const LENGTH_GAP: f64 = 4.0;
+/// The heights of a time and of the slider.
+const TIME_HEIGHT: f64 = 15.0;
+const SLIDER_HEIGHT: f64 = 20.0;
+/// The slider is not shorter than this, as long as other parts can go.
+const MIN_SLIDER: f64 = 80.0;
+/// The size of the panel with the volume at most, the space between it and the
+/// bar, and the space around its slider.
+const VOLUME_SIZE: CGSize = CGSize::new(36.0, 130.0);
+const VOLUME_GAP: f64 = 6.0;
+const VOLUME_END: f64 = 12.0;
 /// The height of the badge, and the space beside its text.
 const BADGE_HEIGHT: f64 = 22.0;
 const BADGE_SIDE: f64 = 8.0;
@@ -66,7 +83,7 @@ pub struct Places {
     pub title: CGRect,
     /// The artist of a sound, or the reason of an error.
     pub line: CGRect,
-    /// The panel with the controls.
+    /// The bar with the controls.
     pub controls: CGRect,
 }
 
@@ -74,10 +91,11 @@ impl Places {
     /// Places the parts for `content` in a preview of the size `size`.
     pub fn new(content: &Content, size: CGSize) -> Self {
         let across = (size.width - 2.0 * MARGIN).max(0.0);
+        let bar = (size.width - 2.0 * BAR_EDGE).clamp(0.0, BAR_SIZE.width);
         let controls = centered(
             size,
-            size.height - MARGIN - CONTROLS_SIZE.height,
-            CGSize::new(CONTROLS_SIZE.width.min(across), CONTROLS_SIZE.height),
+            size.height - BAR_EDGE - BAR_SIZE.height,
+            CGSize::new(bar, BAR_SIZE.height),
         );
         let row = |top: f64, height: f64| centered(size, top, CGSize::new(across, height));
         if let Content::Failed(_) = content {
@@ -122,51 +140,87 @@ pub fn badge_text(badge: CGSize, text: CGSize) -> CGRect {
     )
 }
 
-/// The places of the controls in their panel.
+/// The places of the controls in their bar, from the left to the right.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Bar {
     pub play: CGRect,
+    /// The buttons that skip back and forward, on both sides of the play
+    /// button.
+    pub skips: Option<[CGRect; 2]>,
+    /// The position and the length, on both sides of the slider.
+    pub times: Option<[CGRect; 2]>,
     pub slider: CGRect,
-    pub times: CGRect,
-    /// The buttons of the menus.
-    pub menus: Vec<CGRect>,
+    /// The buttons at the right end.
+    pub buttons: Vec<CGRect>,
 }
 
 impl Bar {
-    /// Places the controls in a panel of the size `size`, with buttons for as
-    /// many menus as `menus`. If it is too narrow for all of them, there is no
-    /// text with the times.
-    pub fn new(size: CGSize, menus: usize) -> Self {
-        let middle = |height: f64| (size.height - height) / 2.0;
-        let button = |left: f64| {
-            CGRect::new(
-                CGPoint::new(left, middle(BUTTON)),
-                CGSize::new(BUTTON, BUTTON),
-            )
+    /// Places the controls in a bar of the size `size`, with as many buttons at
+    /// the right end as `buttons`. The text of a time is `time` wide.
+    ///
+    /// If the bar is too narrow for all of them, the times go first, and then
+    /// the buttons that skip.
+    pub fn new(size: CGSize, time: f64, buttons: usize) -> Self {
+        let all = Self::with(size, Some(time), true, buttons);
+        let or = |bar: Self, time, skips| match bar.slider.size.width < MIN_SLIDER {
+            true => Self::with(size, time, skips, buttons),
+            false => bar,
         };
-        let play = button(MARGIN);
-        let left = MARGIN + BUTTON + GAP;
-        let from_right = |at: usize| (menus - at) as f64 * (BUTTON + GAP);
-        let end = size.width - MARGIN + GAP;
-        let buttons = (0..menus).map(|at| button((end - from_right(at)).max(left)));
-        let right = (size.width - MARGIN - from_right(0)).max(left);
-        let has_times = right - left >= 2.0 * TIMES_SIZE.width;
-        let times = if has_times { TIMES_SIZE.width } else { 0.0 };
-        let gap = if has_times { GAP } else { 0.0 };
-        let slider = right - left - times - gap;
+        or(or(all, None, true), None, false)
+    }
+
+    fn with(size: CGSize, time: Option<f64>, skips: bool, buttons: usize) -> Self {
+        let place = |left: f64, part: CGSize| {
+            let top = (size.height - part.height) / 2.0;
+            CGRect::new(CGPoint::new(left, top), part)
+        };
+        let step = BUTTON.width + BUTTON_GAP;
+        let left = |at: f64| place(BAR_END + at * step, BUTTON);
+        let (play, skips, count) = match skips {
+            true => (left(1.0), Some([left(0.0), left(2.0)]), 3.0),
+            false => (left(0.0), None, 1.0),
+        };
+        let mut start = BAR_END + count * step - BUTTON_GAP + TIME_GAP;
+        let first = (size.width - BAR_END - buttons as f64 * BUTTON.width).max(start);
+        let buttons = (0..buttons).map(|at| place(first + at as f64 * BUTTON.width, BUTTON));
+        let mut end = first - LENGTH_GAP;
+        let times = time.map(|width| {
+            let text = CGSize::new(width, TIME_HEIGHT);
+            let times = [place(start, text), place(end - width, text)];
+            start += width + TIME_GAP;
+            end -= width + TIME_GAP;
+            times
+        });
         Self {
             play,
-            slider: CGRect::new(
-                CGPoint::new(left, middle(BUTTON)),
-                CGSize::new(slider, BUTTON),
-            ),
-            times: CGRect::new(
-                CGPoint::new(right - times, middle(TIMES_SIZE.height)),
-                CGSize::new(times, TIMES_SIZE.height),
-            ),
-            menus: buttons.collect(),
+            skips,
+            times,
+            slider: place(start, CGSize::new((end - start).max(0.0), SLIDER_HEIGHT)),
+            buttons: buttons.collect(),
         }
     }
+}
+
+/// Returns the place of the panel with the volume, over the button `button` of
+/// the bar `bar`. Both are places in the preview.
+pub fn volume(bar: CGRect, button: CGRect) -> CGRect {
+    let bottom = bar.origin.y - VOLUME_GAP;
+    let room = (bottom - BAR_EDGE).max(0.0);
+    let height = VOLUME_SIZE.height.min(room);
+    let middle = button.origin.x + button.size.width / 2.0;
+    CGRect::new(
+        CGPoint::new(middle - VOLUME_SIZE.width / 2.0, bottom - height),
+        CGSize::new(VOLUME_SIZE.width, height),
+    )
+}
+
+/// Returns the place of the slider in the panel with the volume, which has the
+/// size `panel`.
+pub fn volume_slider(panel: CGSize) -> CGRect {
+    CGRect::new(
+        CGPoint::new((panel.width - SLIDER_HEIGHT) / 2.0, VOLUME_END),
+        CGSize::new(SLIDER_HEIGHT, (panel.height - 2.0 * VOLUME_END).max(0.0)),
+    )
 }
 
 /// A part of the size `part`, `top` under the top edge, in the middle between

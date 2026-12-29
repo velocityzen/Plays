@@ -23,6 +23,9 @@ mod menus;
 #[path = "overlay+macos.rs"]
 mod overlay;
 #[cfg(target_os = "macos")]
+#[path = "panel+macos.rs"]
+mod panel;
+#[cfg(target_os = "macos")]
 #[path = "popup+macos.rs"]
 mod popup;
 #[cfg(target_os = "macos")]
@@ -32,6 +35,8 @@ mod sound;
 #[cfg(target_os = "macos")]
 #[path = "view+macos.rs"]
 mod view;
+#[cfg(target_os = "macos")]
+mod volume;
 
 #[cfg(target_os = "macos")]
 fn main() -> std::process::ExitCode {

@@ -81,16 +81,55 @@ fn no_part_leaves_the_preview(tc: TestCase) {
         for part in [places.cover, places.title, places.line, places.controls] {
             assert!(is_inside(part, size), "{content:?}: {part:?} in {size:?}");
         }
-        let panel = places.controls.size;
-        let bar = Bar::new(panel, tc.draw(gs::integers::<usize>().max_value(3)));
+        let time = tc.draw(gs::floats::<f64>().min_value(0.0).max_value(80.0));
+        let buttons = tc.draw(gs::integers::<usize>().max_value(4));
+        let bar = Bar::new(places.controls.size, time, buttons);
         let mut end = 0.0;
-        for part in [bar.play, bar.slider, bar.times].iter().chain(&bar.menus) {
+        for part in parts(&bar) {
             // Under 200 points, the last buttons are cut off.
-            assert!(size.width < 200.0 || is_inside(*part, panel), "{part:?}");
-            assert!(part.origin.x >= end || size.width < 200.0, "{bar:?}");
+            assert!(size.width < 200.0 || is_inside(part, places.controls.size));
+            assert!(part.origin.x >= end, "{part:?} in {bar:?}");
             end = part.origin.x + part.size.width;
         }
     }
+}
+
+#[hegel::test]
+fn the_volume_opens_over_its_button_inside_the_preview(tc: TestCase) {
+    let side = || gs::floats::<f64>().min_value(200.0).max_value(4000.0);
+    let size = CGSize::new(tc.draw(side()), tc.draw(side()));
+    let bar = Places::new(&Content::Video(16.0, 9.0), size).controls;
+    let buttons = tc.draw(gs::integers::<usize>().min_value(1).max_value(4));
+    let mut button = Bar::new(bar.size, 38.0, buttons).buttons[0];
+    button.origin.x += bar.origin.x;
+    let panel = volume(bar, button);
+    assert!(is_inside(panel, size), "{panel:?} in {size:?}");
+    assert!(panel.origin.y + panel.size.height < bar.origin.y);
+    let middle = |part: CGRect| part.origin.x + part.size.width / 2.0;
+    assert_eq!(middle(panel), middle(button));
+    assert!(is_inside(volume_slider(panel.size), panel.size));
+}
+
+#[test]
+fn a_very_low_preview_has_no_room_for_the_volume() {
+    let bar = CGRect::new(CGPoint::new(6.0, 8.0), CGSize::new(308.0, 36.0));
+    let button = Bar::new(bar.size, 38.0, 1).buttons[0];
+    let panel = volume(bar, button);
+    assert_eq!(panel.size.height, 0.0);
+    assert_eq!(volume_slider(panel.size).size.height, 0.0);
+}
+
+/// The parts of `bar`, from the left to the right.
+fn parts(bar: &Bar) -> Vec<CGRect> {
+    let [back, forward] = split(bar.skips);
+    let [position, length] = split(bar.times);
+    let left = [back, Some(bar.play), forward, position, Some(bar.slider)];
+    let all = left.into_iter().chain([length]).flatten();
+    all.chain(bar.buttons.iter().copied()).collect()
+}
+
+fn split(pair: Option<[CGRect; 2]>) -> [Option<CGRect>; 2] {
+    pair.map_or([None; 2], |pair| pair.map(Some))
 }
 
 #[test]
@@ -110,30 +149,57 @@ fn a_preview_without_room_has_no_cover() {
     assert_eq!(places.cover.size, CGSize::ZERO);
 }
 
-#[test]
-fn narrow_controls_have_no_times() {
-    let bar = Bar::new(CGSize::new(520.0, 40.0), 0);
-    assert_eq!(bar.times.size, TIMES_SIZE);
-    assert!(bar.slider.origin.x + bar.slider.size.width < bar.times.origin.x);
-
-    let narrow = Bar::new(CGSize::new(200.0, 40.0), 0);
-    assert_eq!(narrow.times.size.width, 0.0);
-    assert!(narrow.slider.size.width > 0.0);
-    // Without any room, nothing has a size under zero.
-    assert_eq!(Bar::new(CGSize::ZERO, 3).slider.size.width, 0.0);
+/// The bar of the preview of a video as wide as `width`, which has a sound and
+/// some subtitles.
+fn bar(width: f64) -> Bar {
+    let size = CGSize::new(width, 720.0);
+    let controls = Places::new(&Content::Video(16.0, 9.0), size).controls;
+    Bar::new(controls.size, 38.0, 3)
 }
 
 #[test]
-fn the_menus_are_at_the_right_end_of_the_controls() {
-    let size = CGSize::new(520.0, 40.0);
-    let bar = Bar::new(size, 3);
-    let lefts: Vec<_> = bar.menus.iter().map(|menu| menu.origin.x).collect();
-    assert_eq!(lefts, [420.0, 452.0, 484.0]);
-    assert!(bar.times.origin.x + bar.times.size.width < lefts[0]);
-    // A button that goes leaves its room to the slider.
-    let fewer = Bar::new(size, 1);
-    assert_eq!(fewer.menus[0], bar.menus[2]);
-    assert_eq!(fewer.slider.size.width, bar.slider.size.width + 64.0);
+fn the_bar_has_the_places_of_the_bar_of_macos() {
+    let size = CGSize::new(1280.0, 720.0);
+    let place = Places::new(&Content::Video(16.0, 9.0), size).controls;
+    assert_eq!(place.origin, CGPoint::new(265.0, 678.0));
+    assert_eq!(place.size, CGSize::new(750.0, 36.0));
+
+    let bar = bar(1280.0);
+    let middles = |parts: &[CGRect]| -> Vec<f64> {
+        let middle = |part: &CGRect| part.origin.x + part.size.width / 2.0;
+        parts.iter().map(middle).collect()
+    };
+    let [back, forward] = bar.skips.unwrap();
+    assert_eq!(middles(&[back, bar.play, forward]), [26.0, 61.5, 97.0]);
+    assert_eq!(middles(&bar.buttons), [660.0, 692.0, 724.0]);
+    let [position, length] = bar.times.unwrap();
+    assert_eq!(position.origin.x, 125.0);
+    assert_eq!(bar.slider.origin.x, 175.0);
+    assert_eq!(length.origin.x, 602.0);
+}
+
+#[test]
+fn a_narrow_bar_has_no_times_and_a_narrower_one_no_skips() {
+    let wide = bar(500.0);
+    assert!(wide.times.is_some() && wide.skips.is_some());
+    let narrow = bar(400.0);
+    assert!(narrow.times.is_none() && narrow.skips.is_some());
+    let narrowest = bar(320.0);
+    assert!(narrowest.times.is_none() && narrowest.skips.is_none());
+    for bar in [wide, narrow, narrowest] {
+        assert!(bar.slider.size.width >= MIN_SLIDER, "{bar:?}");
+    }
+    // Without any room, nothing has a size under zero.
+    let none = Bar::new(CGSize::ZERO, 38.0, 4);
+    assert_eq!(none.slider.size.width, 0.0);
+}
+
+#[test]
+fn a_button_that_goes_leaves_its_room_to_the_slider() {
+    let size = CGSize::new(750.0, 36.0);
+    let (three, one) = (Bar::new(size, 38.0, 3), Bar::new(size, 38.0, 1));
+    assert_eq!(one.buttons[0], three.buttons[2]);
+    assert_eq!(one.slider.size.width, three.slider.size.width + 64.0);
 }
 
 #[test]
