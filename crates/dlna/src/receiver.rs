@@ -246,6 +246,13 @@ pub trait Owner: Send + Sync + 'static {
         true
     }
 
+    /// Returns the UPnP error to send in place of the answer to `action`, which
+    /// only asks. A test returns one to imitate a renderer that refuses to
+    /// answer.
+    fn refuses(&self, _action: &str) -> Option<Fault> {
+        None
+    }
+
     /// Returns `true` if the receiver answers a search. The receiver calls
     /// this method for each search.
     fn answers_search(&self) -> bool {
@@ -578,7 +585,12 @@ impl Shared {
                 "0" | "false" | "no" => Told::Muted(false),
                 _ => return refused(Fault::InvalidArgs),
             },
-            asked => return Ok(self.says(asked)),
+            asked => {
+                return match self.owner.refuses(asked) {
+                    Some(why) => refused(why),
+                    None => Ok(self.says(asked)),
+                };
+            }
         };
         match self.owner.told(told) {
             Ok(()) => Ok(Vec::new()),

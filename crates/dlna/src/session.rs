@@ -337,7 +337,6 @@ impl Kept {
             Notice::Missed => {
                 log::info!("dlna: more events than are kept, asking what they said");
                 self.heard.clear();
-                self.doubted = Some(self.status.state.clone());
                 self.suspect = true;
                 self.hurried = true;
             }

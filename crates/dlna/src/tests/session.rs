@@ -475,6 +475,8 @@ fn what_more_events_said_than_are_kept_is_asked() {
     let fake = FakeRenderer::start(Renderer::Tv);
     let mut session = unheard(fake.device());
     let at = hearing(&mut session);
+    subscribe(&mut session);
+    session.kept.take(&says("STOPPED"), session.clock.now());
     let stopped = fake.state().last_change(Offered::AvTransport);
     for _ in 0..=MAX_WAITING {
         assert!(notify(at, "AVTransport", &stopped).contains(" 200 "));
@@ -484,7 +486,8 @@ fn what_more_events_said_than_are_kept_is_asked() {
         state.transport = "PLAYING".into();
         state.position = 30.0;
     }
-    assert_eq!(session.hear(), None);
+    while session.hear().is_some() {}
+    assert_eq!(session.status().state, TransportState::Stopped);
     assert!(session.needs_poll());
     session.poll();
     assert!(!session.needs_poll());
@@ -529,18 +532,23 @@ fn a_session_ends_once() {
     assert_eq!(kept.news, [Event::Ended(Ended::Gone)]);
 }
 
-/// What its events say isn't asked, but where nothing hears them any more.
-#[test]
-fn what_events_say_is_asked_once_nothing_hears_them() {
-    let fake = FakeRenderer::start(Renderer::Tv);
-    let mut session = unheard(fake.device());
-    hearing(&mut session);
+/// `session` is subscribed to what its renderer says it does.
+fn subscribe(session: &mut Session) {
     session.subscriptions.push(Subscription {
         of: Evented::AvTransport,
         sid: "uuid:x".into(),
         renew_at: session.clock.now() + SUBSCRIBED,
         url: Url::parse("http://127.0.0.1:1/").unwrap(),
     });
+}
+
+/// What its events say isn't asked, but where nothing hears them any more.
+#[test]
+fn what_events_say_is_asked_once_nothing_hears_them() {
+    let fake = FakeRenderer::start(Renderer::Tv);
+    let mut session = unheard(fake.device());
+    hearing(&mut session);
+    subscribe(&mut session);
     session.kept.take(&says("STOPPED"), session.clock.now());
     session.poll();
     assert!(fake.state().received("GetTransportInfo").is_empty());
@@ -550,7 +558,7 @@ fn what_events_say_is_asked_once_nothing_hears_them() {
     }
     while session.hearing.is_some() {
         thread::yield_now();
-        session.hear();
+        session.catch_up();
     }
     session.poll();
     assert_eq!(fake.state().received("GetTransportInfo").len(), 1);

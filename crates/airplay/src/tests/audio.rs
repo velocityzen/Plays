@@ -157,6 +157,14 @@ fn silence(packets: usize) -> Vec<f32> {
     vec![0.0; packets * FRAMES_PER_PACKET * CHANNELS]
 }
 
+/// However long it plays, only the last packets are kept to send again.
+#[test]
+fn no_more_packets_are_kept_than_may_be_asked_for() {
+    let (_fake, mut stream, clock) = speaking_to(Kind::Speaker, |_| {});
+    write_as_due(&mut stream, &clock, &silence(BACKLOG + 5));
+    assert_eq!(stream.kept(), BACKLOG);
+}
+
 /// A writer held up past when packets were due sends them at once,
 /// waiting for none: it catches up rather than holding the sound back.
 /// Written on the test's thread, any wait would be for good.

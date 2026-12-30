@@ -11,4 +11,12 @@ impl AudioStream {
         };
         control_socket.peek_from(&mut [0; 64]).expect("a request");
     }
+
+    /// How many packets it keeps to send again.
+    pub(crate) fn kept(&self) -> usize {
+        match &self.transport {
+            Transport::Realtime { backlog, .. } => backlog.len(),
+            Transport::Buffered { .. } => 0,
+        }
+    }
 }

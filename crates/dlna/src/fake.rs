@@ -155,14 +155,16 @@ impl State {
         self.position = 0.0;
     }
 
+    /// Why it refuses the action it was asked for last, if it does.
+    fn refused(&self) -> Option<Fault> {
+        let call = self.calls.last()?;
+        let (_, code) = self.refuse.iter().find(|it| it.0 == call.action)?;
+        Some(Fault::from_code(&call.service, *code))
+    }
+
     /// Do what it's told, or say why not.
     fn do_as(&mut self, told: Told) -> Result<(), Fault> {
-        let asked = self.calls.last();
-        let refused = asked.and_then(|call| {
-            let (_, code) = self.refuse.iter().find(|it| it.0 == call.action)?;
-            Some(Fault::from_code(&call.service, *code))
-        });
-        if let Some(refused) = refused {
+        if let Some(refused) = self.refused() {
             return Err(refused);
         }
         match told {
@@ -203,6 +205,10 @@ struct Pretend(Watched<State>);
 impl Owner for Pretend {
     fn told(&self, told: Told) -> Result<(), Fault> {
         self.0.lock().do_as(told)
+    }
+
+    fn refuses(&self, _action: &str) -> Option<Fault> {
+        self.0.lock().refused()
     }
 
     fn playback(&self) -> Playback {
