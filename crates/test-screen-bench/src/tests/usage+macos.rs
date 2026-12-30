@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::process::Command;
 
 use test_skipped::Need;
@@ -24,6 +25,7 @@ fn a_process_running_is_accounted_for_and_its_cpu_time_grows() {
         .spawn()
         .unwrap();
     let watched = Watched::new(i32::try_from(busy.id()).unwrap(), decoders());
+    let begun = now();
     let before = watched.usage();
     // However long a loaded machine takes to give it a tenth of a second.
     let mut after = watched.usage();
@@ -31,16 +33,21 @@ fn a_process_running_is_accounted_for_and_its_cpu_time_grows() {
         std::thread::yield_now();
         after = watched.usage();
     }
+    let ended = now();
     busy.kill().unwrap();
     busy.wait().unwrap();
     assert!(before.footprint > 0, "{before:?}");
     assert_eq!(before.processes, 1, "{before:?}");
-    // Counted in seconds, on one core: no more than passed as it was
-    // watched.
+    assert!(
+        begun <= before.time && before.time <= after.time && after.time <= ended,
+        "{begun} {before:?} {after:?} {ended}"
+    );
+    // Counted in seconds, on one core: no more than passed from before the
+    // first reading to after the last, however long either was paused.
     let cpu = after.cpu_seconds - before.cpu_seconds;
     assert!(
-        cpu <= after.time - before.time + 1e-3,
-        "{before:?} {after:?}"
+        cpu <= ended - begun + 1e-3,
+        "{begun} {before:?} {after:?} {ended}"
     );
     // Some of it on performance cores, maybe all, never more.
     let performance = after.performance_seconds - before.performance_seconds;
@@ -58,6 +65,34 @@ fn a_process_running_is_accounted_for_and_its_cpu_time_grows() {
         after.energy_joules > before.energy_joules,
         "{before:?} {after:?}"
     );
+}
+
+/// The time is that of the counts, not of what is done before or after them:
+/// however long the thread is paused as it reads them, it is halfway.
+#[test]
+fn the_time_is_halfway_through_reading_the_accounts() {
+    for paused in [0.0, 0.5, 8.0] {
+        let clock = Cell::new(100.0);
+        let account = |pid: i32| {
+            clock.set(clock.get() + paused);
+            let mut counts = [0; 56];
+            counts[ENERGY] = 1_000_000_000;
+            counts[FOOTPRINT] = 10;
+            counts[IDLE_WAKEUPS] = 2;
+            counts[INTERRUPT_WAKEUPS] = 1;
+            // The second one is gone since it was listed.
+            (pid != 2).then_some(Account {
+                uuid: [0; 16],
+                counts,
+            })
+        };
+        let usage = used_by(&[1, 2, 3, 4], account, || clock.get());
+        assert_eq!(clock.get(), 100.0 + 4.0 * paused, "each is read once");
+        assert_eq!(usage.time, 100.0 + 2.0 * paused, "paused {paused}");
+        assert_eq!(usage.processes, 3);
+        assert_eq!((usage.footprint, usage.wakeups), (30, 9));
+        assert_eq!(usage.energy_joules, 3.0);
+    }
 }
 
 #[test]

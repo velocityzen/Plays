@@ -76,28 +76,39 @@ impl Watched {
     ///
     /// A process that ended does not count.
     pub fn usage(&self) -> Usage {
-        let mut usage = Usage {
-            time: now(),
-            ..Usage::default()
-        };
         let decoders = decoders()
             .into_iter()
             .filter(|&decoder| ours(decoder, responsible_for(decoder), self));
-        for pid in std::iter::once(self.pid).chain(decoders) {
-            let Some(account) = account(pid) else {
-                continue;
-            };
-            let counts = &account.counts;
-            usage.cpu_seconds += seconds(counts[USER_TIME] + counts[SYSTEM_TIME]);
-            usage.performance_seconds +=
-                seconds(counts[USER_PERFORMANCE_TIME] + counts[SYSTEM_PERFORMANCE_TIME]);
-            usage.energy_joules += counts[ENERGY] as f64 / 1e9;
-            usage.footprint += counts[FOOTPRINT];
-            usage.wakeups += counts[IDLE_WAKEUPS] + counts[INTERRUPT_WAKEUPS];
-            usage.processes += 1;
-        }
-        usage
+        let pids: Vec<i32> = std::iter::once(self.pid).chain(decoders).collect();
+        used_by(&pids, account, now)
     }
+}
+
+/// What the processes `pids` have used, as `account` has it, and when by the
+/// clock `now`.
+///
+/// They are listed before the clock is read, as that takes far longer than
+/// the accounts do. The time is the middle of reading the accounts, so where
+/// the thread is paused meanwhile, no count is further from it than half the
+/// pause.
+fn used_by(pids: &[i32], account: impl Fn(i32) -> Option<Account>, now: impl Fn() -> f64) -> Usage {
+    let start = now();
+    let accounts: Vec<Account> = pids.iter().filter_map(|&pid| account(pid)).collect();
+    let end = now();
+    let mut usage = Usage {
+        time: f64::midpoint(start, end),
+        processes: accounts.len(),
+        ..Usage::default()
+    };
+    for Account { counts, .. } in &accounts {
+        usage.cpu_seconds += seconds(counts[USER_TIME] + counts[SYSTEM_TIME]);
+        usage.performance_seconds +=
+            seconds(counts[USER_PERFORMANCE_TIME] + counts[SYSTEM_PERFORMANCE_TIME]);
+        usage.energy_joules += counts[ENERGY] as f64 / 1e9;
+        usage.footprint += counts[FOOTPRINT];
+        usage.wakeups += counts[IDLE_WAKEUPS] + counts[INTERRUPT_WAKEUPS];
+    }
+    usage
 }
 
 /// Whether the decoder `pid`, which macOS holds `responsible` responsible
