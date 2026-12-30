@@ -374,6 +374,29 @@ fn stopping_or_letting_go_of_it_ends_the_session_there() {
 
 /// It has no outputs while its zone is gone, as when the user groups them
 /// another way, and other zones are none of its concern.
+/// One that takes its place on the zone plays on as the one before is let go
+/// of, which was told that it's over.
+#[test]
+fn a_session_ended_late_leaves_the_one_begun_since_as_it_is() {
+    let fake = FakeServer::enabled();
+    let mut before = on(&fake);
+    playing(&fake, &mut before);
+    let mut since = before.client.start_session(ZONE).unwrap();
+    assert_eq!(
+        wait_for(&mut before, |event| matches!(event, Event::Ended(_))),
+        Some(Event::Ended(Ended::Stopped))
+    );
+    let track = playing(&fake, &mut since);
+    let session = json!({"session_id": "fake-session-0"});
+    let late = (since.client).request(END, session, "SessionEnded");
+    assert!(late.is_err(), "it isn't on");
+    drop(before);
+    all_heard(&mut since);
+    assert_eq!(since.status().map(|status| status.track), Some(track));
+    assert!(fake.state().playing.is_some());
+    assert_eq!(since.hear(), None, "it goes on");
+}
+
 #[test]
 fn its_outputs_are_those_its_zone_has_now() {
     let fake = FakeServer::enabled();
@@ -417,8 +440,9 @@ fn a_session_not_heard_for_long_knows_where_the_track_is() {
 #[test]
 fn a_session_told_too_much_while_it_isnt_heard_ends() {
     let fake = FakeServer::enabled();
+    (fake.state().zones).push(zone("another-zone", "Kitchen", "another", 20.0));
     let mut session = on(&fake);
-    let another = session.client.start_session(ZONE).unwrap();
+    let another = session.client.start_session("another-zone").unwrap();
     playing(&fake, &mut session);
     for _ in 0..MAX_WAITING {
         fake.say("Paused");

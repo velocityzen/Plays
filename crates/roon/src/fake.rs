@@ -101,7 +101,21 @@ pub struct State {
     /// The requests answered as things change.
     register: Option<u64>,
     subscribed: Option<u64>,
-    session: Option<u64>,
+    sessions: Vec<Begun>,
+}
+
+/// A session that is on.
+struct Begun {
+    /// The request that began it.
+    request: u64,
+    zone: Value,
+}
+
+impl Begun {
+    /// What the server names it.
+    fn name(&self) -> String {
+        format!("fake-session-{}", self.request)
+    }
 }
 
 impl State {
@@ -145,16 +159,23 @@ impl State {
         self.say(given.request, name, body);
     }
 
-    fn end_session(&mut self) {
-        if let Some(playing) = self.playing.take() {
+    /// Where the session that `asked` names is among those that are on.
+    fn session_of(&self, asked: &Value) -> Option<usize> {
+        (self.sessions.iter()).position(|session| asked["session_id"] == session.name())
+    }
+
+    /// End the session at `index`, and what it plays.
+    fn end_session(&mut self, index: usize) {
+        let session = self.sessions.remove(index);
+        let name = session.name();
+        let its = |given: &mut Given| given.body["session_id"] == name;
+        if let Some(playing) = self.playing.take_if(its) {
             self.finish(playing.request, "StoppedUser");
         }
-        if let Some(next) = self.next.take() {
+        if let Some(next) = self.next.take_if(its) {
             self.finish(next.request, "Cleared");
         }
-        if let Some(session) = self.session.take() {
-            self.finish(session, "SessionEnded");
-        }
+        self.finish(session.request, "SessionEnded");
     }
 
     /// Do `asked` for, as its request `id`.
@@ -176,13 +197,27 @@ impl State {
                 if !self.zones.iter().any(|known| known["zone_id"] == *zone) {
                     return self.finish(id, "ZoneNotFound");
                 }
-                self.session = Some(id);
-                self.say(id, "SessionBegan", json!({"session_id": "fake-session"}));
+                // A zone has one session at a time.
+                if let Some(before) = (self.sessions.iter()).position(|on| on.zone == *zone) {
+                    self.end_session(before);
+                }
+                let session = Begun {
+                    request: id,
+                    zone: zone.clone(),
+                };
+                self.say(id, "SessionBegan", json!({"session_id": session.name()}));
+                self.sessions.push(session);
             }
-            "end_session" => {
-                self.end_session();
-                self.finish(id, "SessionEnded");
+            "play" | "clear" if self.session_of(body).is_none() => {
+                self.finish(id, "SessionNotFound");
             }
+            "end_session" => match self.session_of(body) {
+                Some(session) => {
+                    self.end_session(session);
+                    self.finish(id, "SessionEnded");
+                }
+                None => self.finish(id, "SessionNotFound"),
+            },
             "play" => {
                 let given = Given {
                     request: id,
@@ -313,7 +348,7 @@ impl FakeServer {
             connection: None,
             register: None,
             subscribed: None,
-            session: None,
+            sessions: Vec::new(),
         }));
         let connections = Connections::new(Limits {
             all: 8,
@@ -463,11 +498,11 @@ impl FakeServer {
         }
     }
 
-    /// Ends the session with the message `name`.
+    /// Ends the session that began last with the message `name`.
     pub fn finish_session(&self, name: &str) {
         let mut state = self.state();
-        if let Some(session) = state.session.take() {
-            state.finish(session, name);
+        if let Some(session) = state.sessions.pop() {
+            state.finish(session.request, name);
         }
     }
 
@@ -560,7 +595,7 @@ fn serve(pretend: &Pretend, taken: &Taken) {
         state.connection = None;
         state.register = None;
         state.subscribed = None;
-        state.session = None;
+        state.sessions.clear();
         state.playing = None;
         state.next = None;
     }
