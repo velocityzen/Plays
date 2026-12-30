@@ -49,13 +49,16 @@ fn a_video_plays_and_pauses() {
 }
 
 #[test]
-fn a_sound_has_its_title_and_artist() {
-    let preview = ready(&fixture("tune.flac"));
+fn a_sound_has_its_title_artist_and_album() {
+    let tune = fixture("tune.flac");
+    let tune = tune.to_str().unwrap();
+    let on_album = ["-i", tune, "-c", "copy", "-metadata", "album=Fixtures"];
+    let preview = ready(&media("on-album.flac", &on_album));
     let Content::Sound(track) = preview.content() else {
         panic!("{:?}", preview.content());
     };
     assert_eq!(track.title, "Tone");
-    assert_eq!(track.artist.as_deref(), Some("Plays"));
+    assert_eq!(track.details(), ["Plays", "Fixtures"]);
     assert_eq!(track.cover, None);
     assert!(preview.shown().is_none());
 }
@@ -67,7 +70,18 @@ fn a_sound_without_a_title_has_the_name_of_the_file() {
         panic!("{:?}", preview.content());
     };
     assert_eq!(track.title, "tone.m4a");
-    assert_eq!(track.artist, None);
+    assert!(track.details().is_empty());
+}
+
+#[test]
+fn an_album_without_an_artist_is_the_first_line() {
+    let track = Track {
+        title: "Tone".into(),
+        artist: None,
+        album: Some("Fixtures".into()),
+        cover: None,
+    };
+    assert_eq!(track.details(), ["Fixtures"]);
 }
 
 #[test]
@@ -243,4 +257,66 @@ fn a_skip_moves_forward_and_back() {
         preview.tick();
         preview.position() == 0.0
     });
+}
+
+#[test]
+fn a_file_that_loads_again_continues_with_its_choices() {
+    let mut before = with_tracks();
+    let last = |preview: &Preview, menu| preview.items(menu).last().unwrap().pick;
+    before.pick(last(&before, Menu::Audio));
+    before.pick(last(&before, Menu::Subtitles));
+    before.pick(Pick::Speed(1.5));
+    before.seek(1.0);
+    before.play();
+    let stop = before.stop();
+    assert!(stop.is_playing && stop.position >= 1.0, "{stop:?}");
+
+    let mut after = with_tracks();
+    after.continue_from(&stop);
+    assert_eq!(after.position(), stop.position);
+    assert!(!after.is_playing(), "until it shows");
+    assert_eq!(after.stop().picks, stop.picks);
+}
+
+#[test]
+fn a_file_that_changed_keeps_only_the_choices_it_still_has() {
+    let mut preview = ready(&fixture("tune.flac"));
+    let before = preview.stop();
+    preview.continue_from(&Stop {
+        position: 1e9,
+        is_playing: true,
+        picks: vec![Pick::Audio(7), Pick::Subtitles(Some(9)), Pick::Speed(1.5)],
+    });
+    assert_eq!(preview.position(), preview.duration().unwrap());
+    let mut picks = before.picks;
+    picks.pop();
+    picks.push(Pick::Speed(1.5));
+    assert_eq!(preview.stop().picks, picks);
+}
+
+#[test]
+fn a_preview_moves_before_its_file_is_open() {
+    let now = Instant::now();
+    let clip = fixture("clip-chapters.mkv");
+    let mut preview = Preview::open(&clip, output::mixer(Time::System), VOLUME, now);
+    preview.seek(1.0);
+    until(|| {
+        preview.tick();
+        preview.is_ready(now)
+    });
+    assert_eq!(preview.position(), 1.0);
+    assert!(preview.shown().is_some());
+}
+
+#[test]
+fn a_file_at_its_end_starts_again() {
+    let mut preview = ready(&fixture("tune.flac"));
+    preview.seek(preview.duration().unwrap());
+    preview.play();
+    until(|| {
+        preview.tick();
+        !preview.is_playing()
+    });
+    assert_eq!(preview.stop().position, 0.0);
+    assert!(!preview.stop().is_playing);
 }

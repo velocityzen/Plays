@@ -76,7 +76,8 @@ pub struct Parts {
     subtitles: RefCell<Overlay>,
     cover: Retained<NSImageView>,
     title: Retained<NSTextField>,
-    line: Retained<NSTextField>,
+    /// Under the title.
+    lines: [Retained<NSTextField>; 2],
     controls: Panel,
     play: Retained<NSButton>,
     /// Back and forward.
@@ -200,7 +201,9 @@ impl PreviewView {
         }
         this.addSubview(&parts.cover);
         this.addSubview(&parts.title);
-        this.addSubview(&parts.line);
+        for line in &parts.lines {
+            this.addSubview(line);
+        }
         this.addSubview(parts.badge.view());
         this.addSubview(parts.controls.view());
         this.addSubview(parts.volume_panel.view());
@@ -316,13 +319,15 @@ impl PreviewView {
     fn show_content(&self, content: &Content) {
         self.ivars().content.replace(content.clone());
         let parts = self.parts();
-        let (title, line) = match content {
-            Content::Opening | Content::Video(..) => (None, None),
-            Content::Sound(track) => (Some(track.title.as_str()), track.artist.as_deref()),
-            Content::Failed(reason) => (Some(CANT_PLAY), Some(reason.as_str())),
+        let (title, lines) = match content {
+            Content::Opening | Content::Video(..) => (None, Vec::new()),
+            Content::Sound(track) => (Some(track.title.as_str()), track.details()),
+            Content::Failed(reason) => (Some(CANT_PLAY), vec![reason.as_str()]),
         };
         set_text(&parts.title, title);
-        set_text(&parts.line, line);
+        for (at, line) in parts.lines.iter().enumerate() {
+            set_text(line, lines.get(at).copied());
+        }
         let track = match content {
             Content::Sound(track) => Some(track),
             _ => None,
@@ -368,7 +373,9 @@ impl PreviewView {
         }
         parts.cover.setFrame(places.cover);
         parts.title.setFrame(places.title);
-        parts.line.setFrame(places.line);
+        for (line, place) in parts.lines.iter().zip(places.lines) {
+            line.setFrame(place);
+        }
         self.arrange_controls(parts, places.controls);
         let text = parts.badge_text.sizeThatFits(bounds.size);
         let badge = layout::badge(text);
@@ -518,10 +525,17 @@ impl Parts {
         cover.setImageScaling(NSImageScaling::ScaleProportionallyUpOrDown);
         cover.setContentTintColor(Some(&NSColor::tertiaryLabelColor()));
         let title = label(&NSFont::boldSystemFontOfSize(15.0), mtm);
-        let line = label(&NSFont::systemFontOfSize(13.0), mtm);
-        line.setTextColor(Some(&NSColor::secondaryLabelColor()));
-        line.setLineBreakMode(NSLineBreakMode::ByWordWrapping);
-        line.setMaximumNumberOfLines(3);
+        let lines = [(); 2].map(|()| {
+            let line = label(&NSFont::systemFontOfSize(13.0), mtm);
+            line.setTextColor(Some(&NSColor::secondaryLabelColor()));
+            // A reason has room for more than one line.
+            line.setLineBreakMode(NSLineBreakMode::ByWordWrapping);
+            line.setMaximumNumberOfLines(3);
+            if let Some(cell) = line.cell() {
+                cell.setTruncatesLastVisibleLine(true);
+            }
+            line
+        });
 
         let controls = Panel::glass(mtm);
         let play = button(target, actions.toggle, mtm);
@@ -580,7 +594,7 @@ impl Parts {
             subtitles: RefCell::default(),
             cover,
             title,
-            line,
+            lines,
             controls,
             play,
             skips,

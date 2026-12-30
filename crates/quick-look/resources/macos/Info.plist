@@ -1,21 +1,22 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- Info.plist for the Quick Look extension in Plays.app;
-     script/bundle-macos fills in @VERSION@, the app's. -->
+<!-- Info.plist for each Quick Look extension in Plays.app;
+     script/bundle-macos fills in @ID@, @NAME@, which System Settings shows,
+     and @VERSION@, the app's. -->
 <plist version="1.0">
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>Plays</string>
+	<string>@NAME@</string>
 	<key>CFBundleExecutable</key>
 	<string>PlaysPreview</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.2dubs.plays.preview</string>
+	<string>@ID@</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>Plays</string>
+	<string>@NAME@</string>
 	<key>CFBundlePackageType</key>
 	<string>XPC!</string>
 	<key>CFBundleShortVersionString</key>
@@ -32,8 +33,7 @@
 	<dict>
 		<key>NSExtensionAttributes</key>
 		<dict>
-			<!-- The types it previews are in PreviewTypes.plist, merged
-			     in by script/bundle-macos. -->
+			<!-- script/bundle-macos merges in the types it previews. -->
 			<key>QLSupportsSearchableItems</key>
 			<false/>
 		</dict>

@@ -3,10 +3,12 @@
 //! Quick Look creates one for each file, and gives it the file with
 //! `preparePreviewOfFileAtURL:completionHandler:`. It shows a spinner until
 //! the controller calls the completion handler.
+//!
+//! If Quick Look loads a file again, it creates another controller for it. That
+//! one takes over from the one before it, see `reload`.
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
 use std::ptr;
 use std::time::Instant;
 
@@ -29,6 +31,7 @@ use crate::layout::wanted_size;
 use crate::menus::{Menu, Pick};
 use crate::popup;
 use crate::preview::{Content, Preview};
+use crate::reload::Start;
 use crate::sound::Sound;
 use crate::view::{Actions, PreviewView};
 use crate::volume;
@@ -63,14 +66,16 @@ extern_protocol!(
     pub unsafe trait QLPreviewingController: NSObjectProtocol {}
 );
 
-/// Runs the extension until macOS ends it.
-pub fn run() -> ExitCode {
+/// Runs the program as an extension until macOS ends it, and returns the exit
+/// status. Only `main.c` calls it, on the main thread.
+// SAFETY: nothing else in the program has this name.
+#[unsafe(no_mangle)]
+pub extern "C" fn plays_preview_main() -> i32 {
     // Registers the class, which macOS looks for by its name.
     let _ = PreviewController::class();
     // SAFETY: an app extension needs no arguments, and this is the main
     // thread, which has done nothing else yet.
-    let code = unsafe { NSExtensionMain(0, ptr::null()) };
-    ExitCode::from(u8::try_from(code).unwrap_or(1))
+    unsafe { NSExtensionMain(0, ptr::null()) }
 }
 
 type Done = RcBlock<dyn Fn(*mut NSError)>;
@@ -87,6 +92,10 @@ pub struct Ivars {
     preview: RefCell<Option<Playing>>,
     timer: RefCell<Option<Retained<NSTimer>>>,
     place: Cell<Place>,
+    /// How it starts when it shows.
+    start: RefCell<Start>,
+    /// The controller that Quick Look prepared for the same file since.
+    next: RefCell<Weak<PreviewController>>,
     /// The open menu, and what each of its items changes.
     menu: RefCell<Option<Retained<NSMenu>>>,
     picks: RefCell<Vec<Pick>>,
@@ -257,6 +266,65 @@ impl PreviewController {
         };
         self.start(&path, Some(done));
         self.ivars().file.replace(Some(path));
+        self.take_over();
+    }
+
+    /// Follows the controller that shows the same file now, if there is one, as
+    /// Quick Look loads the file again. One that closed, or that the panel left,
+    /// does not count: the user then opens the file again.
+    fn take_over(&self) {
+        let Some(before) = PLAYS.with_borrow(Weak::load) else {
+            return;
+        };
+        if ptr::eq(&*before, self)
+            || before.ivars().file != self.ivars().file
+            || !before.ivars().place.get().is_shown()
+        {
+            return;
+        }
+        let position = (before.ivars().preview.borrow().as_ref())
+            .map(|playing| playing.preview.stop().position);
+        let Some(position) = position else {
+            return;
+        };
+        before.ivars().next.replace(Weak::from(self));
+        // Its first picture is near the last one of the other.
+        if let Some(playing) = self.ivars().preview.borrow_mut().as_mut() {
+            playing.preview.seek(position);
+        }
+    }
+
+    /// Tells the next controller for the file, if there is one, where this one is
+    /// now. Only the first call does, as this one pauses and closes afterwards.
+    fn hand_over(&self) {
+        let Some(next) = self.ivars().next.take().load() else {
+            return;
+        };
+        if let Some(playing) = self.ivars().preview.borrow().as_ref()
+            && next.ivars().place.get() == Place::Away
+        {
+            let stop = playing.preview.stop();
+            next.ivars().start.replace(Start::From(stop));
+        }
+    }
+
+    /// Starts the preview at the place where it shows now. `by_itself` says
+    /// whether a new preview plays there.
+    fn begin(&self, by_itself: bool) {
+        let start = self.ivars().start.take();
+        if let Start::From(stop) = &start
+            && let Some(playing) = self.ivars().preview.borrow_mut().as_mut()
+        {
+            playing.preview.continue_from(stop);
+        }
+        if start.plays(by_itself) {
+            self.play();
+        }
+    }
+
+    /// Whether a preview plays by itself where this one is.
+    fn plays_by_itself(&self) -> bool {
+        plays_by_itself(self.mode(), self.view().bounds().size.width)
     }
 
     /// Starts a player for the file at `path`. It waits on its first frame.
@@ -282,19 +350,23 @@ impl PreviewController {
             self.start(&path, None);
         }
         self.start_ticking();
+        if !self.plays_by_itself() {
+            self.begin(false);
+        }
     }
 
     /// Plays or pauses if the preview came into the panel, or left it. Quick
     /// Look does not tell the preview that the panel shows another file.
     fn follow_panel(&self) {
-        let view = self.view();
-        let level = view.window().map_or(0, |window| window.level());
+        let level = self.view().window().map_or(0, |window| window.level());
         let (place, moved) = self.ivars().place.get().at_level(level);
         self.ivars().place.set(place);
         match moved {
-            Some(Move::In) if plays_by_itself(self.mode(), view.bounds().size.width) => self.play(),
+            Some(Move::In) if self.plays_by_itself() => self.begin(true),
             Some(Move::Out) => {
                 self.close_menu();
+                // It can leave the panel just before it closes.
+                self.hand_over();
                 self.pause();
             }
             Some(Move::In) | None => {}
@@ -367,10 +439,12 @@ impl PreviewController {
         Some(unsafe { msg_send![&*around, previewMode] })
     }
 
-    /// Ends the player, its sound and the timer.
+    /// Ends the player, its sound and the timer. The next controller for the
+    /// file continues from there.
     fn close(&self) {
         self.stop_ticking();
         self.close_menu();
+        self.hand_over();
         let Some(mut playing) = self.ivars().preview.take() else {
             return;
         };

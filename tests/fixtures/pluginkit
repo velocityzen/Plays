@@ -1,0 +1,17 @@
+#!/bin/sh
+here=$(dirname "$0")
+echo "$*" >>"$here/calls"
+case $1 in
+-a) basename "$2" .appex | sed 's/PlaysPreview-/com.2dubs.plays.preview./' >>"$here/known" ;;
+-e)
+    if [ -e "$here/refuses" ]; then echo "match: Connection invalid" >&2; exit 1; fi
+    if [ -e "$here/ignores" ] || ! grep -qx "$4" "$here/known" 2>/dev/null; then exit 0; fi
+    echo "$4 $2" >>"$here/chosen" ;;
+-m)
+    grep -qx "$3" "$here/known" 2>/dev/null || exit 0
+    case $(grep "^$3 " "$here/chosen" 2>/dev/null | tail -n 1) in
+    *" use") echo "+    $3(1.0)" ;;
+    *" ignore") echo "-    $3(1.0)" ;;
+    *) echo "     $3(1.0)" ;;
+    esac ;;
+esac

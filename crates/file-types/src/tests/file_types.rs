@@ -104,7 +104,7 @@ fn quick_look_previews_what_macos_leaves_to_it() {
         assert!(previewed.contains(&id), "{extension}");
     }
     // macOS never asks for the first two, and TypeScript files are ts too. The
-    // sounds are the same in macOS's own preview.
+    // sounds follow the default player.
     for extension in ["mp4", "mov", "ts", "mp3", "m4a", "flac", "wav"] {
         let id = format_of(extension).unwrap().mac.unwrap().id();
         assert!(!previewed.contains(&id), "{extension}");
@@ -117,6 +117,34 @@ fn quick_look_previews_what_macos_leaves_to_it() {
             .iter()
             .all(|id| !["public.movie", "public.audio"].contains(id))
     );
+}
+
+#[test]
+fn quick_look_previews_every_sound_with_a_type() {
+    let previewed: HashSet<_> = macos::previewed().into_iter().collect();
+    let followed = macos::followed();
+    for format in FORMATS.iter().filter(|format| format.kind == Kind::Audio) {
+        let Some(id) = format.mac.map(MacType::id) else {
+            continue;
+        };
+        let follows = followed
+            .iter()
+            .any(|(each, ids)| *each == format && ids[0] == id);
+        assert!(follows != previewed.contains(&id), "{}", format.name);
+    }
+}
+
+#[test]
+fn the_formats_that_follow_the_default_player_share_no_type() {
+    let mut seen: HashSet<_> = macos::previewed().into_iter().collect();
+    for (format, ids) in macos::followed() {
+        assert_eq!(format.kind, Kind::Audio, "macOS keeps its videos");
+        for id in ids {
+            assert!(seen.insert(id), "two extensions preview {id}");
+            // Quick Look takes no groups of types.
+            assert_ne!(id, "public.audio");
+        }
+    }
 }
 
 #[test]
@@ -133,14 +161,13 @@ fn each_format_that_declares_a_type_is_previewed_or_plays_on_macos() {
 
 #[test]
 fn the_preview_types_are_a_property_list_of_their_ids() {
-    let plist = plist::Value::from_reader_xml(macos::preview_types().as_bytes()).unwrap();
-    let types = plist.as_dictionary().unwrap()["QLSupportedContentTypes"].as_array();
-    let types: Vec<_> = types
-        .unwrap()
-        .iter()
-        .filter_map(plist::Value::as_string)
-        .collect();
-    assert_eq!(types, macos::previewed());
+    let followed = macos::followed().into_iter().map(|(_, ids)| ids);
+    for ids in followed.chain([macos::previewed(), Vec::new()]) {
+        let plist = plist::Value::from_reader_xml(macos::preview_types(&ids).as_bytes()).unwrap();
+        let types = plist.as_dictionary().unwrap()["QLSupportedContentTypes"].as_array();
+        let types = types.unwrap().iter().filter_map(plist::Value::as_string);
+        assert_eq!(types.collect::<Vec<_>>(), ids);
+    }
 }
 
 #[test]

@@ -10,6 +10,17 @@ fn sound() -> Content {
     Content::Sound(Track {
         title: "Tone".into(),
         artist: None,
+        album: None,
+        cover: None,
+    })
+}
+
+/// A sound with an artist and an album.
+fn song() -> Content {
+    Content::Sound(Track {
+        title: "Tone".into(),
+        artist: Some("Plays".into()),
+        album: Some("Fixtures".into()),
         cover: None,
     })
 }
@@ -74,11 +85,13 @@ fn no_part_leaves_the_preview(tc: TestCase) {
     let size = CGSize::new(tc.draw(side()), tc.draw(side()));
     for content in [
         sound(),
+        song(),
         Content::Video(16.0, 9.0),
         Content::Failed("no".into()),
     ] {
         let places = Places::new(&content, size);
-        for part in [places.cover, places.title, places.line, places.controls] {
+        let [first, second] = places.lines;
+        for part in [places.cover, places.title, first, second, places.controls] {
             assert!(is_inside(part, size), "{content:?}: {part:?} in {size:?}");
         }
         let time = tc.draw(gs::floats::<f64>().min_value(0.0).max_value(80.0));
@@ -134,13 +147,40 @@ fn split(pair: Option<[CGRect; 2]>) -> [Option<CGRect>; 2] {
 
 #[test]
 fn the_parts_of_a_sound_are_under_one_another() {
-    let size = wanted_size(&sound(), SCREEN);
-    let places = Places::new(&sound(), size);
     let bottom = |part: CGRect| part.origin.y + part.size.height;
-    assert_eq!(places.cover.size.width, places.cover.size.height);
-    assert!(bottom(places.cover) <= places.title.origin.y);
-    assert!(bottom(places.title) <= places.line.origin.y);
-    assert!(bottom(places.line) <= places.controls.origin.y);
+    for content in [sound(), song()] {
+        let places = Places::new(&content, wanted_size(&content, SCREEN));
+        let [first, second] = places.lines;
+        assert_eq!(places.cover.size.width, places.cover.size.height);
+        assert!(bottom(places.cover) <= places.title.origin.y);
+        assert!(bottom(places.title) <= first.origin.y);
+        assert!(bottom(first) <= second.origin.y);
+        assert!(bottom(second) <= places.controls.origin.y);
+    }
+}
+
+#[test]
+fn only_a_sound_with_an_artist_and_an_album_has_a_second_line() {
+    let size = wanted_size(&song(), SCREEN);
+    let heights = |content: &Content| {
+        Places::new(content, size)
+            .lines
+            .map(|line| line.size.height)
+    };
+    assert_eq!(heights(&song()), [LINE_HEIGHT, LINE_HEIGHT]);
+    assert_eq!(heights(&sound()), [LINE_HEIGHT, 0.0]);
+    let artist_alone = Content::Sound(Track {
+        title: "Tone".into(),
+        artist: Some("Plays".into()),
+        album: None,
+        cover: None,
+    });
+    assert_eq!(heights(&artist_alone), [LINE_HEIGHT, 0.0]);
+    let failed = Content::Failed("no".into());
+    assert_eq!(heights(&failed), [REASON_HEIGHT, 0.0]);
+    // The cover makes room for it.
+    let cover = |content: &Content| Places::new(content, size).cover.size.height;
+    assert_eq!(cover(&sound()) - cover(&song()), LINE_HEIGHT);
 }
 
 #[test]

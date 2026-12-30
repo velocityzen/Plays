@@ -106,8 +106,9 @@ asks, allow incoming connections. Without them, Plays cannot reach PlayCast.
 - `script/bundle-macos` creates `target/release/Plays.app`, which includes
   FFmpeg. Its icon is orange-yellow, unless you add `--release`. Xcode 26 or
   later compiles the icon in each color of `resources/macos/icon-colors.tsv`.
-  To try the Quick Look extension, open the app once, and then run
-  `qlmanage -r cache`.
+  To try the Quick Look extensions, open the app once, and then run
+  `qlmanage -r cache`. `pluginkit -m -p com.apple.quicklook.preview` lists the
+  extensions, with `-` before those that are off.
   To try the Spotlight importer, open the app once, wait until
   `mdimport -L` lists it, which can take 10 minutes, and then run
   `mdimport FILE`.

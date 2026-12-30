@@ -13,11 +13,12 @@
 # Plays to show. The document icons come from resources/file-types.
 # PlayCast's icon is crates/playcast/assets/AppIcon.icon, as it is.
 #
-# In Plays.app is the Quick Look extension (crates/quick-look), which
-# Finder's space key previews with what macOS can't play, and the Spotlight
-# importer (crates/spotlight), which Finder's Get Info has the details of
-# these files from. Its actions for the Shortcuts app are a library in it
-# (script/build-intents).
+# In Plays.app are the Quick Look extensions (crates/quick-look), which
+# Finder's space key previews files with: one for what macOS can't play, and
+# one for each sound format, for Plays to switch as its default player changes.
+# The Spotlight importer (crates/spotlight) is there too, which Finder's Get
+# Info has the details of these files from. Its actions for the Shortcuts app
+# are a library in it (script/build-intents).
 #
 # The app is signed ad hoc, or as SIGN_IDENTITY, a certificate in the
 # keychain, says. macOS takes actions for Shortcuts only from an app signed
@@ -178,26 +179,50 @@ if [ "$playcast" = false ]; then
     done
 fi
 
-# The Quick Look extension, a bundle in the app's, with the types it
-# previews (script/file-types writes them). Signed first, as the app's
-# signature seals it, and with its entitlements: macOS runs it only in a
-# sandbox.
+# The Quick Look extensions, bundles in the app's, each with the types it
+# previews. They share the library with the preview, and the program of each is
+# only the few lines that load it. Signed first, as the app's signature seals
+# them, and with their entitlements: macOS runs them only in a sandbox.
+previews=crates/quick-look/resources/macos
+
+# An extension in the app: its folder's name, its identifier, its name in
+# System Settings, and the property list with its types.
+preview() {
+    local extension="$app/Contents/PlugIns/$1.appex"
+    mkdir -p "$extension/Contents/MacOS"
+    cp "$work/PlaysPreview" "$extension/Contents/MacOS/PlaysPreview"
+    sed -e "s/@VERSION@/$version/g" -e "s/@ID@/$2/g" -e "s/@NAME@/$3/g" \
+        "$previews/Info.plist" >"$extension/Contents/Info.plist"
+    /usr/libexec/PlistBuddy -c "Merge $4 :NSExtension:NSExtensionAttributes" \
+        "$extension/Contents/Info.plist" >/dev/null
+    plutil -lint "$extension/Contents/Info.plist" >/dev/null
+    codesign --force --sign "$identity" --entitlements "$previews/Entitlements.plist" "$extension"
+}
+
 if [ "$playcast" = false ]; then
-    preview=$app/Contents/PlugIns/PlaysPreview.appex
-    previews=crates/quick-look/resources/macos
-    mkdir -p "$preview/Contents/MacOS"
-    cp target/release/quick-look "$preview/Contents/MacOS/PlaysPreview"
-    sed "s/@VERSION@/$version/g" "$previews/Info.plist" >"$preview/Contents/Info.plist"
-    /usr/libexec/PlistBuddy \
-        -c "Merge $previews/PreviewTypes.plist :NSExtension:NSExtensionAttributes" \
-        "$preview/Contents/Info.plist" >/dev/null
-    plutil -lint "$preview/Contents/Info.plist" >/dev/null
-    codesign --force --sign "$identity" --entitlements "$previews/Entitlements.plist" "$preview"
+    mkdir -p "$app/Contents/Frameworks"
+    library=$app/Contents/Frameworks/libPlaysPreview.dylib
+    cp target/release/libquick_look.dylib "$library"
+    minimum=$(plutil -extract LSMinimumSystemVersion raw "$previews/Info.plist")
+    xcrun clang -Os -Wall -Werror -target "$(uname -m)-apple-macos$minimum" \
+        -o "$work/PlaysPreview" crates/quick-look/src/main.c "$library" \
+        -Wl,-rpath,@executable_path/../../../../Frameworks
+    codesign --force --sign "$identity" "$library"
+    # script/file-types writes the types of the one that is always on.
+    preview PlaysPreview com.2dubs.plays.preview Plays "$previews/PreviewTypes.plist"
+    # The names and identifiers are as src/app/default_player/previews.rs has
+    # them.
+    cargo run -q --release -p file-types -- previews "$work/previews"
+    for types in "$work"/previews/*.plist; do
+        format=$(basename "$types" .plist)
+        preview "PlaysPreview-$format" "com.2dubs.plays.preview.$format" \
+            "Plays ($(tr '[:lower:]' '[:upper:]' <<<"$format"))" "$types"
+    done
 fi
 
 # The Spotlight importer, a bundle in the app's too, with the types it reads
 # (script/file-types writes them) and the rows it adds to Get Info. Signed
-# first, as the extension is, but it needs no entitlements.
+# first, as the extensions are, but it needs no entitlements.
 if [ "$playcast" = false ]; then
     importer=$app/Contents/Library/Spotlight/Plays.mdimporter
     imports=crates/spotlight/resources/macos

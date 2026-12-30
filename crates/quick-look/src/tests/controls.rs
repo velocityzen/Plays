@@ -58,6 +58,12 @@ fn a_preview_that_the_panel_never_had_does_not_move() {
 }
 
 #[test]
+fn a_preview_that_the_panel_left_is_not_shown() {
+    let shown = [Place::Away, Place::Shown, Place::Panel, Place::Left].map(Place::is_shown);
+    assert_eq!(shown, [false, true, true, false]);
+}
+
+#[test]
 fn the_controls_leave_a_video_that_plays() {
     let start = Instant::now();
     let fade = Fade::new(start);

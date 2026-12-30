@@ -48,7 +48,7 @@ const VOLUME_END: f64 = 12.0;
 /// The height of the badge, and the space beside its text.
 const BADGE_HEIGHT: f64 = 22.0;
 const BADGE_SIDE: f64 = 8.0;
-/// The heights of the title, and of the line under it.
+/// The heights of the title, and of a line under it.
 const TITLE_HEIGHT: f64 = 22.0;
 const LINE_HEIGHT: f64 = 18.0;
 /// The height of the reason that a file cannot play.
@@ -81,8 +81,9 @@ pub struct Places {
     pub cover: CGRect,
     /// The title of a sound, or the heading of an error.
     pub title: CGRect,
-    /// The artist of a sound, or the reason of an error.
-    pub line: CGRect,
+    /// The artist and the album of a sound, or the reason of an error. A line
+    /// without a text has no height.
+    pub lines: [CGRect; 2],
     /// The bar with the controls.
     pub controls: CGRect,
 }
@@ -104,13 +105,20 @@ impl Places {
             return Self {
                 cover: CGRect::ZERO,
                 title: row(top, TITLE_HEIGHT),
-                line: row(top + TITLE_HEIGHT, REASON_HEIGHT),
+                lines: [
+                    row(top + TITLE_HEIGHT, REASON_HEIGHT),
+                    row(top + height, 0.0),
+                ],
                 controls,
             };
         }
         // The cover fills what the texts and the controls leave, and all of
         // them are in the middle together.
-        let texts = TITLE_HEIGHT + LINE_HEIGHT;
+        let second = match content {
+            Content::Sound(track) if track.details().len() > 1 => LINE_HEIGHT,
+            _ => 0.0,
+        };
+        let texts = TITLE_HEIGHT + LINE_HEIGHT + second;
         let room = controls.origin.y - 3.0 * MARGIN - texts;
         let side = room.min(across).max(0.0);
         let top = MARGIN + (room - side).max(0.0) / 2.0;
@@ -118,7 +126,10 @@ impl Places {
         Self {
             cover: centered(size, top, CGSize::new(side, side)),
             title: row(title, TITLE_HEIGHT),
-            line: row(title + TITLE_HEIGHT, LINE_HEIGHT),
+            lines: [
+                row(title + TITLE_HEIGHT, LINE_HEIGHT),
+                row(title + TITLE_HEIGHT + LINE_HEIGHT, second),
+            ],
             controls,
         }
     }

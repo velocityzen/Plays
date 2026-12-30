@@ -43,29 +43,29 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 if [ "${target##*.}" = app ]; then
-    # The Quick Look extension first, as the app's signature seals it, with
-    # the entitlements script/bundle-macos signed it with. The Spotlight
-    # importer and the library with the actions for Shortcuts next, which the
-    # signature seals too. Then the bundle as a whole, its own executable with
-    # it. The hardened runtime needs no exceptions, as Plays makes no code as
-    # it runs and loads no library but this one, which has the same signature.
-    # A secure timestamp, for notarizing.
-    preview=$target/Contents/PlugIns/PlaysPreview.appex
-    if [ -d "$preview" ]; then
+    # The Quick Look extensions first, as the app's signature seals them, with
+    # the entitlements script/bundle-macos signed them with. The Spotlight
+    # importer and the libraries next, with the previews and with the actions
+    # for Shortcuts, which the signature seals too. Then the bundle as a whole,
+    # its own executable with it. The hardened runtime needs no exceptions, as
+    # Plays makes no code as it runs and loads no library but these, which have
+    # the same signature. A secure timestamp, for notarizing.
+    for preview in "$target"/Contents/PlugIns/*.appex; do
+        [ -d "$preview" ] || continue
         codesign --display --xml --entitlements "$work/entitlements.plist" "$preview"
         codesign --force --options runtime --timestamp --sign "$identity" \
             --entitlements "$work/entitlements.plist" ${keychain[@]+"${keychain[@]}"} "$preview"
-    fi
+    done
     importer=$target/Contents/Library/Spotlight/Plays.mdimporter
     if [ -d "$importer" ]; then
         codesign --force --options runtime --timestamp --sign "$identity" \
             ${keychain[@]+"${keychain[@]}"} "$importer"
     fi
-    intents=$target/Contents/Frameworks/libPlaysIntents.dylib
-    if [ -f "$intents" ]; then
+    for library in "$target"/Contents/Frameworks/*.dylib; do
+        [ -f "$library" ] || continue
         codesign --force --options runtime --timestamp --sign "$identity" \
-            ${keychain[@]+"${keychain[@]}"} "$intents"
-    fi
+            ${keychain[@]+"${keychain[@]}"} "$library"
+    done
     codesign --force --options runtime --timestamp --sign "$identity" \
         ${keychain[@]+"${keychain[@]}"} "$target"
     codesign --verify --strict --deep --verbose=2 "$target"

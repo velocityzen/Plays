@@ -27,13 +27,16 @@ use objc2::{msg_send, sel};
 use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication, NSWorkspace};
 use objc2_foundation::{NSBundle, NSError, NSObjectProtocol, NSString};
 
+use super::previews::{self, PluginKit};
 use super::{Made, Opener, Openers, System};
+use crate::files::Folder;
 
 /// The functions for macOS.
 pub const OWN: System = System {
     unavailable_reason,
     read,
     make,
+    follow,
 };
 
 /// The bundle identifier of Plays, as in `resources/macos/Info.plist`.
@@ -186,6 +189,32 @@ pub fn unavailable_reason() -> Option<String> {
 /// background.
 pub fn read(cx: &mut App) -> Task<Openers> {
     cx.background_spawn(async { Ok(offered().map(opener).collect()) })
+}
+
+/// Switches the Quick Look preview of each sound format on if Plays is its
+/// default player, and off if not, in the background.
+///
+/// Nothing happens if this is not Plays.app, which has the previews, or if Plays
+/// has no folder for its files.
+pub fn follow(cx: &mut App) {
+    let extensions = NSBundle::mainBundle().builtInPlugInsURL();
+    let extensions = extensions.and_then(|url| url.to_file_path());
+    let (Some(path), Some(extensions), None) = (
+        Folder::of(cx).file(previews::FILE),
+        extensions,
+        unavailable_reason(),
+    ) else {
+        return;
+    };
+    let kit = PluginKit {
+        program: "/usr/bin/pluginkit".into(),
+        extensions,
+    };
+    cx.background_spawn(async move {
+        let plays = |format| opener(format).plays;
+        previews::follow(&path, plays, |format, on| kit.switch(format, on));
+    })
+    .detach();
 }
 
 /// Makes Plays the default player for `formats`, one type at a time.

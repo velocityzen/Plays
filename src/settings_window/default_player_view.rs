@@ -142,9 +142,13 @@ fn format_row(opener: &Opener, state: &State, locked: bool, cx: &mut Context<Set
     )
 }
 
-/// Read again which app opens each format, off the main thread.
+/// Read again which app opens each format, off the main thread, and have the
+/// other parts of the system follow it, as the formats just changed or another
+/// app may have changed them.
 fn read(cx: &mut Context<SettingsView>) {
-    let reading = (System::get(cx).read)(cx);
+    let system = System::get(cx);
+    (system.follow)(cx);
+    let reading = (system.read)(cx);
     cx.spawn(async move |view, cx| {
         let openers = reading.await;
         view.update(cx, |view, cx| {

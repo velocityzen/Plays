@@ -188,7 +188,7 @@ Plays is a Cargo workspace, with its crates in `crates/`.
 | `ffmpeg-safe` | Memory-safe access to FFmpeg data that `ffmpeg-next` does not read safely, or does not read |
 | `ffmpeg-link` | Links the static FFmpeg |
 | `file-types` | The formats that Plays opens |
-| `quick-look` | The Quick Look extension in `Plays.app`: Finder previews with it. It uses `media` and the video layers of `gpui`, with AppKit controls |
+| `quick-look` | The Quick Look extensions in `Plays.app`: Finder previews with them. The app switches those for sounds on and off, to follow the default player. It uses `media` and the video layers of `gpui`, with AppKit controls |
 | `spotlight` | The Spotlight importer in `Plays.app`: Finder's Get Info shows the details of a file with it. It uses `finder-details` |
 | `finder-details` | What Get Info shows about a file, for the importer, and for the app, which writes it into the files that macOS reads itself. It uses `media` |
 | `updater` | Updates the app, and creates the update files of a release |

@@ -5,10 +5,14 @@
 //! From macOS 26.4, macOS asks the user to confirm each change. The user
 //! therefore picks single formats instead of setting all of them. On Linux,
 //! `xdg-mime` changes the default without a question.
+//!
+//! On macOS, the Quick Look previews of sounds follow the default player.
 
 #[cfg(target_os = "macos")]
 #[path = "mod+macos.rs"]
 mod macos;
+#[cfg(any(target_os = "macos", test))]
+mod previews;
 #[cfg(any(target_os = "linux", test))]
 mod xdg;
 #[cfg(target_os = "macos")]
@@ -97,6 +101,9 @@ pub struct System {
     /// Makes Plays the default player for some formats, as far as the system
     /// allows it. On macOS, the user can refuse.
     pub make: fn(Vec<&'static Format>, &mut App) -> Task<Made>,
+    /// Has the other parts of the system follow the default player, in the
+    /// background: on macOS the Quick Look previews, and nothing on Linux.
+    pub follow: fn(&mut App),
 }
 
 impl Global for System {}

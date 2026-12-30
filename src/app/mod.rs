@@ -95,6 +95,8 @@ pub fn run(
     blackout::watch(|window| PlayerWindowHandle::of(window).is_some(), cx);
     screens::watch(cx);
     screens::refresh_rate::watch(cx);
+    // Another app may be the default player since the last launch.
+    (default_player::System::get(cx).follow)(cx);
 
     // Launched from Finder with files, they wait here already.
     while let Ok(urls) = opened.try_recv() {

@@ -95,16 +95,23 @@ jobs:
           password: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
       - name: The app
         run: ditto -x -k "$RUNNER_TEMP/unsigned/Plays.zip" "$RUNNER_TEMP/app"
-      # The Quick Look extension first, as the app's signature seals it,
-      # with the entitlements bundle-macos signed it with.
-      - name: The Quick Look extension's entitlements
-        run: >-
-          codesign --display --xml --entitlements "$RUNNER_TEMP/entitlements.plist"
-          "$RUNNER_TEMP/app/Plays.app/Contents/PlugIns/PlaysPreview.appex"
-      - name: Sign the Quick Look extension
+      # The Quick Look extensions first, as the app's signature seals them,
+      # with the entitlements bundle-macos signed them with, the same for all.
+      - name: The Quick Look extensions and their entitlements
+        id: previews
+        run: |
+          extensions=$RUNNER_TEMP/app/Plays.app/Contents/PlugIns
+          codesign --display --xml --entitlements "$RUNNER_TEMP/entitlements.plist" \
+            "$extensions/PlaysPreview.appex"
+          {
+            echo "paths<<END"
+            printf '%s\n' "$extensions"/*.appex
+            echo END
+          } >>"$GITHUB_OUTPUT"
+      - name: Sign the Quick Look extensions
         uses: velocityzen/actions/codesign@b20afd382ff553ba3b801cf7b391f6f3a62ba34c # v1.1.0
         with:
-          paths: ${{ runner.temp }}/app/Plays.app/Contents/PlugIns/PlaysPreview.appex
+          paths: ${{ steps.previews.outputs.paths }}
           entitlements: ${{ runner.temp }}/entitlements.plist
           identity: ${{ steps.keychain.outputs.identity }}
           keychain: ${{ steps.keychain.outputs.keychain }}
@@ -115,17 +122,20 @@ jobs:
           paths: ${{ runner.temp }}/app/Plays.app/Contents/Library/Spotlight/Plays.mdimporter
           identity: ${{ steps.keychain.outputs.identity }}
           keychain: ${{ steps.keychain.outputs.keychain }}
-      # And the library with the actions for Shortcuts.
-      - name: Sign the actions for Shortcuts
+      # And the libraries, with the previews and with the actions for
+      # Shortcuts.
+      - name: Sign the libraries
         uses: velocityzen/actions/codesign@b20afd382ff553ba3b801cf7b391f6f3a62ba34c # v1.1.0
         with:
-          paths: ${{ runner.temp }}/app/Plays.app/Contents/Frameworks/libPlaysIntents.dylib
+          paths: |
+            ${{ runner.temp }}/app/Plays.app/Contents/Frameworks/libPlaysPreview.dylib
+            ${{ runner.temp }}/app/Plays.app/Contents/Frameworks/libPlaysIntents.dylib
           identity: ${{ steps.keychain.outputs.identity }}
           keychain: ${{ steps.keychain.outputs.keychain }}
       # The bundle as a whole, its own executable with it; the hardened
       # runtime needs no exceptions, as Plays makes no code as it runs and
-      # loads no library but that of the actions, which has the same
-      # signature. A secure timestamp, for notarizing.
+      # loads no library but these two, which have the same signature. A
+      # secure timestamp, for notarizing.
       - name: Sign the app
         uses: velocityzen/actions/codesign@b20afd382ff553ba3b801cf7b391f6f3a62ba34c # v1.1.0
         with:

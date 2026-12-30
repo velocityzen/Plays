@@ -19,6 +19,7 @@ use subtitles::Showing;
 
 use crate::badge::badge;
 use crate::menus::{Item, Menu, Pick};
+use crate::reload::Stop;
 
 /// How long Quick Look shows its own spinner at most. The preview then shows,
 /// and continues to open the file.
@@ -43,8 +44,18 @@ pub struct Track {
     /// The title, or the name of the file.
     pub title: String,
     pub artist: Option<String>,
+    pub album: Option<String>,
     /// The cover as a JPEG or PNG file.
     pub cover: Option<Arc<[u8]>>,
+}
+
+impl Track {
+    /// Returns the lines under the title: the artist and the album, as far as
+    /// the file has them.
+    pub fn details(&self) -> Vec<&str> {
+        let details = [&self.artist, &self.album].into_iter();
+        details.filter_map(|detail| detail.as_deref()).collect()
+    }
 }
 
 /// The picture of a video that is on screen, and how to draw it.
@@ -133,6 +144,7 @@ impl Preview {
             _ => Content::Sound(Track {
                 title: (info.tags.title.as_ref()).map_or(self.name.clone(), ToString::to_string),
                 artist: info.tags.artist_or_album_artist().map(str::to_owned),
+                album: info.tags.album.clone(),
                 cover: self.player.speaker_cover(),
             }),
         }
@@ -166,6 +178,40 @@ impl Preview {
             Pick::Subtitles(index) => self.player.select_track(TrackKind::Subtitle, index),
             Pick::Speed(speed) => self.player.set_speed(speed),
         }
+    }
+
+    /// The present choices in all menus.
+    fn picks(&self) -> Vec<Pick> {
+        let items = Menu::ALL.into_iter().flat_map(|menu| self.items(menu));
+        items
+            .filter(|item| item.is_picked)
+            .map(|item| item.pick)
+            .collect()
+    }
+
+    /// Returns where the preview is now, and what the user picked.
+    pub fn stop(&self) -> Stop {
+        Stop {
+            // After its end, it starts again.
+            position: match self.player.has_played_out() {
+                true => 0.0,
+                false => self.position(),
+            },
+            is_playing: self.is_playing(),
+            picks: self.picks(),
+        }
+    }
+
+    /// Continues where another preview of the file was at `stop`. It does not
+    /// play yet. The choices that the file does not have any more are left out.
+    pub fn continue_from(&mut self, stop: &Stop) {
+        for &pick in &stop.picks {
+            let mut items = Menu::ALL.into_iter().flat_map(|menu| self.items(menu));
+            if items.any(|item| item.pick == pick && !item.is_picked) {
+                self.pick(pick);
+            }
+        }
+        self.seek(stop.position);
     }
 
     /// Returns the subtitles to show now.

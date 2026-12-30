@@ -4,6 +4,7 @@
 //! file-types write ICONS MIME_ICONS DOCUMENT_TYPES PREVIEW_TYPES IMPORTER \
 //!     DESKTOP_FILE [--font FILE]
 //! file-types iconsets ICONS FOLDER
+//! file-types previews FOLDER
 //! ```
 //!
 //! The command `write` creates these files:
@@ -23,6 +24,10 @@
 //! The command `iconsets` reads the icons in the folder `ICONS`. It writes an
 //! iconset for each document type of macOS to `FOLDER`. The macOS program
 //! `iconutil` makes an `.icns` file from each iconset.
+//!
+//! The command `previews` writes a property list to `FOLDER` for each format
+//! that has a Quick Look extension of its own. Its name is the extension of the
+//! format, and it has the types that the Quick Look extension previews.
 
 #![forbid(unsafe_code)]
 
@@ -41,7 +46,8 @@ use crate::icon::Labels;
 type Result<T> = std::result::Result<T, String>;
 
 const USAGE: &str = "usage: file-types write ICONS MIME_ICONS DOCUMENT_TYPES PREVIEW_TYPES \
-                     IMPORTER DESKTOP_FILE [--font FILE]\n       file-types iconsets ICONS FOLDER";
+                     IMPORTER DESKTOP_FILE [--font FILE]\n       file-types iconsets ICONS FOLDER\n       \
+                     file-types previews FOLDER";
 
 /// Where `write` writes: the folders of the formats' icons and the MIME
 /// types', the document types, the types previewed, the importer's folder
@@ -84,6 +90,7 @@ fn main() -> ExitCode {
             }
         }
         ["iconsets", icons, folder] => iconsets(Path::new(icons), Path::new(folder)),
+        ["previews", folder] => previews(Path::new(folder)),
         _ => Err(USAGE.to_owned()),
     };
     match done {
@@ -123,7 +130,8 @@ fn write(to: &Written, font: Option<&Path>) -> Result<()> {
     let document_types = to.document_types;
     fs::write(document_types, macos::document_types()).map_err(at(document_types))?;
     let preview_types = to.preview_types;
-    fs::write(preview_types, macos::preview_types()).map_err(at(preview_types))?;
+    fs::write(preview_types, macos::preview_types(&macos::previewed()))
+        .map_err(at(preview_types))?;
     for (name, text) in [
         ("ImportedTypes.plist", macos::imported_types()),
         ("schema.xml", macos::importer_schema()),
@@ -173,6 +181,17 @@ fn iconsets(icons: &Path, folder: &Path) -> Result<()> {
     for (name, kind) in macos::icons() {
         let iconset = folder.join(format!("{name}.iconset"));
         iconset::write(&iconset, &read(name)?, &read(kind.name())?)?;
+    }
+    Ok(())
+}
+
+/// Writes the types of each Quick Look extension that Plays switches on and off
+/// into `folder`, each as `<extension>.plist`.
+fn previews(folder: &Path) -> Result<()> {
+    fs::create_dir_all(folder).map_err(at(folder))?;
+    for (format, ids) in macos::followed() {
+        let path = folder.join(format!("{}.plist", format.extension()));
+        fs::write(&path, macos::preview_types(&ids)).map_err(at(&path))?;
     }
     Ok(())
 }

@@ -15,6 +15,7 @@ pub const OWN: System = System {
     unavailable_reason,
     read,
     make,
+    follow: |_| {},
 };
 
 impl Xdg {

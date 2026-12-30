@@ -1,11 +1,15 @@
-//! The Quick Look extension of Plays.
+//! The Quick Look extensions of Plays.
 //!
 //! Finder shows a preview of a file when you press the space key. macOS runs
-//! this program for the formats in its list, and the preview plays them with
-//! the engine of Plays. `script/bundle-macos` puts the program into
-//! `Plays.app`, with the list of the formats.
+//! an extension for the formats in its list, and the preview plays them with
+//! the engine of Plays.
 //!
-//! macOS runs the program in a sandbox. It can only read the previewed file,
+//! `Plays.app` has several extensions: one for the formats that macOS cannot
+//! preview well, and one for each sound format that Plays previews only as its
+//! default player. All of them load this library, and their program is `main.c`.
+//! `script/bundle-macos` puts them into the app.
+//!
+//! macOS runs an extension in a sandbox. It can only read the previewed file,
 //! and it has no access to the settings and the data of Plays.
 
 #[cfg(target_os = "macos")]
@@ -31,20 +35,11 @@ mod popup;
 #[cfg(target_os = "macos")]
 mod preview;
 #[cfg(target_os = "macos")]
+mod reload;
+#[cfg(target_os = "macos")]
 mod sound;
 #[cfg(target_os = "macos")]
 #[path = "view+macos.rs"]
 mod view;
 #[cfg(target_os = "macos")]
 mod volume;
-
-#[cfg(target_os = "macos")]
-fn main() -> std::process::ExitCode {
-    controller::run()
-}
-
-#[cfg(not(target_os = "macos"))]
-fn main() -> std::process::ExitCode {
-    eprintln!("quick-look is an extension for macOS only");
-    std::process::ExitCode::FAILURE
-}

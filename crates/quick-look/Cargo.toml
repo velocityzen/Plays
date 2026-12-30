@@ -2,9 +2,12 @@
 name = "quick-look"
 version = "0.1.0"
 edition = "2024"
-description = "The Quick Look extension of Plays: the space key in Finder previews with Plays (macOS)"
+description = "The Quick Look extensions of Plays: the space key in Finder previews with Plays (macOS)"
 license = "MIT"
 publish = false
+
+[lib]
+crate-type = ["cdylib"]
 
 [lints]
 workspace = true

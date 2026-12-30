@@ -5,9 +5,10 @@
 //! declares the type identifiers that macOS does not always know.
 //!
 //! The Quick Look extension has a list of its own, with the types that it
-//! previews. The Spotlight importer has one with the types that it reads, and a
-//! schema with the rows that Finder's Get Info shows for them, and for the files
-//! that Plays writes the details into.
+//! previews. Each sound format that macOS previews too has a small extension of
+//! its own, which Plays switches on and off. The Spotlight importer has a list
+//! with the types that it reads, and a schema with the rows that Finder's Get
+//! Info shows for them, and for the files that Plays writes the details into.
 
 use std::fmt::Write;
 
@@ -97,28 +98,59 @@ const PREVIEWED: &[(&str, &[&str])] = &[
     ("wv", &["io.iina.wv"]),
 ];
 
+/// The sound formats that macOS previews as well, by extension, with the type
+/// identifiers that other apps declare for them.
+///
+/// Plays previews them only if it is their default player. Quick Look decides
+/// from its list alone which extension it asks, and an extension cannot give a
+/// file back to macOS. So each of these formats has an extension of its own.
+const FOLLOWED: &[(&str, &[&str])] = &[
+    ("aac", &["io.iina.aac"]),
+    ("aiff", &["io.iina.aiff"]),
+    ("flac", &["io.iina.flac"]),
+    ("m4a", &[]),
+    ("m4b", &[]),
+    ("mp2", &["com.apple.music.mp2", "io.iina.mpeg-audio"]),
+    ("mp3", &[]),
+    ("ogg", &["io.iina.ogg-audio"]),
+    ("opus", &["io.iina.opus"]),
+    ("wav", &["io.iina.wav"]),
+];
+
 /// Returns the type identifiers of the files that the Quick Look extension
-/// previews. macOS previews the files of all other formats itself.
+/// previews, whatever their default player is. macOS previews the files of all
+/// other formats itself, except for the [followed] ones.
 pub fn previewed() -> Vec<&'static str> {
     PREVIEWED
         .iter()
-        .flat_map(|(extension, others)| {
-            let own = format_of(extension).and_then(|format| format.mac);
-            own.map(MacType::id)
-                .into_iter()
-                .chain(others.iter().copied())
-        })
+        .flat_map(|(extension, others)| ids(extension, others))
         .collect()
 }
 
-/// Returns the types that the Quick Look extension previews as an XML property
-/// list.
+/// Returns the formats that Plays previews only if it is their default player,
+/// each with the type identifiers of its files.
+pub fn followed() -> Vec<(&'static Format, Vec<&'static str>)> {
+    FOLLOWED
+        .iter()
+        .filter_map(|(extension, others)| Some((format_of(extension)?, ids(extension, others))))
+        .collect()
+}
+
+/// The type identifiers of the format of `extension`: its own, and `others`.
+fn ids(extension: &str, others: &[&'static str]) -> Vec<&'static str> {
+    let own = format_of(extension).and_then(|format| format.mac);
+    let own = own.map(MacType::id).into_iter();
+    own.chain(others.iter().copied()).collect()
+}
+
+/// Returns the types `ids` that a Quick Look extension previews as an XML
+/// property list.
 ///
 /// Merge the result into the `NSExtensionAttributes` in the `Info.plist` of
 /// the extension.
-pub fn preview_types() -> String {
+pub fn preview_types(ids: &[&str]) -> String {
     let mut plist = String::from(PREVIEW_HEADER);
-    list(&mut plist, 1, "QLSupportedContentTypes", &previewed());
+    list(&mut plist, 1, "QLSupportedContentTypes", ids);
     plist.push_str("</dict>\n</plist>\n");
     plist
 }

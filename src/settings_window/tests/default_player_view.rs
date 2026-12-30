@@ -15,6 +15,8 @@ thread_local! {
     static APPS: RefCell<Vec<Opener>> = const { RefCell::new(Vec::new()) };
     /// The formats it was asked to make Plays open, each time.
     static ASKED: RefCell<Vec<Vec<&'static str>>> = const { RefCell::new(Vec::new()) };
+    /// How many formats Plays opened each time the previews followed.
+    static FOLLOWED: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
     /// Why Plays can't be the default player, if it can't.
     static CANT: RefCell<Option<String>> = const { RefCell::new(None) };
 }
@@ -62,6 +64,10 @@ fn stand_in(cx: &mut VisualTestContext) {
                 made.set.push(format);
             }
             Task::ready(made)
+        },
+        follow: |_| {
+            let plays = APPS.with_borrow(|apps| apps.iter().filter(|o| o.plays).count());
+            FOLLOWED.with_borrow_mut(|followed| followed.push(plays));
         },
     };
     cx.update(|_, cx| cx.set_global(system));
@@ -125,6 +131,8 @@ fn the_formats_picked_and_only_they_are_asked_for(cx: &mut TestAppContext) {
         !shown.contains("Use Plays for"),
         "nothing picked now: {shown}"
     );
+    // The previews follow as the pane opens, and again after the change.
+    assert_eq!(FOLLOWED.take(), [2, 4]);
 }
 
 #[gpui::test]
