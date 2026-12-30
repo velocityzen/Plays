@@ -17,7 +17,7 @@ security-framework = { version = "3.7", default-features = false }
 # already takes.
 [target.'cfg(target_os = "linux")'.dependencies]
 serde = { workspace = true }
-zbus = { version = "6.9", default-features = false, features = ["default-rt"] }
+zbus = { version = "6.10", default-features = false, features = ["default-rt"] }
 
 [dev-dependencies]
 test-skipped = { workspace = true }
