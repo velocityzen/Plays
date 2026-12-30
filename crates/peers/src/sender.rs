@@ -6,7 +6,7 @@
 
 use std::io;
 use std::net::{Shutdown, SocketAddr, TcpStream};
-use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -29,11 +29,6 @@ use crate::wire::{self, Kind, Lines, expect, write_frame, write_line};
 const CONNECT: Duration = Duration::from_secs(5);
 /// How long it has to answer.
 const ANSWER: Duration = Duration::from_secs(10);
-
-/// The most answers kept for whoever asks, after which nothing more is read
-/// till one does. One request waits at a time, so any more are to requests
-/// given up on, or that nobody made.
-const MAX_ANSWERS: usize = 4;
 
 /// What a pairing message's error code says of a receiver refusing.
 const MAX_TRIES: u8 = 5;
@@ -143,6 +138,9 @@ pub struct Sender {
     writer: Sealed<TcpStream>,
     /// The number of the last request.
     last: u64,
+    /// Tells the reading thread the number of each request, before it's
+    /// made.
+    asks: mpsc::Sender<u64>,
     /// The receiver's answers, from the reading thread: none come once it
     /// has ended, by when how the cast ended is told.
     answers: mpsc::Receiver<Said>,
@@ -179,7 +177,8 @@ impl Sender {
         stream.set_read_timeout(None)?;
         let keys = wire::keys(&secret);
         let reading = Sealed::new(stream.try_clone()?, keys);
-        let (mut sender, heard) = Self::start(stream, keys, |telling| read(telling, reading))?;
+        let reads = |telling: &Telling, asked: Asked| read(telling, asked, reading);
+        let (mut sender, heard) = Self::start(stream, keys, reads)?;
         sender.ask(Opening::Hello {
             name: name.to_owned(),
             version: version.to_owned(),
@@ -192,10 +191,11 @@ impl Sender {
     fn start(
         stream: TcpStream,
         keys: Keys,
-        reads: impl FnOnce(&Telling) -> Event + Send + 'static,
+        reads: impl FnOnce(&Telling, Asked) -> Event + Send + 'static,
     ) -> Result<(Self, Receiver<Event>)> {
         let (events, heard) = network::events::events();
-        let (answer, answers) = mpsc::sync_channel(MAX_ANSWERS);
+        let (answer, answers) = mpsc::channel();
+        let (asks, ids) = mpsc::channel();
         let telling = Telling {
             answer,
             events: events.clone(),
@@ -203,7 +203,7 @@ impl Sender {
         let (last, over) = (telling.clone(), stream.try_clone()?);
         let reader = threads::start(
             "plays sender".into(),
-            move || reads(&telling),
+            move || reads(&telling, Asked { ids, waits: None }),
             move |ended| {
                 last.over(ended);
                 let _ = over.shutdown(Shutdown::Both);
@@ -213,6 +213,7 @@ impl Sender {
             writer: Sealed::new(stream.try_clone()?, keys),
             stream,
             last: 0,
+            asks,
             answers,
             events,
             reader: Some(reader),
@@ -360,6 +361,8 @@ impl Sender {
         self.answers.try_iter().for_each(drop);
         self.last += 1;
         let id = self.last;
+        // Once it's over, no answers come, as is found below.
+        let _ = self.asks.send(id);
         match write_line(&mut self.writer, &Request { id, command }) {
             // Closed there: how it ended is among what's yet to be read.
             Err(err) if !is_closed(&err) => return Err(err.into()),
@@ -380,8 +383,6 @@ impl Sender {
 
     fn close(&mut self) {
         self.events.end();
-        // None is waited for, so the thread isn't left waiting to say one.
-        self.answers = mpsc::channel().1;
         let _ = self.stream.shutdown(Shutdown::Both);
         if let Some(reader) = self.reader.take() {
             let _ = reader.join();
@@ -410,7 +411,7 @@ fn verify(stream: &mut TcpStream, paired: &Paired) -> Result<[u8; 32]> {
 /// what happens as events.
 #[derive(Clone)]
 struct Telling {
-    answer: SyncSender<Said>,
+    answer: mpsc::Sender<Said>,
     events: Events<Event>,
 }
 
@@ -427,9 +428,33 @@ impl Telling {
     }
 }
 
+/// The requests made, as the reading thread hears of them.
+struct Asked {
+    ids: mpsc::Receiver<u64>,
+    /// The last one, till it's answered.
+    waits: Option<u64>,
+}
+
+impl Asked {
+    /// Whether `said` answers the last request made, the first that does. Any
+    /// more answers, or to requests that nobody waits for, are dropped, so
+    /// that however many a receiver gives, few are kept, and what it says
+    /// after them is read.
+    fn takes(&mut self, said: &Said) -> bool {
+        if let Some(id) = self.ids.try_iter().last() {
+            self.waits = Some(id);
+        }
+        let takes = self.waits.is_some() && said.answers() == self.waits;
+        if takes {
+            self.waits = None;
+        }
+        takes
+    }
+}
+
 /// Read what the receiver says till the connection ends, telling it with
-/// `telling`. How it ended.
-fn read(telling: &Telling, reading: Sealed<TcpStream>) -> Event {
+/// `telling`, and answers to what was `asked`. How it ended.
+fn read(telling: &Telling, mut asked: Asked, reading: Sealed<TcpStream>) -> Event {
     let mut lines = Lines::new(reading);
     loop {
         let line = match lines.next() {
@@ -450,7 +475,9 @@ fn read(telling: &Telling, reading: Sealed<TcpStream>) -> Event {
         };
         match said {
             Said::Done { .. } | Said::Status { .. } | Said::Refused { .. } => {
-                let _ = telling.answer.send(said);
+                if asked.takes(&said) {
+                    let _ = telling.answer.send(said);
+                }
             }
             Said::Ended => {
                 telling.events.send(Event::Ended);

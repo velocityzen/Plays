@@ -126,11 +126,14 @@ fn a_receiver_that_goes_ends_what_waits_for_it() {
     assert!(matches!(sender.status(), Err(Error::Ended)));
 }
 
+/// More answers than a request ever waits for.
+const MANY: usize = 12;
+
 /// A session past its hello, whose thread waits till it's let on (or the
 /// gate is let go of), then does `reads`; the gate, what the session
 /// tells, and the receiver's side.
 fn held(
-    reads: impl FnOnce(&Telling, Sealed<TcpStream>) -> Event + Send + 'static,
+    reads: impl FnOnce(&Telling, Asked, Sealed<TcpStream>) -> Event + Send + 'static,
 ) -> (Sender, mpsc::Sender<()>, Receiver<Event>, Sealed<TcpStream>) {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
@@ -138,9 +141,9 @@ fn held(
     let keys = wire::keys(&[6; 32]);
     let reading = Sealed::new(stream.try_clone().unwrap(), keys);
     let (gate, open) = mpsc::channel();
-    let work = move |telling: &Telling| {
+    let work = move |telling: &Telling, asked: Asked| {
         let _ = open.recv();
-        reads(telling, reading)
+        reads(telling, asked, reading)
     };
     let (sender, heard) = Sender::start(stream, keys, work).unwrap();
     (sender, gate, heard, Sealed::new(theirs, keys.swapped()))
@@ -176,7 +179,7 @@ fn an_answer_goes_to_the_request_that_asked_for_it() {
     let (mut sender, gate, mut heard, mut theirs) = held(read);
     gate.send(()).unwrap();
     let others = |theirs: &mut Sealed<TcpStream>, before: u64| {
-        for _ in 0..MAX_ANSWERS * 3 {
+        for _ in 0..MANY {
             write_line(theirs, &Said::Done { re: before }).unwrap();
             let why = "another".into();
             write_line(theirs, &Said::Refused { re: 99, why }).unwrap();
@@ -207,13 +210,46 @@ fn an_answer_goes_to_the_request_that_asked_for_it() {
     });
 }
 
-/// A receiver that answers what nobody asked, and more than is kept, holds
-/// up neither the end of the cast nor who waits for it.
+/// A receiver that answers what nobody asked, however often, holds up
+/// nothing it says after that: what happens there and how the cast ends are
+/// told, with nothing asked meanwhile.
+#[test]
+fn what_happens_is_told_after_answers_that_nobody_asked_for() {
+    let (_sender, gate, mut heard, mut theirs) = held(read);
+    gate.send(()).unwrap();
+    for _ in 0..MANY {
+        write_line(&mut theirs, &Said::Done { re: 9 }).unwrap();
+    }
+    for said in [Said::Ended, Said::Stopped] {
+        write_line(&mut theirs, &said).unwrap();
+    }
+    assert_eq!(heard_all(&mut heard), [Event::Ended, Event::Stopped]);
+}
+
+/// Answered over and over, a request takes the first answer alone, and none
+/// is kept for those after it.
+#[test]
+fn a_request_takes_its_first_answer_alone() {
+    let (asks, ids) = mpsc::channel();
+    let mut asked = Asked { ids, waits: None };
+    let done = |re| Said::Done { re };
+    assert!(!asked.takes(&done(0)) && !asked.takes(&done(1)), "none yet");
+    asks.send(1).unwrap();
+    assert!(!asked.takes(&Said::Ended) && !asked.takes(&done(2)));
+    assert!(asked.takes(&done(1)));
+    assert!(!asked.takes(&done(1)), "again");
+    // Given up on, it's waited for no more.
+    asks.send(2).unwrap();
+    asks.send(3).unwrap();
+    assert!(!asked.takes(&done(2)) && asked.takes(&done(3)));
+}
+
+/// Let go of, a cast is over whatever its receiver goes on to answer.
 #[test]
 fn a_cast_ends_with_answers_that_nobody_reads() {
     let (sender, gate, _heard, mut theirs) = held(read);
     gate.send(()).unwrap();
-    for _ in 0..MAX_ANSWERS * 3 {
+    for _ in 0..MANY {
         write_line(&mut theirs, &Said::Done { re: 9 }).unwrap();
     }
     drop(sender);
@@ -253,7 +289,7 @@ fn what_cant_be_asked_any_more_waits_for_how_it_ended() {
 #[test]
 fn what_is_asked_as_the_cast_ends_hears_that_it_did() {
     for panics in [false, true] {
-        let (mut sender, gate, mut heard, theirs) = held(move |_, reading| {
+        let (mut sender, gate, mut heard, theirs) = held(move |_, _, reading| {
             drop(reading);
             assert!(!panics, "a test has it panic");
             Event::Replaced
