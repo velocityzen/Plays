@@ -5,6 +5,19 @@ use crate::device::Service;
 use crate::fake::{FakeRenderer, Kind as Renderer};
 use crate::ssdp::LONGEST_AGE;
 
+impl Directory {
+    /// The renderers it knows of, sorted by name.
+    pub(super) fn devices(&self) -> Vec<Device> {
+        let mut devices: Vec<Device> = self
+            .entries
+            .iter()
+            .filter_map(|(key, entry)| entry.device_as(key))
+            .collect();
+        devices.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
+        devices
+    }
+}
+
 pub(super) fn advert(udn: &str, kind: &str) -> Advert {
     Advert {
         udn: udn.into(),
@@ -756,11 +769,10 @@ fn a_renderer_says_byebye_only_from_where_it_is() {
 /// A byebye heard is taken from where its renderer is, not from elsewhere.
 #[test]
 fn a_byebye_heard_from_elsewhere_is_let_be() {
-    let directory = Arc::new(Mutex::new(Directory::default()));
     let (describe, _asked) = mpsc::sync_channel(1);
     let (found, mut told) = network::events::events();
     let socket = || UdpSocket::bind("127.0.0.1:0").unwrap();
-    let browsing = Browsing {
+    let mut browsing = Browsing {
         network: Network::At(socket().local_addr().unwrap()),
         search: socket(),
         search_v6: None,
@@ -768,26 +780,23 @@ fn a_byebye_heard_from_elsewhere_is_let_be() {
         listen_v6: None,
         joined: HashSet::new(),
         joined_v6: HashSet::new(),
-        directory: Arc::clone(&directory),
+        directory: Directory::default(),
         describe,
         found,
         clock: Clock::system(),
     };
     let tv = advert("uuid:tv", MEDIA_RENDERER);
-    {
-        let mut directory = lock(&directory);
-        asks(&mut directory, &tv, Instant::now());
-        directory.described("uuid:tv", &tv.location, Ok(device("TV")));
-    }
+    asks(&mut browsing.directory, &tv, Instant::now());
+    (browsing.directory).described("uuid:tv", &tv.location, Ok(device("TV")));
     let byebye = || Message::Byebye {
         udn: "uuid:tv".into(),
         kind: MEDIA_RENDERER.into(),
     };
     browsing.heard(byebye(), "192.0.2.66".parse().unwrap());
-    assert_eq!(lock(&directory).devices(), [device("TV")]);
+    assert_eq!(browsing.directory.devices(), [device("TV")]);
     assert!(told.try_recv().is_err(), "nothing told");
     browsing.heard(byebye(), "192.0.2.10".parse().unwrap());
-    assert!(lock(&directory).devices().is_empty());
+    assert!(browsing.directory.devices().is_empty());
     assert_eq!(told.try_recv().ok(), Some(Found::Removed(device("TV"))));
 }
 

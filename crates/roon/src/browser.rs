@@ -7,14 +7,13 @@
 use std::collections::HashMap;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
+use std::sync::Arc;
 use std::sync::mpsc::RecvTimeoutError;
-use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use network::clock::{self, Clock};
 use network::events::{Events, Receiver};
-use network::lock;
 use network::room::{self, Room, room};
 use network::sync::Stop;
 use socket2::SockRef;
@@ -104,12 +103,6 @@ impl Directory {
             .map(|(_, entry)| Found::Removed(entry.server))
             .collect()
     }
-
-    fn servers(&self) -> Vec<Server> {
-        let mut servers: Vec<Server> = self.0.values().map(|entry| entry.server.clone()).collect();
-        servers.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
-        servers
-    }
 }
 
 /// Where queries go.
@@ -133,7 +126,7 @@ enum Input {
 struct Browsing {
     network: Network,
     socket: UdpSocket,
-    directory: Arc<Mutex<Directory>>,
+    directory: Directory,
     found: Events<Found>,
     clock: Clock,
 }
@@ -172,20 +165,20 @@ impl Browsing {
     fn tell(&self, found: Vec<Found>) {
         for found in found {
             log::debug!("roon: {found:?}");
-            self.found.send(found);
+            self.found.tell(found);
         }
     }
 
     /// Take what's heard as it comes, asking again and letting go of what's
     /// gone as it's time to; until told to stop.
-    fn run(self, inputs: &clock::Receiver<Input>) {
+    fn run(mut self, inputs: &clock::Receiver<Input>) {
         let mut now = self.clock.now();
         let mut ask_at = now + ASK_AGAIN;
         self.ask();
         loop {
             match inputs.recv_within_from(now, ask_at.saturating_duration_since(now)) {
                 Ok(Input::Heard(server)) => {
-                    let found = lock(&self.directory).heard(server, self.clock.now());
+                    let found = self.directory.heard(server, self.clock.now());
                     self.tell(found);
                 }
                 Ok(Input::Stop) | Err(RecvTimeoutError::Disconnected) => return,
@@ -196,7 +189,7 @@ impl Browsing {
                 ask_at = now + ASK_EVERY;
                 // Looked at as they're asked again, so each has had its
                 // time to answer.
-                let gone = lock(&self.directory).expire(now);
+                let gone = self.directory.expire(now);
                 self.tell(gone);
                 self.ask();
             }
@@ -237,7 +230,6 @@ fn hear(socket: &UdpSocket, stop: &Stop, inputs: &clock::Sender<Input>) {
 ///
 /// The search stops when the browser is dropped.
 pub struct Browser {
-    directory: Arc<Mutex<Directory>>,
     inputs: clock::Sender<Input>,
     socket: UdpSocket,
     stop: Arc<Stop>,
@@ -247,8 +239,8 @@ pub struct Browser {
 impl Browser {
     /// Starts to search on every network interface.
     ///
-    /// The receiver gets a message each time that a server appears, changes or
-    /// goes away.
+    /// The receiver gets each change, however late it reads. Keep a
+    /// [`Devices`](crate::Devices) from them to have a list.
     ///
     /// # Errors
     ///
@@ -281,19 +273,17 @@ impl Browser {
         let socket = UdpSocket::bind((address, 0))?;
         socket.set_broadcast(true)?;
         socket.set_read_timeout(Some(LOOK_UP))?;
-        let directory = Arc::new(Mutex::new(Directory::default()));
         let stop = Arc::new(Stop::default());
         let (inputs, received) = clock::channel(&clock);
         let (found, receiver) = network::events::events();
         let browsing = Browsing {
             network,
             socket: socket.try_clone()?,
-            directory: Arc::clone(&directory),
+            directory: Directory::default(),
             found,
             clock,
         };
         let mut browser = Self {
-            directory,
             inputs,
             socket,
             stop,
@@ -312,11 +302,6 @@ impl Browser {
                 .spawn(move || browsing.run(&received))?,
         );
         Ok((browser, receiver))
-    }
-
-    /// Returns the servers that are known now, sorted by name.
-    pub fn servers(&self) -> Vec<Server> {
-        lock(&self.directory).servers()
     }
 }
 

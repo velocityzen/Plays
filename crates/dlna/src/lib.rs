@@ -95,6 +95,7 @@ pub use media::Described;
 pub use media::{
     Capability, Kind, Media, Picture, Position, Status, Subtitles, TransportState, Volume, sought,
 };
+pub use network::Devices;
 /// The clock that browsers and sessions use to measure time. A test can use a
 /// clock that it moves forward itself.
 pub use network::clock::Clock;

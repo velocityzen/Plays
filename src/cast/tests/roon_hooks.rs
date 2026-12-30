@@ -5,20 +5,29 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use ::roon::{Browser, Clock};
-use futures::{StreamExt as _, stream};
 
-use super::RoonTarget;
+use super::{Bell, Clients, RoonTarget};
 use crate::cast::RoonServers;
 
 impl RoonTarget {
     /// Look for the fake server that answers at `search`, back once it's
     /// found, let in as `servers` keep.
     pub fn start_at(search: SocketAddr, servers: Arc<RoonServers>, clock: Clock) -> Self {
+        Self::ringing_at(search, servers, clock, Bell::new().0)
+    }
+
+    /// As `start_at`, ringing `bell`.
+    pub(in crate::cast) fn ringing_at(
+        search: SocketAddr,
+        servers: Arc<RoonServers>,
+        clock: Clock,
+        bell: Bell,
+    ) -> Self {
         let looking = Browser::start_at(search, clock.clone());
         let (browser, mut found) = looking.expect("looking for the fake server");
-        let first = network::events::wait(&mut found);
-        let found = stream::iter(first).chain(found);
-        Self::with(browser, found, servers, clock)
+        let clients = Clients::new(servers, clock, bell);
+        clients.take(network::events::wait(&mut found).expect("found"));
+        Self::with(browser, found, clients).expect("a thread to connect on")
     }
 
     /// Back once it has heard all that the servers it's enabled in said.

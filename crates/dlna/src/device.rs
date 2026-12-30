@@ -3,6 +3,8 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
+use network::Identified;
+
 use crate::error::{Error, Result};
 use crate::http::{self, Url};
 use crate::media::Capability;
@@ -34,6 +36,12 @@ pub struct Device {
     pub rendering_control: Option<Service>,
     /// The service that lists the supported formats, if there is one.
     pub connection_manager: Option<Service>,
+}
+
+impl Identified for Device {
+    fn id(&self) -> &str {
+        &self.id
+    }
 }
 
 /// A service of a renderer.

@@ -4,6 +4,15 @@ use network::room::{MAX_KEPT, MAX_PER_ADDRESS};
 use super::*;
 use crate::fake::FakeServer;
 
+impl Directory {
+    /// The servers it knows of, sorted by name.
+    fn servers(&self) -> Vec<Server> {
+        let mut servers: Vec<Server> = self.0.values().map(|entry| entry.server.clone()).collect();
+        servers.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
+        servers
+    }
+}
+
 fn server_at(id: &str, address: [u8; 4]) -> Server {
     Server {
         id: id.into(),
@@ -17,19 +26,20 @@ fn server_at(id: &str, address: [u8; 4]) -> Server {
 fn a_server_is_found_and_gone_once_it_stops_answering() {
     let fake = FakeServer::start();
     let clock = Clock::stepped(Instant::now());
-    let (browser, mut found) = Browser::start_at(fake.queried_at(), clock.clone()).unwrap();
+    let (_browser, mut found) = Browser::start_at(fake.queried_at(), clock.clone()).unwrap();
     assert_eq!(wait(&mut found), Some(Found::Added(fake.server())));
-    assert_eq!(browser.servers(), [fake.server()]);
     let server = fake.server();
     drop(fake);
     clock.until_waiting(1);
     clock.step(ASK_AGAIN);
-    while !browser.servers().is_empty() {
+    let gone = loop {
         clock.until_waiting(1);
+        if let Ok(news) = found.try_recv() {
+            break news;
+        }
         clock.step(ASK_EVERY);
-        clock.until_waiting(1);
-    }
-    assert_eq!(wait(&mut found), Some(Found::Removed(server)));
+    };
+    assert_eq!(gone, Found::Removed(server));
 }
 
 #[test]

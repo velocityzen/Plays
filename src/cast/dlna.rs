@@ -42,11 +42,12 @@ use ::airplay::Screen;
 use ::dlna::{
     Browser, Capability, Ended, Event, Fault, Found, Kind, Media, Picture, TransportState,
 };
-use futures::StreamExt as _;
-use futures::channel::mpsc::Receiver;
+use network::Devices;
+use network::events::Receiver;
 use parking_lot::Mutex;
 use stream_server::{AudioCodec, Container, FULL_HD, Hdr, Profile, UHD, VideoCodec};
 
+use super::listed::Bell;
 use super::loudness::Loudness;
 use super::session::{Core, Remote};
 use super::target::{
@@ -121,13 +122,14 @@ const MIMES: &[(Container, &[&str])] = &[
 /// 13 s on one, a few, so a renderer slow to answer holds up no other.
 const MAX_ASKING: usize = 4;
 
-/// What each renderer found plays, by its UDN: `None` where it doesn't
-/// say. And those to ask, each once, as last found, in the order found;
+/// The renderers found, and what each plays, by its UDN: `None` where it
+/// doesn't say. And those to ask, each once, as last found, in the order found;
 /// those being asked, and whether found again or gone since, so what they
 /// say doesn't count; and how many threads ask them; and, for a test, how
 /// many answers counted. Each change is one a test may wait for.
 #[derive(Default)]
 struct Known {
+    found: Devices<::dlna::Device>,
     plays: HashMap<String, Option<Vec<Capability>>>,
     waiting: VecDeque<::dlna::Device>,
     asking: HashMap<String, bool>,
@@ -150,7 +152,8 @@ impl Known {
 
 /// Finds DLNA renderers, and connects to them.
 pub struct DlnaTarget {
-    browser: Browser,
+    /// Looking for renderers until dropped.
+    _browser: Browser,
     known: Arc<Mutex<Known>>,
     /// The port AirPlay at a renderer's address is asked on what its screen
     /// shows: none in tests, where this computer's own may answer.
@@ -159,38 +162,40 @@ pub struct DlnaTarget {
 
 impl DlnaTarget {
     /// Starts to look for renderers on all networks of this computer.
-    pub fn start() -> Result<Self, ::dlna::Error> {
+    ///
+    /// `bell` rings each time that the renderers change, or what is known of
+    /// them.
+    pub fn start(bell: Bell) -> Result<Self, ::dlna::Error> {
         let (browser, found) = Browser::start()?;
         Ok(Self {
             screens_on: Some(Screen::PORT),
-            ..Self::with(browser, found)
+            ..Self::with(browser, found, bell)?
         })
     }
 
-    fn with(browser: Browser, found: Receiver<Found>) -> Self {
+    fn with(browser: Browser, found: Receiver<Found>, bell: Bell) -> Result<Self, ::dlna::Error> {
         let known = Arc::new(Mutex::new(Known::default()));
         let learning = Arc::clone(&known);
         // Asking a renderer waits on the network, so it's done apart, as
         // each is found, until the browser goes.
-        let spawned = thread::Builder::new()
+        thread::Builder::new()
             .name("dlna capabilities".into())
-            .spawn(move || futures::executor::block_on(learn(found, &learning)));
-        if let Err(err) = spawned {
-            log::warn!("dlna: can't ask renderers what they play: {err}");
-        }
-        Self {
-            browser,
+            .spawn(move || futures::executor::block_on(learn(found, &learning, &bell)))?;
+        Ok(Self {
+            _browser: browser,
             known,
             screens_on: None,
-        }
+        })
     }
 }
 
-/// Ask each renderer found what it plays.
-async fn learn(mut found: Receiver<Found>, known: &Arc<Mutex<Known>>) {
-    while let Some(found) = found.next().await {
+/// Keep the renderers found, and ask each what it plays, ringing `bell` as
+/// what's known changes.
+async fn learn(mut found: Receiver<Found>, known: &Arc<Mutex<Known>>, bell: &Bell) {
+    while let Some(found) = found.recv().await {
+        known.lock().found.take(found.clone());
         match found {
-            Found::Added(device) | Found::Changed(device) => ask(device, known),
+            Found::Added(device) | Found::Changed(device) => ask(device, known, bell),
             Found::Removed(device) => {
                 let mut known = known.lock();
                 known.plays.remove(&device.id);
@@ -200,6 +205,7 @@ async fn learn(mut found: Receiver<Found>, known: &Arc<Mutex<Known>>) {
                 }
             }
         }
+        bell.ring();
     }
 }
 
@@ -207,7 +213,7 @@ async fn learn(mut found: Receiver<Found>, known: &Arc<Mutex<Known>>) {
 /// other: once it's asked, if it's being asked now, and as it's found
 /// last; by a thread of those asking, another if there are fewer than the
 /// most. What it says counts unless it's found again since, or gone.
-fn ask(device: ::dlna::Device, known: &Arc<Mutex<Known>>) {
+fn ask(device: ::dlna::Device, known: &Arc<Mutex<Known>>, bell: &Bell) {
     let mut lock = known.lock();
     if let Some(since) = lock.asking.get_mut(&device.id) {
         *since = true;
@@ -225,10 +231,10 @@ fn ask(device: ::dlna::Device, known: &Arc<Mutex<Known>>) {
     }
     lock.askers += 1;
     drop(lock);
-    let asking = Arc::clone(known);
+    let (asking, rings) = (Arc::clone(known), bell.clone());
     let spawned = thread::Builder::new()
         .name("dlna asking".into())
-        .spawn(move || ask_each(&asking));
+        .spawn(move || ask_each(&asking, &rings));
     if let Err(err) = spawned {
         known.lock().askers -= 1;
         log::warn!("dlna: can't ask a renderer what it plays: {err}");
@@ -237,7 +243,7 @@ fn ask(device: ::dlna::Device, known: &Arc<Mutex<Known>>) {
 
 /// Ask each renderer waiting that isn't being asked what it plays, till
 /// there are none.
-fn ask_each(known: &Mutex<Known>) {
+fn ask_each(known: &Mutex<Known>, bell: &Bell) {
     loop {
         let device = {
             let mut known = known.lock();
@@ -263,6 +269,7 @@ fn ask_each(known: &Mutex<Known>) {
             known.counted.up();
         }
         drop(known);
+        bell.ring();
         changed();
     }
 }
@@ -276,16 +283,14 @@ impl Target for DlnaTarget {
     /// from the first.
     fn devices(&self) -> Vec<Device> {
         let known = self.known.lock();
-        self.browser
-            .devices()
-            .into_iter()
+        (known.found.iter())
             .filter_map(|device| {
                 let shows = shows(known.plays.get(&device.id)?.as_deref())?;
                 Some(Device {
                     kind: Protocol::Dlna,
                     address: device.address()?,
-                    id: device.id,
-                    name: device.name,
+                    id: device.id.clone(),
+                    name: device.name.clone(),
                     shows,
                 })
             })
@@ -300,13 +305,11 @@ impl Target for DlnaTarget {
 impl DlnaTarget {
     /// A session with `device`, which it has found.
     fn session_with(&self, device: &Device) -> Result<DlnaSession, Error> {
-        let renderer = self
-            .browser
-            .devices()
-            .into_iter()
-            .find(|renderer| renderer.id == device.id)
-            .ok_or(Error::Gone)?;
-        let capabilities = self.known.lock().plays.get(&device.id).cloned().flatten();
+        let (renderer, capabilities) = {
+            let known = self.known.lock();
+            let renderer = known.found.get(&device.id).cloned().ok_or(Error::Gone)?;
+            (renderer, known.plays.get(&device.id).cloned().flatten())
+        };
         let screen = self
             .screens_on
             .filter(|_| names_no_codecs(capabilities.as_deref()))

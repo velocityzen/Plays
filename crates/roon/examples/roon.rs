@@ -19,7 +19,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use roon::{Browser, Client, Event, Extension, Media, Session, State};
+use roon::{Browser, Client, Event, Extension, Found, Media, Session, State};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -40,10 +40,10 @@ fn main() {
 
 /// A client of the first server found, once it's enabled.
 fn client() -> Result<Client> {
-    let (browser, _found) = Browser::start()?;
+    let (_browser, mut found) = Browser::start()?;
     let deadline = Instant::now() + Duration::from_secs(5);
     let server = loop {
-        if let Some(server) = browser.servers().into_iter().next() {
+        if let Ok(Found::Added(server)) = found.try_recv() {
             break server;
         }
         if Instant::now() > deadline {
@@ -59,9 +59,8 @@ fn client() -> Result<Client> {
         publisher: "An example".into(),
     };
     let token = std::env::var("ROON_TOKEN").ok();
-    let client = Client::start(server, extension, token, |token| {
-        println!("ROON_TOKEN={token}");
-    })?;
+    let keep = |token: &str| println!("ROON_TOKEN={token}");
+    let client = Client::start(server, extension, token, keep, || {})?;
     if client.wait_until_enabled(Duration::from_secs(3)).is_err() {
         println!("enable \"Roon crate\" in Roon: Settings, Extensions");
         client.wait_until_enabled(Duration::from_secs(120))?;

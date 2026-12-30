@@ -43,6 +43,7 @@ pub(crate) fn client_of(fake: &FakeServer, token: Option<&str>) -> (Client, Cloc
         extension(),
         token.map(str::to_owned),
         move |token| kept.lock().unwrap().push(token.to_owned()),
+        || {},
         clock.clone(),
     );
     (client.expect("a client's thread"), clock, tokens)
@@ -73,12 +74,11 @@ pub(crate) fn on(fake: &FakeServer) -> (Session, Receiver<Event>) {
 fn a_song_plays_from_a_server_found_to_its_end() {
     let fake = FakeServer::enabled();
     let clock = Clock::stepped(Instant::now());
-    let (browser, mut found) = Browser::start_at(fake.queried_at(), clock).unwrap();
+    let (_browser, mut found) = Browser::start_at(fake.queried_at(), clock).unwrap();
     let Some(Found::Added(server)) = network::events::wait(&mut found) else {
         panic!("the fake wasn't found");
     };
-    assert_eq!(browser.servers(), std::slice::from_ref(&server));
-    let client = Client::start(server, extension(), None, |_| {}).unwrap();
+    let client = Client::start(server, extension(), None, |_| {}, || {}).unwrap();
     client
         .wait_until_enabled(Duration::from_secs(3600))
         .unwrap();

@@ -438,16 +438,6 @@ impl Directory {
         over.sort();
         over.iter().flat_map(|(_, key)| self.byebye(key)).collect()
     }
-
-    fn devices(&self) -> Vec<Device> {
-        let mut devices: Vec<Device> = self
-            .entries
-            .iter()
-            .filter_map(|(key, entry)| entry.device_as(key))
-            .collect();
-        devices.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
-        devices
-    }
 }
 
 /// Where searches go, and adverts come from.
@@ -539,7 +529,7 @@ struct Browsing {
     joined: HashSet<Ipv4Addr>,
     /// The interfaces IPv6's group was joined on, by index.
     joined_v6: HashSet<u32>,
-    directory: Arc<Mutex<Directory>>,
+    directory: Directory,
     /// Where the describers take the descriptions to read from.
     describe: mpsc::SyncSender<Described>,
     found: Events<Found>,
@@ -664,30 +654,21 @@ impl Browsing {
         }
     }
 
-    fn tell(&self, found: Found) {
-        log::debug!("dlna: {found:?}");
-        self.found.send(found);
+    fn tell(&self, found: impl IntoIterator<Item = Found>) {
+        for found in found {
+            log::debug!("dlna: {found:?}");
+            self.found.tell(found);
+        }
     }
 
-    fn heard(&self, message: Message, from: IpAddr) {
-        let mut directory = lock(&self.directory);
-        match message {
-            Message::Alive(advert) => {
-                let found = ask_for(&mut directory, &self.describe, &advert, self.now());
-                drop(directory);
-                for found in found {
-                    self.tell(found);
-                }
-            }
-            Message::Byebye { udn, .. } => {
-                let found = directory.byebye_from(&udn, from);
-                drop(directory);
-                for found in found {
-                    self.tell(found);
-                }
-            }
-            Message::Search { .. } => {}
-        }
+    fn heard(&mut self, message: Message, from: IpAddr) {
+        let now = self.now();
+        let found = match message {
+            Message::Alive(advert) => ask_for(&mut self.directory, &self.describe, &advert, now),
+            Message::Byebye { udn, .. } => self.directory.byebye_from(&udn, from),
+            Message::Search { .. } => return,
+        };
+        self.tell(found);
     }
 
     /// Take what's sent as it comes, letting lapse what has and searching
@@ -707,19 +688,15 @@ impl Browsing {
                     location,
                     device,
                 }) => {
-                    let found = lock(&self.directory).described(&key, &location, *device);
-                    if let Some(found) = found {
-                        self.tell(found);
-                    }
+                    let found = self.directory.described(&key, &location, *device);
+                    self.tell(found);
                 }
                 Ok(Input::Stop) | Err(RecvTimeoutError::Disconnected) => return,
                 Err(RecvTimeoutError::Timeout) => {}
             }
             now = self.now();
-            let expired = lock(&self.directory).expire(now);
-            for found in expired {
-                self.tell(found);
-            }
+            let expired = self.directory.expire(now);
+            self.tell(expired);
             if now >= search_at {
                 search_at = now + SEARCH_EVERY;
                 self.search();
@@ -787,7 +764,6 @@ fn hear(socket: &UdpSocket, stop: &AtomicBool, inputs: &Inputs) {
 ///
 /// The search stops when the browser is dropped.
 pub struct Browser {
-    directory: Arc<Mutex<Directory>>,
     inputs: Inputs,
     stop: Arc<AtomicBool>,
     threads: Vec<JoinHandle<()>>,
@@ -796,8 +772,10 @@ pub struct Browser {
 }
 
 impl Browser {
-    /// Starts to search on every network interface. The returned channel gets
-    /// a message for each change.
+    /// Starts to search on every network interface.
+    ///
+    /// The receiver gets each change, however late it reads. Keep a
+    /// [`Devices`](crate::Devices) from them to have a list.
     ///
     /// # Errors
     ///
@@ -889,7 +867,6 @@ impl Browser {
         };
         #[cfg(any(test, feature = "fake"))]
         let listening = listen.as_ref().and_then(|listen| listen.local_addr().ok());
-        let directory = Arc::new(Mutex::new(Directory::default()));
         let stop = Arc::new(AtomicBool::new(false));
         let (inputs, received) = clock::channel(&clock);
         let (found, receiver) = network::events::events();
@@ -919,7 +896,7 @@ impl Browser {
             listen_v6,
             joined: HashSet::new(),
             joined_v6: HashSet::new(),
-            directory: Arc::clone(&directory),
+            directory: Directory::default(),
             describe: describers(&inputs)?,
             found,
             clock,
@@ -931,7 +908,6 @@ impl Browser {
         );
         Ok((
             Self {
-                directory,
                 inputs,
                 stop,
                 threads,
@@ -940,11 +916,6 @@ impl Browser {
             },
             receiver,
         ))
-    }
-
-    /// Returns the renderers that are known now, sorted by name.
-    pub fn devices(&self) -> Vec<Device> {
-        lock(&self.directory).devices()
     }
 }
 

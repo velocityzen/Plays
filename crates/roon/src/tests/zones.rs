@@ -19,7 +19,7 @@ fn names(zones: &Zones) -> Vec<String> {
 fn zones_come_change_and_go() {
     let mut zones = Zones::default();
     let (den, attic) = (zone("1", "den", "a", 20.0), zone("2", "Attic", "b", 5.0));
-    zones.take(&json!({"zones": [den, attic]}), true);
+    assert!(zones.take(&json!({"zones": [den, attic]}), true));
     assert_eq!(names(&zones), ["Attic", "den"]);
     let louder = zone("1", "Den", "a", 30.0);
     let bath = zone("3", "Bath", "c", 1.0);
@@ -28,11 +28,11 @@ fn zones_come_change_and_go() {
         "zones_added": [bath],
         "zones_changed": [louder],
     });
-    zones.take(&changed, false);
+    assert!(zones.take(&changed, false));
     assert_eq!(names(&zones), ["Bath", "Den"]);
     let volume = zones.get("1").unwrap().outputs[0].volume.unwrap();
     assert_eq!(volume.scale.unwrap().value, 30.0);
-    zones.take(&json!({"zones": []}), true);
+    assert!(zones.take(&json!({"zones": []}), true));
     assert_eq!(names(&zones), [""; 0]);
 }
 
@@ -46,11 +46,12 @@ fn a_zone_without_an_id_or_a_name_isnt_one() {
         7,
         {"zone_id": "2", "display_name": "Attic", "outputs": [{"output_id": "b"}, null]},
     ]});
-    zones.take(&nonsense, true);
+    assert!(zones.take(&nonsense, true));
     assert_eq!(names(&zones), ["Attic"]);
     assert_eq!(zones.get("2").unwrap().outputs, []);
-    zones.take(&json!({"zones_seek_changed": [{"zone_id": "2"}]}), false);
-    zones.take(&json!("nonsense"), false);
+    let seek = json!({"zones_seek_changed": [{"zone_id": "2"}]});
+    assert!(!zones.take(&seek, false), "none changed");
+    assert!(!zones.take(&json!("nonsense"), false));
     assert_eq!(names(&zones), ["Attic"]);
 }
 

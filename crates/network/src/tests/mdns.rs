@@ -1,7 +1,15 @@
 use super::Advertised as _;
 use super::*;
+use crate::events::MAX_WAITING;
 use crate::room::{MAX_KEPT, MAX_PER_ADDRESS};
 use mdns_sd::UnregisterStatus;
+
+/// A name is a device of its own.
+impl Identified for String {
+    fn id(&self) -> &str {
+        self
+    }
+}
 
 /// Devices that are a name, made from one record of the first type, or
 /// one of the second if there's none of the first.
@@ -283,24 +291,51 @@ fn a_device_s_records_at_new_addresses_are_still_its_own() {
     assert_eq!(directory.devices(), ["New", "B"]);
 }
 
-/// What's found and isn't read waits a few at most, the rest let go.
+/// However many are found and gone while nothing reads of them, each is told
+/// of, whichever type its record is of; one that came and went is not.
 #[test]
-fn news_of_what_was_found_waits_to_be_read_a_few_at_most() {
-    let directory = Mutex::new(Directory::<Named>::default());
-    for n in 0..100 {
-        let name = n.to_string();
-        lock(&directory).resolved(FIRST, format!("{name}.1"), record_at(n, &name, &name));
+fn each_device_found_or_gone_is_told_of_however_many_wait() {
+    let many = MAX_WAITING * 2;
+    let mut directory = Directory::<Named>::default();
+    for n in 0..many {
+        let name = format!("{n:03}");
+        directory.resolved(n % 2, format!("{name}.1"), record_at(n, &name, &name));
     }
-    let gone = (0..100).map(|n| ServiceEvent::ServiceRemoved(String::new(), format!("{n}.1")));
+    let gone = |n: usize| ServiceEvent::ServiceRemoved(String::new(), format!("{n:03}.1"));
     let (sender, mut found) = events();
-    watch(gone, FIRST, &directory, &sender);
-    assert!(lock(&directory).devices().is_empty());
-    let mut waiting = Vec::new();
-    while let Ok(news) = found.try_recv() {
-        waiting.push(news);
-    }
-    assert_eq!(waiting.len(), crate::events::MAX_WAITING);
-    assert_eq!(waiting[0], Found::Removed("0".into()));
+    watch((0..many).map(|n| (n % 2, gone(n))), directory, &sender);
+    let told: Vec<_> = std::iter::from_fn(|| found.try_recv().ok()).collect();
+    let all: Vec<_> = (0..many)
+        .map(|n| Found::Removed(format!("{n:03}")))
+        .collect();
+    assert_eq!(told, all);
+}
+
+/// What's said of all types is taken as it comes, of one after another's
+/// ended too, till all have.
+#[test]
+fn what_is_said_of_every_type_is_heard_till_all_end() {
+    let ((first, said_first), (second, said_second)) = (flume::unbounded(), flume::unbounded());
+    let mut said = Said::of(vec![said_first, said_second]);
+    let name = |n: u8| ServiceEvent::ServiceRemoved(String::new(), n.to_string());
+    let mut next = || match said.next() {
+        Some((service, ServiceEvent::ServiceRemoved(_, name))) => Some((service, name)),
+        Some((_, other)) => panic!("{other:?}"),
+        None => None,
+    };
+    second.send(name(1)).unwrap();
+    assert_eq!(next(), Some((SECOND, "1".into())));
+    first.send(name(2)).unwrap();
+    assert_eq!(next(), Some((FIRST, "2".into())));
+    first.send(name(3)).unwrap();
+    drop(first);
+    assert_eq!(next(), Some((FIRST, "3".into())), "sent before it ended");
+    second.send(name(4)).unwrap();
+    assert_eq!(next(), Some((SECOND, "4".into())), "though the first ended");
+    drop(second);
+    assert_eq!(next(), None);
+    assert_eq!(next(), None, "still");
+    assert!(Said::of(Vec::new()).next().is_none(), "none browsed");
 }
 
 #[test]
@@ -331,6 +366,12 @@ fn a_txt_key_mdns_cant_carry_is_refused() {
 /// a test tells its own apart by their `id`, as others may run at once on
 /// the network.
 struct Advertised;
+
+impl Identified for Record {
+    fn id(&self) -> &str {
+        &self.instance
+    }
+}
 
 impl Protocol for Advertised {
     type Device = Record;
@@ -433,7 +474,7 @@ fn an_advert_is_found_told_of_and_gone_once_let_go_of() {
     if !on_a_network() {
         return;
     }
-    let (browser, mut events) = Browser::<Advertised>::start().unwrap();
+    let (_browser, mut events) = Browser::<Advertised>::start().unwrap();
     let id = unique("advert");
     // Named apart from those of tests running elsewhere on the network,
     // which would be renamed otherwise.
@@ -469,12 +510,6 @@ fn an_advert_is_found_told_of_and_gone_once_let_go_of() {
 
     drop(advert);
     found(&mut events, &id, |found| matches!(found, Found::Removed(_)));
-    assert!(
-        browser
-            .devices()
-            .iter()
-            .all(|record| record.txt("id") != Some(&*id))
-    );
 }
 
 /// Renamed, an advert is found by its new name, and not by the one
@@ -631,7 +666,7 @@ fn service(instance: &str, txt: &[(&str, &str)]) -> Service {
 fn an_announced_service_is_found_and_gone_once_dropped() {
     // Another run of the tests at once announces its own.
     let instance = format!("Announced {}", std::process::id());
-    let (browser, mut found) = Browser::<Named>::start_on(TESTS_PORT).expect("browsing");
+    let (_browser, mut found) = Browser::<Named>::start_on(TESTS_PORT).expect("browsing");
     let announced = Announced::start_on(
         TESTS_PORT,
         "announced-test.local.",
@@ -643,7 +678,6 @@ fn an_announced_service_is_found_and_gone_once_dropped() {
         crate::events::wait_for(&mut found, |news| *news == added),
         Some(added)
     );
-    assert!(browser.devices().contains(&instance));
 
     drop(announced);
     let removed = Found::Removed(instance.clone());
@@ -651,7 +685,6 @@ fn an_announced_service_is_found_and_gone_once_dropped() {
         crate::events::wait_for(&mut found, |news| *news == removed),
         Some(removed)
     );
-    assert!(!browser.devices().contains(&instance));
 }
 
 /// The addresses `daemon` goes on, on every interface it uses.

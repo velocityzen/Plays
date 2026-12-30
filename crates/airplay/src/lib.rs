@@ -76,6 +76,7 @@ pub use codec::{Codec, Encoder, Encoders, Format, Sound};
 pub use credentials::Credentials;
 pub use device::{Device, Features, Leaves, Pairing, Record, Shows};
 pub use error::{Error, Result};
+pub use network::Devices;
 pub use network::clock::Clock;
 pub use now_playing::{Artwork, NowPlaying, Progress};
 pub use ptp::Ptp;

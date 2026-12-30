@@ -35,6 +35,7 @@ pub use message::{
     Changes, Command, Cover, Event, Load, Loudness, MAX_CAST, PROTOCOL, Pick, State, Status,
     Subtitles, cast_id, takes_class,
 };
+pub use network::Devices;
 pub use pairing::{Controller, Identity, Paired};
 pub use receiver::{Asked, Connection, Incoming, Receiver, Tells};
 pub use sender::{Pairing, Sender, forget, pair};

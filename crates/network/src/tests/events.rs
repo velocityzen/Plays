@@ -62,7 +62,7 @@ fn the_last_gets_there_however_many_wait_and_ends_them() {
     assert_eq!(read.last(), Some(&usize::MAX));
     assert_eq!(
         receiver.try_recv(),
-        Err(futures_channel::mpsc::TryRecvError::Closed),
+        Err(TryRecvError::Disconnected),
         "they end"
     );
 }
@@ -89,29 +89,40 @@ fn with_nothing_reading_none_are_sent() {
     assert!(events.ended(), "over all the same");
 }
 
-/// Whether the events were held as what waits for them was woken.
-struct Held(Events<u32>, AtomicBool);
+/// Whether the events had ended as what waits for them was woken, which
+/// asks them: they aren't held then.
+struct Asks(Events<u32>, AtomicBool);
 
-impl Wake for Held {
+impl Wake for Asks {
     fn wake(self: Arc<Self>) {
-        self.1
-            .store(self.0.0.try_lock().is_err(), Ordering::Relaxed);
+        self.1.store(self.0.ended(), Ordering::Relaxed);
     }
 }
 
-/// The last is there by the time they're said to have ended: what asks
-/// whether they have waits till it's sent.
+/// The last is there by the time what waits for it is woken, and they've
+/// ended.
 #[test]
-fn the_last_is_there_by_the_time_they_ended() {
+fn the_last_is_there_and_they_ended_by_the_time_a_wait_is_woken() {
     let (events, mut receiver) = events();
-    let held = Arc::new(Held(events.clone(), AtomicBool::new(false)));
-    let waker = Waker::from(Arc::clone(&held));
-    let mut next = receiver.recv();
-    let waiting = Pin::new(&mut next).poll(&mut Context::from_waker(&waker));
+    let asks = Arc::new(Asks(events.clone(), AtomicBool::new(false)));
+    let waker = Waker::from(Arc::clone(&asks));
+    let waiting = receiver.poll(&Context::from_waker(&waker));
     assert!(waiting.is_pending());
     assert!(events.last(1));
-    assert!(held.1.load(Ordering::Relaxed), "held as it's sent");
+    assert!(asks.1.load(Ordering::Relaxed), "ended");
     assert_eq!(read(&mut receiver), [1]);
+}
+
+/// What waits unread when the receiver goes may be the last to hold the
+/// events: they end with it.
+#[test]
+fn unread_events_that_hold_the_events_go_with_the_receiver() {
+    struct Holds(#[expect(dead_code)] Option<Events<Holds>>);
+    let (events, receiver) = events();
+    assert!(events.send(Holds(Some(events.clone()))));
+    drop(receiver);
+    assert!(!events.send(Holds(None)), "read by nothing");
+    assert!(!events.ended(), "nor ended");
 }
 
 /// A thread waiting for the next is woken as another sends it.

@@ -36,9 +36,9 @@
 //!         publisher: "Example".into(),
 //!     };
 //!     // Store the token, so that the user enables the extension only once.
-//!     let client = Client::start(server, extension, None, |token| {
-//!         println!("token: {token}");
-//!     })?;
+//!     let keep = |token: &str| println!("token: {token}");
+//!     let changed = || println!("the zones changed");
+//!     let client = Client::start(server, extension, None, keep, changed)?;
 //!     client.wait_until_enabled(Duration::from_secs(120))?;
 //!
 //!     let zone = &client.zones()[0];
@@ -77,6 +77,7 @@ mod zones;
 pub use browser::{Browser, Found};
 pub use client::{Client, Extension, Standing};
 pub use error::{Error, Result};
+pub use network::Devices;
 /// The clock that browsers and clients use to measure time. A test can use a
 /// clock that it moves forward itself.
 pub use network::clock::Clock;

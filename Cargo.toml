@@ -31,7 +31,6 @@ ffmpeg-next = { version = "9.1", default-features = false, features = [
     "software-resampling",
     "software-scaling",
 ] }
-futures-channel = "0.3.34"
 gpui = "0.2.2"
 hegeltest = "0.54"
 if-addrs = "0.15"

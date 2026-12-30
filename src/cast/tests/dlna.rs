@@ -1,9 +1,10 @@
 use dlna::fake::{FakeRenderer, Kind as Renderer};
-use futures::channel::mpsc::{self, Sender};
 use futures::executor::LocalPool;
 use futures::task::LocalSpawnExt as _;
+use network::events::{Events, events, wait};
 
 use super::*;
+use crate::cast::listed::Rang;
 use crate::cast::target::Cover;
 use crate::testing;
 
@@ -40,26 +41,33 @@ fn media_starts_at_its_url_from_where_it_is_to_start() {
 /// `learn` on the test's thread, as renderers are found: what it knows,
 /// and those it asks, each on a thread of its own as in the app.
 struct Learning {
-    found: Sender<Found>,
+    found: Events<Found>,
+    rung: Receiver<Rang>,
     known: Arc<Mutex<Known>>,
     pool: LocalPool,
 }
 
 impl Learning {
     fn new() -> Self {
-        let (found, finding) = mpsc::channel(64);
+        let (found, finding) = events();
+        let (bell, rung) = Bell::new();
         let known = Arc::new(Mutex::new(Known::default()));
         let pool = LocalPool::new();
         let learned = Arc::clone(&known);
         pool.spawner()
-            .spawn_local(async move { learn(finding, &learned).await })
+            .spawn_local(async move { learn(finding, &learned, &bell).await })
             .unwrap();
-        Self { found, known, pool }
+        Self {
+            found,
+            rung,
+            known,
+            pool,
+        }
     }
 
     /// `learn` told of `found`, and done with it.
     fn find(&mut self, found: Found) {
-        self.found.try_send(found).unwrap();
+        assert!(self.found.tell(found));
         self.pool.run_until_stalled();
     }
 
@@ -110,6 +118,42 @@ fn a_renderer_slow_to_say_what_it_plays_holds_up_no_other() {
     learning.until(|known| known.plays.contains_key(&slow.id));
     learning.until(|known| known.askers == 0);
     assert_eq!(learning.known.lock().counted.get(), 2);
+}
+
+/// It rings as what's known of a renderer changes: as it's found, answers,
+/// moves and goes.
+#[test]
+fn the_bell_rings_as_a_renderer_is_found_answers_moves_and_goes() {
+    let tv = FakeRenderer::start(Renderer::Tv);
+    let device = tv.device();
+    holding(&[&tv]);
+    let mut learning = Learning::new();
+    learning.find(Found::Added(device.clone()));
+    assert!(learning.rung.try_recv().is_ok(), "found");
+    asked_and_held(&tv);
+    assert!(learning.rung.try_recv().is_err(), "nothing new");
+    let_go(&[&tv]);
+    assert!(wait(&mut learning.rung).is_some());
+    assert!(learning.learned(&device.id), "answered");
+
+    let elsewhere = FakeRenderer::start(Renderer::Tv);
+    let moved = dlna::Device {
+        id: device.id.clone(),
+        ..elsewhere.device()
+    };
+    let there = moved.address();
+    // Its address is known at once, before it's asked there.
+    learning.find(Found::Changed(moved.clone()));
+    let address = |learning: &Learning| {
+        let known = learning.known.lock();
+        known.found.get(&device.id).and_then(dlna::Device::address)
+    };
+    assert_ne!(address(&learning), device.address());
+    assert_eq!(address(&learning), there);
+    assert!(learning.rung.try_recv().is_ok(), "moved");
+    learning.find(Found::Removed(moved));
+    assert_eq!(address(&learning), None);
+    assert!(learning.rung.try_recv().is_ok(), "gone");
 }
 
 #[test]

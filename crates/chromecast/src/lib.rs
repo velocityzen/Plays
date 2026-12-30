@@ -72,4 +72,5 @@ pub use media::{
     Color, Edge, FontFamily, HlsSegments, IdleReason, Image, Media, MediaStatus, PlayerState, Song,
     StreamType, TextTrack, TextTrackStyle, Volume,
 };
+pub use network::Devices;
 pub use session::{DEFAULT_MEDIA_RECEIVER, Ended, Event, Load, Session};

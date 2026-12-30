@@ -19,22 +19,20 @@
 use std::collections::HashMap;
 use std::net::Ipv4Addr;
 use std::sync::{Arc, Weak};
-use std::thread;
 
 use airplay::{AudioStream, Browser, Found, Ptp, Remote};
-use futures::StreamExt as _;
-use futures::channel::mpsc::Receiver;
 use gpui::App;
 use parking_lot::Mutex;
 
 use super::AudioEngine;
 use super::speaker_formats::{self, SpeakerFormats};
 use crate::cast::airplay::{AirPlayPairing, turned_away};
+use crate::cast::listed::Listed;
 use crate::cast::target::{Error, Pairing};
 use crate::cast::{AppPairings, Pairings, Protocol};
-use crate::hooks::Unhooked;
 use media::AudioOutput;
 use media::output::{DeviceEvent, DeviceInfo, OpenError, Playing};
+use network::events::Receiver;
 use network::mdns::Advert;
 
 /// What a speaker's id starts with among the outputs, after which comes
@@ -106,9 +104,10 @@ impl Drop for Held {
 /// The AirPlay speakers on the network, and the connections to them.
 pub struct Speakers {
     /// Looking for them until dropped; tests have their fakes instead.
-    browser: Option<Browser>,
-    /// What the browser finds, until watched.
-    found: Mutex<Option<Receiver<Found>>>,
+    _browser: Option<Browser>,
+    /// What the browser finds, until watched: listed from then on.
+    news: Mutex<Option<Receiver<Found>>>,
+    found: Listed<airplay::Device>,
     pairings: Arc<Pairings>,
     /// The format each played in, kept.
     formats: Arc<SpeakerFormats>,
@@ -120,8 +119,6 @@ pub struct Speakers {
     held: Mutex<Vec<String>>,
     /// What follows the clocks of the speakers that take buffered sound.
     follower: Follower,
-    /// What a test has it find: nothing outside tests.
-    hooks: Hooked,
     /// Where the speakers played through ask for play, pause and so on, from
     /// the first one on: until then, no port is open for it.
     asked: Mutex<Option<Asked>>,
@@ -165,15 +162,15 @@ impl Speakers {
     /// to start each speaker with. Returns `None` if the search cannot start.
     pub fn start(pairings: Arc<Pairings>, formats: Arc<SpeakerFormats>) -> Option<Self> {
         match Browser::start() {
-            Ok((browser, found)) => Some(Self {
-                browser: Some(browser),
-                found: Mutex::new(Some(found)),
+            Ok((browser, news)) => Some(Self {
+                _browser: Some(browser),
+                news: Mutex::new(Some(news)),
+                found: Listed::default(),
                 pairings,
                 formats,
                 volumes: Arc::default(),
                 held: Mutex::default(),
                 follower: Follower::default(),
-                hooks: Hooked::default(),
                 asked: Mutex::default(),
                 asked_at: Ipv4Addr::UNSPECIFIED,
             }),
@@ -184,39 +181,23 @@ impl Speakers {
         }
     }
 
-    /// Calls `changed` each time a speaker is found, changes or disappears.
+    /// Lists the speakers from now on, and calls `changed` each time one is
+    /// found, changes or disappears.
     ///
     /// The calls come from a separate thread, for as long as the search runs.
     /// Only the first call of this function has an effect.
     pub fn watch(&self, changed: Box<dyn Fn() + Send + Sync>) {
-        let Some(mut found) = self.found.lock().take() else {
+        let Some(news) = self.news.lock().take() else {
             return;
         };
-        thread::Builder::new()
-            .name("airplay speakers".into())
-            .spawn(move || {
-                while futures::executor::block_on(found.next()).is_some() {
-                    changed();
-                }
-            })
-            .inspect_err(|err| log::warn!("can't follow AirPlay speakers: {err}"))
-            .ok();
-    }
-
-    fn found(&self) -> Vec<airplay::Device> {
-        let mut found = self
-            .browser
-            .as_ref()
-            .map(Browser::devices)
-            .unwrap_or_default();
-        found.extend(self.hooks.found());
-        found
+        if let Err(err) = self.found.follow("airplay speakers", news, changed) {
+            log::warn!("can't follow AirPlay speakers: {err}");
+        }
     }
 
     /// Returns the receivers that play sound, in the form of outputs.
     pub fn list(&self) -> Vec<DeviceInfo> {
-        self.found()
-            .into_iter()
+        (self.found.all().into_iter())
             .filter(airplay::Device::plays_audio)
             .map(|receiver| DeviceInfo {
                 id: format!("{PREFIX}{}", receiver.id),
@@ -238,9 +219,7 @@ impl Speakers {
         if self.held.lock().iter().any(|held| held == id) {
             return None;
         }
-        self.found()
-            .into_iter()
-            .find(|receiver| receiver.id == id && receiver.plays_audio())
+        (self.found.get(id)).filter(airplay::Device::plays_audio)
     }
 
     /// Returns `true` if the output `id` is on the network now and is not
@@ -358,22 +337,6 @@ impl Speakers {
     pub fn pair(&self, id: &str) -> Result<Box<dyn Pairing>, Error> {
         let receiver = self.receiver(id).ok_or(Error::Gone)?;
         AirPlayPairing::start(receiver, Arc::clone(&self.pairings))
-    }
-}
-
-/// The hooks speakers call: none, but in a test.
-#[cfg(not(test))]
-type Hooked = Unhooked;
-#[cfg(test)]
-use hooks::Hooked;
-
-impl Hooks for Unhooked {}
-
-/// What a test has the speakers find.
-trait Hooks {
-    /// The receivers found besides those looked for: none.
-    fn found(&self) -> Vec<airplay::Device> {
-        Vec::new()
     }
 }
 

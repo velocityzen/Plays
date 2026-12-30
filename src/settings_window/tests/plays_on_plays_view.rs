@@ -40,7 +40,7 @@ fn name_field(cx: &mut VisualTestContext) -> (String, String) {
 fn pane(cx: &mut TestAppContext) -> (VisualTestContext, VisualTestContext) {
     let (_, mut cx) = testing::start(cx);
     cx.update(|_, cx| {
-        let plays = || {
+        let plays = |_| {
             let pairings = Arc::new(PlaysPairings::load(&Folder::default(), None));
             Ok(Arc::new(PlaysTarget::with(Vec::new(), pairings)) as Arc<dyn Target>)
         };
@@ -282,12 +282,12 @@ fn the_search_finds_its_rows_and_casting_lists_no_plays(cx: &mut TestAppContext)
     let fake = Fake::start();
     let den = fake.peer("Den", Capabilities::default());
     settings.update(|_, cx| {
-        let tv = || {
+        let tv = |_| {
             let target = FakeTarget::default();
             target.add("Den TV", Shows::Video);
             Ok(Arc::new(target) as Arc<dyn Target>)
         };
-        let plays = move || {
+        let plays = move |_| {
             let pairings = Arc::new(PlaysPairings::load(&Folder::default(), None));
             Ok(Arc::new(PlaysTarget::with(vec![den.clone()], pairings)) as Arc<dyn Target>)
         };

@@ -4,6 +4,7 @@
 
 use std::net::SocketAddr;
 
+use network::Identified;
 use network::events::Receiver;
 use network::mdns::{self, Protocol, Record};
 use sha2::{Digest, Sha512};
@@ -38,6 +39,12 @@ pub struct Peer {
     pub protocol: u32,
     /// The media that the receiver can play well.
     pub capabilities: Capabilities,
+}
+
+impl Identified for Peer {
+    fn id(&self) -> &str {
+        &self.id
+    }
 }
 
 impl Peer {
@@ -131,25 +138,26 @@ impl Protocol for Plays {
 /// that one out.
 ///
 /// The search stops when the browser is dropped.
-pub struct Browser(mdns::Browser<Plays>);
+pub struct Browser {
+    /// Searches till it's dropped.
+    _search: mdns::Browser<Plays>,
+}
 
 impl Browser {
-    /// Starts to search. The returned channel gets a message for each change.
+    /// Starts to search.
+    ///
+    /// The receiver gets each change, however late it reads. Keep a
+    /// [`Devices`](crate::Devices) from them to have a list.
     ///
     /// # Errors
     ///
     /// Returns an error if mDNS or a thread cannot start.
     pub fn start() -> Result<(Self, Receiver<Found>)> {
-        let (browser, found) = mdns::Browser::start().map_err(|err| match err {
+        let (search, found) = mdns::Browser::start().map_err(|err| match err {
             mdns::Error::Mdns(err) => Error::protocol(err.to_string()),
             mdns::Error::Io(err) => Error::Io(err),
         })?;
-        Ok((Self(browser), found))
-    }
-
-    /// Returns the receivers that are known now.
-    pub fn devices(&self) -> Vec<Peer> {
-        self.0.devices()
+        Ok((Self { _search: search }, found))
     }
 }
 

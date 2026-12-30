@@ -8,6 +8,8 @@
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4};
 
+use network::Identified;
+
 /// SOOD's port, and its group.
 pub(crate) const GROUP: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::new(239, 255, 90, 90), 9003);
 
@@ -31,6 +33,12 @@ pub struct Server {
     pub version: String,
     /// The address where the server accepts extensions.
     pub address: SocketAddr,
+}
+
+impl Identified for Server {
+    fn id(&self) -> &str {
+        &self.id
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

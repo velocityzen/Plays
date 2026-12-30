@@ -37,6 +37,7 @@ dirs = "5"
 # (`nudge`).
 event-listener = "5"
 futures = "0.3"
+network = { workspace = true }
 ffmpeg-next = { workspace = true }
 # The formats a folder opens to.
 file-types = { path = "../file-types", default-features = false }

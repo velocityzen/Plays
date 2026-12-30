@@ -1187,7 +1187,10 @@ fn a_session_dropped_without_stopping_lets_go_of_the_receiver() {
         "the receiver is still held"
     );
     assert!(!fake.has_clock(), "its clock still answers");
-    assert!(events.try_recv().is_err_and(|err| err.is_closed()));
+    assert_eq!(
+        events.try_recv().err(),
+        Some(std::sync::mpsc::TryRecvError::Disconnected)
+    );
 }
 
 #[test]

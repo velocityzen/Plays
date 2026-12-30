@@ -497,7 +497,7 @@ fn a_speaker_lost_before_ten_seconds_never_settles() {
     let clock = network::clock::Clock::stepped(Instant::now());
     let (told, heard) = mpsc::channel();
     let (stream, mut said) = connect_by(&speaker, &clock);
-    let (mut says, events) = futures::channel::mpsc::channel(8);
+    let (says, events) = network::events::events();
     let output = play_by(&speaker, stream, events, told);
     let mut played = Duration::ZERO;
     speak_for(&speaker, &clock, &mut played, Duration::from_secs(5));
@@ -506,7 +506,7 @@ fn a_speaker_lost_before_ten_seconds_never_settles() {
     // packet's due: moved on first, it'd wait for the one after.
     let gone = futures::executor::block_on(said.next());
     assert!(matches!(gone, Some(ReceiverEvent::Gone)), "{gone:?}");
-    says.try_send(ReceiverEvent::Gone).unwrap();
+    assert!(says.send(ReceiverEvent::Gone));
     clock.step(Duration::from_millis(100));
     assert_eq!(heard.recv(), Ok(DeviceEvent::Lost));
     let_go(output, &clock);

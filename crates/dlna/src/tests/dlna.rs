@@ -4,6 +4,7 @@
 
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
+use std::sync::mpsc::TryRecvError;
 use std::time::{Duration, Instant};
 
 use network::events::{Receiver, wait, wait_for};
@@ -77,12 +78,10 @@ fn a_renderer_is_found_by_searching_and_lost_when_it_says_byebye() {
     };
     assert_eq!(device, fake.device());
     assert_eq!(device.name, "[TV] Fake");
-    assert_eq!(browser.devices(), std::slice::from_ref(&device));
     assert!(fake.state().searches >= 1);
 
     fake.byebye(browser.listening_at().unwrap());
     assert_eq!(wait(&mut found), Some(Found::Removed(device)));
-    assert!(browser.devices().is_empty());
 }
 
 #[test]
@@ -158,7 +157,6 @@ fn a_renderer_is_found_by_its_advert_and_lost_when_its_max_age_runs_out() {
     clock.step(Duration::from_secs(59));
     other.announce(listening);
     assert_eq!(wait(&mut found), Some(Found::Added(other.device())));
-    assert_eq!(browser.devices().len(), 2);
     clock.step(Duration::from_secs(1));
     assert_eq!(wait(&mut found), Some(Found::Removed(device)));
     assert_eq!(fake.state().searches, 0);
@@ -1203,8 +1201,8 @@ impl<'a> Asked<'a> {
             match self.events.try_recv() {
                 Ok(event) if wanted(&event) => return Some(event),
                 Ok(_) => {}
-                Err(err) if err.is_closed() => return None,
-                Err(_) => polled(self.fake, self.clock, POLL),
+                Err(TryRecvError::Disconnected) => return None,
+                Err(TryRecvError::Empty) => polled(self.fake, self.clock, POLL),
             }
         }
     }

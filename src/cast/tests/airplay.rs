@@ -64,15 +64,14 @@ fn a_tv_that_turns_this_computer_away_later_says_what_lets_it_in() {
 
 /// An Apple TV 3 open to everyone is cast to without a PIN, and the block
 /// shows it playing as it plays, though it says its buffer is empty.
-/// Without a test's hooks, AirPlay casting finds no receiver but those it
-/// looks for, and its sessions go by the system's clock.
+/// Without a test's hooks, AirPlay casting's sessions go by the system's
+/// clock.
 #[test]
-fn without_a_tests_hooks_airplay_finds_no_more_and_goes_by_the_systems_clock() {
+fn without_a_tests_hooks_airplay_goes_by_the_systems_clock() {
     use ::airplay::fake::{FakeReceiver, Kind};
 
     use crate::hooks::Unhooked;
 
-    assert!(Unhooked.found().is_empty());
     let tv = FakeReceiver::start(Kind::OldTv);
     let sender = Pairings::load(&crate::files::Folder::app(), None).sender_or_create();
     let ahead = Instant::now() + Duration::from_secs(60 * 60);
@@ -95,7 +94,7 @@ fn a_tests_airplay_finds_its_fakes_and_goes_by_its_clock() {
     let pairings = Arc::new(Pairings::load(&crate::files::Folder::app(), None));
     let ahead = Instant::now() + Duration::from_secs(60 * 60);
     let target = AirPlayTarget::with(vec![tv.device()], pairings).timed_by(Clock::stepped(ahead));
-    let found: Vec<_> = target.found().into_iter().map(|found| found.id).collect();
+    let found: Vec<_> = (target.found.all().into_iter().map(|found| found.id)).collect();
     assert_eq!(found, [tv.device().id]);
     let receiver = target.receiver(&target.devices()[0]).unwrap();
     let sender = target.pairings.sender_or_create();

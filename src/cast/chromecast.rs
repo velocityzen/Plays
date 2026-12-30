@@ -25,11 +25,11 @@ use stream_server::{
 };
 
 use super::certificates::Certificates;
+use super::listed::{Bell, Listed};
 use super::session::{Core, Playback, Remote};
 use super::target::{
     Device, Error, Load, Protocol, Session, Shows, State, Status, Subtitles, Target,
 };
-use crate::hooks::Unhooked;
 use crate::settings::{Rgb, SubtitleEdge, SubtitleStyle, SubtitleWeight};
 use crate::time::Seconds;
 use media::Tags;
@@ -65,36 +65,26 @@ const SOUND: [AudioCodec; 6] = [
 /// Finds Google Cast devices, and connects to them.
 pub struct ChromecastTarget {
     /// Looking for devices until dropped; tests have their fakes instead.
-    browser: Option<Browser>,
+    _browser: Option<Browser>,
+    found: Listed<::chromecast::Device>,
     /// What each device is known by.
     certificates: Arc<Certificates>,
-    /// What a test has it find: nothing outside tests.
-    hooks: Hooked,
 }
 
 impl ChromecastTarget {
     /// Starts to look for devices on all networks of this computer.
     ///
     /// `certificates` identifies the devices of earlier casts. Each connection
-    /// updates it.
-    pub fn start(certificates: Arc<Certificates>) -> ::chromecast::Result<Self> {
-        // What's found is asked for when wanted, so news of it goes unheard.
-        let (browser, _found) = Browser::start()?;
+    /// updates it. `bell` rings each time that the devices change.
+    pub fn start(certificates: Arc<Certificates>, bell: Bell) -> ::chromecast::Result<Self> {
+        let (browser, news) = Browser::start()?;
+        let found = Listed::default();
+        found.follow("cast devices", news, move || bell.ring())?;
         Ok(Self {
-            browser: Some(browser),
+            _browser: Some(browser),
+            found,
             certificates,
-            hooks: Hooked::default(),
         })
-    }
-
-    fn found(&self) -> Vec<::chromecast::Device> {
-        let mut found = self
-            .browser
-            .as_ref()
-            .map(Browser::devices)
-            .unwrap_or_default();
-        found.extend(self.hooks.found());
-        found
     }
 }
 
@@ -116,8 +106,7 @@ impl Target for ChromecastTarget {
     }
 
     fn devices(&self) -> Vec<Device> {
-        self.found()
-            .into_iter()
+        (self.found.all().into_iter())
             .filter_map(|device| {
                 Some(Device {
                     kind: Protocol::Chromecast,
@@ -131,11 +120,7 @@ impl Target for ChromecastTarget {
     }
 
     fn connect(&self, device: &Device) -> Result<Box<dyn Session>, Error> {
-        let device = self
-            .found()
-            .into_iter()
-            .find(|found| found.id == device.id)
-            .ok_or(Error::Gone)?;
+        let device = self.found.get(&device.id).ok_or(Error::Gone)?;
         let profile = profile(&device.model, device.shows_video());
         let known = self.certificates.known(&device.id);
         let (session, events) = match ::chromecast::Session::connect(&device, known) {
@@ -711,22 +696,6 @@ impl Session for ChromecastSession {
             loaded: None,
             speed: 1.0,
         })
-    }
-}
-
-/// The hooks Chromecast casting calls: none, but in a test.
-#[cfg(not(test))]
-type Hooked = Unhooked;
-#[cfg(test)]
-use hooks::Hooked;
-
-impl Hooks for Unhooked {}
-
-/// What a test has Chromecast casting find.
-trait Hooks {
-    /// The devices found besides those looked for: none.
-    fn found(&self) -> Vec<::chromecast::Device> {
-        Vec::new()
     }
 }
 

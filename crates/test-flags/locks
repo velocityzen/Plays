@@ -13,7 +13,7 @@ crates/chromecast/src/receiver.rs 6
 crates/chromecast/src/session.rs 2
 crates/decoders/src/decoding.rs 2
 crates/decoders/src/pool.rs 2
-crates/dlna/src/browser.rs 3
+crates/dlna/src/browser.rs 1
 crates/dlna/src/receiver.rs 4
 crates/dlna/src/session.rs 1
 crates/ffmpeg-safe/src/serving.rs 3
@@ -33,11 +33,9 @@ crates/media/src/player+macos.rs 1
 crates/media/src/player.rs 1
 crates/network/src/events.rs 1
 crates/network/src/listening.rs 1
-crates/network/src/mdns.rs 1
 crates/network/src/sync.rs 4
 crates/peers/src/receiver.rs 2
 crates/peers/src/sender.rs 1
-crates/roon/src/browser.rs 2
 crates/roon/src/channel.rs 1
 crates/roon/src/client.rs 1
 crates/roon/src/session.rs 1

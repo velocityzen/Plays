@@ -13,7 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use chromecast::{
-    Browser, Device, Event, IdleReason, Load, Media, PlayerState, Session, StreamType,
+    Browser, Device, Devices, Event, IdleReason, Load, Media, PlayerState, Session, StreamType,
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -33,9 +33,13 @@ fn main() {
 }
 
 fn list() -> Result<()> {
-    let (browser, _found) = Browser::start()?;
+    let (_browser, mut found) = Browser::start()?;
     thread::sleep(Duration::from_secs(4));
-    for device in browser.devices() {
+    let mut devices = Devices::default();
+    while let Ok(news) = found.try_recv() {
+        devices.take(news);
+    }
+    for device in devices.iter() {
         println!(
             "{:?} ({}) at {:?}: video {}, sound {}, group {}, showing {:?}",
             device.name,
@@ -52,15 +56,15 @@ fn list() -> Result<()> {
 
 /// The device called `name`, waited for up to five seconds.
 fn find(name: &str) -> Result<Device> {
-    let (browser, _found) = Browser::start()?;
+    let (_browser, mut found) = Browser::start()?;
     let deadline = Instant::now() + Duration::from_secs(5);
+    let mut devices = Devices::default();
     while Instant::now() < deadline {
-        if let Some(device) = browser
-            .devices()
-            .into_iter()
-            .find(|device| device.name == name)
-        {
-            return Ok(device);
+        while let Ok(news) = found.try_recv() {
+            devices.take(news);
+        }
+        if let Some(device) = devices.iter().find(|device| device.name == name) {
+            return Ok(device.clone());
         }
         thread::sleep(Duration::from_millis(100));
     }

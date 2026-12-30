@@ -7,6 +7,7 @@ use std::net::{IpAddr, SocketAddr};
 
 pub use network::mdns::Record;
 
+use network::Identified;
 use pairing::hex::unhex;
 
 /// The features that a receiver announces, as a set of bits. The constants are
@@ -183,6 +184,12 @@ pub struct Device {
     /// it. This crate does not use it. The [`Credentials`](crate::Credentials)
     /// contain the key that the receiver proved during pairing.
     pub public_key: Option<[u8; 32]>,
+}
+
+impl Identified for Device {
+    fn id(&self) -> &str {
+        &self.id
+    }
 }
 
 /// A MAC address in the form `_raop._tcp` names use: hex, no colons.

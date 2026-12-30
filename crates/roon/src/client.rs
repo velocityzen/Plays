@@ -118,6 +118,8 @@ pub(crate) struct Inner {
     state: Mutex<State>,
     /// Given each new token.
     keep: Box<dyn Fn(&str) + Send + Sync>,
+    /// Called as its standing or its zones changed.
+    changed: Box<dyn Fn() + Send + Sync>,
     stop: Stop,
 }
 
@@ -139,7 +141,9 @@ impl Client {
     /// The server gives the extension a token, which identifies it later. Pass
     /// the stored token of an earlier connection as `token`, so that the user
     /// does not have to enable the extension again. The client calls `keep`
-    /// with each new token, so that you can store it.
+    /// with each new token, so that you can store it. It calls `changed` each
+    /// time that [`standing`](Self::standing) or [`zones`](Self::zones)
+    /// changed.
     ///
     /// # Errors
     ///
@@ -149,8 +153,9 @@ impl Client {
         extension: Extension,
         token: Option<String>,
         keep: impl Fn(&str) + Send + Sync + 'static,
+        changed: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self> {
-        Self::start_with_clock(server, extension, token, keep, Clock::system())
+        Self::start_with_clock(server, extension, token, keep, changed, Clock::system())
     }
 
     /// Starts to connect in the same way as [`start`](Self::start), but
@@ -167,6 +172,7 @@ impl Client {
         extension: Extension,
         token: Option<String>,
         keep: impl Fn(&str) + Send + Sync + 'static,
+        changed: impl Fn() + Send + Sync + 'static,
         clock: Clock,
     ) -> Result<Self> {
         let inner = Arc::new(Inner {
@@ -185,6 +191,7 @@ impl Client {
             }),
             clock,
             keep: Box::new(keep),
+            changed: Box::new(changed),
             stop: Stop::default(),
         });
         let running = Arc::clone(&inner);
@@ -380,7 +387,10 @@ impl Inner {
             Some(Asker::Register) => return Ok(self.registered(&answer)),
             Some(Asker::Zones) => {
                 let anew = answer.name == "Subscribed";
-                self.state().zones.take(&answer.body, anew);
+                let changed = self.state().zones.take(&answer.body, anew);
+                if changed {
+                    (self.changed)();
+                }
             }
             Some(Asker::Waits(waits)) => {
                 let _ = waits.send(answer);
@@ -416,6 +426,7 @@ impl Inner {
             state.standing = Standing::Enabled;
             mem::take(&mut state.awaited)
         };
+        (self.changed)();
         log::info!("roon: enabled in {}", self.server.name);
         if let Err(err) = self.ask(SUBSCRIBE, json!({"subscription_key": 0}), Asker::Zones) {
             log::debug!("roon: {err}");
@@ -482,11 +493,15 @@ impl Inner {
 
     /// The server was asked to let the extension in, and may have by now.
     fn now_asking(&self) {
-        let mut state = self.state();
-        if state.standing == Standing::Away {
-            state.standing = Standing::Asking;
-        }
-        for awaited in state.asking.drain(..) {
+        let asking = {
+            let mut state = self.state();
+            if state.standing == Standing::Away {
+                state.standing = Standing::Asking;
+            }
+            mem::take(&mut state.asking)
+        };
+        (self.changed)();
+        for awaited in asking {
             let _ = awaited.send(());
         }
     }
@@ -509,14 +524,17 @@ impl Inner {
     /// The server is lost: nothing asked of it is answered any more, and
     /// its zones are gone.
     fn lose(&self) {
-        let asked = {
+        let (before, asked) = {
             let mut state = self.state();
-            state.standing = Standing::Away;
+            let before = mem::replace(&mut state.standing, Standing::Away);
             state.channel = None;
             state.zones.clear();
             state.awaited.clear();
-            mem::take(&mut state.asked)
+            (before, mem::take(&mut state.asked))
         };
+        if before != Standing::Away {
+            (self.changed)();
+        }
         for asker in asked.into_values() {
             if let Asker::Session(heard) = asker {
                 heard.gone();

@@ -2,6 +2,7 @@
 
 use std::net::SocketAddr;
 
+use network::Identified;
 pub use network::mdns::Record;
 
 /// The features of a device, as a set of bits. They come from the `ca`
@@ -48,6 +49,12 @@ pub struct Device {
     /// The name of the application that the device shows now, if it reports
     /// one.
     pub showing: Option<String>,
+}
+
+impl Identified for Device {
+    fn id(&self) -> &str {
+        &self.id
+    }
 }
 
 /// A TXT property of `record`, unless it's empty, which a device says of

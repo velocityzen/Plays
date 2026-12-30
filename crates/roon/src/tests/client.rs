@@ -1,4 +1,5 @@
 use std::net::{Ipv4Addr, TcpListener};
+use std::sync::mpsc;
 use std::thread;
 
 use serde_json::json;
@@ -100,6 +101,46 @@ fn the_zones_are_told_as_they_change() {
     assert_eq!(client.zone(ZONE), None);
 }
 
+/// Told as it's asked to let it in, as it's enabled, as its zones come and
+/// change, and as the server is lost, and not as a zone plays on.
+#[test]
+fn what_shows_a_client_is_told_as_its_standing_or_zones_change() {
+    let fake = FakeServer::start();
+    let clock = Clock::stepped(Instant::now());
+    let (changed, changes) = mpsc::channel();
+    let client = Client::start_with_clock(
+        fake.server(),
+        extension(),
+        None,
+        |_| {},
+        move || changed.send(()).unwrap(),
+        clock.clone(),
+    )
+    .unwrap();
+    let next = || changes.recv().unwrap();
+    next();
+    assert_eq!(client.standing(), Standing::Asking);
+    fake.enable();
+    next();
+    assert_eq!(client.standing(), Standing::Enabled);
+    next();
+    assert!(client.zone(ZONE).is_some());
+
+    // What it answers next, it says after the zone's place.
+    fake.report_position(60);
+    assert!(client.start_session("no such zone").is_err());
+    assert!(changes.try_recv().is_err(), "none changed");
+
+    fake.set_zones(vec![zone("den", "Den", OUTPUT, 5.0)]);
+    next();
+    assert_eq!(client.zones().len(), 1);
+    fake.drop_connection();
+    next();
+    assert_eq!(client.standing(), Standing::Away);
+    drop(client);
+    assert!(changes.recv().is_err(), "nothing more");
+}
+
 #[test]
 fn a_server_that_isnt_there_cant_be_reached() {
     // A port nothing listens on any more.
@@ -112,7 +153,7 @@ fn a_server_that_isnt_there_cant_be_reached() {
     };
     let clock = Clock::stepped(Instant::now());
     let client =
-        Client::start_with_clock(server, extension(), None, |_| {}, clock.clone()).unwrap();
+        Client::start_with_clock(server, extension(), None, |_| {}, || {}, clock.clone()).unwrap();
     clock.until_waiting(1);
     assert_eq!(client.standing(), Standing::Away);
     let unreachable = enabled(&client, &clock, 2);

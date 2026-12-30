@@ -18,8 +18,8 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use decoders::ProRes;
-use futures::channel::mpsc::Receiver;
 use gpui::App;
+use network::events::Receiver;
 use peers::{Browser, Capabilities, Codec, Event, Peer, Sender};
 use stream_server::{Hdr, Pick, Profile, VideoCodec};
 use subtitles::captions::Kind;
@@ -27,6 +27,7 @@ use subtitles::captions::Kind;
 use super::Casting;
 use super::computer;
 use super::link::Changes;
+use super::listed::{Bell, Listed};
 use super::plays_pairings::{AppPlaysPairings, PlaysPairings};
 use super::session::{Core, Remote};
 use super::target::{
@@ -80,25 +81,25 @@ pub fn forgotten_by(id: &str, cx: &mut App) {
 pub struct PlaysTarget {
     /// Looking for other Plays until dropped; tests have their fakes
     /// instead.
-    browser: Option<Browser>,
+    _browser: Option<Browser>,
+    found: Listed<Peer>,
     pairings: Arc<PlaysPairings>,
-    #[cfg(test)]
-    fakes: Vec<Peer>,
 }
 
 impl PlaysTarget {
     /// Starts to look for other copies of Plays on all networks of this
     /// computer.
     ///
-    /// Connections use the stored `pairings`.
-    pub fn start(pairings: Arc<PlaysPairings>) -> peers::Result<Self> {
-        // What's found is asked for when wanted, so news of it goes unheard.
-        let (browser, _found) = Browser::start()?;
+    /// Connections use the stored `pairings`. `bell` rings each time that the
+    /// other copies change.
+    pub fn start(pairings: Arc<PlaysPairings>, bell: Bell) -> peers::Result<Self> {
+        let (browser, news) = Browser::start()?;
+        let found = Listed::default();
+        found.follow("other plays", news, move || bell.ring())?;
         Ok(Self {
-            browser: Some(browser),
+            _browser: Some(browser),
+            found,
             pairings,
-            #[cfg(test)]
-            fakes: Vec::new(),
         })
     }
 
@@ -106,29 +107,15 @@ impl PlaysTarget {
     #[cfg(test)]
     pub fn with(fakes: Vec<Peer>, pairings: Arc<PlaysPairings>) -> Self {
         Self {
-            browser: None,
+            _browser: None,
+            found: Listed::of(fakes),
             pairings,
-            fakes,
         }
-    }
-
-    fn found(&self) -> Vec<Peer> {
-        let found = self
-            .browser
-            .as_ref()
-            .map(Browser::devices)
-            .unwrap_or_default();
-        #[cfg(test)]
-        let found = [found, self.fakes.clone()].concat();
-        found
     }
 
     /// The Plays `device` is, as found now.
     fn peer(&self, device: &Device) -> Result<Peer, Error> {
-        self.found()
-            .into_iter()
-            .find(|peer| peer.id == device.id)
-            .ok_or(Error::Gone)
+        self.found.get(&device.id).ok_or(Error::Gone)
     }
 }
 
@@ -138,8 +125,7 @@ impl Target for PlaysTarget {
     }
 
     fn devices(&self) -> Vec<Device> {
-        self.found()
-            .into_iter()
+        (self.found.all().into_iter())
             .filter_map(|peer| {
                 Some(Device {
                     kind: Protocol::Plays,

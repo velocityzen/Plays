@@ -17,7 +17,7 @@ impl Casting {
             .map(|target| {
                 let again = Arc::clone(&target);
                 Kept {
-                    looker: Looker::new(target.kind(), move || Ok(Arc::clone(&again))),
+                    looker: Looker::new(target.kind(), move |_| Ok(Arc::clone(&again))),
                     target: Some(Ok(target)),
                 }
             })

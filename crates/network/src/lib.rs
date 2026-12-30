@@ -16,6 +16,7 @@
 
 pub mod clock;
 pub mod events;
+mod found;
 pub mod http;
 pub mod listening;
 #[cfg(feature = "mdns")]
@@ -30,17 +31,7 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use clock::Clock;
-
-/// A change in the list of devices that were found.
-#[derive(Clone, PartialEq, Debug)]
-pub enum Found<D> {
-    /// A device appeared.
-    Added(D),
-    /// The name, the address or the properties of a device changed.
-    Changed(D),
-    /// A device is gone.
-    Removed(D),
-}
+pub use found::{Devices, Found, Identified};
 
 /// Cleans a name that a device gave, so that it is safe to show.
 ///

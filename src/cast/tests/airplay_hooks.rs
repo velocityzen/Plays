@@ -3,27 +3,20 @@
 
 use super::*;
 
-/// A test's hooks: its fakes, and their sessions' clock.
+/// A test's hooks: the clock of its fakes' sessions.
 pub(crate) struct Hooked {
     clock: Clock,
-    fakes: Vec<::airplay::Device>,
 }
 
 impl Default for Hooked {
     fn default() -> Self {
         Self {
             clock: Clock::system(),
-            fakes: Vec::new(),
         }
     }
 }
 
 impl Hooks for Hooked {
-    /// The test's fakes.
-    fn found(&self) -> Vec<::airplay::Device> {
-        self.fakes.clone()
-    }
-
     /// The session going by the test's clock.
     fn connect(
         &self,
@@ -44,13 +37,11 @@ impl AirPlayTarget {
     /// These fake receivers, as if found.
     pub fn with(fakes: Vec<::airplay::Device>, pairings: Arc<Pairings>) -> Self {
         Self {
-            browser: None,
+            _browser: None,
+            found: Listed::of(fakes),
             pairings,
             hls_only: Arc::default(),
-            hooks: Hooked {
-                clock: Clock::system(),
-                fakes,
-            },
+            hooks: Hooked::default(),
         }
     }
 

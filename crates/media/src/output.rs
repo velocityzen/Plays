@@ -16,7 +16,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{
     DeviceDescription, DeviceId, ErrorKind, FromSample, InterfaceType, SampleFormat, SizedSample,
 };
-use futures::channel::mpsc::Receiver;
+use network::events::Receiver;
 use parking_lot::Mutex;
 
 use super::audio::{Mixer, SOURCE_CHANNELS};

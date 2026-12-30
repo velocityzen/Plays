@@ -17,15 +17,16 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
+use std::marker::PhantomData;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
+use flume::Selector;
 use mdns_sd::{IfKind, ServiceDaemon, ServiceEvent, ServiceInfo, instance_name_unescaped};
 
 use crate::events::{Events, Receiver, events};
 use crate::room::{Heard, Room, room};
-use crate::{Found, claimed, lock};
+use crate::{Found, Identified, claimed};
 
 /// The complete record of a service.
 #[derive(Clone, PartialEq, Debug)]
@@ -62,7 +63,10 @@ impl Record {
 /// Describes how to find the devices of one protocol.
 pub trait Protocol: 'static {
     /// A device of this protocol.
-    type Device: Clone + PartialEq + fmt::Debug + Send;
+    ///
+    /// Its id is the one that [`id`](Self::id) returns, or the one that
+    /// [`claiming`](Self::claiming) gave it.
+    type Device: Clone + Identified + PartialEq + fmt::Debug + Send;
 
     /// The name of the protocol, for log messages and thread names.
     const NAME: &'static str;
@@ -374,17 +378,19 @@ type Started<P> = (Browser<P>, Receiver<Found<<P as Protocol>::Device>>);
 
 /// Finds the devices of one protocol in the background.
 ///
-/// It uses one thread for each service type. The search stops when the browser
-/// is dropped.
+/// The search stops when the browser is dropped.
 pub struct Browser<P: Protocol> {
     daemon: ServiceDaemon,
-    directory: Arc<Mutex<Directory<P>>>,
-    threads: Vec<JoinHandle<()>>,
+    /// Follows what the daemon says, until it's shut down.
+    thread: Option<JoinHandle<()>>,
+    protocol: PhantomData<fn() -> P>,
 }
 
 impl<P: Protocol> Browser<P> {
-    /// Starts to search on all networks. The receiver gets a message for each
-    /// change.
+    /// Starts to search on all networks.
+    ///
+    /// The receiver gets each change, however late it reads. Keep a
+    /// [`Devices`](crate::Devices) from them to have a list.
     ///
     /// # Errors
     ///
@@ -408,52 +414,38 @@ impl<P: Protocol> Browser<P> {
     /// As `start`, with mDNS on `port`, and on loopback alone if `here`.
     fn start_with(port: u16, here: bool) -> Result<Started<P>, Error> {
         let daemon = ServiceDaemon::new_with_port(port).map_err(Error::Mdns)?;
-        // Past the most waiting, news is let go of, as `devices` says how
-        // they are.
         let (sender, receiver) = events();
-        let directory = Directory {
+        let directory = Directory::<P> {
             keeps_loopback: here,
             ..Directory::default()
         };
         // Dropped partway, it stops what it started.
         let mut browser = Self {
             daemon,
-            directory: Arc::new(Mutex::new(directory)),
-            threads: Vec::new(),
+            thread: None,
+            protocol: PhantomData,
         };
         if here {
             on_loopback_alone(&browser.daemon)?;
         }
-        for (service, kind) in P::SERVICES.iter().enumerate() {
-            let events = browser.daemon.browse(kind).map_err(Error::Mdns)?;
-            let directory = Arc::clone(&browser.directory);
-            let sender = sender.clone();
-            // `chromecast browse`, or with more than one type, `airplay
-            // browse _raop._tcp.local.`.
-            let name = match P::SERVICES {
-                [_] => format!("{} browse", P::NAME),
-                _ => format!("{} browse {kind}", P::NAME),
-            };
-            let thread = thread::Builder::new()
-                .name(name)
-                .spawn(move || watch(events.iter(), service, &directory, &sender))
-                .map_err(Error::Io)?;
-            browser.threads.push(thread);
-        }
+        let said = (P::SERVICES.iter())
+            .map(|kind| browser.daemon.browse(kind))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(Error::Mdns)?;
+        let thread = thread::Builder::new()
+            .name(format!("{} browse", P::NAME))
+            .spawn(move || watch(Said::of(said), directory, &sender))
+            .map_err(Error::Io)?;
+        browser.thread = Some(thread);
         Ok((browser, receiver))
-    }
-
-    /// Returns the devices that are known now, sorted by id.
-    pub fn devices(&self) -> Vec<P::Device> {
-        lock(&self.directory).devices()
     }
 }
 
 impl<P: Protocol> Drop for Browser<P> {
     fn drop(&mut self) {
-        // Ends the browse channels, and with them the threads.
+        // Ends the browse channels, and with them the thread.
         let _ = self.daemon.shutdown();
-        for thread in self.threads.drain(..) {
+        if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
     }
@@ -756,15 +748,42 @@ fn withdraw(daemon: &ServiceDaemon, fullname: &str) {
     }
 }
 
-/// Keep `directory` as `events` of the `service`th type say, till they
-/// end, telling `sender` what's found.
+/// What a daemon says of each service type it browses, with the type's index
+/// in `SERVICES`, as it comes; until it says no more of any.
+struct Said(Vec<(usize, mdns_sd::Receiver<ServiceEvent>)>);
+
+impl Said {
+    /// Of all types, as `SERVICES` orders them.
+    fn of(said: Vec<mdns_sd::Receiver<ServiceEvent>>) -> Self {
+        Self(said.into_iter().enumerate().collect())
+    }
+}
+
+impl Iterator for Said {
+    type Item = (usize, ServiceEvent);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        while !self.0.is_empty() {
+            let any = self.0.iter().fold(Selector::new(), |any, (service, said)| {
+                any.recv(said, |event| (*service, event.ok()))
+            });
+            match any.wait() {
+                (service, Some(event)) => return Some((service, event)),
+                (ended, None) => self.0.retain(|(service, _)| *service != ended),
+            }
+        }
+        None
+    }
+}
+
+/// Keep `directory` as `events`, each of a service type, say, till they end,
+/// telling `sender` what's found.
 fn watch<P: Protocol>(
-    events: impl IntoIterator<Item = ServiceEvent>,
-    service: usize,
-    directory: &Mutex<Directory<P>>,
+    events: impl IntoIterator<Item = (usize, ServiceEvent)>,
+    mut directory: Directory<P>,
     sender: &Events<Found<P::Device>>,
 ) {
-    for event in events {
+    for (service, event) in events {
         let found = match event {
             ServiceEvent::ServiceResolved(resolved) => {
                 let record = Record {
@@ -781,16 +800,14 @@ fn watch<P: Protocol>(
                         .map(|property| (property.key().to_owned(), property.val_str().to_owned()))
                         .collect(),
                 };
-                lock(directory).resolved(service, resolved.fullname.clone(), record)
+                directory.resolved(service, resolved.fullname.clone(), record)
             }
-            ServiceEvent::ServiceRemoved(_, fullname) => {
-                lock(directory).removed(service, &fullname)
-            }
+            ServiceEvent::ServiceRemoved(_, fullname) => directory.removed(service, &fullname),
             _ => Vec::new(),
         };
         for found in found {
             log::debug!("{}: {found:?}", P::NAME);
-            sender.send(found);
+            sender.tell(found);
         }
     }
 }

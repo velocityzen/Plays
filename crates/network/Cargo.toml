@@ -11,7 +11,7 @@ workspace = true
 
 [features]
 # Finding devices over mDNS, for the crates that do; DLNA has SSDP.
-mdns = ["dep:mdns-sd"]
+mdns = ["dep:flume", "dep:mdns-sd"]
 # A clock a test steps, values threads wait on to change, and waiting for
 # the next event: for tests here and in the crates that use this one,
 # whose `fake` features turn it on. Without it, a clock is the system's
@@ -19,7 +19,9 @@ mdns = ["dep:mdns-sd"]
 testing = []
 
 [dependencies]
-futures-channel = { workspace = true }
+# What mdns-sd says things over, to wait on more than one of them at once.
+flume = { version = "0.12", default-features = false, features = ["select"], optional = true }
+futures-core = "0.3.34"
 log = { workspace = true }
 mdns-sd = { version = "0.22.0", optional = true }
 # A listener waits for a connection, or to be told to stop, with no

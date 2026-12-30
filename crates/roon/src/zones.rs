@@ -133,13 +133,14 @@ pub(crate) struct Zones(BTreeMap<String, Zone>);
 
 impl Zones {
     /// Take in what the server `said` of them: all there are where `anew`,
-    /// else what changed.
-    pub(crate) fn take(&mut self, said: &Value, anew: bool) {
+    /// else what changed. Whether it said any of them.
+    pub(crate) fn take(&mut self, said: &Value, anew: bool) -> bool {
+        let mut changed = anew;
         if anew {
             self.0.clear();
         }
         for id in list(&said["zones_removed"]).filter_map(Value::as_str) {
-            self.0.remove(id);
+            changed |= self.0.remove(id).is_some();
         }
         let zones = ["zones", "zones_added", "zones_changed"]
             .iter()
@@ -148,8 +149,10 @@ impl Zones {
         for zone in zones {
             if self.0.len() < MAX_ZONES || self.0.contains_key(&zone.id) {
                 self.0.insert(zone.id.clone(), zone);
+                changed = true;
             }
         }
+        changed
     }
 
     pub(crate) fn get(&self, id: &str) -> Option<&Zone> {

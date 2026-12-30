@@ -22,10 +22,13 @@ use std::time::Duration;
 
 use ::roon::{Browser, Client, Clock, Extension, Found, Media, Output, Scale, Server, Standing};
 use ::roon::{Event, State as TrackState, Track};
-use futures::{Stream, StreamExt as _};
+use futures::executor::block_on;
+use network::Devices;
+use network::events::Receiver;
 use parking_lot::Mutex;
 use stream_server::{AudioCodec, Container, Profile};
 
+use super::listed::Bell;
 use super::loudness::Loudness;
 use super::roon_servers::RoonServers;
 use super::session::{Core, Remote};
@@ -33,6 +36,7 @@ use super::spawner::Spawner;
 use super::target::{
     Device, Error, Load, Protocol, Session, Shows, State, Status, Subtitles, Target,
 };
+use crate::hooks::changed;
 use crate::time::Seconds;
 
 /// How long a server picked is waited for, to ask it to let Plays in.
@@ -62,21 +66,39 @@ fn profile() -> Profile {
     }
 }
 
-/// The servers connected to, by their ids: those Plays is enabled in, and
-/// those asked to let it in.
+/// The servers found, and those connected to, by their ids: those Plays is
+/// enabled in, and those asked to let it in.
+#[derive(Default)]
+struct Near {
+    found: Devices<Server>,
+    connected: HashMap<String, Client>,
+}
+
+/// What Plays has to do with the servers near.
 struct Clients {
-    connected: Mutex<HashMap<String, Client>>,
+    near: Mutex<Near>,
     servers: Arc<RoonServers>,
     clock: Clock,
+    /// Rung as what they offer changes.
+    bell: Bell,
 }
 
 impl Clients {
+    fn new(servers: Arc<RoonServers>, clock: Clock, bell: Bell) -> Self {
+        Self {
+            near: Mutex::default(),
+            servers,
+            clock,
+            bell,
+        }
+    }
+
     /// Connect to `server`, unless it's connected to where it is.
     fn connect(&self, server: &Server) -> Result<Client, Error> {
         // Read first, as the keychain may ask the user.
         let token = self.servers.token(&server.id);
-        let mut connected = self.connected.lock();
-        if let Some(client) = connected.get(&server.id)
+        let mut near = self.near.lock();
+        if let Some(client) = near.connected.get(&server.id)
             && client.server().address == server.address
         {
             return Ok(client.clone());
@@ -87,17 +109,25 @@ impl Clients {
             server.name.clone(),
         );
         let keep = move |token: &str| servers.keep(&id, &name, token);
-        let clock = self.clock.clone();
-        let client = Client::start_with_clock(server.clone(), extension(), token, keep, clock)
-            .map_err(|err| Error::Failed(err.to_string()))?;
-        let before = connected.insert(server.id.clone(), client.clone());
-        drop(connected);
+        let bell = self.bell.clone();
+        let client = Client::start_with_clock(
+            server.clone(),
+            extension(),
+            token,
+            keep,
+            move || bell.ring(),
+            self.clock.clone(),
+        )
+        .map_err(|err| Error::Failed(err.to_string()))?;
+        let before = near.connected.insert(server.id.clone(), client.clone());
+        drop(near);
         let_go(before);
         Ok(client)
     }
 
     /// Take a server as found, changed or gone.
     fn take(&self, found: Found) {
+        self.near.lock().found.take(found.clone());
         match found {
             Found::Added(server) | Found::Changed(server) => {
                 if self.servers.knows(&server.id)
@@ -108,28 +138,31 @@ impl Clients {
             }
             Found::Removed(server) => {
                 // One that only didn't answer a search is there still.
-                let mut connected = self.connected.lock();
-                let gone = (connected.get(&server.id))
+                let mut near = self.near.lock();
+                let gone = (near.connected.get(&server.id))
                     .is_some_and(|client| client.standing() == Standing::Away);
-                let gone = gone.then(|| connected.remove(&server.id)).flatten();
-                drop(connected);
+                let gone = gone.then(|| near.connected.remove(&server.id)).flatten();
+                drop(near);
                 let_go(gone);
             }
         }
+        // Not before it's connected to: one that lets Plays in would be
+        // offered by itself for a moment, and then as its zones.
+        self.bell.ring();
     }
 
     /// The clients of the servers that aren't forgotten; the others are let
     /// go of.
     fn known(&self) -> Vec<Client> {
-        let mut connected = self.connected.lock();
-        let forgotten: Vec<Client> = connected
+        let mut near = self.near.lock();
+        let forgotten: Vec<Client> = (near.connected)
             .extract_if(|id, client| {
                 client.standing() == Standing::Enabled && !self.servers.knows(id)
             })
             .map(|(_, client)| client)
             .collect();
-        let known = connected.values().cloned().collect();
-        drop(connected);
+        let known = near.connected.values().cloned().collect();
+        drop(near);
         let_go(forgotten);
         known
     }
@@ -150,7 +183,8 @@ fn let_go(clients: impl IntoIterator<Item = Client>) {
 
 /// Finds Roon Servers, and connects to their outputs.
 pub struct RoonTarget {
-    browser: Browser,
+    /// Looking for servers until dropped.
+    _browser: Browser,
     clients: Arc<Clients>,
 }
 
@@ -158,49 +192,44 @@ impl RoonTarget {
     /// Starts to look for servers on all networks of this computer.
     ///
     /// Plays connects to the servers in `servers` as soon as they are found,
-    /// with their stored tokens.
-    pub fn start(servers: Arc<RoonServers>) -> ::roon::Result<Self> {
+    /// with their stored tokens. `bell` rings each time that the servers or
+    /// their zones change.
+    pub fn start(servers: Arc<RoonServers>, bell: Bell) -> ::roon::Result<Self> {
         let (browser, found) = Browser::start()?;
-        Ok(Self::with(browser, found, servers, Clock::system()))
+        let clients = Clients::new(servers, Clock::system(), bell);
+        Self::with(browser, found, clients)
     }
 
     fn with(
         browser: Browser,
-        mut found: impl Stream<Item = Found> + Send + Unpin + 'static,
-        servers: Arc<RoonServers>,
-        clock: Clock,
-    ) -> Self {
-        let clients = Arc::new(Clients {
-            connected: Mutex::default(),
-            servers,
-            clock,
-        });
+        mut found: Receiver<Found>,
+        clients: Clients,
+    ) -> ::roon::Result<Self> {
+        let clients = Arc::new(clients);
         let connecting = Arc::clone(&clients);
         // The keychain may ask the user for a server's token, so that's
         // done apart, as each is found, until the browser goes.
-        let spawned = thread::Builder::new()
+        thread::Builder::new()
             .name("roon servers".into())
             .spawn(move || {
-                futures::executor::block_on(async {
-                    while let Some(found) = found.next().await {
-                        connecting.take(found);
-                    }
-                });
-            });
-        if let Err(err) = spawned {
-            log::warn!("roon: can't connect to servers as they're found: {err}");
-        }
-        Self { browser, clients }
+                while let Some(found) = block_on(found.recv()) {
+                    connecting.take(found);
+                    changed();
+                }
+            })?;
+        Ok(Self {
+            _browser: browser,
+            clients,
+        })
     }
 
     /// Have the server `id` ask the user to enable Plays, which can't play
     /// there yet.
     fn ask_to_enable(&self, id: &str) -> Error {
-        let servers = self.browser.servers();
-        let Some(server) = servers.iter().find(|server| server.id == id) else {
+        let Some(server) = self.clients.near.lock().found.get(id).cloned() else {
             return Error::Gone;
         };
-        let asked = (self.clients.connect(server)).and_then(|client| {
+        let asked = (self.clients.connect(&server)).and_then(|client| {
             client
                 .wait_until_connected(ASKED_WITHIN)
                 .map_err(|err| match err {
@@ -234,7 +263,7 @@ impl Target for RoonTarget {
             clients.iter().find(of).map(Client::standing)
         };
         // One that Plays isn't enabled in, to be asked.
-        let mut devices: Vec<Device> = (self.browser.servers().iter())
+        let mut devices: Vec<Device> = (self.clients.near.lock().found.iter())
             .filter(|server| matches!(standing(server), None | Some(Standing::Asking)))
             .map(|server| device(server.id.clone(), server.name.clone(), server))
             .collect();

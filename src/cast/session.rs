@@ -7,7 +7,7 @@
 
 use std::collections::VecDeque;
 
-use futures::channel::mpsc::Receiver;
+use network::events::Receiver;
 
 use super::target::{Error, State};
 

@@ -23,8 +23,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use airplay::{
-    AudioStream, Browser, Credentials, Device, Pairing, PasswordPairing, PinPairing, PlaybackState,
-    Screen, Sender, VideoSession,
+    AudioStream, Browser, Credentials, Device, Devices, Pairing, PasswordPairing, PinPairing,
+    PlaybackState, Screen, Sender, VideoSession,
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -59,9 +59,13 @@ fn sender() -> Sender {
 }
 
 fn list() -> Result<()> {
-    let (browser, _found) = Browser::start()?;
+    let (_browser, mut found) = Browser::start()?;
     thread::sleep(Duration::from_secs(4));
-    for device in browser.devices() {
+    let mut devices = Devices::default();
+    while let Ok(news) = found.try_recv() {
+        devices.take(news);
+    }
+    for device in devices.iter() {
         println!(
             "{:?} ({}) at {:?}: video {}, sound {}, AirPlay 2 {}, pairing {:?}",
             device.name,
@@ -84,15 +88,15 @@ fn screen(name: &str) -> Result<()> {
 
 /// The receiver called `name`, waited for up to five seconds.
 fn find(name: &str) -> Result<Device> {
-    let (browser, _found) = Browser::start()?;
+    let (_browser, mut found) = Browser::start()?;
     let deadline = Instant::now() + Duration::from_secs(5);
+    let mut devices = Devices::default();
     while Instant::now() < deadline {
-        if let Some(device) = browser
-            .devices()
-            .into_iter()
-            .find(|device| device.name == name)
-        {
-            return Ok(device);
+        while let Ok(news) = found.try_recv() {
+            devices.take(news);
+        }
+        if let Some(device) = devices.iter().find(|device| device.name == name) {
+            return Ok(device.clone());
         }
         thread::sleep(Duration::from_millis(100));
     }

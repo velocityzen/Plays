@@ -737,7 +737,7 @@ fn a_protocol_looks_only_while_its_on(cx: &mut TestAppContext) {
     let last: Rc<RefCell<Weak<FakeTarget>>> = Rc::default();
     let start = {
         let (started, last) = (Rc::clone(&started), Rc::clone(&last));
-        move || {
+        move |_| {
             started.set(started.get() + 1);
             let target = Arc::new(FakeTarget::default());
             target.add("Den TV", Shows::Video);
@@ -745,7 +745,7 @@ fn a_protocol_looks_only_while_its_on(cx: &mut TestAppContext) {
             Ok(target as Arc<dyn Target>)
         }
     };
-    let other = || Ok(Arc::new(FakeTarget::default()) as Arc<dyn Target>);
+    let other = |_| Ok(Arc::new(FakeTarget::default()) as Arc<dyn Target>);
     look_with(&mut cx, Protocol::Fake, false);
     cx.update(|_, cx| {
         cx.set_global(Casting::new(vec![
@@ -820,7 +820,7 @@ fn a_protocol_turned_off_stops_looking_without_holding_up_the_windows(cx: &mut T
     let stopping = Arc::new(Gate::default());
     let start = {
         let (stopping, stopped) = (Arc::clone(&stopping), Arc::clone(&stopped));
-        move || {
+        move |_| {
             let fake = FakeTarget::default();
             fake.add("Den TV", Shows::Video);
             Ok(Arc::new(SlowToStop {
@@ -856,7 +856,7 @@ fn a_protocol_that_cant_look_says_why_and_tries_again_when_turned_on(cx: &mut Te
     let tries = Rc::new(Cell::new(0));
     let start = {
         let tries = Rc::clone(&tries);
-        move || {
+        move |_| {
             tries.set(tries.get() + 1);
             if tries.get() == 1 {
                 Err("can't look: no network".to_owned())

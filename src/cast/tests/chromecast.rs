@@ -214,16 +214,6 @@ fn only_sound_with_an_artist_or_an_album_is_a_song() {
     assert_eq!(song(true, &Tags::titled("News at Ten")), None);
 }
 
-/// Without a test's hooks, Chromecast casting finds no device but those it
-/// looks for.
-#[test]
-fn without_a_tests_hooks_chromecast_finds_no_more() {
-    use crate::hooks::Unhooked;
-
-    assert_eq!(size_of::<Unhooked>(), 0);
-    assert!(Unhooked.found().is_empty());
-}
-
 /// A session with `device`, as casting to it starts one.
 fn session_with(device: &FakeDevice) -> Box<dyn Session> {
     let certificates = Arc::new(Certificates::load(&Folder::default()));

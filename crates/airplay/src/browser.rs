@@ -77,30 +77,31 @@ fn this_computer() -> Vec<IpAddr> {
 /// Finds receivers in the background.
 ///
 /// The search stops when the browser is dropped.
-pub struct Browser(mdns::Browser<AirPlay>);
+pub struct Browser {
+    /// Searches till it's dropped.
+    _search: mdns::Browser<AirPlay>,
+}
 
 impl Browser {
-    /// Starts to search. The returned channel gets a message for each change.
+    /// Starts to search.
+    ///
+    /// The receiver gets each change, however late it reads. Keep a
+    /// [`Devices`](crate::Devices) from them to have a list.
     ///
     /// # Errors
     ///
     /// Returns an error if the network cannot be used, or if a thread cannot
     /// start.
     pub fn start() -> Result<(Self, Receiver<Found>)> {
-        let (browser, found) = mdns::Browser::start()?;
-        Ok((Self(browser), found))
+        let (search, found) = mdns::Browser::start()?;
+        Ok((Self { _search: search }, found))
     }
 
     /// As `start`, with mDNS on `port`: a test's.
     #[cfg(test)]
     pub(crate) fn start_on(port: u16) -> Result<(Self, Receiver<Found>)> {
-        let (browser, found) = mdns::Browser::start_on(port)?;
-        Ok((Self(browser), found))
-    }
-
-    /// Returns the receivers that are known now, sorted by id.
-    pub fn devices(&self) -> Vec<Device> {
-        self.0.devices()
+        let (search, found) = mdns::Browser::start_on(port)?;
+        Ok((Self { _search: search }, found))
     }
 }
 

@@ -19,6 +19,7 @@ pub mod dlna;
 pub mod fake;
 pub mod hls_only;
 mod link;
+pub mod listed;
 mod loudness;
 pub mod pairing;
 pub mod pairing_view;
@@ -37,6 +38,7 @@ use std::time::Duration;
 
 use gpui::{App, BorrowAppContext, Global, Task};
 use media::decoder::{Downloads, OpenedAgain, open_again};
+use network::events::Receiver;
 use peers::Capabilities;
 use stream_server::{Opener, Server};
 
@@ -48,6 +50,8 @@ pub use plays_pairings::{AppPlaysPairings, PlaysPairings};
 pub use roon_servers::{AppRoonServers, RoonServers};
 pub use spawner::Spawner;
 pub use target::{Device, Error, Holds, Protocol, Shows, Target};
+
+use listed::{Bell, Rang};
 
 use crate::hooks::changed;
 use crate::settings::Settings;
@@ -73,8 +77,10 @@ impl Stopping {
     }
 }
 
-/// How often the targets are asked what they have found.
-const DEVICES_POLL: Duration = Duration::from_secs(1);
+/// How long after the first news of a device the list is made again: with
+/// what's heard of others meanwhile, as devices are found many at once, and
+/// what's said of one may change in a moment.
+const DEVICES_SETTLE: Duration = Duration::from_millis(100);
 
 /// Let go of a target that has stopped looking, away from the windows, as
 /// `spawner` says: it waits for its threads to end as it goes, which can
@@ -92,20 +98,24 @@ fn let_go(target: Arc<dyn Target>, spawner: Spawner) {
     }
 }
 
+/// Starts to look for the devices of a protocol, which ring the bell.
+type Start = dyn Fn(Bell) -> Result<Arc<dyn Target>, String>;
+
 /// A protocol, and the function that starts to look for its devices.
 pub struct Looker {
     pub protocol: Protocol,
-    start: Box<dyn Fn() -> Result<Arc<dyn Target>, String>>,
+    start: Box<Start>,
 }
 
 impl Looker {
     /// Creates a looker, which does not look for devices yet.
     ///
-    /// `start` starts to look, and returns the target. If it fails, it returns
-    /// the reason as text for the user.
+    /// `start` starts to look, and returns the target. The target rings the
+    /// bell each time that its devices change. If `start` fails, it returns the
+    /// reason as text for the user.
     pub fn new(
         protocol: Protocol,
-        start: impl Fn() -> Result<Arc<dyn Target>, String> + 'static,
+        start: impl Fn(Bell) -> Result<Arc<dyn Target>, String> + 'static,
     ) -> Self {
         Self {
             protocol,
@@ -140,29 +150,29 @@ pub fn protocols(known: Known) -> Vec<Looker> {
         hls_only,
     } = known;
     vec![
-        Looker::new(Protocol::Chromecast, move || {
-            let target = chromecast::ChromecastTarget::start(Arc::clone(&certificates))
+        Looker::new(Protocol::Chromecast, move |bell| {
+            let target = chromecast::ChromecastTarget::start(Arc::clone(&certificates), bell)
                 .map_err(|err| format!("can't look for Cast devices: {err}"))?;
             Ok(Arc::new(target))
         }),
-        Looker::new(Protocol::Dlna, || {
-            let target = dlna::DlnaTarget::start()
+        Looker::new(Protocol::Dlna, |bell| {
+            let target = dlna::DlnaTarget::start(bell)
                 .map_err(|err| format!("can't look for DLNA renderers: {err}"))?;
             Ok(Arc::new(target))
         }),
-        Looker::new(Protocol::AirPlay, move || {
+        Looker::new(Protocol::AirPlay, move |bell| {
             let target =
-                airplay::AirPlayTarget::start(Arc::clone(&pairings), Arc::clone(&hls_only))
+                airplay::AirPlayTarget::start(Arc::clone(&pairings), Arc::clone(&hls_only), bell)
                     .map_err(|err| format!("can't look for AirPlay receivers: {err}"))?;
             Ok(Arc::new(target))
         }),
-        Looker::new(Protocol::Plays, move || {
-            let target = plays::PlaysTarget::start(Arc::clone(&plays))
+        Looker::new(Protocol::Plays, move |bell| {
+            let target = plays::PlaysTarget::start(Arc::clone(&plays), bell)
                 .map_err(|err| format!("can't look for other Plays: {err}"))?;
             Ok(Arc::new(target))
         }),
-        Looker::new(Protocol::Roon, move || {
-            let target = roon::RoonTarget::start(Arc::clone(&roon))
+        Looker::new(Protocol::Roon, move |bell| {
+            let target = roon::RoonTarget::start(Arc::clone(&roon), bell)
                 .map_err(|err| format!("can't look for Roon Servers: {err}"))?;
             Ok(Arc::new(target))
         }),
@@ -205,6 +215,10 @@ pub struct Casting {
     protocols: Vec<Kept>,
     /// What the targets had found when last asked, by name.
     devices: Vec<Device>,
+    /// Rung by each target as what it has found changes.
+    bell: Bell,
+    /// Hears it, until watched.
+    rung: Option<Receiver<Rang>>,
     /// The stream server, which listens only while a cast has a URL of it.
     server: Arc<Server>,
     /// Where protocols stop looking and pairing goes on.
@@ -238,9 +252,12 @@ impl Casting {
     }
 
     fn serving_on(protocols: Vec<Kept>, address: SocketAddr) -> Self {
+        let (bell, rung) = Bell::new();
         let mut casting = Self {
             protocols,
             devices: Vec::new(),
+            bell,
+            rung: Some(rung),
             server: Arc::new(Server::on(address).with_openers(opener)),
             spawner: Spawner::Threads,
         };
@@ -283,7 +300,7 @@ impl Casting {
                         let_go(target, casting.spawner);
                     }
                 } else if kept.target.is_none() {
-                    let started = (kept.looker.start)();
+                    let started = (kept.looker.start)(casting.bell.clone());
                     if let Err(why) = &started {
                         log::warn!("{why}");
                     }
@@ -377,13 +394,21 @@ impl Casting {
     /// Starts the protocols that are on in Settings, and follows later changes
     /// of Settings.
     ///
-    /// It also updates the list of devices regularly.
+    /// It also updates the list of devices when they change. Call it once.
     pub fn watch(cx: &mut App) {
         Self::look_as_set(cx);
         cx.observe_global::<Settings>(Self::look_as_set).detach();
+        let rung = (cx.try_global::<Self>().is_some())
+            .then(|| cx.global_mut::<Self>().rung.take())
+            .flatten();
+        let Some(mut rung) = rung else {
+            return;
+        };
         cx.spawn(async move |cx| {
-            loop {
-                cx.background_executor().timer(DEVICES_POLL).await;
+            while rung.recv().await.is_some() {
+                cx.background_executor().timer(DEVICES_SETTLE).await;
+                // Heard meanwhile, it's of what the list has then.
+                let _ = rung.try_recv();
                 if cx.update(Self::refresh).is_err() {
                     break;
                 }

@@ -31,10 +31,11 @@ use ::airplay::{
     Browser, Clock, Credentials, Event, Features, PasswordPairing, PinPairing, PlaybackInfo,
     PlaybackState, Screen, Sender, VideoSession,
 };
-use futures::channel::mpsc::Receiver;
+use network::events::Receiver;
 use stream_server::{AudioCodec, Container, FULL_HD, Hdr, Profile, Segments, UHD, VideoCodec};
 
 use super::hls_only::HlsOnly;
+use super::listed::{Bell, Listed};
 use super::pairings::{Pairings, Said};
 use super::session::{Core, Playback, Remote};
 use super::target::{
@@ -50,11 +51,12 @@ pub(crate) const START_LIMIT: Duration = Duration::from_secs(30);
 /// Finds AirPlay receivers that show video, and connects to them.
 pub struct AirPlayTarget {
     /// Looking for receivers until dropped; tests have their fakes instead.
-    browser: Option<Browser>,
+    _browser: Option<Browser>,
+    found: Listed<::airplay::Device>,
     pairings: Arc<Pairings>,
     /// The TVs given HLS alone, as they couldn't play a file as it is.
     hls_only: Arc<HlsOnly>,
-    /// What a test has it find, and keep time by: nothing outside tests.
+    /// What a test has its sessions keep time by: nothing outside tests.
     hooks: Hooked,
 }
 
@@ -62,34 +64,27 @@ impl AirPlayTarget {
     /// Starts to look for receivers on all networks of this computer.
     ///
     /// Connections use the stored `pairings`. The receivers in `hls_only` get
-    /// only HLS.
-    pub fn start(pairings: Arc<Pairings>, hls_only: Arc<HlsOnly>) -> ::airplay::Result<Self> {
-        // What's found is asked for when wanted, so news of it goes unheard.
-        let (browser, _found) = Browser::start()?;
+    /// only HLS. `bell` rings each time that the receivers change.
+    pub fn start(
+        pairings: Arc<Pairings>,
+        hls_only: Arc<HlsOnly>,
+        bell: Bell,
+    ) -> ::airplay::Result<Self> {
+        let (browser, news) = Browser::start()?;
+        let found = Listed::default();
+        found.follow("airplay receivers", news, move || bell.ring())?;
         Ok(Self {
-            browser: Some(browser),
+            _browser: Some(browser),
+            found,
             pairings,
             hls_only,
             hooks: Hooked::default(),
         })
     }
 
-    fn found(&self) -> Vec<::airplay::Device> {
-        let mut found = self
-            .browser
-            .as_ref()
-            .map(Browser::devices)
-            .unwrap_or_default();
-        found.extend(self.hooks.found());
-        found
-    }
-
     /// The receiver `device` is, as found now.
     fn receiver(&self, device: &Device) -> Result<::airplay::Device, Error> {
-        self.found()
-            .into_iter()
-            .find(|found| found.id == device.id)
-            .ok_or(Error::Gone)
+        self.found.get(&device.id).ok_or(Error::Gone)
     }
 }
 
@@ -100,8 +95,7 @@ impl Target for AirPlayTarget {
 
     /// Receivers that show video; speakers are outputs of their own.
     fn devices(&self) -> Vec<Device> {
-        self.found()
-            .into_iter()
+        (self.found.all().into_iter())
             .filter(::airplay::Device::shows_video)
             .filter_map(|receiver| {
                 Some(Device {
@@ -665,11 +659,6 @@ impl Hooks for Unhooked {}
 
 /// What a test has AirPlay casting find, and keep time by.
 trait Hooks {
-    /// The receivers found besides those looked for: none.
-    fn found(&self) -> Vec<::airplay::Device> {
-        Vec::new()
-    }
-
     /// Connect to `receiver`, verified with `credentials`, as `sender`:
     /// the session going by the system's clock.
     fn connect(

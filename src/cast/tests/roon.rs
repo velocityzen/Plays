@@ -110,6 +110,30 @@ fn asked<const N: usize>(fake: &FakeServer, name: &str, field: &str) -> [Value; 
     asked.try_into().expect("asked no more often")
 }
 
+/// What a server offers changes with nothing asking for it: the bell rings
+/// as it lets Plays in, as its zones change, and as it's lost.
+#[test]
+fn the_bell_rings_as_what_a_server_offers_changes() {
+    let fake = FakeServer::start();
+    let (bell, mut rung) = Bell::new();
+    let clock = Clock::stepped(Instant::now());
+    let target = RoonTarget::ringing_at(fake.queried_at(), servers(), clock, bell);
+    let mut offers = |wanted: &[&str]| {
+        while names(&target) != wanted {
+            assert!(network::events::wait(&mut rung).is_some());
+        }
+    };
+    offers(&["Fake Server"]);
+    let refused = target.connect(&target.devices()[0]).err();
+    assert_eq!(refused, Some(Error::NotEnabled));
+    fake.enable();
+    offers(&["Living Room"]);
+    fake.set_zones(vec![zone("den", "Den", OUTPUT, 5.0)]);
+    offers(&["Den"]);
+    fake.drop_connection();
+    offers(&[]);
+}
+
 #[test]
 fn a_server_is_a_device_till_plays_is_enabled_there_then_its_zones_are() {
     let fake = FakeServer::start();

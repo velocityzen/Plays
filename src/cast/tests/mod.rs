@@ -1,5 +1,7 @@
+use std::cell::RefCell;
 use std::io::{Read, Write};
 use std::net::TcpStream;
+use std::rc::Rc;
 
 use super::*;
 
@@ -49,6 +51,54 @@ fn devices_of_a_protocol_sharing_a_name_are_told_apart_by_address() {
 #[test]
 fn the_stream_server_doesnt_listen_until_a_cast_needs_it() {
     assert_eq!(Casting::local(Vec::new()).server.listening(), []);
+}
+
+/// A device shows once its target rings, a moment after: nothing asks for
+/// it before, however long that is.
+#[gpui::test]
+fn devices_are_listed_as_their_target_rings(cx: &mut gpui::TestAppContext) {
+    let (_, mut cx) = crate::testing::start(cx);
+    let network = fake::FakeTarget::default();
+    let bells = Rc::new(RefCell::new(None));
+    let start = {
+        let (network, bells) = (network.clone(), Rc::clone(&bells));
+        move |bell| {
+            bells.replace(Some(bell));
+            Ok(Arc::new(network.clone()) as Arc<dyn Target>)
+        }
+    };
+    cx.update(|_, cx| {
+        cx.set_global(Casting::new(vec![Looker::new(Protocol::Fake, start)]));
+        Casting::watch(cx);
+    });
+    let bell = bells.take().expect("looking");
+    let mut after = |time: Duration| -> Vec<String> {
+        cx.run_until_parked();
+        cx.executor().advance_clock(time);
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let devices = Casting::devices(cx).iter();
+            devices.map(|device| device.name.clone()).collect()
+        })
+    };
+
+    let den = network.add("Den", Shows::Video);
+    let day = Duration::from_secs(24 * 60 * 60);
+    assert!(after(day).is_empty(), "it didn't ring");
+    bell.ring();
+    assert_eq!(after(DEVICES_SETTLE), ["Den"]);
+
+    // Those found together show together.
+    for name in ["Attic", "Kitchen"] {
+        network.add(name, Shows::Sound);
+        bell.ring();
+    }
+    assert_eq!(after(DEVICES_SETTLE / 2), ["Den"]);
+    assert_eq!(after(DEVICES_SETTLE), ["Attic", "Den", "Kitchen"]);
+
+    network.remove(&den);
+    bell.ring();
+    assert_eq!(after(DEVICES_SETTLE), ["Attic", "Kitchen"]);
 }
 
 /// Work that waits goes on threads of its own where casting isn't set up

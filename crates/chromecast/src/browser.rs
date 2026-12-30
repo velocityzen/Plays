@@ -39,25 +39,26 @@ impl Protocol for Cast {
 /// Finds devices in the background.
 ///
 /// The search stops when the browser is dropped.
-pub struct Browser(mdns::Browser<Cast>);
+pub struct Browser {
+    /// Searches till it's dropped.
+    _search: mdns::Browser<Cast>,
+}
 
 impl Browser {
-    /// Starts to search. The returned channel gets a message for each change.
+    /// Starts to search.
+    ///
+    /// The receiver gets each change, however late it reads. Keep a
+    /// [`Devices`](crate::Devices) from them to have a list.
     ///
     /// # Errors
     ///
     /// Returns an error if mDNS or a thread cannot start.
     pub fn start() -> Result<(Self, Receiver<Found>)> {
-        let (browser, found) = mdns::Browser::start().map_err(|err| match err {
+        let (search, found) = mdns::Browser::start().map_err(|err| match err {
             mdns::Error::Mdns(err) => Error::protocol(err.to_string()),
             mdns::Error::Io(err) => Error::Io(err),
         })?;
-        Ok((Self(browser), found))
-    }
-
-    /// Returns the devices that are known now, sorted by id.
-    pub fn devices(&self) -> Vec<Device> {
-        self.0.devices()
+        Ok((Self { _search: search }, found))
     }
 }
 

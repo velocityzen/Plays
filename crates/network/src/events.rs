@@ -1,50 +1,173 @@
-//! A channel for events, with a limit on how many can wait.
+//! A channel for events, with a limit on the memory that it uses.
 //!
-//! A device can send more events than the program reads. To protect the
-//! memory, new events are discarded while too many wait. The last event says
-//! how the source ended, so it always arrives.
+//! A device can send more events than the program reads. There are three ways
+//! to send an event:
+//!
+//! - [`Events::send`] discards the event while too many wait.
+//! - [`Events::tell`] is for [`News`], which carries state. News never gets
+//!   lost. News about a thing joins the news about the same thing that still
+//!   waits, so a slow reader does not use more and more memory.
+//! - [`Events::last`] sends the last event, which says how the source ended. It
+//!   always arrives.
 
-#[cfg(any(test, feature = "testing"))]
-use std::future::Future;
-#[cfg(any(test, feature = "testing"))]
+use std::collections::VecDeque;
+use std::future::poll_fn;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex};
+use std::sync::mpsc::TryRecvError;
+use std::sync::{Arc, Mutex, MutexGuard};
 #[cfg(any(test, feature = "testing"))]
-use std::task::{Context, Poll, Wake, Waker};
+use std::task::Wake;
+use std::task::{Context, Poll, Waker};
 #[cfg(any(test, feature = "testing"))]
 use std::thread::{self, Thread};
 
-pub use futures_channel::mpsc::Receiver;
-use futures_channel::mpsc::{Sender, channel};
+use futures_core::Stream;
 
 use crate::lock;
 
-/// The number of events that can wait. The last event does not count.
+/// The number of events that can wait, after which [`Events::send`] discards
+/// new ones.
 pub const MAX_WAITING: usize = 64;
+
+/// An event that carries state, so it must not get lost.
+pub trait News: Sized {
+    /// Returns `true` if `other` is about the same thing, such as the same
+    /// device.
+    fn is_about_the_same(&self, other: &Self) -> bool;
+
+    /// Joins this event with a newer event about the same thing.
+    ///
+    /// The result leads to the same state as both events, one after the other.
+    /// Returns `None` if the newer event undoes this one.
+    fn then(self, newer: Self) -> Option<Self>;
+}
+
+/// Whether events are sent and read.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Sending {
+    Open,
+    /// The receiver is gone, so nothing sent is kept.
+    Unheard,
+    /// The last event was sent, or nothing is left to send any.
+    Ended,
+}
+
+/// What the senders and the receiver share.
+struct Waiting<T> {
+    events: VecDeque<T>,
+    sending: Sending,
+    /// Woken for the next event, once the receiver found none.
+    reader: Option<Waker>,
+}
+
+/// The events of one source, as its senders and its receiver change them.
+struct Queue<T>(Mutex<Waiting<T>>);
+
+impl<T> Queue<T> {
+    fn new() -> Self {
+        Self(Mutex::new(Waiting {
+            events: VecDeque::new(),
+            sending: Sending::Open,
+            reader: None,
+        }))
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Waiting<T>> {
+        lock(&self.0)
+    }
+}
+
+/// Ends the events with the last of their senders.
+struct Source<T>(Arc<Queue<T>>);
+
+impl<T> Drop for Source<T> {
+    fn drop(&mut self) {
+        let reader = {
+            let mut waiting = self.0.lock();
+            waiting.sending = Sending::Ended;
+            waiting.reader.take()
+        };
+        wake(reader);
+    }
+}
 
 /// The sending side of the channel. You can clone it.
 ///
-/// While [`MAX_WAITING`] events wait, new events are discarded. After the
-/// last event, no more events are sent.
-pub struct Events<T>(Arc<Mutex<Option<Sender<T>>>>);
+/// After the last event, no more events are sent.
+pub struct Events<T>(Arc<Source<T>>);
 
-/// Creates a channel for events. The receiver ends after the last event.
+/// Creates a channel for events. The receiver ends after the last event, or
+/// when all senders are gone.
 pub fn events<T>() -> (Events<T>, Receiver<T>) {
-    // A sender has a place of its own past the channel's buffer.
-    let (sender, receiver) = channel(MAX_WAITING - 1);
-    (Events(Arc::new(Mutex::new(Some(sender)))), receiver)
+    let queue = Arc::new(Queue::new());
+    let source = Source(Arc::clone(&queue));
+    (Events(Arc::new(source)), Receiver(queue))
+}
+
+/// Wake `reader`, if it waits: with the events let go of, as it reads them.
+fn wake(reader: Option<Waker>) {
+    if let Some(reader) = reader {
+        reader.wake();
+    }
 }
 
 impl<T> Events<T> {
+    /// Have `change` add an event to those that wait, while they are sent and
+    /// read, and wake the receiver. `change` gives back an event it discards,
+    /// to be dropped once the lock is let go of. Whether it took it.
+    fn add(&self, change: impl FnOnce(&mut VecDeque<T>) -> Option<T>) -> bool {
+        let (discarded, reader) = {
+            let mut waiting = (self.0.0).lock();
+            if waiting.sending != Sending::Open {
+                return false;
+            }
+            (change(&mut waiting.events), waiting.reader.take())
+        };
+        wake(reader);
+        discarded.is_none()
+    }
+
     /// Sends `event`.
     ///
-    /// Returns `false` if the event was discarded. This happens when too many
-    /// events wait, when the last event was already sent, or when the receiver
-    /// is gone.
+    /// Returns `false` if the event was discarded. This happens when
+    /// [`MAX_WAITING`] events wait, when the last event was already sent, or
+    /// when the receiver is gone.
     pub fn send(&self, event: T) -> bool {
-        lock(&self.0)
-            .as_mut()
-            .is_some_and(|sender| sender.try_send(event).is_ok())
+        self.add(|events| {
+            if events.len() >= MAX_WAITING {
+                return Some(event);
+            }
+            events.push_back(event);
+            None
+        })
+    }
+
+    /// Sends `news`, no matter how many events wait.
+    ///
+    /// If older news about the same thing still waits, both become one event,
+    /// which takes the place of the older one. The number of events that wait
+    /// is thus limited by the number of things that they are about.
+    ///
+    /// Returns `false` if the last event was already sent, or if the receiver
+    /// is gone.
+    pub fn tell(&self, news: T) -> bool
+    where
+        T: News,
+    {
+        self.add(|events| {
+            let older = events
+                .iter()
+                .position(|waiting| waiting.is_about_the_same(&news));
+            match older.and_then(|at| Some((at, events.remove(at)?))) {
+                Some((at, older)) => {
+                    if let Some(joined) = older.then(news) {
+                        events.insert(at, joined);
+                    }
+                }
+                None => events.push_back(news),
+            }
+            None
+        })
     }
 
     /// Sends `event` as the last event, no matter how many events wait.
@@ -52,24 +175,91 @@ impl<T> Events<T> {
     /// Returns `false` if a last event was already sent, or if the receiver is
     /// gone.
     pub fn last(&self, event: T) -> bool {
-        // Held till it's sent: once they ended (`ended`), it's there.
-        let mut sender = lock(&self.0);
-        let Some(sender) = sender.take() else {
-            return false;
+        let reader = {
+            let mut waiting = (self.0.0).lock();
+            let before = waiting.sending;
+            // At once with the event: once they ended (`ended`), it's there.
+            waiting.sending = Sending::Ended;
+            if before != Sending::Open {
+                return false;
+            }
+            waiting.events.push_back(event);
+            waiting.reader.take()
         };
-        // A sender of its own has room for one, however many wait.
-        sender.clone().try_send(event).is_ok()
+        wake(reader);
+        true
     }
 
     /// Returns `true` if the last event was sent.
     pub fn ended(&self) -> bool {
-        lock(&self.0).is_none()
+        (self.0.0).lock().sending == Sending::Ended
     }
 }
 
 impl<T> Clone for Events<T> {
     fn clone(&self) -> Self {
         Self(Arc::clone(&self.0))
+    }
+}
+
+/// The receiving side of the channel.
+///
+/// It is a [`Stream`] of the events.
+pub struct Receiver<T>(Arc<Queue<T>>);
+
+impl<T> Receiver<T> {
+    /// Returns the next event that waits. This does not wait for one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TryRecvError::Empty`] if no event waits, and
+    /// [`TryRecvError::Disconnected`] if no more events come.
+    pub fn try_recv(&mut self) -> Result<T, TryRecvError> {
+        let mut waiting = self.0.lock();
+        match waiting.events.pop_front() {
+            Some(event) => Ok(event),
+            None if waiting.sending == Sending::Ended => Err(TryRecvError::Disconnected),
+            None => Err(TryRecvError::Empty),
+        }
+    }
+
+    /// Waits for the next event. Returns `None` if no more events come.
+    pub async fn recv(&mut self) -> Option<T> {
+        poll_fn(|context| self.poll(context)).await
+    }
+
+    fn poll(&mut self, context: &Context<'_>) -> Poll<Option<T>> {
+        let mut waiting = self.0.lock();
+        match waiting.events.pop_front() {
+            Some(event) => Poll::Ready(Some(event)),
+            None if waiting.sending == Sending::Ended => Poll::Ready(None),
+            None => {
+                waiting.reader = Some(context.waker().clone());
+                Poll::Pending
+            }
+        }
+    }
+}
+
+impl<T> Stream for Receiver<T> {
+    type Item = T;
+
+    fn poll_next(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Option<T>> {
+        self.get_mut().poll(context)
+    }
+}
+
+impl<T> Drop for Receiver<T> {
+    fn drop(&mut self) {
+        // Let go of with the lock given back, as an event may hold a sender.
+        let _unread = {
+            let mut waiting = self.0.lock();
+            if waiting.sending == Sending::Open {
+                waiting.sending = Sending::Unheard;
+            }
+            waiting.reader = None;
+            std::mem::take(&mut waiting.events)
+        };
     }
 }
 
@@ -94,11 +284,10 @@ impl Wake for Unpark {
 #[cfg(any(test, feature = "testing"))]
 pub fn wait<T>(receiver: &mut Receiver<T>) -> Option<T> {
     let waker = Waker::from(Arc::new(Unpark(thread::current())));
-    let mut context = Context::from_waker(&waker);
-    let mut next = receiver.recv();
+    let context = Context::from_waker(&waker);
     loop {
-        match Pin::new(&mut next).poll(&mut context) {
-            Poll::Ready(event) => return event.ok(),
+        match receiver.poll(&context) {
+            Poll::Ready(event) => return event,
             // Woken as one comes, or for nothing, it looks again.
             Poll::Pending => thread::park(),
         }
