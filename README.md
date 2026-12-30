@@ -25,106 +25,95 @@ GPU-accelerated UI framework of Zed.
 
 ### Playback
 
-- It plays files and folders side by side in a grid, or one after another as a playlist
-- Playlist files (`.m3u`, `.m3u8`, `.pls`), on disk or over HTTP
-- A playlist window (⇧P): you can play any file in it, pick several files to drag into order or remove, add files, add or paste URLs and paths, and save the playlist as an `.m3u8`
-- Playlist rows show the title, artist, album, track, disc and year from each file's tags, in a ready format or by your own pattern
-- Gapless: sound files in a playlist play with no gap between them
-- Streams: HTTP(S), HLS, DASH, RTMP and RTSP. You can pause a live stream and seek back in it. An HLS stream starts where it asks to
-- Open URL takes many URLs and paths at once, one a line or separated by commas
-- Speed from 0.25× to 4×, with no change to the pitch of the sound
-- Volume up to 200%, or up to a maximum that you set, with a limiter that keeps loud moments from distorting
-- Night mode makes loud parts quieter and quiet parts louder. Dialogue boost makes the center channel of 5.1 and 7.1 sound louder. Each file keeps both
-- The same loudness for every file, from its ReplayGain or R128 tags, or measured. A setting turns it on for new files
-- An equalizer with 10 bands and presets. The one in Settings is for all files. A file can have its own instead: open its window with ⌘E, turn it on or off with ⌥⌘E. You hear each change at once
-- Equalizer presets: change or delete those that Plays comes with, save your own, or load them from files of Equalizer APO (such as those of AutoEq), Winamp, foobar2000 and EasyEffects
-- Skip silence plays the pauses in the sound at 4 times the speed, with the picture. Each file keeps this
-- The keys 1 to 9 seek to 10% to 90% of the file
-- Loop (`L`) repeats the file. A-B Loop (⇧L) repeats the part between two points: `;` sets A, `'` sets B, and ⌥⇧L clears both. You can drag the points on the seek bar
-- Save Clip saves the part between A and B as a file of its own: as it is, or exactly from A to B on a hardware encoder
-- Two fingers on a trackpad: up and down change the volume, left and right seek. A mouse wheel does the same
-- Frame-accurate scrubbing and frame stepping
 - Hardware decoding: VideoToolbox on macOS, and VA-API, NVDEC or VDPAU on Linux
-- Chapters, and Skip Intro, Skip Credits and Next Episode, Binge Mode
-- Saves your progress and adjustments for files and streams. Settings can clear them for all files
-- Media keys, the buttons of headphones, and the media controls of the system: Now Playing on macOS, and MPRIS on Linux
-- Sexy Music Mode for audio files
-- Controls for every block in a window, or in every window, at once
-- [Lua scripts](docs/lua.md)
-
-### Windows and blocks
-
-- Drag a block to another window, or give it its own window
-- Float a block over the others in its window (⌥⌘F): drag it anywhere, resize it by its edges, or drag it with ⌥ to put it back
-- Move between blocks and windows with the keyboard: ⌘1 to ⌘9 go to the blocks of a window, and ⌥⌘1 to ⌥⌘9 to the windows
-- Lock a window to its media: resized, it keeps the shape of its videos, with no black bars
-- Name blocks and windows
-- Open windows come back at launch, paused, with their blocks and playlists, also after an update or a crash
-- Float on top, always or only during playback
-- Keeps running with no window open, as you set: an icon in the menu bar controls it, and it can leave the Dock (macOS)
-- The menu of the Dock icon has the same controls as the menu bar icon (macOS)
-- Video only (`H` Hide _all_ of UI): no panel and no window buttons
-- Picture in Picture (macOS 26 and later)
-- Quick Look: the space key in Finder plays MKV, WebM, AVI, M4V and other formats, with menus for the tracks and the speed, and a badge for HDR. macOS shows MP4 and MOV with its own viewer (macOS)
-- Quick Look plays FLAC, MP3, M4A, WAV and other sound files with Plays too, if Plays is the default player for their format. The preview shows the cover, title, artist and album (macOS)
-- Get Info in Finder shows the codecs, the size, the HDR formats and the tracks of MKV, WebM, AVI and other files that macOS cannot read. With a setting in Playback, which is off at first, Plays also writes them into each MP4, MOV, M4V, 3GP and MPG file that it opens, so that Finder shows them there too (macOS)
+- Streams: HTTP(S), HLS, DASH, RTMP and RTSP. You can pause a live stream and seek back in it. An HLS stream starts at the position that its playlist gives
+- Frame-accurate scrubbing and frame stepping
+- Speed from 0.25× to 4×, with no change to the pitch of the sound
+- Plays saves your progress and adjustments for files and streams. You can clear them for all files in Settings
+- Chapters, Skip Intro, Skip Credits, Next Episode and Binge Mode
+- Media keys, headphone buttons, and the media controls of the system (Now Playing on macOS, MPRIS on Linux)
+- Loop (`L`) repeats the file. A-B Loop (⇧L) repeats the part between two points: `;` sets A, `'` sets B, and ⌥⇧L clears both. Save selected part as a file with or without reencoding
+- Skip silence plays the pauses in the sound at 4 times the speed, with the picture.
+- Playlists: files and folders play one after another. Plays also opens playlist files (`.m3u`, `.m3u8`, `.pls`), on disk or over HTTP
+- A playlist window (⇧P) with files and urls
+- Open URL takes many URLs and paths at once
+- Sexy Music Mode for audio files with gapless playback and vizualizations
 
 ### Picture
 
-- HDR10, HDR10+, HLG and Dolby Vision: brighter than SDR white on macOS, and tone mapped on other systems
-- Auto tone mapping: HDR10+ and Dolby Vision use their own curves for each scene, and Dolby Vision uses its trims too. The colors of Dolby Vision change from the gamut of its mastering display to the gamut of the screen. Other HDR video uses BT.2390. Or pick one of the curves of Plays for each block, with B and Shift+B: BT.2390, Dolby static or Reinhard
-- Rotate, flip, aspect ratio and crop. Bars cut crops Dolby Vision to the picture of each shot, without the black bars that its level 5 gives
+- HDR10, HDR10+, HLG and Dolby Vision. Plays tone maps HDR (fits its brightness to SDR)
+- Automatic tone mapping. HDR10+ and Dolby Vision use their own curves for each scene, and Dolby Vision also uses its trims. Other HDR video uses BT.2390
+- Plays converts the colors of Dolby Vision from the gamut (range of colors) of the mastering display to the gamut of the screen
 - Gamma for SDR and for HDR
-- Fit or fill
+- Fit or fill, Rotate, flip, aspect ratio and crop
 - Upscaling: smooth, sharp, or nearest neighbor for pixel art, set for each block
-- Deinterlacing (a frame for each field), deblocking and debanding (light or strong) on the GPU, set for each block, also in re-encoded casts
-- Video with alpha (for example, ProRes 4444) over a checkerboard, a color, or what is behind the window
+- Deinterlacing (a frame for each field), deblocking and debanding (light or strong) on the GPU, set for each block
+- Video with alpha, or transparency (for example, ProRes 4444), over a checkerboard, a color, or what is behind the window
 
 ### Tracks and subtitles
 
-- Text subtitles (SRT, ASS, WebVTT, MP4 timed text, TTML, SAMI, MicroDVD, SubViewer, MPL2 and more), with the style and position
+- Text subtitles (SRT, ASS, WebVTT, MP4 timed text, TTML, SAMI, MicroDVD, SubViewer, MPL2 and more), with their style and position
 - Bitmap subtitles (PGS, VobSub, DVB), and a choice to show forced subtitles only
 - Closed captions (CEA-608 and CEA-708)
-- Subtitle files beside the video, also in legacy encodings
-- Subtitle and sound files that you add from anywhere, kept with the video
+- External Subtitle and Sound tracks
 - Preferred audio and subtitle languages
-- Subtitles for a line that you missed: they show for a while after you go back
-- Audio and subtitle delay, kept for the next file
-- Subtitles synced to the speech in the sound, also subtitles timed for another frame rate
+- Audio and subtitle delay
+- Subtitles synced to the speech in the sound, even if their times are for another frame rate
+
+### Windows and blocks
+
+- Files and folders side by side in a grid, each in its own block. Drag a block to another window, or give it its own window
+- Controls that change every block in a window, or in every window, at once
+- Move between blocks and windows with the keyboard. ⌘1 to ⌘9 go to the blocks of a window, and ⌥⌘1 to ⌥⌘9 go to the windows
+- Float a block over the others in its window (⌥⌘F). Drag the block to move it, or drag its edges to resize it. To put it back, drag it with ⌥
+- Name blocks and windows for scripting
+- Float a window on top of other windows, always or only during playback
+- Picture in Picture (macOS 26 and later)
+- Video only (`H`) hides _all_ of the UI: every panel and the window buttons
+- Quick Look: the space key in Finder plays MKV, WebM, AVI, M4V and other formats. The preview has menus for the tracks and the speed, and a badge for HDR. macOS shows MP4 and MOV with its own viewer (macOS)
+- If Plays is the default player for a sound format, Quick Look plays that format with Plays too. This includes FLAC, MP3, M4A and WAV. The preview shows the cover, title, artist and album (macOS)
+- Get Info in Finder shows the codecs, size, HDR formats and tracks of files that macOS cannot read, such as MKV, WebM and AVI (macOS)
+- Get Info can show the same details for MP4, MOV, M4V, 3GP and MPG files. For this, Plays writes the details into each of these files that it opens. The setting is in Settings → Playback, and it is off by default (macOS)
 
 ### Screens and sound
 
 - Full screen on any screen. You can black out the other screens
-- In full screen, the screen can refresh in step with the video
+- In full screen, the refresh rate of the screen can match the video
+- Volume up to 200%, or up to a maximum that you set. A limiter prevents distortion in loud moments
 - An output device for the app, and for each block
-- The sound of a window follows it to a screen with speakers, as you set for each screen
 - AirPlay speakers as outputs
 - If you pick Bluetooth headphones, Plays connects them (macOS)
+- When you move a window to a screen with speakers, its sound can move there too. You set this for each screen
+- An equalizer with 10 bands and presets. The equalizer in Settings is for all files, but a file can have its own. ⌘E opens the equalizer of a file, and ⌥⌘E turns it on or off.
+- Equalizer presets: you can change or delete the built-in presets, and save your own. Plays also loads the preset files of Equalizer APO (for example, from AutoEq), Winamp, foobar2000 and EasyEffects
+- The same loudness for every file. Plays reads the loudness from the ReplayGain or R128 tags, or measures it. A setting turns this on for new files
+- Night mode makes loud parts quieter and quiet parts louder. Plays keeps this for each file
+- Dialogue boost makes the center channel of 5.1 and 7.1 sound louder. Plays keeps this for each file
 
 ### Casting
 
 - Chromecast, Google TV, Nest, DLNA, Apple TV and TVs with AirPlay
-- Another Plays on the network, which gets each file as it is, over TLS
-- The outputs of a Roon Server, for music
-- Plays sends files as they are, repackaged or re-encoded, as the device needs
-- HDR10, HLG and Dolby Vision to devices that show them, fitted to SDR for other devices
-- Over HLS, lighter versions of the video for the device to pick from
 - Casts keep subtitles, delays, picture adjustments and sound effects
+- HDR10, HLG and Dolby Vision for devices that show them. For other devices, Plays tone maps the video to SDR
+- You can cast only the sound of a video to a speaker, while its picture plays on this computer
+- Another Plays on the network, which gets each file without changes, over TLS
+- The outputs of a Roon Server, for music
+- Over HLS, Plays also offers versions of the video with a lower bandwidth, and the device picks one
 - The seek bar shows how far a TV with AirPlay loaded the video
-- The sound of a video to a speaker, while its picture plays on this computer
 
-### And
+### Other
 
-- Screenshots at full resolution, saved or copied, with HDR as 16-bit PNG and alpha kept in PNG
-- A console with format, streams, decoder, dropped frames and A/V offset
+- You can make Plays the default player
+- Plays updates itself
+- Screenshots at full resolution, saved or copied. Plays saves HDR as 16-bit PNG, and PNG keeps alpha
 - Command palette (`⇧⌘P`) and Go to (`⌘P`), and shortcuts that you can change: [docs/keyboard.md](docs/keyboard.md)
-- The `plays` command line, and AppleScript and Shortcuts on macOS
-- Settings in a JSON file that you can export, import and reset
 - A Settings window that you can use with the keyboard only
+- Settings in a JSON file that you can export, import and reset
+- The `plays` command line, and AppleScript and Shortcuts on macOS
+- [Lua scripts](docs/lua.md)
+- A console that shows the format, streams, decoder, dropped frames and A/V offset
 - No animations while the system is set to reduce motion
-- Plays as the default player
 - The app icon in one of ten colors
-- Updates itself
 
 ## Getting Plays
 
@@ -141,23 +130,24 @@ brew install --cask velocityzen/tap/plays
 
 Plays updates itself, so `brew upgrade` skips it unless you add `--greedy`.
 
-Or download `Plays-VERSION-macos-aarch64.dmg` from [Releases](https://github.com/velocityzen/Plays/releases/latest). It is signed and notarized. Open it. Then drag Plays to Applications.
+Or download `Plays-VERSION-macos-aarch64.dmg` from [Releases](https://github.com/velocityzen/Plays/releases/latest). It is signed and notarized. Open the file, and then drag Plays to Applications.
 
 ### Linux
 
-Download `Plays-VERSION-linux-x86_64.tar.gz`, or `linux-aarch64`, from [Releases](https://github.com/velocityzen/Plays/releases/latest). It is for Ubuntu 24.04 and newer distributions:
+Plays is for Ubuntu 24.04 and newer distributions. Download `Plays-VERSION-linux-x86_64.tar.gz`, or `linux-aarch64` for ARM, from [Releases](https://github.com/velocityzen/Plays/releases/latest). Then run these commands in the folder of the download. For ARM, replace `x86_64` with `aarch64`:
 
 ```bash
 tar -xzf Plays-*-linux-x86_64.tar.gz
 Plays-*-linux-x86_64/install
 ```
 
-`install` puts `plays` in `~/.local/bin`, with its desktop file and icons. `--uninstall` removes them. Plays needs a Vulkan driver, OpenSSL, libva and libvdpau. For hardware decoding, it also needs the VA-API driver for your GPU, or the NVIDIA driver.
+`install` puts `plays` in `~/.local/bin`, and also installs its desktop file and icons. To remove them, run `Plays-*-linux-x86_64/install --uninstall`.
+
+Plays needs a Vulkan driver, OpenSSL, libva and libvdpau. For hardware decoding, it also needs the VA-API driver for your GPU, or the NVIDIA driver.
 
 ### Nix
 
-On Linux, these commands give only `plays`, without the desktop file and
-icons:
+On Linux, these commands give only `plays`, without the desktop file and icons. The first command runs Plays, and the second installs it:
 
 ```bash
 nix run github:velocityzen/Plays -- video.mp4
@@ -175,18 +165,17 @@ See [CONTRIBUTING.md](CONTRIBUTING.md#building).
 - Settings are in `~/Library/Application Support/plays/settings.json` on macOS and in `~/.config/plays/settings.json` on Linux.
 - All equalizer presets are in the folder `equalizer-presets` beside `settings.json`, each in a `.txt` file. A file that you copy there is a preset too.
 - Only one Plays runs at a time. `plays FILE…` gives the files to the running Plays.
-- To send a log of a cast that fails, quit Plays and start it from a terminal. On Linux, use `plays` instead of the path. The log goes to `plays.log`.
+- If a cast fails, you can send a log of it. Quit Plays, and then start it from a terminal with this command. On Linux, use `plays` instead of the path. The log goes to `plays.log`.
 
   ```bash
   RUST_LOG=plays=info,plays::cast=debug,airplay=debug,stream_server=debug /Applications/Plays.app/Contents/MacOS/plays 2> plays.log
   ```
 
-- Plays updates itself only where it owns its install. It does not update a
-  build in `target/` or a copy that a Linux package manager installed.
+- Plays updates itself only where it owns its install. It does not update a build in `target/` or a copy that a Linux package manager installed.
 
 ## Command line
 
-The command line is off until you turn it on in Settings → Command Line. Then any program of yours can run the commands of Plays. On macOS, Plays → Install Command Line Tool puts `plays` in `/usr/local/bin`.
+The command line is off until you turn it on in Settings → Command Line. Then any program that you run can control Plays. On macOS, Plays → Install Command Line Tool puts `plays` in `/usr/local/bin`.
 
 ```bash
 plays ls                                        # windows, each with its blocks
@@ -209,7 +198,7 @@ plays actions flip                              # commands with flip in id or ti
   - 1: failed
   - 2: bad command line
   - 3: nothing has that name
-  - 4: no running Plays to ask
+  - 4: Plays is not running
   - 5: command line control is off
   - 6: no answer in time
 - [docs/commands.md](docs/commands.md): every command and event
@@ -232,7 +221,7 @@ mkdir ($nu.user-autoload-dirs | first); plays completions nushell | save -f ($nu
 
 ### AppleScript and Shortcuts
 
-The same setting allows them, and both can run any command by its id.
+The setting in Settings → Command Line also turns on AppleScript and Shortcuts. Both can run any command by its id.
 
 ```applescript
 tell application "Plays"
@@ -245,8 +234,8 @@ tell application "Plays"
 end tell
 ```
 
-- Script Editor shows every verb and property: File → Open Dictionary → Plays
-- Actions in Shortcuts, in Spotlight and for Siri, on macOS 13 or later: Open File or URL, Play, Pause, Go to Time, Set Volume, Take Screenshot, Get What Plays Now, Run Command
+- To see every verb and property, open File → Open Dictionary → Plays in Script Editor
+- On macOS 13 or later, Shortcuts, Spotlight and Siri have these actions: Open File or URL, Play, Pause, Go to Time, Set Volume, Take Screenshot, Get What Plays Now, Run Command
 
 ## Limitations
 
@@ -255,20 +244,19 @@ For what platforms, devices and protocols do not allow, see [docs/failures.md](d
 For the parts of each casting protocol that Plays supports, see [docs/airplay.md](docs/airplay.md), [docs/googlecast.md](docs/googlecast.md), [docs/dlna.md](docs/dlna.md) and [docs/roon.md](docs/roon.md).
 
 - On Linux, Plays tone maps HDR to SDR. It does not send HDR to an HDR screen there yet.
-- On Linux, Plays copies frames decoded on the GPU back from the GPU to draw them. If you play many large videos, lower Settings → Video → Resolution limit.
-- On Linux, a window sent to a TV keeps its sound.
-- Casting re-encodes video only with a hardware encoder.
-- On macOS, a cast that Plays re-encodes as HDR10 carries no mastering display or MaxCLL. FFmpeg's VideoToolbox encoder writes none.
+- On Linux, when the GPU decodes a frame, Plays copies the frame out of the GPU before it draws it. If you play many large videos, lower Settings → Video → Resolution limit.
+- On Linux, when you send a window to a TV, its sound does not move to the TV.
+- Plays re-encodes video for a cast only with a hardware encoder.
+- On macOS, a cast that Plays re-encodes as HDR10 has no mastering display or MaxCLL metadata. The VideoToolbox encoder of FFmpeg does not write it.
 - When Plays casts SubRip, SAMI and CEA-608 subtitles as text, they lose their exact positions. They keep only the third of the picture and the side that they are on.
 - When Plays repackages Dolby Vision, it keeps the Dolby Vision signaling only in HLS of fragmented MP4. Otherwise, Plays sends it as HDR10 or HLG.
 - Plays cannot play through several AirPlay speakers as a group.
-- Plays knows a Chromecast by the key that it proves the first time. It does not make sure that the key is from Google.
-- Another Plays gets a stream's URL as it is, with any user name and password in it, over the connection that pairing encrypts.
+- Plays identifies a Chromecast by the key that the device proves at the first connection. Plays does not make sure that the key is from Google.
+- When you cast a stream to another Plays, it gets the full URL, with any user name and password in it. Pairing encrypts the connection.
 
 ### Casting hardware checklist
 
-Tests use pretend devices. Each mark shows a check with a real device (✅),
-no check yet (⬜), or a case that does not apply on that system (—):
+The automated tests use simulated devices. This table shows the tests with real devices: tested (✅), not tested yet (⬜), or does not apply on that system (—).
 
 | Device                                                          | macOS | Linux |
 | --------------------------------------------------------------- | ----- | ----- |
@@ -284,7 +272,7 @@ no check yet (⬜), or a case that does not apply on that system (—):
 | Nest speaker or display                                         | ⬜    | ⬜    |
 | DLNA speaker                                                    | ✅    | ⬜    |
 | DLNA TV                                                         | ✅    | ⬜    |
-| Another Plays, cast to and casting here                         | ✅    | ⬜    |
+| Another Plays, as the receiver and as the sender                | ✅    | ⬜    |
 | Output of a Roon Server                                         | ✅    | ⬜    |
 | A TV's speakers, for a window sent to it                        | ⬜    | —     |
 | A Studio Display's speakers, for a window sent or dragged to it | ✅    | —     |
@@ -292,10 +280,8 @@ no check yet (⬜), or a case that does not apply on that system (—):
 
 ## Working on Plays
 
-- [ARCHITECTURE.md](ARCHITECTURE.md): diagrams of the parts and of playback,
-  the folders, and the naming rules.
-- [CONTRIBUTING.md](CONTRIBUTING.md): how to build Plays on macOS and Linux,
-  the tests, the smoke runs and the conventions.
+- [ARCHITECTURE.md](ARCHITECTURE.md): diagrams of the parts and of playback, the folders, and the naming rules.
+- [CONTRIBUTING.md](CONTRIBUTING.md): how to build Plays on macOS and Linux, the tests, the smoke runs and the conventions.
 
 ## Sponsoring
 
