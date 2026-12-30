@@ -510,6 +510,37 @@ fn emulated(network: Arc<Network>, clock: Clock) -> Emulated {
     }
 }
 
+/// A change made while the one before is still being written, as that
+/// takes long, is what's kept: not the one before, written after it.
+#[test]
+fn a_change_made_as_another_is_written_is_kept() {
+    let scratch = Scratch::new();
+    let folder = scratch.folder();
+    let emulated = Emulated {
+        folder: Some(folder.clone()),
+        ..emulated(
+            Arc::new(Network::new(Speed::Unlimited)),
+            Clock::stepped(Instant::now()),
+        )
+    };
+    let paired = |id: String| Paired { id, key: [7; 32] };
+    let many: Vec<_> = (0..100_000).map(|n| paired(n.to_string())).collect();
+    let (changed, change) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            emulated.keep(|identity| {
+                identity.paired = many;
+                changed.send(()).unwrap();
+            });
+        });
+        change.recv().unwrap();
+        emulated.keep(|identity| identity.paired.retain(|kept| kept.id == "7"));
+    });
+    assert_eq!(paired_ids(&emulated.identity()), ["7"]);
+    let kept = paired_ids(&kept::airplay_identity(&folder));
+    assert!(kept == ["7"], "{} kept", kept.len());
+}
+
 /// Set to answer late, each answer waits as late as is picked for it, by
 /// its clock; set to answer at once, it doesn't wait.
 #[test]

@@ -186,13 +186,11 @@ impl Emulated {
             .clone()
     }
 
-    /// Change who it is with `change`, and keep it.
+    /// Change who it is with `change`, and keep it: kept as it's changed,
+    /// so who it is, as it's read, is what's kept.
     fn keep(&self, change: impl FnOnce(&mut Identity)) {
-        let identity = {
-            let mut identity = self.identity.lock().unwrap_or_else(PoisonError::into_inner);
-            change(&mut identity);
-            identity.clone()
-        };
+        let mut identity = self.identity.lock().unwrap_or_else(PoisonError::into_inner);
+        change(&mut identity);
         if let Some(folder) = &self.folder
             && let Err(err) = kept::keep_airplay_identity(folder, &identity)
         {
