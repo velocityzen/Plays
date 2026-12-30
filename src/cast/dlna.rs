@@ -36,7 +36,7 @@ use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use ::airplay::Screen;
 use ::dlna::{
@@ -49,16 +49,21 @@ use stream_server::{AudioCodec, Container, FULL_HD, Hdr, Profile, UHD, VideoCode
 
 use super::listed::Bell;
 use super::loudness::Loudness;
-use super::session::{Core, Remote, Told};
+use super::session::{Core, Remote};
 use super::target::{
-    Device, Error, FOLLOW_POLL, Load, Protocol, Session, Shows, State, Status, Subtitles, Target,
+    Device, Error, Load, Protocol, Session, Shows, State, Status, Subtitles, Target,
 };
-use crate::hooks::{Count, Counting as _, changed};
+use crate::hooks::{Count, Counting as _, Unhooked, changed};
 use crate::time::Seconds;
 use media::Tags;
 
 /// What subtitles go as.
 const SRT: &str = "text/srt";
+
+/// How long it's not asked where it is again, where no picture follows it:
+/// a bit under a second, so each second time the block asks for its status,
+/// twice a second.
+const POLL: Duration = Duration::from_millis(900);
 
 /// How many times a seek put off until the renderer plays is tried then,
 /// as it's asked what it's doing, twice a second.
@@ -318,7 +323,10 @@ impl DlnaTarget {
         let session =
             ::dlna::Session::connect(&renderer).map_err(|err| Error::Failed(err.to_string()))?;
         Ok(DlnaSession {
-            core: Core::new(Told::new(session)),
+            core: Core::new(session),
+            asked: None,
+            followed: false,
+            hooks: Hooked::default(),
             capabilities,
             screen,
             media: None,
@@ -583,7 +591,7 @@ fn srt(subtitles: &Subtitles) -> ::dlna::Subtitles {
     }
 }
 
-impl Remote for Told<::dlna::Session, Event> {
+impl Remote for ::dlna::Session {
     type Error = ::dlna::Error;
 
     fn ended(event: &Event) -> Option<Error> {
@@ -602,7 +610,7 @@ impl Remote for Told<::dlna::Session, Event> {
     }
 
     fn end(self) {
-        self.into_session().stop();
+        self.stop();
     }
 }
 
@@ -616,7 +624,11 @@ struct Next {
 }
 
 struct DlnaSession {
-    core: Core<Told<::dlna::Session, Event>>,
+    core: Core<::dlna::Session>,
+    /// When it was last asked where it is, since it was given what it plays.
+    asked: Option<Instant>,
+    /// Whether a picture here follows it: it's asked each time then.
+    followed: bool,
     capabilities: Option<Vec<Capability>>,
     /// What its TV's screen shows, as AirPlay there says, where it names no
     /// codecs.
@@ -652,27 +664,33 @@ struct DlnaSession {
     takes_next: bool,
     /// Whether it went on to what was next, not yet said.
     went_on: bool,
+    hooks: Hooked,
 }
 
 impl DlnaSession {
-    /// What it does now, with all it said till then taken in: its end is
-    /// heard of along with that it's stopped.
+    /// What it does, with all it said till now taken in: its end is heard of
+    /// along with that it's stopped.
     fn does(&mut self) -> Result<::dlna::Status, Error> {
-        loop {
-            let status = self.core.remote()?.status();
-            // Said as it changes, so there's more to it than was heard only
-            // where something was said.
-            if !self.hear() {
-                return Ok(status);
-            }
+        self.hear();
+        Ok(self.core.remote()?.status().clone())
+    }
+
+    /// Ask it where it is, if it's time to, or if what it said is to be asked
+    /// about.
+    fn ask(&mut self) -> Result<(), Error> {
+        let now = self.hooks.now();
+        let is_due = (self.asked).is_none_or(|asked| now.saturating_duration_since(asked) >= POLL);
+        let remote = self.core.remote()?;
+        if self.followed || is_due || remote.needs_poll() {
+            self.asked = Some(now);
+            remote.poll();
         }
+        Ok(())
     }
 
     /// Take in what it said since last asked, if anything.
-    fn hear(&mut self) -> bool {
-        let mut heard = false;
+    fn hear(&mut self) {
         while let Some(event) = self.core.heard() {
-            heard = true;
             match event {
                 Event::Status(status) if self.strays(&status) => {
                     self.finished = true;
@@ -700,7 +718,6 @@ impl DlnaSession {
                 Event::Ended(_) => {}
             }
         }
-        heard
     }
 
     /// Whether `status` is of what it was to play next till that was called
@@ -890,11 +907,11 @@ impl Session for DlnaSession {
         self.give(media, load.autoplay, load.start)?;
         // Where it went on just before, that's over too.
         self.went_on = false;
-        // Asked often while a picture follows it, once it has the media:
-        // asked before, it would say what it played before.
-        self.core
-            .remote()?
-            .poll_every(load.picture_here.then_some(FOLLOW_POLL));
+        // Asked at once now it has the media, and often while a picture
+        // follows it.
+        self.asked = None;
+        self.followed = load.picture_here;
+        self.core.remote()?.set_polled_often(self.followed);
         Ok(())
     }
 
@@ -1044,7 +1061,11 @@ impl Session for DlnaSession {
         if let Some(over) = self.core.over() {
             return Err(over);
         }
+        self.ask()?;
         let status = self.does()?;
+        if let Some(over) = self.core.over() {
+            return Err(over);
+        }
         // Whether that was heard before it was asked, or along with it.
         if std::mem::take(&mut self.strayed) {
             self.pause()?;
@@ -1104,6 +1125,22 @@ impl Session for DlnaSession {
             loaded: None,
             speed: 1.0,
         })
+    }
+}
+
+/// The hooks a session with a renderer calls: none, but in a test.
+#[cfg(not(test))]
+type Hooked = Unhooked;
+#[cfg(test)]
+use hooks::Hooked;
+
+impl Hooks for Unhooked {}
+
+/// What a test has a session with a renderer go by.
+trait Hooks {
+    /// The time that says whether it's to be asked where it is.
+    fn now(&mut self) -> Instant {
+        Instant::now()
     }
 }
 

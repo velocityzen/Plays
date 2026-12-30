@@ -1,4 +1,6 @@
 use std::cell::RefCell;
+use std::future::poll_fn;
+use std::iter;
 use std::net::Ipv4Addr;
 use std::rc::Rc;
 use std::time::Duration;
@@ -8,7 +10,6 @@ use dlna::{Device as Found, Error, Event, Kind as Of, Session as Sender, Volume}
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
 use futures::executor::block_on;
-use network::events::{Receiver as Events, wait_for};
 
 use super::*;
 use crate::device::Device;
@@ -66,8 +67,8 @@ impl Rendering {
         Found::describe(&location).unwrap()
     }
 
-    /// A sender connected to it, and what it's told.
-    fn sender(&self) -> (Sender, Events<Event>) {
+    /// A sender connected to it.
+    fn sender(&self) -> Sender {
         Sender::connect(&self.found()).unwrap()
     }
 
@@ -85,10 +86,10 @@ impl Rendering {
     /// `sender` has it play what isn't at `served`, which says so only
     /// once the sender is told that it starts: where it failed before,
     /// that would never be said. Once it failed, what it shows.
-    fn fails(&mut self, served: &Served, sender: &Sender, events: &mut Events<Event>) -> Session {
+    fn fails(&mut self, served: &Served, sender: &mut Sender) -> Session {
         served.holding(|| {
             sender.play().unwrap();
-            told(events, &TransportState::Transitioning);
+            told(sender, &TransportState::Transitioning);
         });
         self.until(|session| {
             let playback = session.playback.as_ref();
@@ -120,13 +121,24 @@ fn film(url: &Url) -> dlna::Media {
     }
 }
 
+/// What `sender` is told next, waited for: it asks what it needs to.
+fn hears(sender: &mut Sender) -> Option<Event> {
+    block_on(poll_fn(|context| {
+        loop {
+            let heard = sender.poll_next_unpin(context);
+            if heard.is_ready() || !sender.needs_poll() {
+                return heard;
+            }
+            sender.poll();
+        }
+    }))
+}
+
 /// Waits till the sender is told it's in `state`.
-fn told(events: &mut Events<Event>, state: &TransportState) {
-    let heard = wait_for(
-        events,
-        |event| matches!(event, Event::Status(status) if status.state == *state),
-    );
-    assert!(heard.is_some(), "ended before {state:?}");
+fn told(sender: &mut Sender, state: &TransportState) {
+    let mut heard = iter::from_fn(|| hears(sender));
+    let is_so = |event: Event| matches!(event, Event::Status(status) if status.state == *state);
+    assert!(heard.any(is_so), "ended before {state:?}");
 }
 
 /// The fault it's refused with.
@@ -183,7 +195,7 @@ fn what_it_is_given_plays_once_told_to() {
     let served = stream(2);
     let clock = Clock::stepped(Instant::now());
     let mut rendering = Rendering::start(Device::DlnaTv, clock.clone());
-    let (sender, mut events) = rendering.sender();
+    let mut sender = rendering.sender();
     assert_eq!(sender.transport_state().unwrap(), TransportState::NoMedia);
     let media = dlna::Media {
         duration: Some(5.0),
@@ -206,12 +218,12 @@ fn what_it_is_given_plays_once_told_to() {
         let shown = rendering.until(loaded);
         assert_eq!(shown.playing().unwrap().url, media.url, "{time}");
         assert_eq!(shown.rate, 1.0);
-        told(&mut events, &TransportState::Playing);
+        told(&mut sender, &TransportState::Playing);
         clock.step(Duration::from_secs(1));
         let at = sender.position().unwrap();
         assert_eq!((at.position, at.duration), (Some(1.0), Some(4.0)), "{time}");
         clock.step(Duration::from_secs(3));
-        told(&mut events, &TransportState::Stopped);
+        told(&mut sender, &TransportState::Stopped);
         assert_eq!(sender.position().unwrap().position, Some(4.0), "{time}");
         assert!(!rendering.says().failed);
     }
@@ -223,7 +235,7 @@ fn a_file_lasts_as_long_as_its_sender_said() {
     let served = Served::start();
     served.answer("film.mp4", Answer::media(1_000));
     let mut rendering = Rendering::tv();
-    let (sender, _events) = rendering.sender();
+    let mut sender = rendering.sender();
     let media = dlna::Media {
         duration: Some(12.0),
         ..film(&served.url("film.mp4"))
@@ -241,13 +253,13 @@ fn pause_play_and_seek_go_to_what_plays() {
     let served = stream(3);
     let clock = Clock::stepped(Instant::now());
     let mut rendering = Rendering::start(Device::DlnaTv, clock.clone());
-    let (sender, mut events) = rendering.sender();
+    let mut sender = rendering.sender();
     sender.load(&film(&served.url("video.m3u8"))).unwrap();
     sender.play().unwrap();
     rendering.until(loaded);
     clock.step(Duration::from_secs(1));
     sender.pause().unwrap();
-    told(&mut events, &TransportState::Paused);
+    told(&mut sender, &TransportState::Paused);
     let rated = |rate: f64| {
         move |session: &Session| {
             let playback = session.playback.as_ref();
@@ -284,7 +296,7 @@ fn what_is_asked_of_what_does_not_play_is_refused() {
     let served = stream(1);
     let clock = Clock::stepped(Instant::now());
     let mut rendering = Rendering::start(Device::DlnaTv, clock.clone());
-    let (sender, mut events) = rendering.sender();
+    let mut sender = rendering.sender();
     let not_now = Fault::TransitionNotAvailable;
     assert_eq!(refused(sender.play()), not_now);
     assert_eq!(refused(sender.pause()), not_now);
@@ -299,7 +311,7 @@ fn what_is_asked_of_what_does_not_play_is_refused() {
     sender.play().unwrap();
     rendering.until(loaded);
     clock.step(Duration::from_secs(2));
-    told(&mut events, &TransportState::Stopped);
+    told(&mut sender, &TransportState::Stopped);
     assert_eq!(refused(sender.seek(1.0)), not_now);
     assert_eq!(refused(sender.pause()), not_now);
 }
@@ -312,7 +324,7 @@ fn what_it_is_given_takes_the_place_of_what_plays() {
     let served = stream(2);
     let url = served.url("video.m3u8");
     let mut rendering = Rendering::tv();
-    let (sender, _events) = rendering.sender();
+    let mut sender = rendering.sender();
     sender.load(&film(&url)).unwrap();
     sender.play().unwrap();
     rendering.until(loaded);
@@ -354,12 +366,12 @@ fn what_is_not_there_stops_with_an_error() {
     let served = Served::start();
     served.answer("video.m3u8", Answer::status(404));
     let mut rendering = Rendering::tv();
-    let (sender, mut events) = rendering.sender();
+    let mut sender = rendering.sender();
     sender.load(&film(&served.url("video.m3u8"))).unwrap();
     for players in [2, 3] {
-        let shown = rendering.fails(&served, &sender, &mut events);
+        let shown = rendering.fails(&served, &mut sender);
         assert_eq!(shown.players, players);
-        told(&mut events, &TransportState::Stopped);
+        told(&mut sender, &TransportState::Stopped);
         let says = rendering.says();
         assert_eq!((says.state, says.failed), (TransportState::Stopped, true));
     }
@@ -371,7 +383,7 @@ fn what_is_not_there_stops_with_an_error() {
 fn what_its_sender_says_of_the_media_is_shown() {
     let served = stream(1);
     let rendering = Rendering::tv();
-    let (sender, _events) = rendering.sender();
+    let mut sender = rendering.sender();
     assert_eq!(sender.volume().unwrap().level, VOLUME as f32 / 100.0);
     sender.set_volume(0.25).unwrap();
     let cover = served.url("cover.jpg").to_string();
@@ -422,7 +434,7 @@ fn what_its_sender_says_of_the_media_is_shown() {
 fn a_sender_is_shown_while_it_is_subscribed() {
     let served = stream(2);
     let mut rendering = Rendering::tv();
-    let (sender, _events) = rendering.sender();
+    let mut sender = rendering.sender();
     let shown = rendering.until(|session| session.connections == 2);
     assert_eq!(shown.sender.as_deref(), Some("127.0.0.1"));
     sender.load(&film(&served.url("video.m3u8"))).unwrap();
@@ -465,7 +477,7 @@ fn the_last_sender_to_come_is_shown() {
 fn stopped_nothing_plays() {
     let served = stream(2);
     let rendering = Rendering::tv();
-    let (sender, _events) = rendering.sender();
+    let mut sender = rendering.sender();
     let media = film(&served.url("video.m3u8"));
     sender.load(&media).unwrap();
     sender.play().unwrap();
@@ -478,7 +490,7 @@ fn stopped_nothing_plays() {
         (media.url.clone(), TransportState::Stopped)
     );
 
-    let (sender, _events) = rendering.sender();
+    let mut sender = rendering.sender();
     sender.play().unwrap();
     rendering.dlna.owner.stop();
     assert_eq!(rendering.shown.get().playing(), None);
@@ -652,11 +664,11 @@ fn it_goes_on_to_what_is_next() {
     let (first, second) = (stream(1), stream(2));
     let clock = Clock::stepped(Instant::now());
     let mut rendering = Rendering::start(Device::DlnaTv, clock.clone());
-    let (sender, mut events) = rendering.sender();
+    let mut sender = rendering.sender();
     sender.load(&film(&first.url("video.m3u8"))).unwrap();
     sender.play().unwrap();
     rendering.until(loaded);
-    told(&mut events, &TransportState::Playing);
+    told(&mut sender, &TransportState::Playing);
     let next = dlna::Media {
         title: Some("Next".into()),
         ..film(&second.url("video.m3u8"))
@@ -670,7 +682,7 @@ fn it_goes_on_to_what_is_next() {
         loaded(session) && session.playing().is_some_and(|item| item.url == next.url)
     });
     assert_eq!(shown.given.unwrap().title.as_deref(), Some("Next"));
-    let on = wait_for(&mut events, |event| match event {
+    let goes_on = iter::from_fn(|| hears(&mut sender)).any(|event| match event {
         Event::Status(status) => {
             assert_ne!(status.state, TransportState::Stopped, "between them");
             let on = status.url.as_ref() == Some(&next.url);
@@ -678,14 +690,14 @@ fn it_goes_on_to_what_is_next() {
         }
         _ => false,
     });
-    assert!(on.is_some());
+    assert!(goes_on);
     let says = rendering.says();
     assert_eq!((says.url.as_str(), says.position), (&*next.url, 0.0));
     assert_eq!(says.next_url, "", "once");
     clock.step(Duration::from_secs(1));
     assert_eq!(sender.position().unwrap().position, Some(1.0));
     clock.step(Duration::from_secs(3));
-    told(&mut events, &TransportState::Stopped);
+    told(&mut sender, &TransportState::Stopped);
 }
 
 /// It stops at the end of what plays where what was next was taken back,
@@ -696,7 +708,7 @@ fn it_goes_on_to_nothing_it_is_not_to() {
     let (first, second) = (stream(1), stream(1));
     let clock = Clock::stepped(Instant::now());
     let mut rendering = Rendering::start(Device::DlnaTv, clock.clone());
-    let (sender, mut events) = rendering.sender();
+    let mut sender = rendering.sender();
     let owned = Owned(Arc::clone(&rendering.dlna.owner));
     let (now, next) = (
         film(&first.url("video.m3u8")),
@@ -712,9 +724,9 @@ fn it_goes_on_to_nothing_it_is_not_to() {
         assert_eq!(rendering.says().next_url, "", "{how}");
         sender.play().unwrap();
         rendering.until(loaded);
-        told(&mut events, &TransportState::Playing);
+        told(&mut sender, &TransportState::Playing);
         clock.step(Duration::from_secs(2));
-        told(&mut events, &TransportState::Stopped);
+        told(&mut sender, &TransportState::Stopped);
         assert_eq!(rendering.says().url, now.url, "{how}");
     }
 
@@ -730,8 +742,8 @@ fn it_goes_on_to_nothing_it_is_not_to() {
 
     sender.load(&film(&first.url("none.m3u8"))).unwrap();
     sender.set_next(Some(&next)).unwrap();
-    rendering.fails(&first, &sender, &mut events);
-    told(&mut events, &TransportState::Stopped);
+    rendering.fails(&first, &mut sender);
+    told(&mut sender, &TransportState::Stopped);
     let says = rendering.says();
     assert!(says.failed && says.next_url == next.url, "{says:?}");
     assert!(second.asked().is_empty());
@@ -744,7 +756,7 @@ fn what_is_next_once_it_ended_waits_till_it_is_played_again() {
     let (first, second) = (stream(1), stream(1));
     let clock = Clock::stepped(Instant::now());
     let mut rendering = Rendering::start(Device::DlnaTv, clock.clone());
-    let (sender, _events) = rendering.sender();
+    let mut sender = rendering.sender();
     let (now, next) = (
         film(&first.url("video.m3u8")),
         film(&second.url("video.m3u8")),
@@ -777,7 +789,7 @@ fn what_is_next_once_it_ended_waits_till_it_is_played_again() {
 fn a_seek_goes_by_the_media_s_time_either_way() {
     let served = stream(3);
     let mut rendering = Rendering::tv();
-    let (sender, _events) = rendering.sender();
+    let mut sender = rendering.sender();
     sender.load(&film(&served.url("video.m3u8"))).unwrap();
     sender.play().unwrap();
     rendering.until(loaded);

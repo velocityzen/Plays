@@ -3,30 +3,90 @@
 //! asking, and every way a session ends.
 
 use std::io::{Read, Write};
+use std::iter;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
-use std::sync::mpsc::TryRecvError;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::task::{Context, Poll, Wake, Waker};
+use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
 
-use network::events::{Receiver, wait, wait_for};
+use futures_core::Stream as _;
+use network::events::wait;
 
 use crate::fake::{FakeRenderer, Kind as Renderer, SOMETHING_ELSE, State};
 use crate::http::Url;
 use crate::services::Offered;
-use crate::session::{GONE_AFTER, POLL};
+use crate::session::GONE_AFTER;
 use crate::xml::Element;
 use crate::*;
 
-/// How the session ended, once it has; none if its events end without.
-fn ended(events: &mut Receiver<Event>) -> Option<Ended> {
-    match wait_for(events, |event| matches!(event, Event::Ended(_))) {
+/// How often a session is polled here.
+const POLL: Duration = Duration::from_secs(1);
+
+/// Wakes the thread that waits for a session.
+struct Unpark(Thread);
+
+impl Wake for Unpark {
+    fn wake(self: Arc<Self>) {
+        self.0.unpark();
+    }
+}
+
+/// What `session` tells of next, waited for: polled as it needs to be, and
+/// else never.
+fn next(session: &mut Session) -> Option<Event> {
+    let waker = Waker::from(Arc::new(Unpark(thread::current())));
+    let mut context = Context::from_waker(&waker);
+    loop {
+        if let Poll::Ready(event) = Pin::new(&mut *session).poll_next(&mut context) {
+            return event;
+        }
+        if session.needs_poll() {
+            session.poll();
+        } else {
+            thread::park();
+        }
+    }
+}
+
+/// The first event `wanted` picks that `session` tells of, as `next`.
+fn next_of(session: &mut Session, mut wanted: impl FnMut(&Event) -> bool) -> Option<Event> {
+    iter::from_fn(|| next(session)).find(|event| wanted(event))
+}
+
+/// All that `session` tells of by now, polled if it needs to be.
+fn told(session: &mut Session) -> Vec<Event> {
+    let mut told: Vec<Event> = iter::from_fn(|| session.hear()).collect();
+    if session.needs_poll() {
+        session.poll();
+        told.extend(iter::from_fn(|| session.hear()));
+    }
+    told
+}
+
+/// What `told` says it does, one after the other.
+fn does(told: &[Event]) -> Vec<TransportState> {
+    let states = told.iter().filter_map(|event| match event {
+        Event::Status(status) => Some(status.state.clone()),
+        _ => None,
+    });
+    let mut states: Vec<TransportState> = states.collect();
+    states.dedup();
+    states
+}
+
+/// How `session` ended, once it has.
+fn ended(session: &mut Session) -> Option<Ended> {
+    match next_of(session, |event| matches!(event, Event::Ended(_))) {
         Some(Event::Ended(why)) => Some(why),
         _ => None,
     }
 }
 
-fn status(events: &mut Receiver<Event>, wanted: impl Fn(&Status) -> bool) -> Option<Status> {
-    match wait_for(
-        events,
+fn status(session: &mut Session, wanted: impl Fn(&Status) -> bool) -> Option<Status> {
+    match next_of(
+        session,
         |event| matches!(event, Event::Status(status) if wanted(status)),
     ) {
         Some(Event::Status(status)) => Some(status),
@@ -34,8 +94,8 @@ fn status(events: &mut Receiver<Event>, wanted: impl Fn(&Status) -> bool) -> Opt
     }
 }
 
-fn volume(events: &mut Receiver<Event>, wanted: Volume) -> bool {
-    wait_for(events, |event| *event == Event::Volume(wanted)).is_some()
+fn volume(session: &mut Session, wanted: Volume) -> bool {
+    next_of(session, |event| *event == Event::Volume(wanted)).is_some()
 }
 
 fn film() -> Media {
@@ -62,11 +122,11 @@ fn film() -> Media {
 
 /// A session with a fake `renderer`, on a clock the test steps, playing
 /// the film.
-pub(crate) fn playing(renderer: Renderer) -> (FakeRenderer, Clock, Session, Receiver<Event>) {
-    let (fake, clock, session, events) = stepped(renderer);
+pub(crate) fn playing(renderer: Renderer) -> (FakeRenderer, Clock, Session) {
+    let (fake, clock, mut session) = stepped(renderer);
     session.load(&film()).unwrap();
     session.play().unwrap();
-    (fake, clock, session, events)
+    (fake, clock, session)
 }
 
 #[test]
@@ -111,10 +171,10 @@ fn a_renderer_over_ipv6_is_found_and_heard_from() {
         "found by its advert"
     );
 
-    let (session, mut events) = Session::connect(&device).unwrap();
+    let mut session = Session::connect(&device).unwrap();
     assert!(
         volume(
-            &mut events,
+            &mut session,
             Volume {
                 level: 0.2,
                 muted: false
@@ -127,7 +187,7 @@ fn a_renderer_over_ipv6_is_found_and_heard_from() {
     session.load(&film()).unwrap();
     session.play().unwrap();
     assert!(
-        status(&mut events, |status| status.state
+        status(&mut session, |status| status.state
             == TransportState::Playing)
         .is_some()
     );
@@ -181,7 +241,7 @@ fn what_it_plays_comes_from_its_protocol_info() {
 #[test]
 fn loading_carries_the_url_and_didl_with_the_subtitles_both_ways() {
     let fake = FakeRenderer::start(Renderer::Tv);
-    let (session, _events) = Session::connect(&fake.device()).unwrap();
+    let mut session = Session::connect(&fake.device()).unwrap();
     session.load(&film()).unwrap();
     let state = fake.state();
     let call = state.received("SetAVTransportURI")[0];
@@ -210,7 +270,7 @@ fn loading_carries_the_url_and_didl_with_the_subtitles_both_ways() {
 
 #[test]
 fn play_pause_seek_and_volume_reach_it() {
-    let (fake, _clock, session, _events) = playing(Renderer::Tv);
+    let (fake, _clock, mut session) = playing(Renderer::Tv);
     assert_eq!(fake.state().transport, "PLAYING");
     assert_eq!(fake.state().received("Play")[0].arg("Speed"), Some("1"));
     session.pause().unwrap();
@@ -252,7 +312,7 @@ fn play_pause_seek_and_volume_reach_it() {
 
 #[test]
 fn a_speaker_that_seeks_only_by_absolute_time_is_sought_so() {
-    let (fake, _clock, session, _events) = playing(Renderer::Speaker);
+    let (fake, _clock, mut session) = playing(Renderer::Speaker);
     session.seek(10.0).unwrap();
     let state = fake.state();
     let units: Vec<Option<&str>> = state
@@ -267,7 +327,7 @@ fn a_speaker_that_seeks_only_by_absolute_time_is_sought_so() {
 #[test]
 fn refusals_say_why_as_upnp_does() {
     let fake = FakeRenderer::start(Renderer::Tv);
-    let (session, _events) = Session::connect(&fake.device()).unwrap();
+    let mut session = Session::connect(&fake.device()).unwrap();
     assert!(matches!(
         session.play(),
         Err(Error::Upnp { fault: Fault::TransitionNotAvailable, code: 701, ref action, .. })
@@ -296,7 +356,7 @@ fn refusals_say_why_as_upnp_does() {
 
 #[test]
 fn loading_while_it_plays_stops_it_first_when_it_must() {
-    let (fake, _clock, session, _events) = playing(Renderer::Tv);
+    let (fake, _clock, mut session) = playing(Renderer::Tv);
     fake.state().locked_while_playing = true;
     let mut next = film();
     next.url = "http://192.0.2.1:8080/cast/next".into();
@@ -330,14 +390,14 @@ fn next_film() -> Media {
 /// says by event that it plays that: still what it was given here.
 #[test]
 fn a_renderer_goes_on_to_what_it_was_given_next() {
-    let (fake, clock, session, mut events) = playing(Renderer::Tv);
+    let (fake, clock, mut session) = playing(Renderer::Tv);
     let plays = |wanted: &str| {
         let wanted = wanted.to_owned();
         move |status: &Status| status.url.as_ref() == Some(&wanted)
     };
     // Heard to play it: asked where it is before that, it might say it's
     // in what's next with the event that it plays yet to come.
-    let first = status(&mut events, |status| {
+    let first = status(&mut session, |status| {
         plays(&film().url)(status) && status.state == TransportState::Playing
     })
     .unwrap();
@@ -349,65 +409,50 @@ fn a_renderer_goes_on_to_what_it_was_given_next() {
     );
     assert_eq!(fake.state().uri, film().url, "it plays on");
     fake.go_on();
-    let next = status(&mut events, plays(&next_film().url)).unwrap();
+    let next = status(&mut session, plays(&next_film().url)).unwrap();
     assert_eq!(next.state, TransportState::Playing);
     assert_eq!(next.duration, next_film().duration);
     assert_eq!(next.url_at, Some(clock.now()));
     // Asked where it is since, it's there still, and it goes on.
-    polled(&fake, &clock, POLL);
-    polled(&fake, &clock, POLL);
+    polled(&clock, &mut session, POLL);
+    polled(&clock, &mut session, POLL);
     assert_eq!(session.status().url, Some(next_film().url));
     session.pause().unwrap();
 }
 
-/// One that goes on as it's asked where it is isn't heard back in what it
-/// played before: the answer, on its way, is of that.
+/// One that goes on as it's asked where it is isn't left where it was in
+/// what it played before: the answer, on its way, is of that.
 #[test]
 fn a_renderer_that_goes_on_as_it_is_asked_stays_there() {
-    let (fake, clock, session, mut events) = playing(Renderer::Tv);
+    let (fake, clock, mut session) = playing(Renderer::Tv);
     session.set_next(Some(&next_film())).unwrap();
     // Its events heard, it's asked only where it is.
     let plays = |status: &Status| status.state == TransportState::Playing;
-    assert!(status(&mut events, plays).is_some());
-    polled(&fake, &clock, POLL);
-    polled(&fake, &clock, POLL);
-    {
-        let mut state = fake.state();
-        state.position = 59.0;
-        state.answers_held = true;
-    }
-    clock.step(POLL);
-    assert!(fake.wait_for(|state| state.answers_waiting == 1));
-    let held = fake.state().calls.last().map(|call| call.action.clone());
-    assert_eq!(held.as_deref(), Some("GetPositionInfo"));
-    fake.go_on();
-    let there = |status: &Status| status.url == Some(next_film().url);
-    assert!(status(&mut events, there).is_some());
-    fake.state().answers_held = false;
-    clock.until_waiting(1);
+    assert!(status(&mut session, plays).is_some());
+    polled(&clock, &mut session, POLL);
+    fake.state().position = 59.0;
+    polled_while(&fake, &mut session, "GetPositionInfo", || fake.go_on());
     let now = session.status();
     assert_eq!(now.url, Some(next_film().url));
     assert_eq!(now.duration, next_film().duration);
-    assert_ne!(now.position, Some(59.0));
-    while let Ok(event) = events.try_recv() {
-        assert!(
-            !matches!(&event, Event::Status(status) if !there(status)),
-            "{event:?}"
-        );
-    }
+    assert_eq!(now.position, Some(0.0), "asked again at once");
+    let mut heard = iter::from_fn(|| session.hear());
+    let is_there = |event: &Event| matches!(event, Event::Status(status) if status.url == Some(next_film().url));
+    assert!(heard.any(|event| is_there(&event)));
+    assert!(heard.all(|event| is_there(&event)), "it doesn't go back");
 }
 
 /// One without events is asked what it plays along with where it is.
 #[test]
 fn a_renderer_without_events_is_asked_what_it_went_on_to() {
-    let (fake, clock, session, _events) = playing(Renderer::Speaker);
-    polled(&fake, &clock, POLL);
-    polled(&fake, &clock, POLL);
+    let (fake, clock, mut session) = playing(Renderer::Speaker);
+    polled(&clock, &mut session, POLL);
+    polled(&clock, &mut session, POLL);
     assert_eq!(session.status().url, Some(film().url));
     session.set_next(Some(&next_film())).unwrap();
     fake.go_on();
-    polled(&fake, &clock, POLL);
-    polled(&fake, &clock, POLL);
+    polled(&clock, &mut session, POLL);
+    polled(&clock, &mut session, POLL);
     let status = session.status();
     assert_eq!(status.url, Some(next_film().url));
     assert_eq!(status.duration, next_film().duration);
@@ -417,21 +462,21 @@ fn a_renderer_without_events_is_asked_what_it_went_on_to() {
 /// to it by then still plays what it was given here, and says so.
 #[test]
 fn what_is_next_is_called_off() {
-    let (fake, _clock, session, mut events) = playing(Renderer::Tv);
+    let (fake, _clock, mut session) = playing(Renderer::Tv);
     session.set_next(Some(&next_film())).unwrap();
     let called_off = fake.state().next.clone();
     session.set_next(None).unwrap();
     assert_eq!(fake.state().next, None);
     fake.state().next = called_off;
     fake.go_on();
-    let went_on = status(&mut events, |status| status.url == Some(next_film().url));
+    let went_on = status(&mut session, |status| status.url == Some(next_film().url));
     assert!(went_on.is_some(), "not taken for another's");
 }
 
 /// One that can't go on by itself says so, and plays on what it plays.
 #[test]
 fn a_renderer_that_takes_nothing_next_refuses_it() {
-    let (fake, _clock, session, _events) = playing(Renderer::Tv);
+    let (fake, _clock, mut session) = playing(Renderer::Tv);
     fake.state()
         .refuse
         .push(("SetNextAVTransportURI".into(), 401));
@@ -448,11 +493,11 @@ fn a_renderer_that_takes_nothing_next_refuses_it() {
 
 #[test]
 fn events_tell_what_it_does() {
-    let (fake, clock, session, mut events) = stepped(Renderer::Tv);
+    let (fake, clock, mut session) = stepped(Renderer::Tv);
     assert_eq!(fake.state().subscribers.len(), 2);
     assert!(
         volume(
-            &mut events,
+            &mut session,
             Volume {
                 level: 0.2,
                 muted: false
@@ -462,13 +507,13 @@ fn events_tell_what_it_does() {
     );
     session.load(&film()).unwrap();
     session.play().unwrap();
-    let playing = status(&mut events, |status| {
+    let playing = status(&mut session, |status| {
         status.state == TransportState::Playing
     });
     assert_eq!(playing.unwrap().duration, Some(5400.0));
     fake.turn_volume(70);
     assert!(volume(
-        &mut events,
+        &mut session,
         Volume {
             level: 0.7,
             muted: false
@@ -476,14 +521,14 @@ fn events_tell_what_it_does() {
     ));
     fake.finish();
     assert!(
-        status(&mut events, |status| status.state
+        status(&mut session, |status| status.state
             == TransportState::Stopped)
         .is_some()
     );
     // Asking doesn't ask what events tell, the volume included, which
     // it would have by the sixth.
     while asked(&fake, "GetPositionInfo") < 6 {
-        polled(&fake, &clock, POLL);
+        polled(&clock, &mut session, POLL);
     }
     assert!(fake.state().received("GetTransportInfo").is_empty());
     assert!(fake.state().received("GetVolume").is_empty());
@@ -532,15 +577,15 @@ fn notify_from(from: IpAddr, callback: &str, sid: &str, body: &str) {
 fn an_event_from_elsewhere_is_not_heard() {
     let fake = FakeRenderer::start(Renderer::Tv);
     fake.state().silent = true;
-    let (clock, _session, mut events) = connected(&fake);
+    let (clock, mut session) = connected(&fake);
     let quiet = Volume {
         level: 0.2,
         muted: false,
     };
     // Its events not heard, it's asked its volume as it's first asked
     // where it is.
-    polled(&fake, &clock, POLL);
-    assert!(volume(&mut events, quiet), "asked");
+    polled(&clock, &mut session, POLL);
+    assert!(volume(&mut session, quiet), "asked");
     let (callback, sid, loud, half) = {
         let mut state = fake.state();
         let subscriber = state
@@ -580,7 +625,7 @@ fn an_event_from_elsewhere_is_not_heard() {
     // renderer after it is heard after it would be.
     notify_from(renderer, &callback, &sid, &half);
     let mut before = Vec::new();
-    let half_heard = wait_for(&mut events, |event| {
+    let half_heard = next_of(&mut session, |event| {
         before.push(event.clone());
         *event == Event::Volume(halfway)
     });
@@ -591,14 +636,14 @@ fn an_event_from_elsewhere_is_not_heard() {
     );
     // The same from the renderer's address is heard.
     notify_from(renderer, &callback, &sid, &loud);
-    assert!(volume(&mut events, heard));
+    assert!(volume(&mut session, heard));
 }
 
 #[test]
 fn without_events_it_is_asked() {
-    let (fake, clock, session, mut events) = playing(Renderer::Speaker);
+    let (fake, clock, mut session) = playing(Renderer::Speaker);
     assert!(fake.state().subscribers.is_empty());
-    let mut asked = Asked::new(&fake, &clock, &mut events);
+    let mut asked = Asked::new(&clock, &mut session);
     assert!(
         asked
             .status(|status| status.state == TransportState::Playing)
@@ -630,10 +675,10 @@ fn without_events_it_is_asked() {
 #[test]
 fn starting_between_two_questions_is_heard_where_it_starts() {
     for after in ["GetTransportInfo", "GetPositionInfo"] {
-        let (fake, clock, session, mut events) = stepped(Renderer::Speaker);
+        let (fake, clock, mut session) = stepped(Renderer::Speaker);
         session.load(&film()).unwrap();
         fake.state().plays_after = Some((after.into(), 30.0));
-        let playing = Asked::new(&fake, &clock, &mut events)
+        let playing = Asked::new(&clock, &mut session)
             .status(|status| status.state == TransportState::Playing);
         assert_eq!(
             playing.and_then(|status| status.position),
@@ -652,29 +697,27 @@ fn what_it_does_goes_with_where_it_was_heard_since() {
     for renderer in [Renderer::Tv, Renderer::Speaker] {
         // Somewhere new, and where it was.
         for at in [30.0, 0.0] {
-            let (fake, clock, session, mut events) = stepped(renderer);
-            if renderer == Renderer::Tv {
-                session.poll_every(Some(Duration::from_secs(60)));
-            }
-            // A TV is asked where it is as its events come, its minute
-            // never up; a speaker as its clock's stepped.
-            let mut heard = |wanted: &dyn Fn(&Status) -> bool| match renderer {
-                Renderer::Tv => status(&mut events, wanted),
-                Renderer::Speaker => Asked::new(&fake, &clock, &mut events).status(wanted),
+            let (fake, clock, mut session) = stepped(renderer);
+            // A TV is asked where it is as its events come, and not else; a
+            // speaker each second.
+            let heard = |session: &mut Session, wanted: &dyn Fn(&Status) -> bool| match renderer {
+                Renderer::Tv => status(session, wanted),
+                Renderer::Speaker => Asked::new(&clock, session).status(wanted),
             };
             // Loaded, then played, later than it was last heard.
             clock.step(Duration::from_millis(1));
             session.load(&film()).unwrap();
             let heard_since = |status: &Status| status.position_at >= status.state_at;
-            let stopped =
-                heard(&|status| status.state == TransportState::Stopped && heard_since(status));
+            let stopped = heard(&mut session, &|status| {
+                status.state == TransportState::Stopped && heard_since(status)
+            });
             assert_eq!(stopped.and_then(|status| status.position), Some(0.0));
             clock.step(Duration::from_millis(1));
             fake.state().plays_after = Some(("Play".into(), at));
             session.play().unwrap();
             // A speaker is asked what it does, then where: both come at once.
             let asked = renderer == Renderer::Speaker;
-            let playing = heard(&|status| {
+            let playing = heard(&mut session, &|status| {
                 status.state == TransportState::Playing && (asked || heard_since(status))
             })
             .expect("playing");
@@ -690,11 +733,11 @@ fn what_it_does_goes_with_where_it_was_heard_since() {
 fn a_tv_whose_events_never_come_is_asked() {
     let fake = FakeRenderer::start(Renderer::Tv);
     fake.state().silent = true;
-    let (clock, session, mut events) = connected(&fake);
+    let (clock, mut session) = connected(&fake);
     assert_eq!(fake.state().subscribers.len(), 2, "subscribed");
     session.load(&film()).unwrap();
     session.play().unwrap();
-    let mut asked = Asked::new(&fake, &clock, &mut events);
+    let mut asked = Asked::new(&clock, &mut session);
     assert!(
         asked
             .status(|status| status.state == TransportState::Playing)
@@ -754,40 +797,18 @@ fn says(fake: &FakeRenderer, transport: &str) {
     notify_from(IpAddr::V4(Ipv4Addr::LOCALHOST), &callback, &sid, &body);
 }
 
-/// What the session told of since `events` were last looked at, with every
-/// event `fake` sent it till now taken in: they're taken in turn, and this
-/// has it say a volume of `level`, unlike the last, after them.
-fn told_till_now(fake: &FakeRenderer, events: &mut Receiver<Event>, level: u32) -> Vec<Event> {
-    let (callback, sid, body) = event_as(fake, Offered::RenderingControl, |state| {
-        state.volume = level;
-    });
-    notify_from(IpAddr::V4(Ipv4Addr::LOCALHOST), &callback, &sid, &body);
-    let last = Event::Volume(Volume {
-        level: level as f32 / 100.0,
-        muted: false,
-    });
-    let mut told = Vec::new();
-    let heard = wait_for(events, |event| {
-        told.push(event.clone());
-        *event == last
-    });
-    assert!(heard.is_some());
-    told.pop();
-    told
-}
-
 /// A TV whose events come late, playing the film, and asked so: the
 /// events of it are yet to come.
-fn asked_and_playing() -> (FakeRenderer, Clock, Session, Receiver<Event>) {
+fn asked_and_playing() -> (FakeRenderer, Clock, Session) {
     let fake = FakeRenderer::start(Renderer::Tv);
     fake.state().silent = true;
-    let (clock, session, mut events) = connected(&fake);
+    let (clock, mut session) = connected(&fake);
     session.load(&film()).unwrap();
     session.play().unwrap();
-    let playing = Asked::new(&fake, &clock, &mut events)
-        .status(|status| status.state == TransportState::Playing);
+    let playing =
+        Asked::new(&clock, &mut session).status(|status| status.state == TransportState::Playing);
     assert!(playing.is_some());
-    (fake, clock, session, events)
+    (fake, clock, session)
 }
 
 /// Events that come once it was asked, but say what it did before, aren't
@@ -795,28 +816,24 @@ fn asked_and_playing() -> (FakeRenderer, Clock, Session, Receiver<Event>) {
 /// each is taken as it comes.
 #[test]
 fn events_from_before_it_was_asked_are_not_news() {
-    let (fake, clock, session, mut events) = asked_and_playing();
+    use TransportState::{NoMedia, Paused, Playing, Stopped};
+    let (fake, _clock, mut session) = asked_and_playing();
+    let mut heard = Vec::new();
     for before in ["NO_MEDIA_PRESENT", "STOPPED"] {
         let times = asked(&fake, "GetTransportInfo");
         says(&fake, before);
-        assert!(fake.wait_for(|state| state.received("GetTransportInfo").len() > times));
-        clock.until_waiting(1);
-        assert_eq!(session.status().state, TransportState::Playing, "{before}");
+        heard.extend(told(&mut session));
+        assert_eq!(asked(&fake, "GetTransportInfo"), times + 1);
+        assert_eq!(session.status().state, Playing, "{before}");
     }
     says(&fake, "PLAYING");
     // Asked no more: it's still said to play then.
     let times = asked(&fake, "GetTransportInfo");
     says(&fake, "PAUSED_PLAYBACK");
-    let mut heard = Vec::new();
-    let paused = wait_for(&mut events, |event| {
-        if let Event::Status(status) = event {
-            heard.push(status.state.clone());
-        }
-        heard.last() == Some(&TransportState::Paused)
-    });
-    assert!(paused.is_some());
-    assert!(!heard.contains(&TransportState::Stopped), "{heard:?}");
-    assert!(!heard.contains(&TransportState::NoMedia), "{heard:?}");
+    heard.extend(told(&mut session));
+    let heard = does(&heard);
+    assert_eq!(heard.last(), Some(&Paused));
+    assert!(!heard.contains(&Stopped) && !heard.contains(&NoMedia));
     assert_eq!(asked(&fake, "GetTransportInfo"), times);
 }
 
@@ -824,59 +841,49 @@ fn events_from_before_it_was_asked_are_not_news() {
 /// now, is heard once it's asked again, and those after it as they come.
 #[test]
 fn an_event_that_is_news_is_heard_once_it_is_asked() {
-    let (fake, _clock, _session, mut events) = asked_and_playing();
+    let (fake, _clock, mut session) = asked_and_playing();
     // The event that it plays never came.
     fake.state().transport = "PAUSED_PLAYBACK".into();
     let times = asked(&fake, "GetTransportInfo");
     says(&fake, "PAUSED_PLAYBACK");
-    assert!(status(&mut events, |it| it.state == TransportState::Paused).is_some());
+    assert_eq!(does(&told(&mut session)), [TransportState::Paused]);
     assert_eq!(asked(&fake, "GetTransportInfo"), times + 1);
     says(&fake, "STOPPED");
-    assert!(status(&mut events, |it| it.state == TransportState::Stopped).is_some());
+    assert_eq!(does(&told(&mut session)), [TransportState::Stopped]);
     assert_eq!(asked(&fake, "GetTransportInfo"), times + 1, "not asked");
 }
 
 /// An event that comes as it's asked is newer than the answer, which was on
-/// its way: it's asked again, not taken to do what it did before.
+/// its way: it's asked again at once, and not left doing what it did before.
 #[test]
 fn an_event_as_it_is_asked_is_newer_than_the_answer() {
+    use TransportState::{Paused, Playing};
     let fake = FakeRenderer::start(Renderer::Tv);
     fake.state().silent = true;
-    let (clock, session, mut events) = connected(&fake);
+    let (_clock, mut session) = connected(&fake);
     session.load(&film()).unwrap();
     session.play().unwrap();
-    fake.state().answers_held = true;
-    clock.until_waiting(1);
-    clock.step(POLL);
-    assert!(fake.wait_for(|state| state.answers_waiting == 1));
-    let held = fake.state().calls.last().map(|call| call.action.clone());
-    assert_eq!(held.as_deref(), Some("GetTransportInfo"));
-    fake.state().transport = "PAUSED_PLAYBACK".into();
-    says(&fake, "PAUSED_PLAYBACK");
-    assert!(status(&mut events, |it| it.state == TransportState::Paused).is_some());
-    fake.state().answers_held = false;
-    assert!(fake.wait_for(|state| state.received("GetTransportInfo").len() == 2));
-    clock.until_waiting(1);
-    assert_eq!(session.status().state, TransportState::Paused);
-    while let Ok(event) = events.try_recv() {
-        let playing =
-            matches!(&event, Event::Status(status) if status.state == TransportState::Playing);
-        assert!(!playing, "{event:?}");
-    }
+    polled_while(&fake, &mut session, "GetTransportInfo", || {
+        fake.state().transport = "PAUSED_PLAYBACK".into();
+        says(&fake, "PAUSED_PLAYBACK");
+    });
+    assert_eq!(asked(&fake, "GetTransportInfo"), 2);
+    assert_eq!(session.status().state, Paused);
+    assert_eq!(does(&told(&mut session)), [Playing, Paused], "in turn");
 }
 
 /// A TV playing the film, heard to by an event, and none of its events
 /// come from then on: only as it's asked does it say more. Those it sent
 /// are taken in, and it was asked what they had it asked.
-fn heard_playing() -> (FakeRenderer, Clock, Session, Receiver<Event>) {
-    let (fake, clock, session, mut events) = playing(Renderer::Tv);
-    assert!(status(&mut events, |it| it.state == TransportState::Playing).is_some());
+fn heard_playing() -> (FakeRenderer, Clock, Session) {
+    let (fake, clock, mut session) = playing(Renderer::Tv);
+    assert!(status(&mut session, |it| it.state == TransportState::Playing).is_some());
     // Back once it has sent them all.
     fake.turn_volume(30);
     fake.state().silent = true;
-    told_till_now(&fake, &mut events, 20);
-    clock.until_waiting(1);
-    (fake, clock, session, events)
+    told(&mut session);
+    assert!(!session.needs_poll());
+    (fake, clock, session)
 }
 
 /// A TV that goes on to what's next by itself, just before it's given
@@ -896,26 +903,26 @@ fn what_it_went_on_to_before_it_was_given_another_is_not_what_it_plays() {
         (false, "STOPPED"),
         (true, "PAUSED_PLAYBACK"),
     ] {
-        let (fake, clock, session, mut events) = heard_playing();
+        let (fake, clock, mut session) = heard_playing();
         session.set_next(Some(&next_film())).unwrap();
         session.load(&other).unwrap();
         session.play().unwrap();
         if heard_to_play {
-            polled(&fake, &clock, POLL);
+            polled(&clock, &mut session, POLL);
             assert_eq!(session.status().state, TransportState::Playing);
         }
         fake.state().transport = does.into();
-        told_till_now(&fake, &mut events, 40);
+        told(&mut session);
         let polls = asked(&fake, "GetPositionInfo");
         let (callback, sid, body) = event_as(&fake, Offered::AvTransport, |state| {
             state.uri = next_film().url;
             state.transport = "PLAYING".into();
         });
-        notify_from(IpAddr::V4(Ipv4Addr::LOCALHOST), &callback, &sid, &body);
-        let told = told_till_now(&fake, &mut events, 60);
+        let goes_on = || notify_from(IpAddr::V4(Ipv4Addr::LOCALHOST), &callback, &sid, &body);
+        goes_on();
+        let told_since = told(&mut session);
         let strayed = |event: &Event| matches!(event, Event::Status(it) if it.url == next);
-        assert!(!told.iter().any(strayed), "{told:?}");
-        clock.until_waiting(1);
+        assert!(!told_since.iter().any(strayed), "{told_since:?}");
         assert_eq!(asked(&fake, "GetPositionInfo"), polls + 1, "asked at once");
         let status = session.status();
         assert_eq!(status.state, TransportState::parse(does));
@@ -924,22 +931,20 @@ fn what_it_went_on_to_before_it_was_given_another_is_not_what_it_plays() {
         // That it plays what it was given last is still news.
         if !heard_to_play {
             says(&fake, "PLAYING");
-            told_till_now(&fake, &mut events, 70);
+            told(&mut session);
             assert_eq!(session.status().state, TransportState::Playing);
-            clock.until_waiting(1);
         }
 
         // Given what it went on to itself, it does play it.
         fake.state().transport = "PLAYING".into();
         session.load(&next_film()).unwrap();
         session.play().unwrap();
-        notify_from(IpAddr::V4(Ipv4Addr::LOCALHOST), &callback, &sid, &body);
-        told_till_now(&fake, &mut events, 80);
-        clock.until_waiting(1);
+        goes_on();
+        told(&mut session);
         let status = session.status();
         assert_eq!(
-            (status.state, status.url),
-            (TransportState::Playing, next.clone())
+            (&status.state, &status.url),
+            (&TransportState::Playing, &next)
         );
     }
 }
@@ -951,68 +956,52 @@ fn what_it_went_on_to_before_it_was_given_another_is_not_what_it_plays() {
 /// that's heard as it's said.
 #[test]
 fn one_given_the_film_again_is_not_said_to_stop_late() {
-    let (fake, clock, session, mut events) = heard_playing();
+    use TransportState::{Playing, Stopped, Transitioning};
+    let (fake, clock, mut session) = heard_playing();
     for _ in 0..2 {
         session.load(&film()).unwrap();
-        assert_eq!(session.status().state, TransportState::Transitioning);
+        assert_eq!(session.status().state, Transitioning);
         session.play().unwrap();
     }
-    polled(&fake, &clock, POLL);
-    assert_eq!(session.status().state, TransportState::Playing);
-    while events.try_recv().is_ok() {}
+    polled(&clock, &mut session, POLL);
+    assert_eq!(session.status().state, Playing);
+    told(&mut session);
     for late in ["STOPPED", "PLAYING", "NO_MEDIA_PRESENT", "PLAYING"] {
-        let times = asked(&fake, "GetPositionInfo");
+        let times = asked(&fake, "GetTransportInfo");
         says(&fake, late);
+        assert!(!does(&told(&mut session)).contains(&Stopped));
+        assert_eq!(session.status().state, Playing, "{late}");
         if late != "PLAYING" {
-            assert!(fake.wait_for(|state| state.received("GetPositionInfo").len() > times));
-            clock.until_waiting(1);
+            assert_eq!(asked(&fake, "GetTransportInfo"), times + 1, "{late}");
         }
-        assert_eq!(session.status().state, TransportState::Playing);
-    }
-    while let Ok(event) = events.try_recv() {
-        let playing =
-            matches!(&event, Event::Status(status) if status.state == TransportState::Playing);
-        assert!(playing, "{event:?}");
     }
     fake.state().transport = "STOPPED".into();
     says(&fake, "STOPPED");
-    assert!(status(&mut events, |it| it.state == TransportState::Stopped).is_some());
+    assert_eq!(does(&told(&mut session)), [Stopped]);
 }
 
 /// What a TV that's `playing` is heard to do once it's given the film again,
 /// each time told to play it or not, and says `late` what it did, one after
 /// the other: when asked, it says it's stopped.
 fn heard_of_one_given_again(
-    playing: (FakeRenderer, Clock, Session, Receiver<Event>),
+    (fake, _clock, mut session): (FakeRenderer, Clock, Session),
     told_to_play: &[bool],
     late: &[&str],
 ) -> Vec<TransportState> {
-    let (fake, clock, session, mut events) = playing;
     for told_to_play in told_to_play {
         session.load(&film()).unwrap();
         if *told_to_play {
             session.play().unwrap();
         }
     }
-    while events.try_recv().is_ok() {}
+    while session.hear().is_some() {}
     fake.state().transport = "STOPPED".into();
-    for late in late {
-        clock.until_waiting(1);
-        let polls = asked(&fake, "GetPositionInfo");
-        let news = session.status().state != TransportState::parse(late);
-        says(&fake, late);
-        // It's asked what it does, or where it is as it plays.
-        assert!(!news || fake.wait_for(|state| state.received("GetPositionInfo").len() > polls));
-        clock.until_waiting(1);
-    }
     let mut heard = Vec::new();
-    while let Ok(event) = events.try_recv() {
-        if let Event::Status(status) = event {
-            heard.push(status.state);
-        }
+    for late in late {
+        says(&fake, late);
+        heard.extend(told(&mut session));
     }
-    heard.dedup();
-    heard
+    does(&heard)
 }
 
 /// One that's given the film again near its end plays it, though that's
@@ -1041,17 +1030,17 @@ fn one_given_the_film_again_is_heard_to_play_what_it_was_given_last() {
 /// alone.
 #[test]
 fn one_given_a_film_once_is_not_asked_whether_it_stopped() {
-    let (fake, _clock, _session, mut events) = heard_playing();
+    let (fake, _clock, mut session) = heard_playing();
     fake.state().transport = "STOPPED".into();
     says(&fake, "STOPPED");
-    assert!(status(&mut events, |it| it.state == TransportState::Stopped).is_some());
+    assert_eq!(does(&told(&mut session)), [TransportState::Stopped]);
     assert_eq!(asked(&fake, "GetTransportInfo"), 0);
 }
 
 /// One that refuses another film plays on what it has, and is said to.
 #[test]
 fn one_that_refuses_another_film_plays_on() {
-    let (fake, _clock, session, _events) = heard_playing();
+    let (fake, _clock, mut session) = heard_playing();
     fake.state().refuse.push(("SetAVTransportURI".into(), 716));
     assert!(session.load(&next_film()).is_err());
     assert_eq!(session.status().state, TransportState::Playing);
@@ -1062,13 +1051,13 @@ fn one_that_refuses_another_film_plays_on() {
 /// it's heard to play.
 #[test]
 fn what_it_took_it_does_before_it_says_so() {
-    let (fake, clock, session, mut events) = heard_playing();
+    let (_fake, clock, mut session) = heard_playing();
     session.pause().unwrap();
     assert_eq!(session.status().state, TransportState::Paused);
-    assert!(status(&mut events, |it| it.state == TransportState::Paused).is_some());
+    assert!(status(&mut session, |it| it.state == TransportState::Paused).is_some());
     session.play().unwrap();
     assert_eq!(session.status().state, TransportState::Transitioning);
-    polled(&fake, &clock, POLL);
+    polled(&clock, &mut session, POLL);
     assert_eq!(session.status().state, TransportState::Playing);
 }
 
@@ -1080,15 +1069,15 @@ fn an_event_from_before_it_was_told_is_not_news() {
         ("PLAYING", TransportState::Paused),
         ("PAUSED_PLAYBACK", TransportState::Playing),
     ] {
-        let (fake, clock, session, _events) = heard_playing();
+        let (fake, _clock, mut session) = heard_playing();
         session.pause().unwrap();
         if now == TransportState::Playing {
             session.play().unwrap();
         }
         let times = asked(&fake, "GetTransportInfo");
         says(&fake, before);
-        assert!(fake.wait_for(|state| state.received("GetTransportInfo").len() > times));
-        clock.until_waiting(1);
+        told(&mut session);
+        assert_eq!(asked(&fake, "GetTransportInfo"), times + 1);
         assert_eq!(session.status().state, now, "{before}");
     }
 }
@@ -1099,7 +1088,7 @@ fn an_event_from_before_it_was_told_is_not_news() {
 fn one_paused_before_it_is_heard_to_play_is_paused() {
     let fake = FakeRenderer::start(Renderer::Tv);
     fake.state().silent = true;
-    let (clock, session, mut events) = connected(&fake);
+    let (_clock, mut session) = connected(&fake);
     session.load(&film()).unwrap();
     session.play().unwrap();
     assert_ne!(session.status().state, TransportState::Playing);
@@ -1107,20 +1096,16 @@ fn one_paused_before_it_is_heard_to_play_is_paused() {
     assert_eq!(session.status().state, TransportState::Paused);
     let times = asked(&fake, "GetTransportInfo");
     says(&fake, "PLAYING");
-    assert!(fake.wait_for(|state| state.received("GetTransportInfo").len() > times));
-    clock.until_waiting(1);
+    let heard = does(&told(&mut session));
+    assert_eq!(asked(&fake, "GetTransportInfo"), times + 1);
     assert_eq!(session.status().state, TransportState::Paused);
-    while let Ok(event) = events.try_recv() {
-        let playing =
-            matches!(&event, Event::Status(status) if status.state == TransportState::Playing);
-        assert!(!playing, "{event:?}");
-    }
+    assert!(!heard.contains(&TransportState::Playing), "{heard:?}");
 }
 
 /// One that plays, told to play, plays on: it isn't getting going again.
 #[test]
 fn one_that_plays_told_to_play_plays_on() {
-    let (_fake, _clock, session, _events) = heard_playing();
+    let (_fake, _clock, mut session) = heard_playing();
     session.play().unwrap();
     assert_eq!(session.status().state, TransportState::Playing);
 }
@@ -1129,10 +1114,10 @@ fn one_that_plays_told_to_play_plays_on() {
 /// what it does, and said to play.
 #[test]
 fn one_that_plays_on_though_told_to_pause_is_heard_to() {
-    let (fake, clock, session, _events) = heard_playing();
+    let (fake, clock, mut session) = heard_playing();
     fake.state().plays_after = Some(("Pause".into(), 7.0));
     session.pause().unwrap();
-    polled(&fake, &clock, POLL);
+    polled(&clock, &mut session, POLL);
     let status = session.status();
     assert_eq!(status.state, TransportState::Playing);
     assert_eq!(status.position, Some(7.0));
@@ -1141,25 +1126,24 @@ fn one_that_plays_on_though_told_to_pause_is_heard_to() {
 /// One that refuses to pause does what it did.
 #[test]
 fn one_that_refuses_to_pause_plays_on() {
-    let (fake, _clock, session, _events) = heard_playing();
+    let (fake, _clock, mut session) = heard_playing();
     fake.state().refuse.push(("Pause".into(), 701));
     assert!(session.pause().is_err());
     assert_eq!(session.status().state, TransportState::Playing);
 }
 
-/// A session with a fake `renderer`, on a clock the test steps: it's
-/// asked where it is only as that's stepped, or as it's woken.
-fn stepped(renderer: Renderer) -> (FakeRenderer, Clock, Session, Receiver<Event>) {
+/// A session with a fake `renderer`, on a clock the test steps.
+fn stepped(renderer: Renderer) -> (FakeRenderer, Clock, Session) {
     let fake = FakeRenderer::start(renderer);
-    let (clock, session, events) = connected(&fake);
-    (fake, clock, session, events)
+    let (clock, session) = connected(&fake);
+    (fake, clock, session)
 }
 
 /// A session with `fake`, as `stepped`.
-fn connected(fake: &FakeRenderer) -> (Clock, Session, Receiver<Event>) {
+fn connected(fake: &FakeRenderer) -> (Clock, Session) {
     let clock = Clock::stepped(Instant::now());
-    let (session, events) = Session::connect_with_clock(&fake.device(), clock.clone()).unwrap();
-    (clock, session, events)
+    let session = Session::connect_with_clock(&fake.device(), clock.clone()).unwrap();
+    (clock, session)
 }
 
 /// How many times it's been asked to do `action`.
@@ -1167,42 +1151,51 @@ fn asked(fake: &FakeRenderer, action: &str) -> usize {
     fake.state().received(action).len()
 }
 
-/// Step `clock` on `by` once the session's polling waits on it, then wait
-/// for the poll that brings to be done, and the next waited for.
-fn polled(fake: &FakeRenderer, clock: &Clock, by: Duration) {
-    clock.until_waiting(1);
-    let polls = asked(fake, "GetPositionInfo");
+/// Step `clock` on `by`, and poll `session`.
+fn polled(clock: &Clock, session: &mut Session, by: Duration) {
     clock.step(by);
-    assert!(fake.wait_for(|state| state.received("GetPositionInfo").len() > polls));
-    clock.until_waiting(1);
+    session.poll();
 }
 
-/// What a session that goes on says as it's asked where it is: its clock
-/// stepped a poll at a time, as `polled`, till what's looked for comes.
+/// Poll `session`, and once `fake` holds its answer to `action`, do
+/// `meanwhile`: only then does it answer.
+pub(crate) fn polled_while(
+    fake: &FakeRenderer,
+    session: &mut Session,
+    action: &str,
+    meanwhile: impl FnOnce(),
+) {
+    fake.state().held_from = Some(action.into());
+    thread::scope(|scope| {
+        let polling = scope.spawn(|| session.poll());
+        assert!(fake.wait_for(|state| state.answers_waiting == 1));
+        meanwhile();
+        fake.state().answers_held = false;
+        polling.join().unwrap();
+    });
+}
+
+/// What a session that goes on says as it's polled each second, till what's
+/// looked for comes.
 struct Asked<'a> {
-    fake: &'a FakeRenderer,
     clock: &'a Clock,
-    events: &'a mut Receiver<Event>,
+    session: &'a mut Session,
 }
 
 impl<'a> Asked<'a> {
-    fn new(fake: &'a FakeRenderer, clock: &'a Clock, events: &'a mut Receiver<Event>) -> Self {
-        Self {
-            fake,
-            clock,
-            events,
-        }
+    fn new(clock: &'a Clock, session: &'a mut Session) -> Self {
+        Self { clock, session }
     }
 
     /// The first event `wanted` picks, those before it let go of, polled
-    /// for as long as it takes: `None` if they end first.
+    /// for as long as it takes: `None` if the session ends first.
     fn event(&mut self, mut wanted: impl FnMut(&Event) -> bool) -> Option<Event> {
         loop {
-            match self.events.try_recv() {
-                Ok(event) if wanted(&event) => return Some(event),
-                Ok(_) => {}
-                Err(TryRecvError::Disconnected) => return None,
-                Err(TryRecvError::Empty) => polled(self.fake, self.clock, POLL),
+            match self.session.hear() {
+                Some(event) if wanted(&event) => return Some(event),
+                Some(Event::Ended(_)) => return None,
+                Some(_) => {}
+                None => polled(self.clock, self.session, POLL),
             }
         }
     }
@@ -1224,15 +1217,15 @@ impl<'a> Asked<'a> {
 /// still, it was heard there then.
 #[test]
 fn a_position_is_heard_when_it_first_comes() {
-    let (fake, clock, session, mut events) = stepped(Renderer::Speaker);
+    let (fake, clock, mut session) = stepped(Renderer::Speaker);
     fake.state().position = 12.0;
-    polled(&fake, &clock, POLL);
-    let heard = status(&mut events, |status| status.position == Some(12.0))
+    polled(&clock, &mut session, POLL);
+    let heard = status(&mut session, |status| status.position == Some(12.0))
         .and_then(|status| status.position_at)
         .expect("when it was heard");
     assert_eq!(heard, clock.now(), "as it was asked");
     for _ in 0..3 {
-        polled(&fake, &clock, POLL);
+        polled(&clock, &mut session, POLL);
     }
     assert_eq!(session.status().position_at, Some(heard));
 }
@@ -1241,82 +1234,53 @@ fn a_position_is_heard_when_it_first_comes() {
 /// the answer, however long the answer took.
 #[test]
 fn where_it_says_it_is_it_was_halfway_between_asking_and_answer() {
-    let (fake, clock, _session, mut events) = stepped(Renderer::Tv);
-    // Its first events heard, it's asked only where it is.
-    let quiet = Volume {
-        level: 0.2,
-        muted: false,
-    };
-    assert!(volume(&mut events, quiet));
-    {
-        let mut state = fake.state();
-        state.position = 20.0;
-        state.answers_held = true;
-    }
-    clock.until_waiting(1);
-    clock.step(POLL);
+    let (fake, clock, mut session) = stepped(Renderer::Tv);
+    fake.state().position = 20.0;
     let asked_at = clock.now();
-    assert!(fake.wait_for(|state| state.answers_waiting == 1));
-    let held = fake.state().calls.last().map(|call| call.action.clone());
-    assert_eq!(held.as_deref(), Some("GetPositionInfo"));
     let answer_took = Duration::from_millis(200);
-    clock.step(answer_took);
-    fake.state().answers_held = false;
-    let heard = status(&mut events, |status| status.position == Some(20.0))
-        .and_then(|status| status.position_at)
-        .expect("when it was heard");
-    assert_eq!(heard, asked_at + answer_took / 2);
+    polled_while(&fake, &mut session, "GetPositionInfo", || {
+        clock.step(answer_took);
+    });
+    let status = session.status();
+    assert_eq!(status.position, Some(20.0));
+    assert_eq!(status.position_at, Some(asked_at + answer_took / 2));
 }
 
-/// It's asked where it is every `POLL` of its clock, or as often as asked,
-/// and at once when asked, whatever the wait it was in. What it's doing,
-/// without events for it, is asked each time; asked often, every third.
+/// It's asked where it is at each poll. What it's doing, without events for
+/// it, is asked each time too; polled often, every third.
 #[test]
-fn polls_come_as_often_as_asked() {
-    let (fake, clock, session, _events) = stepped(Renderer::Speaker);
-    let polls = || {
+fn polled_often_it_is_asked_what_it_does_every_third_time() {
+    let (fake, _clock, mut session) = stepped(Renderer::Speaker);
+    let mut polled = |often: bool, times: usize| {
+        session.set_polled_often(often);
+        for _ in 0..times {
+            session.poll();
+        }
         (
             asked(&fake, "GetPositionInfo"),
             asked(&fake, "GetTransportInfo"),
         )
     };
-    let asked_now = |every| {
-        clock.until_waiting(1);
-        let polls = asked(&fake, "GetPositionInfo");
-        session.poll_every(every);
-        assert!(fake.wait_for(|state| state.received("GetPositionInfo").len() > polls));
-        clock.until_waiting(1);
-    };
-    polled(&fake, &clock, POLL);
-    polled(&fake, &clock, POLL);
-    assert_eq!(polls(), (2, 2));
-    asked_now(Some(Duration::from_secs(60)));
-    assert_eq!(polls(), (3, 3));
-    // Five times as often, for a picture following its sound: the minute
-    // not waited for.
-    let often = POLL / 5;
-    asked_now(Some(often));
-    assert_eq!(polls(), (4, 4));
-    for _ in 0..6 {
-        polled(&fake, &clock, often);
-    }
-    assert_eq!(polls(), (10, 6), "every third");
-    asked_now(None);
-    polled(&fake, &clock, POLL);
-    assert_eq!(polls(), (12, 8), "each time");
+    assert_eq!(polled(false, 3), (3, 3));
+    assert_eq!(polled(true, 6), (9, 5), "every third");
+    assert_eq!(polled(false, 2), (11, 7), "each time");
 }
 
 #[test]
 fn subscriptions_are_renewed_and_ended() {
     let fake = FakeRenderer::start(Renderer::Tv);
     let clock = Clock::stepped(Instant::now());
-    let (session, _events) = Session::connect_with_clock(&fake.device(), clock.clone()).unwrap();
+    let mut session = Session::connect_with_clock(&fake.device(), clock.clone()).unwrap();
     // Halfway through its subscriptions, they're renewed.
-    clock.until_waiting(1);
-    clock.step(Duration::from_secs(fake.state().subscription) / 2);
-    assert!(fake.wait_for(|state| {
-        state.subscribers.len() == 2 && state.subscribers.iter().all(|it| it.renewals >= 1)
-    }));
+    let half = Duration::from_secs(fake.state().subscription) / 2;
+    let renewals = || -> Vec<u32> {
+        let state = fake.state();
+        state.subscribers.iter().map(|it| it.renewals).collect()
+    };
+    polled(&clock, &mut session, half - POLL);
+    assert_eq!(renewals(), [0, 0], "not yet");
+    polled(&clock, &mut session, POLL);
+    assert_eq!(renewals(), [1, 1]);
     let mut sids: Vec<String> = fake
         .state()
         .subscribers
@@ -1335,52 +1299,58 @@ fn subscriptions_are_renewed_and_ended() {
 fn a_subscription_that_cant_be_renewed_is_made_again() {
     let fake = FakeRenderer::start(Renderer::Tv);
     let clock = Clock::stepped(Instant::now());
-    let (_session, _events) = Session::connect_with_clock(&fake.device(), clock.clone()).unwrap();
+    let mut session = Session::connect_with_clock(&fake.device(), clock.clone()).unwrap();
     let first = fake.state().subscribers[0].sid.clone();
     // As when the renderer restarted and forgot it.
     fake.forget_subscribers();
-    clock.until_waiting(1);
-    clock.step(Duration::from_secs(fake.state().subscription) / 2);
-    assert!(fake.wait_for(|state| {
-        state.subscribers.len() == 2 && state.subscribers.iter().all(|it| it.sid != first)
-    }));
+    let half = Duration::from_secs(fake.state().subscription) / 2;
+    polled(&clock, &mut session, half);
+    let state = fake.state();
+    assert_eq!(state.subscribers.len(), 2);
+    assert!(state.subscribers.iter().all(|it| it.sid != first));
 }
 
-/// Gone once it's asked where it is, unanswered, as often as it takes:
-/// each time at once, as being told how often does.
+/// Gone once it's asked where it is, unanswered, as often as it takes, and
+/// not before.
 #[test]
 fn the_session_ends_when_the_renderer_goes_away() {
-    let (mut fake, _clock, session, mut events) = playing(Renderer::Tv);
+    let (mut fake, _clock, mut session) = playing(Renderer::Tv);
     fake.go_away();
-    for _ in 0..GONE_AFTER {
-        session.poll_every(None);
+    let has_ended = |session: &mut Session| {
+        let mut told = iter::from_fn(|| session.hear());
+        told.find(|event| matches!(event, Event::Ended(_)))
+    };
+    for _ in 1..GONE_AFTER {
+        session.poll();
+        assert_eq!(has_ended(&mut session), None);
     }
-    assert_eq!(ended(&mut events), Some(Ended::Gone));
+    session.poll();
+    assert_eq!(has_ended(&mut session), Some(Event::Ended(Ended::Gone)));
     assert!(matches!(session.play(), Err(Error::Ended)));
+    assert_eq!(wait(&mut session), None, "nothing more");
 }
 
 /// Its track lagging, only the event tells: it's asked on the next poll,
 /// which the event brings at once as it plays again.
 #[test]
 fn the_session_ends_when_something_else_plays() {
-    let (fake, _clock, session, mut events) = playing(Renderer::Tv);
+    let (fake, _clock, mut session) = playing(Renderer::Tv);
     session.pause().unwrap();
     fake.state().track = Some(film().url);
     fake.play_something_else();
-    assert_eq!(ended(&mut events), Some(Ended::Replaced));
+    assert_eq!(ended(&mut session), Some(Ended::Replaced));
 }
 
 #[test]
 fn the_session_ends_when_something_else_plays_on_a_speaker_asked() {
-    let (fake, clock, _session, mut events) = playing(Renderer::Speaker);
+    let (fake, clock, mut session) = playing(Renderer::Speaker);
     {
         let mut state = fake.state();
         state.uri = SOMETHING_ELSE.into();
     }
     // Found out as it's next asked where it is.
-    clock.until_waiting(1);
-    clock.step(POLL);
-    assert_eq!(ended(&mut events), Some(Ended::Replaced));
+    polled(&clock, &mut session, POLL);
+    assert_eq!(ended(&mut session), Some(Ended::Replaced));
 }
 
 /// What it played before it was given anything isn't something else, nor
@@ -1389,52 +1359,34 @@ fn the_session_ends_when_something_else_plays_on_a_speaker_asked() {
 fn what_played_before_isnt_taken_for_something_else() {
     let fake = FakeRenderer::start(Renderer::Tv);
     fake.play_something_else();
-    let (_clock, session, mut events) = connected(&fake);
-    let before = status(&mut events, |status| {
+    let (_clock, mut session) = connected(&fake);
+    let before = status(&mut session, |status| {
         status.state == TransportState::Playing
     });
     assert_eq!(before.expect("it plays").url, None, "not given it here");
-    // Asked where it is at once, as being told how often does: heard
-    // there if the session went on.
-    let mut went_on_at = |at: f64| {
+    // Asked where it is, it's heard there, as the session goes on.
+    let went_on_at = |session: &mut Session, at: f64| {
         fake.state().position = at;
-        session.poll_every(None);
-        let heard = wait_for(&mut events, |event| match event {
-            Event::Ended(_) => true,
-            Event::Status(status) => status.position == Some(at),
-            Event::Volume(_) => false,
-        });
-        assert!(matches!(heard, Some(Event::Status(_))), "{heard:?}");
+        session.poll();
+        assert_eq!(session.status().position, Some(at));
+        assert!(session.position().is_ok(), "it goes on");
     };
-    went_on_at(1.0);
-    went_on_at(2.0);
+    went_on_at(&mut session, 1.0);
+    went_on_at(&mut session, 2.0);
     session.load(&film()).unwrap();
     session.play().unwrap();
     // Nor is a track that lags what it was given.
-    let lagging = {
-        let mut state = fake.state();
-        state.track = Some(SOMETHING_ELSE.into());
-        state.calls.len()
-    };
-    session.poll_every(None);
-    assert!(
-        fake.wait_for(|state| state.calls[lagging..]
-            .iter()
-            .any(|call| call.action == "GetMediaInfo")),
-        "it was asked"
-    );
-    // Where it is, after it was asked, is heard.
-    went_on_at(7.0);
+    fake.state().track = Some(SOMETHING_ELSE.into());
+    session.poll();
+    assert!(asked(&fake, "GetMediaInfo") > 0, "it was asked");
+    went_on_at(&mut session, 7.0);
 }
 
 #[test]
-fn stopping_stops_it_without_news() {
-    let (fake, _clock, session, mut events) = playing(Renderer::Tv);
+fn stopping_stops_it_and_lets_go_of_its_events() {
+    let (fake, _clock, session) = playing(Renderer::Tv);
     session.stop();
     let state = fake.state();
     assert_eq!(state.transport, "STOPPED");
     assert_eq!(state.unsubscribed.len(), 2);
-    drop(state);
-    // Its events end, once it's stopped, without saying how.
-    assert_eq!(ended(&mut events), None);
 }

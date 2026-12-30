@@ -1,7 +1,7 @@
 use std::io::{Read, Write};
 use std::net::Ipv4Addr;
 
-use network::events::{Receiver as Events, wait_for};
+use network::events::wait_for;
 
 use super::*;
 use crate::device::{Device, Service};
@@ -117,7 +117,7 @@ fn it_is_described_as_what_it_is() {
 fn its_owner_is_told_what_a_sender_does() {
     let owner = Arc::new(Owned::default());
     let receiver = started(&owner);
-    let (session, _events) = Session::connect(&described(&receiver)).unwrap();
+    let mut session = Session::connect(&described(&receiver)).unwrap();
     session.load(&film()).unwrap();
     session.play().unwrap();
     session.pause().unwrap();
@@ -351,24 +351,24 @@ fn who_subscribed_is_told_what_changes() {
     let owner = Arc::new(Owned::default());
     let receiver = started(&owner);
     let device = described(&receiver);
-    let (_session, mut events) = Session::connect(&device).unwrap();
-    let heard = |events: &mut Events<Said>, level: f32| {
+    let mut session = Session::connect(&device).unwrap();
+    let heard = |session: &mut Session, level: f32| {
         let wanted = Said::Volume(Volume {
             level,
             muted: false,
         });
-        wait_for(events, |event| *event == wanted).is_some()
+        wait_for(session, |event| *event == wanted).is_some()
     };
-    assert!(heard(&mut events, 0.4), "what it is, as it subscribes");
+    assert!(heard(&mut session, 0.4), "what it is, as it subscribes");
     receiver.changed();
     owner.0.lock().playback.volume = 50;
     receiver.changed();
     receiver.changed();
-    assert!(heard(&mut events, 0.5));
+    assert!(heard(&mut session, 0.5));
     owner.0.lock().playback.state = TransportState::Playing;
     receiver.changed();
     let playing = wait_for(
-        &mut events,
+        &mut session,
         |event| matches!(event, Said::Status(status) if status.state == TransportState::Playing),
     );
     assert!(playing.is_some());

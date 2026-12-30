@@ -17,14 +17,14 @@ fake = ["receiver", "network/testing"]
 receiver = []
 
 [dependencies]
+# A session is a stream of what happens.
+futures-core = { workspace = true }
 if-addrs = { workspace = true }
 log = { workspace = true }
 network = { workspace = true }
 quick-xml = "0.42"
 # Multicast on a chosen interface, and sharing SSDP's port.
 socket2 = { workspace = true, features = ["all"] }
-# How a session's threads say that they ended.
-threads = { workspace = true }
 
 [dev-dependencies]
 # The property and fuzz tests; `HEGEL_DEFAULT_PROFILE=fuzz` runs the

@@ -79,7 +79,7 @@ fn find(name: &str) -> Result<Device> {
 }
 
 fn play(name: &str, url: &str, mime: &str, subtitles: Option<&str>) -> Result<()> {
-    let (session, mut events) = Session::connect(&find(name)?)?;
+    let mut session = Session::connect(&find(name)?)?;
     let kind = match mime.split('/').next() {
         Some("audio") => Kind::Audio,
         Some("image") => Kind::Image,
@@ -108,7 +108,8 @@ fn play(name: &str, url: &str, mime: &str, subtitles: Option<&str>) -> Result<()
     let mut played = false;
     'playing: while Instant::now() < deadline {
         thread::sleep(Duration::from_secs(1));
-        while let Ok(event) = events.try_recv() {
+        session.poll();
+        while let Some(event) = session.hear() {
             println!("{event:?}");
             match event {
                 Event::Ended(_) => break 'playing,

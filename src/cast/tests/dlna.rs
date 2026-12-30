@@ -813,16 +813,26 @@ fn a_song_is_loaded_with_whose_it_is_and_a_video_by_its_title() {
     }
 }
 
-/// The first status `wanted` picks: asked again each time the renderer
-/// says more, as it's polled where it is, or by event.
+/// The first status `wanted` picks. The renderer is asked each time: again
+/// while it says more, and then once an event of its comes.
 fn status_until(session: &mut dyn Session, wanted: impl Fn(&Status) -> bool) -> Status {
+    let mut before = None;
     loop {
         let seen = testing::changes();
         let status = session.status().expect("a status");
         if wanted(&status) {
             return status;
         }
-        testing::wait_for_change(seen);
+        let said = (
+            status.state,
+            status.position,
+            status.duration,
+            status.at.is_some(),
+        );
+        if before == Some(said) {
+            testing::wait_for_change(seen);
+        }
+        before = Some(said);
     }
 }
 
@@ -842,20 +852,10 @@ fn heard_since(status: &Status, sent: Instant) -> bool {
 fn a_tv_that_plays_from_elsewhere_is_heard_playing_only_there() {
     let tv = FakeRenderer::start(Renderer::Tv);
     let mut session = session_with(&tv);
-    let asked = tv.state().received("GetPositionInfo").len();
     session.load(&clip(0.0, false)).unwrap();
-    assert!(tv.wait_for(|state| state.received("GetPositionInfo").len() > asked));
+    session.status().unwrap();
     tv.state().plays_after = Some(("Play".into(), 30.0));
     session.play().unwrap();
-    // Slow to say where, once it's said by event that it plays.
-    tv.state().answers_held = true;
-    assert!(tv.wait_for(|state| state.answers_waiting >= 1));
-    let heard = session.status().expect("a status");
-    assert!(
-        heard.state != State::Playing || heard.position == Seconds(30.0),
-        "{heard:?}"
-    );
-    tv.state().answers_held = false;
     let playing = status_until(&mut *session, |status| status.state == State::Playing);
     assert_eq!(playing.position, Seconds(30.0));
 }
@@ -906,13 +906,11 @@ fn a_tv_is_heard_at_its_end_along_with_that_it_stopped() {
     status_until(&mut session, |status| status.state == State::Playing);
     tv.finish();
     testing::until(|| {
-        let remote = session.core.remote().expect("still there");
-        remote.status().state == TransportState::Stopped
+        let does = session.does().expect("still there");
+        let has_stopped = does.state == TransportState::Stopped;
+        assert_eq!(session.finished, has_stopped, "heard with it");
+        has_stopped
     });
-    assert!(!session.finished, "yet to be heard");
-    let does = session.does().expect("still there");
-    assert_eq!(does.state, TransportState::Stopped);
-    assert!(session.finished, "heard with it");
     let status = session.status().expect("a status");
     assert_eq!(status.state, State::Ended);
     assert_eq!(status.position, Seconds(60.0));
@@ -930,10 +928,6 @@ fn a_tv_stopped_till_it_played_is_not_at_its_end_once_paused() {
     tv.state().silent = false;
     tv.finish();
     tv.state().silent = true;
-    testing::until(|| {
-        let remote = session.core.remote().expect("still there");
-        remote.status().state == TransportState::Stopped
-    });
     session.play().unwrap();
     session.pause().unwrap();
     assert_eq!(session.status().expect("a status").state, State::Paused);
@@ -1080,49 +1074,73 @@ fn a_tv_sent_somewhere_once_it_plays_is_there_till_heard_since() {
     assert_eq!(tv.state().position, 1.0, "it went");
 }
 
-/// A TV sent somewhere, sought or given media, while it's being asked
-/// where it is isn't heard where it was: the answer may be from before.
+/// A TV is asked where it is about once a second, however often it's asked
+/// for its status, and at once as it's given something; each time while a
+/// picture here follows it.
 #[test]
-fn a_tv_sent_somewhere_as_its_asked_where_it_is_is_where_it_was_sent() {
+fn a_tv_is_asked_where_it_is_each_second_or_as_often_as_a_picture_follows_it() {
+    let tv = FakeRenderer::start(Renderer::Tv);
+    tv.state().silent = true;
+    let target = DlnaTarget::start_at(tv.search_at());
+    let mut session = target.session_with(&found(&target)).expect("a session");
+    session.hooks.passes = Duration::from_millis(500);
+    let mut asked = |picture_here: bool| -> Vec<usize> {
+        let load = Load {
+            picture_here,
+            ..clip(0.0, false)
+        };
+        session.load(&load).unwrap();
+        let before = tv.state().received("GetPositionInfo").len();
+        let each = (0..5).map(|_| {
+            session.status().expect("a status");
+            tv.state().received("GetPositionInfo").len() - before
+        });
+        each.collect()
+    };
+    assert_eq!(asked(false), [1, 1, 2, 2, 3]);
+    assert_eq!(asked(true), [1, 2, 3, 4, 5]);
+    assert_eq!(asked(false), [1, 1, 2, 2, 3]);
+}
+
+/// Sent somewhere, sought or given media, it's there at once, till it's
+/// heard since: never where it was heard before that.
+#[test]
+fn a_tv_sent_somewhere_is_never_where_it_was() {
     for sought in [true, false] {
         let tv = FakeRenderer::start(Renderer::Tv);
         let mut session = session_with(&tv);
         session.load(&clip(0.0, true)).unwrap();
-        status_until(&mut *session, |status| status.state == State::Playing);
-        {
-            let mut state = tv.state();
-            state.position = 5.0;
-            state.held_from = Some("GetPositionInfo".into());
-        }
-        // Asked where it is, its answer held: from before it's sent.
-        assert!(tv.wait_for(|state| state.answers_waiting >= 1));
-        let sent = Instant::now();
-        let (action, there) = if sought {
-            // Between seconds: where its seek goes.
-            ("Seek", 20.0)
-        } else {
-            ("SetAVTransportURI", 0.0)
-        };
-        let before = tv.state().received(action).len();
-        thread::scope(|scope| {
-            let sending = scope.spawn(|| match sought {
-                true => session.seek(Seconds(20.6)),
-                false => session.load(&clip(0.0, true)),
-            });
-            // Sent, its answer held too: what it said of where it was
-            // comes after.
-            assert!(tv.wait_for(|state| state.received(action).len() > before));
-            tv.state().answers_held = false;
-            sending.join().unwrap().unwrap();
-        });
+        tv.state().position = 5.0;
         status_until(&mut *session, |status| {
-            assert_eq!(
-                status.position,
-                Seconds(there),
-                "where it was sent: {status:?}"
-            );
+            status.state == State::Playing && status.position == Seconds(5.0)
+        });
+        let sent = Instant::now();
+        // Between seconds: where its seek goes.
+        let there = if sought {
+            session.seek(Seconds(20.6)).unwrap();
+            20.0
+        } else {
+            session.load(&clip(0.0, true)).unwrap();
+            0.0
+        };
+        status_until(&mut *session, |status| {
+            assert_eq!(status.position, Seconds(there), "{status:?}");
             heard_since(status, sent) && status.state == State::Playing
         });
+    }
+}
+
+/// How a cast came to its end is said by the status that finds it out.
+#[test]
+fn a_tv_that_plays_something_else_is_over_as_it_is_asked() {
+    let tv = FakeRenderer::start(Renderer::Tv);
+    tv.state().silent = true;
+    let mut session = session_with(&tv);
+    session.load(&clip(0.0, true)).unwrap();
+    session.status().unwrap();
+    tv.play_something_else();
+    for _ in 0..2 {
+        assert!(matches!(session.status(), Err(Error::Replaced)));
     }
 }
 

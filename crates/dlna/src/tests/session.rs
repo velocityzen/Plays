@@ -1,13 +1,11 @@
-use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::net::TcpStream;
-use std::thread;
 
-use network::sync::Watched;
+use network::events::wait;
 
 use crate::fake::{FakeRenderer, Kind as Renderer};
 use crate::services::Offered;
-use crate::tests::playing;
+use crate::tests::{playing, polled_while};
 
 use super::*;
 
@@ -50,28 +48,27 @@ fn tokens_differ() {
     assert_ne!(token(), token());
 }
 
-/// A session with `fake`, its events to come under `token`, that nothing
-/// listens to nor polls.
-fn unpolled(fake: &FakeRenderer, token: &str) -> (Arc<Inner>, Receiver<Event>) {
-    unpolled_of(fake.device(), token)
+/// An event of what it does, that says `does`.
+fn says(does: &str) -> Notice {
+    let change = format!(
+        "<Event><InstanceID val=\"0\"><TransportState val=\"{does}\"/></InstanceID></Event>"
+    );
+    let change = Element::parse(&change).unwrap();
+    Notice::Changed(Evented::AvTransport, Instant::now(), change)
 }
 
-/// As `unpolled`, with the renderer that `device` is.
-fn unpolled_of(device: Device, token: &str) -> (Arc<Inner>, Receiver<Event>) {
-    unpolled_by(device, token, Clock::system())
+/// A session with `device` that nothing sends events to but the test.
+fn unheard(device: Device) -> Session {
+    let clock = Clock::stepped(Instant::now());
+    Session::unsubscribed(device, clock, "http://127.0.0.1:1/t".into())
 }
 
-/// As `unpolled_of`, by `clock`.
-fn unpolled_by(device: Device, token: &str, clock: Clock) -> (Arc<Inner>, Receiver<Event>) {
-    let (events, heard) = network::events::events();
-    let inner = Inner {
-        device,
-        state: Mutex::default(),
-        events,
-        callback: format!("http://127.0.0.1:1/{token}"),
-        clock,
-    };
-    (Arc::new(inner), heard)
+/// As if it was heard to do `does`, now.
+fn doing(session: &mut Session, does: TransportState) {
+    let now = session.clock.now();
+    session.kept.update(|status| {
+        status.doing(does, now);
+    });
 }
 
 /// What an event said, that's to be asked about, is still to be once the
@@ -79,271 +76,103 @@ fn unpolled_by(device: Device, token: &str, clock: Clock) -> (Arc<Inner>, Receiv
 #[test]
 fn an_event_is_asked_about_till_that_is_answered() {
     let mut fake = FakeRenderer::start(Renderer::Tv);
-    let (inner, _events) = unpolled(&fake, &token());
+    let mut session = unheard(fake.device());
     let stopped = Some(TransportState::Stopped);
-    {
-        let mut state = inner.state();
-        state.asked = true;
-        state.doubted.clone_from(&stopped);
-    }
+    session.kept.asked = true;
+    session.kept.doubted.clone_from(&stopped);
     fake.go_away();
-    assert!(inner.poll(0).is_err());
-    assert_eq!(inner.state().doubted, stopped);
+    session.poll();
+    assert_eq!(session.unanswered, 1);
+    assert_eq!(session.kept.doubted, stopped);
 }
 
-/// An answer isn't taken where an event came since it was asked, as that
-/// may be newer: what it does is asked again, at once.
-#[test]
-fn an_answer_an_event_came_before_is_asked_again_at_once() {
-    let fake = FakeRenderer::start(Renderer::Tv);
-    let (inner, _events) = unpolled(&fake, &token());
-    let (polling, wake) = clock::channel(&Clock::system());
-    inner.state().polling = Some(polling);
-    let told = inner.state().told;
-    assert!(!inner.state().doubts(&TransportState::Stopped, false));
-    let mut state = inner.state();
-    assert!(!inner.answered(&mut state, &TransportState::Playing, None, told));
-    assert!(state.doubted.is_some());
-    assert!(state.asked, "an event till then may be from before");
-    assert_eq!(wake.try_recv(), Ok(()));
-}
-
-/// Nor where it was told to pause since, and took that: the answer is from
-/// before it did, or may be. It's asked again on the next poll, and not at
-/// once, as it may be yet to pause.
-#[test]
-fn an_answer_from_before_it_was_told_to_pause_is_not_taken() {
-    let fake = FakeRenderer::start(Renderer::Tv);
-    let (inner, _events) = unpolled(&fake, &token());
-    let (polling, wake) = clock::channel(&Clock::system());
-    inner.state().polling = Some(polling);
-    inner.update(|status| {
-        status.doing(TransportState::Playing, inner.now());
-    });
-    let told = inner.state().told;
-    inner.took(TransportState::Paused, |_| true);
-    let mut state = inner.state();
-    assert!(!inner.answered(&mut state, &TransportState::Playing, None, told));
-    assert_eq!(state.status.state, TransportState::Paused);
-    assert!(state.doubted.is_some(), "asked again");
-    assert!(wake.try_recv().is_err(), "on the next poll");
-}
-
-/// A session with a renderer that does `before`, polled, its clock
-/// stepped: once that has answered what it does, `meanwhile` happens, and
-/// only then does it answer where it is, 7 seconds in.
-fn polled_as(
-    before: &str,
-    meanwhile: impl FnOnce(&Inner),
-) -> (FakeRenderer, Arc<Inner>, clock::Receiver<()>) {
-    let polled = polled_in(before, "", meanwhile);
-    let position = polled.1.state().status.position;
-    assert_eq!(position, Some(7.0), "heard still");
-    polled
-}
-
-/// As `polled_as`, playing `url`.
-fn polled_in(
-    before: &str,
-    url: &str,
-    meanwhile: impl FnOnce(&Inner),
-) -> (FakeRenderer, Arc<Inner>, clock::Receiver<()>) {
-    let fake = FakeRenderer::start(Renderer::Speaker);
-    let clock = Clock::stepped(Instant::now());
-    let (polling, wake) = clock::channel(&clock);
-    let (inner, _events) = unpolled_by(fake.device(), &token(), clock);
-    inner.state().polling = Some(polling);
-    {
-        let mut state = fake.state();
-        state.transport = before.into();
-        state.uri = url.into();
-        state.position = 7.0;
-        state.held_from = Some("GetPositionInfo".into());
-    }
-    inner.update(|status| {
-        status.doing(TransportState::parse(before), inner.now());
-    });
-    std::thread::scope(|scope| {
-        let polling = scope.spawn(|| inner.poll(1));
-        assert!(fake.wait_for(|state| state.answers_waiting == 1));
-        assert_eq!(fake.state().received("GetTransportInfo").len(), 1);
-        meanwhile(&inner);
-        fake.state().answers_held = false;
-        assert_eq!(polling.join().unwrap().unwrap(), None);
-    });
-    (fake, inner, wake)
-}
-
-/// Sent something as it's asked where it is, what it answers may be from
-/// before that: none of it is taken, and it's asked again at once, though
-/// not till all it's sent is done with.
-#[test]
-fn where_it_was_as_it_was_sent_something_is_asked_again_at_once() {
-    let url = "http://192.0.2.1:8080/cast/media";
-    let nothing = |inner: &Inner| {
-        let status = inner.state().status.clone();
-        assert_eq!(
-            (status.position, status.duration, status.url),
-            (None, None, None)
-        );
-    };
-
-    let (fake, inner, wake) = polled_in("PLAYING", url, |inner| {
-        inner.state().loaded.push(url.into());
-        inner.send(|| ());
-    });
-    nothing(&inner);
-    assert_eq!(wake.try_recv(), Ok(()), "asked again at once");
-    assert!(wake.try_recv().is_err(), "and once");
-
-    inner.send(|| {
-        assert_eq!(inner.poll(1).unwrap(), None);
-        nothing(&inner);
-        assert!(wake.try_recv().is_err(), "it's being sent something");
-    });
-    assert_eq!(wake.try_recv(), Ok(()), "asked again at once");
-
-    fake.state().position = 1.0;
-    assert_eq!(inner.poll(1).unwrap(), None);
-    let status = inner.state().status.clone();
-    assert_eq!(
-        (status.position, status.url.as_deref()),
-        (Some(1.0), Some(url))
-    );
-    assert!(wake.try_recv().is_err(), "that's where it is");
-}
-
-/// One that refuses to say where it is plays all the same, once it was
-/// asked; one that doesn't answer may yet say.
+/// One that refuses to say where it is does what it says all the same, once
+/// it was asked; one that doesn't answer may yet say.
 #[test]
 fn one_that_refuses_to_say_where_it_is_plays_all_the_same() {
     let mut fake = FakeRenderer::start(Renderer::Speaker);
-    let mut device = fake.device();
-    // Which takes no such question.
-    let refuses = device.rendering_control.as_ref().unwrap().control.clone();
-    device.av_transport.control = refuses;
-    let (inner, _events) = unpolled_of(device, &token());
-    // Asked often, it's asked what it does only now and then.
-    inner.state().poll_every = Some(Duration::from_millis(1));
-    let plays = || {
-        let status = inner.state().status.clone();
+    fake.state().refuse.push(("GetPositionInfo".into(), 501));
+    let mut session = unheard(fake.device());
+    let plays = |session: &Session| {
+        let status = session.status();
         (
             status.state == TransportState::Playing,
             status.placed_since_state(),
         )
     };
-    inner.update(|status| {
-        status.doing(TransportState::Playing, inner.now());
-    });
-    assert_eq!(plays(), (true, false), "yet to be asked where");
-    assert!(inner.poll(1).is_err_and(|err| !err.is_unreachable()));
-    assert_eq!(plays(), (true, true));
+    fake.state().transport = "PLAYING".into();
+    session.poll();
+    assert_eq!(plays(&session), (true, true));
+    assert_eq!(session.unanswered, 0);
 
-    inner.update(|status| {
-        status.doing(TransportState::Stopped, inner.now());
-        status.doing(TransportState::Playing, inner.now());
-    });
+    doing(&mut session, TransportState::Stopped);
+    session.clock.step(Duration::from_millis(1));
+    doing(&mut session, TransportState::Playing);
     fake.go_away();
-    assert!(inner.poll(1).is_err_and(|err| err.is_unreachable()));
-    assert_eq!(plays(), (true, false), "it didn't answer");
+    session.poll();
+    assert_eq!(plays(&session), (true, false), "it didn't answer");
+    assert_eq!(session.unanswered, 1);
 }
 
-/// Told to pause or to play on, which it takes as it's asked where it is,
-/// it does that: what it answered just before is from before. It's asked on
-/// the next poll whether it does.
-#[test]
-fn what_it_takes_as_its_asked_where_it_is_stays() {
-    for (before, told, then) in [
-        ("PLAYING", TransportState::Paused, "PAUSED_PLAYBACK"),
-        ("PAUSED_PLAYBACK", TransportState::Transitioning, "PLAYING"),
-        // It takes that it's to pause, and plays on.
-        ("PLAYING", TransportState::Paused, "PLAYING"),
-    ] {
-        let (fake, inner, wake) = polled_as(before, |inner| inner.took(told.clone(), |_| true));
-        assert_eq!(inner.state().status.state, told, "{before}");
-        assert!(wake.try_recv().is_err(), "it may be yet to do it");
-        fake.state().transport = then.into();
-        assert_eq!(inner.poll(1).unwrap(), None);
-        let does = inner.state().status.state.clone();
-        assert_eq!(does, TransportState::parse(then), "{before}");
-    }
-}
-
-/// One that starts to play somewhere else just as it answered where it is,
-/// and says so by event before that answer is here, isn't taken to play
-/// where it was, however late the answer comes: it's asked again at once.
+/// One that starts to play somewhere else just as it answers where it is,
+/// and says so by event before that answer is here, isn't left playing where
+/// it was, however late the answer comes: it's asked again at once.
 #[test]
 fn where_it_was_before_it_played_isnt_where_it_plays() {
-    let plays = Element::parse(
-        "<Event><InstanceID val=\"0\"><TransportState val=\"PLAYING\"/></InstanceID></Event>",
-    )
-    .unwrap();
-    let (fake, inner, wake) = polled_as("PAUSED_PLAYBACK", |inner| {
-        inner.clock.step(Duration::from_millis(1));
-        inner.changed(&mut inner.state(), Evented::AvTransport, &plays);
-        inner.clock.step(Duration::from_millis(200));
+    let (fake, clock, mut session) = playing(Renderer::Tv);
+    session.pause().unwrap();
+    // Taken in, and asked of.
+    fake.turn_volume(30);
+    session.poll();
+    fake.state().position = 7.0;
+    polled_while(&fake, &mut session, "GetPositionInfo", || {
+        clock.step(Duration::from_millis(1));
+        fake.play_again();
+        fake.state().position = 30.0;
+        clock.step(Duration::from_millis(200));
     });
-    let status = inner.state().status.clone();
+    let status = session.status();
     assert_eq!(status.state, TransportState::Playing);
-    assert!(!status.placed_since_state(), "{status:?}");
-    assert_eq!(wake.try_recv(), Ok(()), "asked again at once");
-
-    {
-        let mut state = fake.state();
-        state.transport = "PLAYING".into();
-        state.position = 30.0;
-    }
-    assert_eq!(inner.poll(1).unwrap(), None);
-    let status = inner.state().status.clone();
     assert_eq!(status.position, Some(30.0));
     assert!(status.placed_since_state(), "{status:?}");
 }
 
-/// An event that comes as it's asked where it is stays too, as the end of
-/// what it played: it's asked again at once, as that may be from before.
+/// Given something again, what it answers next says nothing of its events:
+/// those that come may be from before.
 #[test]
-fn an_event_that_comes_as_its_asked_where_it_is_stays() {
-    let stopped = Element::parse(
-        "<Event><InstanceID val=\"0\"><TransportState val=\"STOPPED\"/></InstanceID></Event>",
-    )
-    .unwrap();
-    for (then, does) in [
-        ("STOPPED", TransportState::Stopped),
-        ("PLAYING", TransportState::Playing),
-    ] {
-        let (fake, inner, wake) = polled_as("PLAYING", |inner| {
-            inner.changed(&mut inner.state(), Evented::AvTransport, &stopped);
-        });
-        assert_eq!(inner.state().status.state, TransportState::Stopped);
-        assert_eq!(wake.try_recv(), Ok(()), "asked again at once");
-        fake.state().transport = then.into();
-        assert_eq!(inner.poll(1).unwrap(), None);
-        assert_eq!(inner.state().status.state, does);
-    }
-}
-
-/// Given something again as it's asked where it is, what it answered just
-/// before is of what it had till then: it's asked on the next poll. That it
-/// says the same then as before says nothing of its events.
-#[test]
-fn what_it_did_before_it_was_given_something_again_is_not_taken() {
+fn events_may_be_from_before_it_was_given_something_again() {
+    let now = Instant::now();
     for (before, meanwhile) in [
         ("PLAYING", TransportState::Transitioning),
         ("TRANSITIONING", TransportState::Transitioning),
         ("STOPPED", TransportState::Stopped),
     ] {
-        let (fake, inner, wake) = polled_as(before, Inner::given_again);
-        assert_eq!(inner.state().status.state, meanwhile, "{before}");
-        assert!(wake.try_recv().is_err(), "on the next poll");
+        let mut kept = Kept::default();
+        kept.update(|status| {
+            status.doing(TransportState::parse(before), now);
+        });
         for then in [before, "PLAYING"] {
-            fake.state().transport = then.into();
-            inner.given_again();
-            assert_eq!(inner.poll(1).unwrap(), None);
-            let does = inner.state().status.state.clone();
-            assert_eq!(does, TransportState::parse(then), "{before}");
-            assert!(inner.state().asked, "its events may be from before");
+            kept.given_again(now);
+            assert_eq!(kept.status.state, meanwhile, "{before}");
+            answers(&mut kept, &TransportState::parse(then), now);
+            assert_eq!(kept.status.state, TransportState::parse(then), "{before}");
+            assert!(kept.asked, "its events may be from before");
+            kept.update(|status| {
+                status.doing(TransportState::parse(before), now);
+            });
         }
     }
+}
+
+/// It answers that it `does` that, and not where, as it's polled.
+fn answers(kept: &mut Kept, does: &TransportState, now: Instant) {
+    let doubted = kept.doubted.take();
+    let nowhere = Position {
+        track_uri: None,
+        position: None,
+        duration: None,
+    };
+    kept.answered(doubted.as_ref(), Some((does.clone(), now)), (nowhere, now));
 }
 
 /// An event that it plays is waited for only so long: one that never got to
@@ -351,16 +180,16 @@ fn what_it_did_before_it_was_given_something_again_is_not_taken() {
 #[test]
 fn that_it_plays_is_yet_to_be_said_only_so_long() {
     let told = Instant::now();
-    let mut state = State::default();
-    state.tells_to_play(told);
-    state.tells(told + EVENT_WITHIN - Duration::from_millis(1));
+    let mut kept = Kept::default();
+    kept.tells_to_play(told);
+    kept.tells(told + EVENT_WITHIN - Duration::from_millis(1));
     assert_eq!(
-        (state.plays_before, state.told_to_play),
+        (kept.plays_before, kept.told_to_play),
         (1, Told::Past(told))
     );
-    state.tells(told + EVENT_WITHIN);
+    kept.tells(told + EVENT_WITHIN);
     assert_eq!(
-        (state.plays_before, state.told_to_play),
+        (kept.plays_before, kept.told_to_play),
         (0, Told::Past(told))
     );
 }
@@ -383,10 +212,10 @@ enum Step {
     Ask,
 }
 
-/// A session with a TV that does as its steps say, and what's heard of it.
+/// What's known of a TV that does as its steps say, and what's heard of it.
 struct Steps {
-    inner: Arc<Inner>,
-    events: Receiver<Event>,
+    kept: Kept,
+    now: Instant,
     does: TransportState,
     /// What its events yet to come say it does.
     to_say: VecDeque<TransportState>,
@@ -412,7 +241,7 @@ impl Steps {
     }
 
     fn heard(&mut self) {
-        while let Ok(event) = self.events.try_recv() {
+        while let Some(event) = self.kept.news.pop_front() {
             let Event::Status(status) = event else {
                 continue;
             };
@@ -425,15 +254,8 @@ impl Steps {
     }
 
     /// As it's polled.
-    fn ask(&self) {
-        let mut state = self.inner.state();
-        let (doubted, told) = (state.doubted.take(), state.told);
-        if (self.inner).answered(&mut state, &self.does, doubted.as_ref(), told) {
-            let at = self.inner.now();
-            self.inner.update_in(&mut state, |status| {
-                status.doing(self.does.clone(), at);
-            });
-        }
+    fn ask(&mut self) {
+        answers(&mut self.kept, &self.does, self.now);
     }
 
     /// As an event of its is taken in, and it's asked of what that said.
@@ -441,11 +263,12 @@ impl Steps {
         let Some(said) = self.to_say.pop_front() else {
             return;
         };
-        if self.inner.state().doubts(&said, false) {
+        if self.kept.doubts(&said, false) {
             return self.ask();
         }
-        self.inner.update(|status| {
-            status.doing(said, self.inner.now());
+        let now = self.now;
+        self.kept.update(|status| {
+            status.doing(said, now);
         });
     }
 
@@ -465,13 +288,9 @@ impl Steps {
         match step {
             Step::Load => {
                 self.does(TransportState::Stopped);
-                let given = {
-                    let mut state = self.inner.state();
-                    state.loaded.push(String::new());
-                    state.loaded.len()
-                };
-                if given > 1 {
-                    self.inner.given_again();
+                self.kept.loaded.push(String::new());
+                if self.kept.loaded.len() > 1 {
+                    self.kept.given_again(self.now);
                 }
                 self.heard();
                 self.skipped |= std::mem::take(&mut self.starting);
@@ -479,21 +298,22 @@ impl Steps {
                 (self.played, self.ended) = (false, false);
             }
             Step::Play => {
-                self.inner.state().tells_to_play(self.inner.now());
+                self.kept.tells_to_play(self.now);
                 self.starting = slow && self.does != TransportState::Paused;
                 if !self.starting {
                     self.does(TransportState::Playing);
                 }
-                self.inner.took(TransportState::Transitioning, |was| {
-                    *was == TransportState::Paused
-                });
+                if self.kept.status.state == TransportState::Paused {
+                    self.kept.took(TransportState::Transitioning, self.now);
+                }
                 self.told_to_play = true;
             }
             Step::Pause => {
                 self.does(TransportState::Paused);
-                self.inner.state().tells(self.inner.now());
-                self.inner
-                    .took(TransportState::Paused, |was| *was != TransportState::Paused);
+                self.kept.tells(self.now);
+                if self.kept.status.state != TransportState::Paused {
+                    self.kept.took(TransportState::Paused, self.now);
+                }
                 self.heard();
                 // It took that, so it played.
                 self.played |= self.told_to_play;
@@ -522,8 +342,7 @@ impl Steps {
 /// be at an end that it may not be at.
 #[test]
 fn in_every_order_it_is_heard_to_end_as_it_does() {
-    let fake = FakeRenderer::start(Renderer::Tv);
-    let device = fake.device();
+    let now = Instant::now();
     let each = [
         Step::Load,
         Step::Play,
@@ -538,10 +357,9 @@ fn in_every_order_it_is_heard_to_end_as_it_does() {
         let mut orders = vec![vec![Step::Load]];
         let mut ends = 0;
         while let Some(order) = orders.pop() {
-            let (inner, events) = unpolled_of(device.clone(), "");
             let mut tv = Steps {
-                inner,
-                events,
+                kept: Kept::default(),
+                now,
                 does: TransportState::NoMedia,
                 to_say: VecDeque::new(),
                 starting: false,
@@ -572,267 +390,223 @@ fn in_every_order_it_is_heard_to_end_as_it_does() {
     }
 }
 
-/// What it answers is what it does, where nothing else was heard as it was
-/// asked.
-#[test]
-fn what_it_answers_is_taken_where_nothing_came_meanwhile() {
-    let (fake, inner, wake) = polled_as("PLAYING", |_| {});
-    fake.state().transport = "PAUSED_PLAYBACK".into();
-    assert_eq!(inner.poll(1).unwrap(), None);
-    assert_eq!(inner.state().status.state, TransportState::Paused);
-    assert!(inner.state().doubted.is_none(), "nothing to ask about");
-    assert!(wake.try_recv().is_err());
-}
-
-/// What it was heard doing stays, and isn't doubted, where what it was told
-/// changes nothing of that.
+/// It's paused already, or never played: that it took what it was told is no
+/// news then, and isn't doubted.
 #[test]
 fn what_it_took_that_changes_nothing_is_no_news() {
     let fake = FakeRenderer::start(Renderer::Tv);
-    let (inner, _events) = unpolled(&fake, &token());
-    inner.update(|status| {
-        status.doing(TransportState::Stopped, inner.now());
-    });
-    inner.took(TransportState::Transitioning, |was| {
-        assert_eq!(*was, TransportState::Stopped);
-        false
-    });
-    let state = inner.state();
-    assert_eq!(state.status.state, TransportState::Stopped);
-    assert_eq!((state.told, state.asked, &state.doubted), (0, false, &None));
+    fake.state().uri = "http://192.0.2.1:8080/cast/media".into();
+    let mut session = unheard(fake.device());
+    doing(&mut session, TransportState::Stopped);
+    while session.hear().is_some() {}
+    session.play().unwrap();
+    assert_eq!(session.status().state, TransportState::Stopped);
+    assert_eq!((session.kept.asked, &session.kept.doubted), (false, &None));
+    doing(&mut session, TransportState::Paused);
+    while session.hear().is_some() {}
+    session.pause().unwrap();
+    assert_eq!(session.hear(), None);
+    assert_eq!((session.kept.asked, &session.kept.doubted), (false, &None));
 }
 
-/// `inner`, whose events come under `token`, hears `events`, each of a
-/// service, as the renderer sends them one after another, then stops
-/// listening.
-fn hears(inner: &Arc<Inner>, token: &str, events: &[(&str, String)]) {
+/// `session` hears its events, that come to the address given back.
+fn hearing(session: &mut Session) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let at = listener.local_addr().unwrap();
-    let (listener, closing) = Listener::new(listener).unwrap();
-    let listening = (inner.start_hearing(listener, vec![at.ip()])).unwrap();
-    for (of, body) in events {
-        let mut event = TcpStream::connect(at).unwrap();
-        write!(
-            event,
-            "NOTIFY /{token}/{of} HTTP/1.1\r\nNT: upnp:event\r\n\
-             NTS: upnp:propchange\r\nSID: uuid:x\r\nSEQ: 0\r\n\
-             Content-Length: {}\r\n\r\n{body}",
-            body.len()
-        )
-        .unwrap();
-        // It has it once it's answered, and takes it in before it stops.
-        let mut answer = String::new();
-        event.read_to_string(&mut answer).unwrap();
-        assert!(answer.contains(" 200 "), "{answer}");
-    }
-    assert!(closing.stop());
-    listening.join().unwrap();
+    let clock = session.clock.clone();
+    let hearing = Hearing::start(listener, &session.callback, vec![at.ip()], clock);
+    session.hearing = Some(hearing.unwrap());
+    at
 }
 
-/// The events listener stops once the session closes, with nothing
-/// connecting to it: when the Mac changes network, the address it
-/// listens at goes, and nothing can. It heard its events till then.
+/// Send `body` to `at` as an event of `of`, as a renderer does: what it
+/// answers, once it does.
+fn notify(at: SocketAddr, of: &str, body: &str) -> String {
+    let mut event = TcpStream::connect(at).unwrap();
+    write!(
+        event,
+        "NOTIFY /t/{of} HTTP/1.1\r\nNT: upnp:event\r\n\
+         NTS: upnp:propchange\r\nSID: uuid:x\r\nSEQ: 0\r\n\
+         Content-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+    let mut answer = String::new();
+    event.read_to_string(&mut answer).unwrap();
+    answer
+}
+
+/// An event is there for the session once the renderer has the answer to it.
+/// One of a service it doesn't have isn't, nor is one that says nothing.
 #[test]
-fn the_events_listener_stops_without_being_woken() {
+fn an_event_is_there_once_it_is_answered() {
     let fake = FakeRenderer::start(Renderer::Tv);
-    let token = token();
-    let (inner, mut heard) = unpolled(&fake, &token);
+    let mut session = unheard(fake.device());
+    let at = hearing(&mut session);
     let body = fake.state().last_change(Offered::RenderingControl);
-    hears(&inner, &token, &[("RenderingControl", body)]);
+    assert!(notify(at, "ConnectionManager", &body).contains(" 412 "));
+    assert!(notify(at, "RenderingControl", "nonsense").contains(" 200 "));
+    assert_eq!(session.hear(), None);
+    assert!(session.kept.heard.is_empty(), "it's still asked");
+    assert!(notify(at, "RenderingControl", &body).contains(" 200 "));
     let quiet = Volume {
         level: 0.2,
         muted: false,
     };
-    assert_eq!(heard.try_recv().ok(), Some(Event::Volume(quiet)));
+    assert_eq!(session.hear(), Some(Event::Volume(quiet)));
 }
 
-/// What's heard, answered or taken once the session is over changes
-/// nothing of how it was, and isn't told, whether it ended by itself or by
-/// our hand. An answer it waits for as it ends is one of them.
+/// Whoever waits for what the session tells of is woken as an event comes.
+#[test]
+fn an_event_wakes_who_waits_for_the_session() {
+    let fake = FakeRenderer::start(Renderer::Tv);
+    let mut session = unheard(fake.device());
+    let at = hearing(&mut session);
+    let body = fake.state().last_change(Offered::RenderingControl);
+    let sending = thread::spawn(move || notify(at, "RenderingControl", &body));
+    assert!(matches!(wait(&mut session), Some(Event::Volume(_))));
+    sending.join().unwrap();
+}
+
+/// A renderer that sends more than is kept while nobody reads loses none of
+/// what it does now: that's asked at once, as if its events said nothing.
+#[test]
+fn what_more_events_said_than_are_kept_is_asked() {
+    let fake = FakeRenderer::start(Renderer::Tv);
+    let mut session = unheard(fake.device());
+    let at = hearing(&mut session);
+    let stopped = fake.state().last_change(Offered::AvTransport);
+    for _ in 0..=MAX_WAITING {
+        assert!(notify(at, "AVTransport", &stopped).contains(" 200 "));
+    }
+    {
+        let mut state = fake.state();
+        state.transport = "PLAYING".into();
+        state.position = 30.0;
+    }
+    assert_eq!(session.hear(), None);
+    assert!(session.needs_poll());
+    session.poll();
+    assert!(!session.needs_poll());
+    let status = session.status();
+    assert_eq!(status.state, TransportState::Playing);
+    assert_eq!(status.position, Some(30.0));
+}
+
+/// What's heard once the session is over changes nothing of how it was, and
+/// isn't told. It's asked nothing more.
 #[test]
 fn what_comes_once_a_session_is_over_changes_nothing() {
-    for over in [Over::Closed, Over::Ended(Ended::Replaced)] {
-        let (fake, inner, _wake) = polled_in("STOPPED", "", |inner| {
-            inner.state().over = Some(over);
-        });
-        let was = inner.state().status.clone();
-        assert_eq!(was.position, None, "answered once it was over");
-        assert_eq!(was.state, TransportState::Stopped);
-
-        let (inner, mut heard) = unpolled(&fake, "t");
-        inner.state().over = Some(over);
-        fake.state().transport = "PLAYING".into();
-        let events = [
-            ("AVTransport", Offered::AvTransport),
-            ("RenderingControl", Offered::RenderingControl),
-        ]
-        .map(|(of, service)| (of, fake.state().last_change(service)));
-        hears(&inner, "t", &events);
-        inner.took(TransportState::Playing, |_| true);
-        inner.given_again();
-        inner.update_volume(|volume| volume.level = 1.0);
-        let state = inner.state();
-        assert_eq!(state.status, Status::default());
-        assert!(state.volume.is_none() && state.heard.is_empty());
-        assert_eq!((state.told, &state.doubted), (0, &None));
-        drop(state);
-        assert!(heard.try_recv().is_err(), "nothing told");
-        let asked = inner.transport_state(BRIEF);
-        assert!(matches!(asked, Err(Error::Ended)), "{asked:?}");
+    let fake = FakeRenderer::start(Renderer::Tv);
+    let mut session = unheard(fake.device());
+    let at = hearing(&mut session);
+    session.kept.end(Ended::Replaced);
+    fake.state().transport = "PLAYING".into();
+    for (of, service) in [
+        ("AVTransport", Offered::AvTransport),
+        ("RenderingControl", Offered::RenderingControl),
+    ] {
+        let body = fake.state().last_change(service);
+        notify(at, of, &body);
     }
+    session.poll();
+    assert_eq!(session.hear(), Some(Event::Ended(Ended::Replaced)));
+    assert_eq!(session.hear(), None);
+    assert_eq!(*session.status(), Status::default());
+    assert!(session.kept.volume.is_none() && session.kept.heard.is_empty());
+    assert!(matches!(session.set_muted(true), Err(Error::Ended)));
+    assert!(matches!(session.volume(), Err(Error::Ended)));
+    assert!(fake.state().calls.is_empty());
 }
 
-/// However its polling ends, the session is over in the same step: told so
-/// once, as gone where it panicked. Closed by our hand before, that it
-/// ended isn't news.
+/// Its end is told once, whatever ends it after.
 #[test]
-fn a_session_is_over_as_its_polling_is() {
-    let fake = FakeRenderer::start(Renderer::Tv);
-    let ends = |closed: bool, work: fn() -> Option<Ended>| {
-        let (inner, mut heard) = unpolled(&fake, "t");
-        inner.state().over = closed.then_some(Over::Closed);
-        let over = Arc::clone(&inner);
-        let ended = move |ended| over.polled(ended);
-        let polling = (inner.state().polls).start("polls".into(), work, ended);
-        polling.unwrap().join().unwrap();
-        assert!(!inner.state().polls.any());
-        let over = inner.state().over;
-        (over.is_some(), heard.try_recv().ok())
-    };
-    let replaced = || Some(Ended::Replaced);
-    let panics = || panic!("made to panic");
-    let told = |why| (true, Some(Event::Ended(why)));
-    assert_eq!(ends(false, replaced), told(Ended::Replaced));
-    assert_eq!(ends(false, panics), told(Ended::Gone));
-    assert_eq!(ends(true, replaced), (true, None));
-    assert_eq!(ends(true, panics), (true, None));
+fn a_session_ends_once() {
+    let mut kept = Kept::default();
+    kept.end(Ended::Gone);
+    kept.end(Ended::Replaced);
+    assert_eq!(kept.ended, Some(Ended::Gone));
+    assert_eq!(kept.news, [Event::Ended(Ended::Gone)]);
 }
 
 /// What its events say isn't asked, but where nothing hears them any more.
 #[test]
 fn what_events_say_is_asked_once_nothing_hears_them() {
     let fake = FakeRenderer::start(Renderer::Tv);
-    let (inner, _heard) = unpolled(&fake, "t");
-    let (gate, open) = std::sync::mpsc::channel::<()>();
-    let over = Arc::clone(&inner);
-    let hearing = {
-        let mut state = inner.state();
-        state.heard.push(Evented::AvTransport);
-        state.subscriptions.push(Subscription {
-            of: Evented::AvTransport,
-            sid: "uuid:x".into(),
-            renew_at: Instant::now(),
-            url: Url::parse("http://127.0.0.1:1/").unwrap(),
-        });
-        let work = move || open.recv().is_ok();
-        let ended = move |ended| {
-            over.state().hears.end(&ended);
-        };
-        state.hears.start("hears".into(), work, ended).unwrap()
-    };
-    assert!(inner.evented(Evented::AvTransport));
-    drop(gate);
-    hearing.join().unwrap();
-    assert!(!inner.evented(Evented::AvTransport));
+    let mut session = unheard(fake.device());
+    hearing(&mut session);
+    session.subscriptions.push(Subscription {
+        of: Evented::AvTransport,
+        sid: "uuid:x".into(),
+        renew_at: session.clock.now() + SUBSCRIBED,
+        url: Url::parse("http://127.0.0.1:1/").unwrap(),
+    });
+    session.kept.take(&says("STOPPED"), session.clock.now());
+    session.poll();
+    assert!(fake.state().received("GetTransportInfo").is_empty());
+    // As when its thread panicked.
+    if let Some(hearing) = &session.hearing {
+        assert!(hearing.stopper.stop());
+    }
+    while session.hearing.is_some() {
+        thread::yield_now();
+        session.hear();
+    }
+    session.poll();
+    assert_eq!(fake.state().received("GetTransportInfo").len(), 1);
 }
 
-/// A subscription being renewed as the session ends is ended too, once
-/// the renewal's answered, not left to run on.
-#[test]
-fn a_subscription_being_renewed_as_the_session_ends_is_ended() {
-    let fake = FakeRenderer::start(Renderer::Tv);
-    fake.state().renewals_held = true;
-    let clock = Clock::stepped(Instant::now());
-    let (session, _events) = Session::connect_with_clock(&fake.device(), clock.clone()).unwrap();
-    // Halfway through its subscriptions, they're renewed.
-    clock.until_waiting(1);
-    clock.step(Duration::from_secs(fake.state().subscription) / 2);
-    assert!(fake.wait_for(|state| state.subscribers.iter().any(|it| it.renewals >= 1)));
-    let mut sids: Vec<String> = fake
-        .state()
-        .subscribers
-        .iter()
-        .map(|it| it.sid.clone())
-        .collect();
-    // The renewal answered once the session's ending.
-    let closing = Arc::clone(&session.closing);
-    let ending = thread::spawn(move || drop(session));
-    closing.wait_till_stopped();
-    fake.state().renewals_held = false;
-    ending.join().unwrap();
-    let mut state = fake.state();
-    assert!(state.subscribers.is_empty(), "{:?}", state.subscribers);
-    state.unsubscribed.sort();
-    sids.sort();
-    assert_eq!(state.unsubscribed, sids);
-}
-
-/// However much it says that isn't read, a few events wait at most, and
-/// how the session ended still comes, last.
+/// However much it says that isn't read, a few events wait at most, the last
+/// of them, and how the session ended still comes, last.
 #[test]
 fn how_a_session_ended_comes_last_however_much_waits_unread() {
-    let (fake, _clock, mut session, mut events) = playing(Renderer::Tv);
+    let (fake, _clock, mut session) = playing(Renderer::Tv);
     for percent in 1..=100 {
         fake.state().volume = percent;
         session.volume().unwrap();
     }
     fake.play_something_else();
-    // Asked where it is at once, as being told how often does.
-    session.poll_every(None);
-    // It ends on its polling thread, which is done once it has.
-    session.poller.take().unwrap().join().unwrap();
-    let heard: Vec<Event> = std::iter::from_fn(|| network::events::wait(&mut events)).collect();
+    session.poll();
+    let heard: Vec<Event> = std::iter::from_fn(|| session.hear()).collect();
     assert_eq!(heard.last(), Some(&Event::Ended(Ended::Replaced)));
-    assert!(
-        heard.len() <= network::events::MAX_WAITING + 1,
-        "{} waited",
-        heard.len()
-    );
-}
-
-/// Its polling waiting a minute on a clock that's never stepped, it ends
-/// at once: what ends it wakes it.
-#[test]
-fn a_session_ends_at_once_however_long_its_polling_waits() {
-    let fake = FakeRenderer::start(Renderer::Speaker);
-    let start = Instant::now();
-    let clock = Clock::stepped(start);
-    let (session, _events) = Session::connect_with_clock(&fake.device(), clock.clone()).unwrap();
-    session.poll_every(Some(Duration::from_secs(60)));
-    assert!(fake.wait_for(|state| !state.received("GetPositionInfo").is_empty()));
-    clock.until_waiting(1);
-    drop(session);
-    assert_eq!(clock.waiting(), 0, "its polling's done");
-    assert_eq!(clock.now(), start, "not stepped");
+    assert!(heard.len() <= MAX_WAITING + 1, "{} waited", heard.len());
+    let loudest = Volume {
+        level: 1.0,
+        muted: false,
+    };
+    assert!(heard.contains(&Event::Volume(loudest)), "the last");
 }
 
 /// A renderer that stops answering, closing each connection unanswered,
-/// is gone once so many polls in a row go so: each as its clock's stepped,
-/// and not before.
+/// is gone once so many polls in a row go so, and not before.
 #[test]
 fn a_renderer_that_stops_answering_is_gone_after_so_many_polls() {
     let fake = FakeRenderer::start(Renderer::Speaker);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let mut device = fake.device();
-    device.av_transport.control = format!("http://{}/control", listener.local_addr().unwrap());
-    let closed = Arc::new(Watched::new(0));
-    let closing = {
-        let closed = Arc::clone(&closed);
-        thread::spawn(move || {
-            for stream in listener.incoming().take(GONE_AFTER as usize) {
-                drop(stream);
-                *closed.lock() += 1;
-            }
-        })
-    };
-    let clock = Clock::stepped(Instant::now());
-    let (_session, mut events) = Session::connect_with_clock(&device, clock.clone()).unwrap();
-    for poll in 1..=GONE_AFTER {
-        clock.until_waiting(1);
-        clock.step(POLL);
-        drop(closed.wait_until(|closed| *closed == poll));
+    let control = device.av_transport.control.clone();
+    let mut silent = device.clone();
+    silent.av_transport.control = format!("http://{}/control", listener.local_addr().unwrap());
+    let closing = thread::spawn(move || {
+        for stream in listener.incoming().take(2 * GONE_AFTER as usize - 1) {
+            drop(stream);
+        }
+    });
+    let mut session = Session::connect_with_clock(&silent, Clock::system()).unwrap();
+    for _ in 1..GONE_AFTER {
+        session.poll();
     }
-    let ended = network::events::wait_for(&mut events, |event| matches!(event, Event::Ended(_)));
-    assert_eq!(ended, Some(Event::Ended(Ended::Gone)));
+    assert_eq!(session.kept.ended, None);
+    // It answers once: they aren't in a row.
+    device.av_transport.control = control;
+    session.device = device;
+    session.poll();
+    session.device = silent;
+    for _ in 1..GONE_AFTER {
+        session.poll();
+        assert_eq!(session.kept.ended, None);
+    }
+    session.poll();
+    assert_eq!(session.kept.ended, Some(Ended::Gone));
     closing.join().unwrap();
 }

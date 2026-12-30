@@ -3,7 +3,6 @@
 //! one, serving this computer only.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use dlna::fake::{FakeRenderer, Kind};
 use gpui::{TestAppContext, VisualTestContext};
@@ -12,6 +11,7 @@ use super::casting::{block, get, wait};
 use super::open;
 use crate::block::{Block, CAST_POLL};
 use crate::cast::dlna::DlnaTarget;
+use crate::cast::target::FOLLOW_POLL;
 use crate::cast::{Casting, Holds, Shows};
 use crate::player_window::PlayerWindowHandle;
 use crate::testing::{self, click, press, shows};
@@ -262,23 +262,15 @@ fn a_videos_sound_goes_to_a_speaker_as_a_stream_asked_where_it_is_often(cx: &mut
         "the picture stays here"
     );
 
-    // The picture follows it, so it's asked where it is far more often
-    // than once a second, from the start: how often, however late a
-    // busy machine asks.
-    wait(&mut cx, "it to be asked where it is", |_| {
-        asked(&speaker, "GetPositionInfo") >= 6
-    });
-    let asked_at: Vec<Instant> = speaker
-        .state()
-        .received("GetPositionInfo")
-        .iter()
-        .take(6)
-        .map(|call| call.at)
-        .collect();
-    let mut gaps: Vec<Duration> = asked_at.windows(2).map(|at| at[1] - at[0]).collect();
-    gaps.sort();
-    let every = gaps[gaps.len() / 2];
-    assert!(every < Duration::from_millis(300), "asked every {every:?}");
+    // The picture follows it, so it's asked where it is as often as the
+    // link looks, on the app's time.
+    let before = asked(&speaker, "GetPositionInfo");
+    let looks = 5;
+    for _ in 0..looks {
+        testing::step_clock(&mut cx, FOLLOW_POLL);
+    }
+    let polls = asked(&speaker, "GetPositionInfo") - before;
+    assert!(polls >= looks, "asked {polls} times");
 
     // Seen moving, it plays on from when it was first heard where it is,
     // as a renderer moves its position on only now and then. It's asked
@@ -358,27 +350,14 @@ fn a_speaker_is_given_the_stream_from_where_the_block_is_and_again_to_seek(
     wait(&mut cx, "it to be heard playing", |cx| {
         view.read_with(cx, |view, _| view.is_playing())
     });
-    // Sought, it's given it again from there, playing as it was. Slow to
-    // answer, it says where it was in what it played before, asked before
-    // it was given it again, which isn't taken to be from where it starts
+    // Sought, it's given it again from there, playing as it was. Where it
+    // was in what it played before isn't taken to be from where it starts
     // now.
-    speaker.state().held_from = Some("GetPositionInfo".into());
-    assert!(speaker.wait_for(|state| state.answers_waiting >= 1));
-    let given = asked(&speaker, "SetAVTransportURI");
     let mut seen = Vec::new();
-    std::thread::scope(|scope| {
-        // What it was asked is answered once it's given it again.
-        scope.spawn(|| {
-            let again =
-                |state: &dlna::fake::State| state.received("SetAVTransportURI").len() > given;
-            assert!(speaker.wait_for(again));
-            speaker.state().answers_held = false;
-        });
-        view.update(&mut cx, |view, _| view.seek(Seconds(0.5)));
-        wait(&mut cx, "it to play it from there", |cx| {
-            seen.push(view.read_with(cx, |view, _| view.position()));
-            asked(&speaker, "Play") == 2
-        });
+    view.update(&mut cx, |view, _| view.seek(Seconds(0.5)));
+    wait(&mut cx, "it to play it from there", |cx| {
+        seen.push(view.read_with(cx, |view, _| view.position()));
+        asked(&speaker, "Play") == 2
     });
     let polls = asked(&speaker, "GetPositionInfo");
     wait(&mut cx, "it to say where it is since", |cx| {

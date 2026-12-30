@@ -1880,6 +1880,7 @@ dependencies = [
 name = "dlna"
 version = "0.1.0"
 dependencies = [
+ "futures-core",
  "hegeltest",
  "if-addrs",
  "log",
@@ -1887,7 +1888,6 @@ dependencies = [
  "quick-xml 0.42.0",
  "socket2",
  "test-skipped",
- "threads",
 ]
 
 [[package]]

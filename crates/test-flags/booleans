@@ -4,6 +4,5 @@
 # can be: what says how far one thing is, is one enum.
 
 # What's still to be asked of the device, and how what it does was heard.
-crates/dlna/src/session.rs 3
 # What the device can do, whether it has moved on, and what the block wants.
 src/cast/link.rs 3

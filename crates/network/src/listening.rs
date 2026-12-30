@@ -58,12 +58,6 @@ impl Stopper {
             .inspect_err(|err| log::warn!("can't wake a listener to stop: {err}"))
             .is_ok()
     }
-
-    /// Waits until [`stop`](Self::stop) is called. There is no time limit.
-    #[cfg(any(test, feature = "testing"))]
-    pub fn wait_till_stopped(&self) {
-        while !self.stop.wait(Duration::from_secs(3600)) {}
-    }
 }
 
 impl Listener {

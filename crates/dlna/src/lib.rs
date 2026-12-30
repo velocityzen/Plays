@@ -9,9 +9,9 @@
 //!    playback. The renderer fetches the URL itself, so it must be able to
 //!    reach the address.
 //!
-//! All calls block. They run on the thread of the caller, or on threads that
-//! the crate starts. Browsers and sessions report what happens through
-//! channels.
+//! All calls block. A browser reports what it finds through a channel. A
+//! session is a stream of [`Event`]s, and its owner polls it about once a
+//! second.
 //!
 //! With the `receiver` feature, this crate can also be a renderer that other
 //! programs play to. See the `receiver` module.
@@ -40,7 +40,7 @@
 //!
 //! /// Plays a video on a renderer that a `Browser` found.
 //! fn play(device: &Device) -> dlna::Result<()> {
-//!     let (session, _events) = Session::connect(device)?;
+//!     let mut session = Session::connect(device)?;
 //!     let media = Media {
 //!         url: "http://192.168.1.20:8000/movie.mp4".into(),
 //!         mime: "video/mp4".into(),
