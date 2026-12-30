@@ -37,6 +37,9 @@ pub struct VideoFrame {
     pub serial: u64,
     /// The picture.
     pub picture: Picture,
+    /// Whether the picture is made of the second field of its frame, which
+    /// deinterlacing shows halfway to the next frame.
+    pub second_field: bool,
     /// Whether this frame only fills the time until the requested frame of a
     /// scrub is ready.
     ///

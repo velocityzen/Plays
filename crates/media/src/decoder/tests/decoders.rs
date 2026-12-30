@@ -110,6 +110,7 @@ fn a_files_sound_playing_leaves_the_videos_own_unread() {
         name: "clip.mp4",
         serial: 0,
         seek_target: None,
+        seek_frame: None,
         settled: true,
         scrub: false,
         start_offset: None,
@@ -145,6 +146,7 @@ pub(in crate::decoder) fn frame_at(pts: f64) -> VideoFrame {
         timestamp: None,
         serial: 0,
         picture,
+        second_field: false,
         lead: false,
     }
 }
@@ -256,6 +258,7 @@ fn picking_a_video_track_while_it_rests_wakes_it() {
         name: "clip.mp4",
         serial: 0,
         seek_target: None,
+        seek_frame: None,
         settled: true,
         scrub: false,
         start_offset: None,
@@ -279,6 +282,7 @@ fn woken_on_it_reads_its_packets_again_from_the_keyframe_and_decodes_past_the_fr
         name: "clip.mp4",
         serial: 0,
         seek_target: None,
+        seek_frame: None,
         settled: true,
         scrub: false,
         start_offset: None,

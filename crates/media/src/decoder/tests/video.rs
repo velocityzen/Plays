@@ -55,6 +55,7 @@ pub(super) fn session(shared: &Arc<Shared>) -> Session<'_> {
         name: "test",
         serial,
         seek_target: None,
+        seek_frame: None,
         settled: true,
         scrub: false,
         start_offset: None,
@@ -423,6 +424,7 @@ fn shown_after(
     shared.set_info(MediaInfo::default());
     let session = Session {
         seek_target: target,
+        seek_frame: None,
         ..session(&shared)
     };
     for packet in packets {
@@ -634,6 +636,7 @@ fn scrubbed(packets: &[Packet], target: f64, leads: bool) -> Vec<(i64, bool)> {
     shared.set_info(MediaInfo::default());
     let session = Session {
         seek_target: Some(target),
+        seek_frame: None,
         scrub: true,
         leads,
         ..session(&shared)
@@ -692,6 +695,7 @@ fn sought_through(
     shared.set_info(MediaInfo::default());
     let session = Session {
         seek_target: Some(target),
+        seek_frame: None,
         ..session(&shared)
     };
     for packet in &packets {
@@ -736,6 +740,7 @@ fn a_seek_or_a_frame_queued_lets_go_of_the_frame_kept_short_of_the_one_before() 
     shared.set_info(MediaInfo::default());
     let session = Session {
         seek_target: Some(1.5),
+        seek_frame: None,
         ..session(&shared)
     };
     for packet in &packets {

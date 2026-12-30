@@ -19,6 +19,7 @@ fn surface_at(converter: &mut Converter, pts: f64) -> Queued {
         timestamp: None,
         serial: 1,
         picture: Picture::Frame(surface),
+        second_field: false,
         lead: false,
     }
 }
@@ -97,6 +98,7 @@ fn a_feed_hands_over_nothing_for_a_picture_in_memory_or_none_on_screen() {
         timestamp: None,
         serial: 1,
         picture: Picture::Image(Arc::new(image)),
+        second_field: false,
         lead: false,
     };
     let (shared, feed) = feed_of(vec![in_memory]);

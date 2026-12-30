@@ -72,7 +72,15 @@ fn prores_4444s_alpha_is_kept_in_the_frame_shown_and_its_screenshot() {
             "shown, hardware {hardware_decoding}"
         );
         let timestamp = player.frame_timestamp().unwrap();
-        let shot = still::grab(&source, None, info.video_track.unwrap(), timestamp, false).unwrap();
+        let shot = still::grab(
+            &source,
+            None,
+            info.video_track.unwrap(),
+            timestamp,
+            still::Filtering::default(),
+            false,
+        )
+        .unwrap();
         assert!(shot.alpha.as_deref().is_some_and(clear_and_opaque));
         assert_eq!((shot.width, shot.height), (shown.width, shown.height));
     }
@@ -89,7 +97,15 @@ fn prores_4444s_alpha_is_kept_in_the_frame_shown_and_its_screenshot() {
     let info = player.info().unwrap();
     assert!(!info.alpha);
     let timestamp = player.frame_timestamp().unwrap();
-    let shot = still::grab(&source, None, info.video_track.unwrap(), timestamp, false).unwrap();
+    let shot = still::grab(
+        &source,
+        None,
+        info.video_track.unwrap(),
+        timestamp,
+        still::Filtering::default(),
+        false,
+    )
+    .unwrap();
     assert_eq!(shot.alpha, None);
 }
 
@@ -218,7 +234,15 @@ fn every_prores_sample_shows_on_the_gpu_and_the_cpu_alike() {
                 let (track, timestamp) = (info.video_track.unwrap(), player.frame_timestamp());
                 let source = Source::File(path.clone());
                 let grab = |keep_hdr| {
-                    still::grab(&source, None, track, timestamp.unwrap(), keep_hdr).unwrap()
+                    still::grab(
+                        &source,
+                        None,
+                        track,
+                        timestamp.unwrap(),
+                        still::Filtering::default(),
+                        keep_hdr,
+                    )
+                    .unwrap()
                 };
                 let kept = grab(true);
                 let screenshot = format!("{name}: its screenshot");

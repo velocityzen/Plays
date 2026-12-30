@@ -1503,6 +1503,7 @@ fn frame_at(pts: f64) -> VideoFrame {
         timestamp: None,
         serial: 1,
         picture: Picture::Image(Arc::new(image)),
+        second_field: false,
         lead: false,
     }
 }
@@ -1544,6 +1545,7 @@ fn a_frame_on_a_scrubs_way_shows_only_where_its_nearer_where_it_goes_than_the_fr
     let taking = |queued: &[(f64, bool)], to, shown| {
         let mut frames: VecDeque<_> = (queued.iter())
             .map(|&(pts, lead)| VideoFrame {
+                second_field: false,
                 lead,
                 ..frame_at(pts)
             })
@@ -2451,6 +2453,116 @@ fn a_picture_decoded_again_is_the_one_on_screen_or_the_one_on_its_way() {
     player.step_to(Seconds(1.2));
     player.refresh();
     assert_eq!(land(&mut player), (30, Some(30)), "where it stepped");
+}
+
+/// Tick `player` till the frame at `time`, to the millisecond, is on screen
+/// and nothing is on its way.
+#[track_caller]
+fn shown_at(player: &mut Player, time: f64) {
+    ticked_till(player, |player| {
+        !player.is_seeking()
+            && player
+                .frame_pts()
+                .is_some_and(|pts| (pts - time).abs() < 0.001)
+    });
+}
+
+/// A paused picture decoded again stays the same frame, however often, also
+/// where the frame before it seems to last until after it starts: in
+/// Matroska, which rounds times to a millisecond, and where some frames
+/// follow each other sooner than the frame rate says.
+#[test]
+fn a_picture_decoded_again_stays_its_frame_where_times_are_rounded_or_uneven() {
+    let made = |name, picture, how: &str| {
+        let mut args = vec!["-f", "lavfi", "-i", picture, "-c:v", "libx264"];
+        args.extend(how.split(' '));
+        made::media(name, &args)
+    };
+    let rounded = made(
+        "again-rounded.mkv",
+        "testsrc2=size=160x120:rate=24000/1001:duration=1",
+        "-g 12",
+    );
+    // Three frames of each six, 60 a second.
+    let uneven = made(
+        "again-uneven.mkv",
+        "testsrc2=size=160x120:rate=60:duration=1,select=lt(mod(n\\,6)\\,3)",
+        "-g 12 -fps_mode vfr",
+    );
+    let of_rounded: Vec<f64> = (0..23).map(|n| f64::from(n) * 1001.0 / 24_000.0).collect();
+    let of_uneven = (0..57).filter(|n| n % 6 < 3).map(|n| f64::from(n) / 60.0);
+    for (path, times) in [(rounded, of_rounded), (uneven, of_uneven.collect())] {
+        let mut player = Player::open(Source::File(path.clone()), None, stepped(false, false));
+        for time in times {
+            player.step_to(Seconds(time + 0.002));
+            shown_at(&mut player, time);
+            let frame = |player: &Player| (player.frame_pts(), player.frame_timestamp());
+            let shown = frame(&player);
+            for again in 1..=2 {
+                player.refresh();
+                assert!(player.is_seeking(), "decoded again");
+                ticked_till(&mut player, |player| !player.is_seeking());
+                assert_eq!(frame(&player), shown, "{path:?}, again {again}");
+            }
+        }
+    }
+}
+
+/// A picture made of a field stays that field as it's decoded again, the
+/// second as the first; no longer deinterlaced, it's the frame of the field.
+#[test]
+fn a_field_decoded_again_stays_that_field() {
+    use filters::{Deblock, Filters};
+
+    if !crate::testing::gpu_draws() {
+        return;
+    }
+    // 25 frames a second, of two fields each, top field first.
+    let path = made::media(
+        "again-fields.mkv",
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=160x120:rate=50:duration=1,tinterlace=interleave_top",
+            "-c:v",
+            "libx264",
+            "-flags",
+            "+ildct+ilme",
+            "-x264opts",
+            "tff=1",
+        ],
+    );
+    let filters = SharedFilters::default();
+    let filter = |deinterlace, deblock| {
+        filters.set(Filters {
+            deinterlace,
+            deblock,
+        });
+    };
+    filter(true, Deblock::Off);
+    let options = PlayerOptions {
+        filters: filters.clone(),
+        ..stepped(false, false)
+    };
+    let mut player = Player::open(Source::File(path), None, options);
+    for (time, second) in [(0.0, false), (0.02, true), (0.40, false), (0.42, true)] {
+        player.step_to(Seconds(time + 0.002));
+        shown_at(&mut player, time);
+        assert_eq!(player.shows_second_field(), second, "at {time}");
+        for deblock in [Deblock::Light, Deblock::Off] {
+            filter(true, deblock);
+            player.refresh();
+            ticked_till(&mut player, |player| !player.is_seeking());
+            let shown = (player.frame_pts().unwrap(), player.shows_second_field());
+            assert!((shown.0 - time).abs() < 0.001, "{} at {time}", shown.0);
+            assert_eq!(shown.1, second, "at {time}");
+        }
+    }
+    filter(false, Deblock::Off);
+    player.refresh();
+    shown_at(&mut player, 0.40);
+    assert!(!player.shows_second_field(), "the frame whole");
 }
 
 /// Wait till a frame of its last seek is decoded, without ticking.

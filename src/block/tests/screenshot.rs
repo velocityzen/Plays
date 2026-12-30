@@ -217,6 +217,38 @@ fn a_screenshot_that_cannot_be_saved_tells_why(cx: &mut TestAppContext) {
     assert!(!why.is_empty() && note(&block, &cx).is_some(), "{why}");
 }
 
+/// A block's screenshot is deblocked as the block is, and no longer once
+/// that's off again.
+#[gpui::test]
+fn a_blocks_screenshot_is_deblocked_as_the_block_is(cx: &mut TestAppContext) {
+    use crate::settings::Deblocking;
+
+    if !media::testing::gpu_draws() {
+        return;
+    }
+    let (block, mut cx) = showing(testing::fixture("clip.mp4"), cx);
+    let folder = test_folder("deblocked-screenshots");
+    let _ = fs::remove_dir_all(&folder);
+    cx.update(|_, cx| {
+        Settings::update(cx, Save::Later, |s| {
+            s.screenshots.folder = Some(folder.clone())
+        })
+    });
+    let [off, strong, off_again] =
+        [Deblocking::Off, Deblocking::Strong, Deblocking::Off].map(|to| {
+            let told = block.update_in(&mut cx, |view, window, cx| {
+                view.set_deblocking_quietly(to, cx);
+                view.take_screenshot(window, cx)
+            });
+            image::open(when_told(told, &mut cx).unwrap())
+                .unwrap()
+                .into_rgb8()
+        });
+    assert!(off != strong, "deblocked");
+    assert!(off == off_again, "as it was");
+    let _ = fs::remove_dir_all(&folder);
+}
+
 /// A block that shows a frame of `file`.
 fn showing(file: PathBuf, cx: &mut TestAppContext) -> (Entity<Block>, VisualTestContext) {
     let (block, mut cx) = playing(file, cx);

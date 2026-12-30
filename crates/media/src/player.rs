@@ -597,6 +597,12 @@ impl Player {
             .and_then(|f| f.timestamp)
     }
 
+    /// Returns `true` if the picture on screen is made of the second field of
+    /// its frame, which deinterlacing shows halfway to the next frame.
+    pub fn shows_second_field(&self) -> bool {
+        (self.on_screen.lock().current.as_ref()).is_some_and(|f| f.second_field)
+    }
+
     /// Returns the object that draws the frames of this player outside the
     /// main thread, each when it is due.
     #[cfg(target_os = "macos")]
@@ -1169,10 +1175,18 @@ impl Player {
         }
         // Those kept were converted as before.
         self.kept.close(&self.shared);
-        let shown = || self.frame_pts();
-        if let Some(time) = self.seeking_to().or_else(shown) {
+        if let Some(time) = self.seeking_to() {
             self.seek(Seconds(time));
+            return;
         }
+        let shown = (self.on_screen.lock().current.as_ref()).map(|f| (f.pts, f.timestamp));
+        let Some((time, timestamp)) = shown else {
+            return;
+        };
+        // By its timestamp: a seek to its time shows the frame before it,
+        // where that one seems to end a little later than this one starts.
+        let mode = timestamp.map_or(SeekMode::Exact, |timestamp| SeekMode::Frame { timestamp });
+        self.seek_to(time, mode);
     }
 
     /// Selects the track to play for this kind. `None` hides the subtitles.

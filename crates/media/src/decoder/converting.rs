@@ -281,6 +281,7 @@ fn make(pictures: &mut Pictures, job: Job, shared: &Arc<Shared>, name: &str) {
         timestamp: job.timestamp,
         serial: job.serial,
         picture,
+        second_field: false,
         lead: job.lead,
     });
 }

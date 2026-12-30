@@ -214,11 +214,20 @@ fn a_screenshot_of_dolby_vision_profile_7_is_composed() {
         drop(input);
         // Half a second in, the sixth frame.
         let timestamp = (0.5 / f64::from(time_base)).round() as i64;
-        let still = grab(&Source::File(path), None, stream, timestamp, true).unwrap();
+        let grabbed = |filtering| {
+            let source = Source::File(path.clone());
+            grab(&source, None, stream, timestamp, filtering, true).unwrap()
+        };
+        let still = grabbed(Filtering::default());
         assert_eq!((still.width, still.height), (320, 180), "{layout:?}");
         assert_eq!(still.hdr, Some(Transfer::Pq), "{layout:?}");
         let raised = green(&still) - plain;
         assert_eq!(raised > 0.1, composed, "{layout:?}: {raised:.3} greener");
+        if composed {
+            // Two layers aren't filtered, as they aren't as they play.
+            let filtered = grabbed(strongly(true));
+            assert!(filtered.pixels == still.pixels, "{layout:?}");
+        }
     }
 }
 
@@ -246,7 +255,164 @@ fn a_screenshot_is_the_shape_of_its_pixels() {
         &["-i", wide.to_str().unwrap(), "-c", "copy", "-aspect", "2:1"],
     );
     for (path, size) in [(wide, (212, 120)), (told, (240, 120))] {
-        let still = grab(&Source::File(path.clone()), None, 0, 0, false).unwrap();
+        let still = grab(
+            &Source::File(path.clone()),
+            None,
+            0,
+            0,
+            Filtering::default(),
+            false,
+        )
+        .unwrap();
         assert_eq!((still.width, still.height), size, "{}", path.display());
+    }
+}
+
+/// Filtering that deblocks strongly, the first field where it deinterlaces.
+fn strongly(deinterlace: bool) -> Filtering {
+    Filtering {
+        filters: Filters {
+            deinterlace,
+            deblock: filters::Deblock::Strong,
+        },
+        second_field: false,
+    }
+}
+
+/// How far the pictures of `one` and `other` are apart at most, 0 to 255.
+fn apart(one: &Still, other: &Still) -> f64 {
+    assert_eq!((one.width, one.height), (other.width, other.height));
+    (one.pixels
+        .iter()
+        .flatten()
+        .zip(other.pixels.iter().flatten()))
+    .map(|(one, other)| f64::from(one.abs_diff(*other)) / 257.0)
+    .fold(0.0, f64::max)
+}
+
+/// The picture a paused player of `path` shows at `time`, filtered as
+/// `filters` say, stepped on to from the start a frame at a time, 25 a
+/// second, as the filter then has the frame before. And a screenshot of it.
+fn shown_and_grabbed(path: &std::path::Path, filters: Filters, time: f64) -> (Still, Still) {
+    use crate::filtering::SharedFilters;
+    use crate::player::{Player, PlayerOptions};
+    use crate::tests::stepped_options;
+    use crate::time::Seconds;
+
+    let shared = SharedFilters::default();
+    shared.set(filters);
+    let source = Source::File(path.to_path_buf());
+    let options = PlayerOptions {
+        hardware_decoding: false,
+        filters: shared,
+        ..stepped_options(false, false).0
+    };
+    let mut player = Player::open(source.clone(), None, options);
+    let shows = |player: &mut Player, time: f64| {
+        crate::testing::until(|| {
+            player.tick();
+            let there = |pts: f64| (pts - time).abs() < 0.001;
+            !player.is_seeking() && player.frame_pts().is_some_and(there)
+        });
+    };
+    shows(&mut player, 0.0);
+    let frames = (time * 25.0 + 0.01).floor() as u32;
+    for on_way in (1..=frames).map(|frame| f64::from(frame) / 25.0) {
+        player.step_to(Seconds(on_way + 0.002));
+        shows(&mut player, on_way);
+    }
+    if time - f64::from(frames) / 25.0 > 0.01 {
+        player.step_to(Seconds(time + 0.002));
+        shows(&mut player, time);
+    }
+    let filtering = Filtering {
+        filters,
+        second_field: player.shows_second_field(),
+    };
+    let stream = player.info().unwrap().video_track.unwrap();
+    let timestamp = player.frame_timestamp().unwrap();
+    let grabbed = grab(&source, None, stream, timestamp, filtering, false).unwrap();
+    (shown(&player.frame().unwrap(), false).unwrap(), grabbed)
+}
+
+/// The most a grey picture shown and its screenshot are apart, both rounded.
+/// Of a picture in color the chroma is scaled up otherwise.
+const ROUNDED: f64 = 1.0;
+
+/// A screenshot is deblocked as the player's picture is, and not where that
+/// isn't.
+#[test]
+fn a_screenshot_is_deblocked_as_the_picture_shown_is() {
+    use filters::Deblock;
+
+    if !crate::testing::gpu_draws() {
+        return;
+    }
+    let path = crate::testing::made::media(
+        "still-blocky.avi",
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x240:rate=25:duration=1,format=gray,format=yuv420p",
+            "-c:v",
+            "mpeg4",
+            "-q:v",
+            "25",
+        ],
+    );
+    let [off, light, strong] = [Deblock::Off, Deblock::Light, Deblock::Strong].map(|deblock| {
+        let filters = Filters {
+            deinterlace: false,
+            deblock,
+        };
+        let (shown, grabbed) = shown_and_grabbed(&path, filters, 0.48);
+        let far = apart(&shown, &grabbed);
+        assert!(far <= ROUNDED, "{deblock:?}: {far}");
+        grabbed
+    });
+    for (one, other) in [(&off, &light), (&light, &strong), (&off, &strong)] {
+        assert!(apart(one, other) > 5.0 * ROUNDED);
+    }
+}
+
+/// A screenshot of a deinterlaced picture is of the field shown, the first
+/// or the second, made from the frames either side too: also at the start
+/// and at the end, where there's one on one side alone.
+#[test]
+fn a_screenshot_is_of_the_field_shown() {
+    if !crate::testing::gpu_draws() {
+        return;
+    }
+    let path = crate::testing::made::media(
+        "still-fields.mkv",
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=160x120:rate=50:duration=1,tinterlace=interleave_top,format=gray,format=yuv420p",
+            "-c:v",
+            "libx264",
+            "-flags",
+            "+ildct+ilme",
+            "-x264opts",
+            "tff=1",
+        ],
+    );
+    for (what, frame) in [("first", 0.0), ("middle", 0.48), ("last", 0.96)] {
+        let [whole, first, second] =
+            [(false, 0.0), (true, 0.0), (true, 0.02)].map(|(on, field)| {
+                let filters = Filters {
+                    deinterlace: on,
+                    ..Filters::default()
+                };
+                let (shown, grabbed) = shown_and_grabbed(&path, filters, frame + field);
+                let far = apart(&shown, &grabbed);
+                assert!(far <= ROUNDED, "{what}, {on}, {field} s in: {far}");
+                grabbed
+            });
+        for (one, other) in [(&whole, &first), (&first, &second), (&whole, &second)] {
+            assert!(apart(one, other) > 5.0 * ROUNDED, "{what}");
+        }
     }
 }

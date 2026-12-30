@@ -951,6 +951,7 @@ impl VideoDecoder {
                         timestamp,
                         serial: session.serial,
                         picture,
+                        second_field: false,
                         lead,
                     },
                     session,
@@ -1136,7 +1137,7 @@ impl VideoDecoder {
     fn passes_over(&mut self, pts: f64, session: &Session) -> Pass {
         let before_target = if self.queued_already(pts) {
             Pass::Over
-        } else if (session.seek_target).is_some_and(|target| pts + self.frame_duration <= target) {
+        } else if self.falls_short(pts, session) {
             Pass::Short
         } else {
             Pass::Shown
@@ -1185,11 +1186,31 @@ impl VideoDecoder {
         }
     }
 
+    /// Whether the frame decoded at `pts` is short of where the seek goes:
+    /// before the frame it goes to, or, where it goes to a time, ending by
+    /// then.
+    fn falls_short(&self, pts: f64, session: &Session) -> bool {
+        if let Some((frame, timestamp)) = session.seek_frame.zip(self.decoded.timestamp()) {
+            return timestamp < frame;
+        }
+        (session.seek_target).is_some_and(|target| pts + self.frame_duration <= target)
+    }
+
     /// Show the frames `made` by filtering, each at its own time, a
     /// field's halfway to the frame after it's from; on a scrub's way, a
     /// `lead`, or not.
+    ///
+    /// Of the frame a seek goes to again (`SeekMode::Frame`), the first
+    /// field is left out where the second was the one on screen.
     fn show_filtered(&mut self, made: Vec<Filtered>, lead: bool, session: &Session) {
+        let again = session.seek_frame.and(session.seek_target);
+        let second = (made.iter().find(|field| field.second))
+            .map(|field| field.time)
+            .filter(|&second| again.is_some_and(|to| second <= to));
         for filtered in made {
+            if second.is_some_and(|second| filtered.time < second) {
+                continue;
+            }
             let frame = &filtered.frame;
             let on_gpu = decoders::is_hardware_frame(frame);
             if let Some(picture) = self.pictures.picture(frame, on_gpu, session) {
@@ -1199,6 +1220,7 @@ impl VideoDecoder {
                         timestamp: frame.timestamp(),
                         serial: session.serial,
                         picture,
+                        second_field: filtered.second,
                         lead,
                     },
                     session,
@@ -1228,6 +1250,7 @@ impl VideoDecoder {
                         timestamp: waiting.timestamp,
                         serial: session.serial,
                         picture,
+                        second_field: false,
                         lead: waiting.lead,
                     },
                     session,

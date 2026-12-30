@@ -72,7 +72,15 @@ fn a_surface_is_seen_in_the_colors_it_shows() {
         let software = |x: usize, y: usize, c: usize| f64::from(bgra[(y * width + x) * 4 + 2 - c]);
         let kept = shown(&surface, true).unwrap();
         assert_eq!(kept.hdr, transfer, "{name}: HDR kept as it is");
-        let file = grab(&Source::File(path.clone()), None, 0, 0, true).unwrap();
+        let file = grab(
+            &Source::File(path.clone()),
+            None,
+            0,
+            0,
+            Filtering::default(),
+            true,
+        )
+        .unwrap();
         // As `surfaces_match_software_colors` compares them. Tone mapping
         // takes the brightest to white however they're read, as HDR kept
         // doesn't.

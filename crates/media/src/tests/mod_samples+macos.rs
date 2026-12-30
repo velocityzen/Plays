@@ -79,6 +79,7 @@ fn shown_alike(
         None,
         index,
         timestamp,
+        still::Filtering::default(),
         false,
     )
     .unwrap();

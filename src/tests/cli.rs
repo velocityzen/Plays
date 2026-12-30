@@ -1807,6 +1807,8 @@ fn a_screenshot_reads_how_it_looks_as_the_app_has_it() {
         tone_mapping: media::picture::Tone::Curve(::hdr::ToneCurve::ALL[1]),
         sdr_gamma: 1.1,
         hdr_gamma: 0.9,
+        deinterlace: true,
+        deblocking: crate::settings::Deblocking::Strong,
         max_volume: 0.5,
         command_line_control: true,
         ..Settings::default()
@@ -1822,6 +1824,8 @@ fn a_screenshot_reads_how_it_looks_as_the_app_has_it() {
             tone_mapping: saved.tone_mapping,
             sdr_gamma: 1.1,
             hdr_gamma: 0.9,
+            deinterlace: true,
+            deblocking: crate::settings::Deblocking::Strong,
             ..Settings::default()
         },
         "those, not the rest"

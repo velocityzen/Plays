@@ -128,7 +128,8 @@ impl KeptFrames {
             SeekMode::Skip { forward } => {
                 (cache.land_for(taker, made, time, forward, serial)).or_else(exact)
             }
-            SeekMode::Live => None,
+            // A frame decoded again isn't one kept.
+            SeekMode::Frame { .. } | SeekMode::Live => None,
         }
     }
 

@@ -166,7 +166,15 @@ fn a_master_playlist_plays_the_variant_within_the_resolution_limit() {
     // A screenshot of it is of the same variant.
     assert_eq!(player.max_short_side(), Some(200));
     let video = player.info().unwrap().video_track.unwrap();
-    let still = still::grab(player.source(), player.max_short_side(), video, 0, false).unwrap();
+    let still = still::grab(
+        player.source(),
+        player.max_short_side(),
+        video,
+        0,
+        still::Filtering::default(),
+        false,
+    )
+    .unwrap();
     assert_eq!((still.width, still.height), (160, 120));
     assert!(!asked_in(&asked, "big"), "{:?}", asked.lock().unwrap());
 }

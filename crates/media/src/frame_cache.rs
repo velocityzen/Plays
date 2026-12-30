@@ -165,6 +165,7 @@ impl Found {
             timestamp: self.timestamp,
             serial,
             picture: self.picture,
+            second_field: false,
             lead: false,
         }
     }

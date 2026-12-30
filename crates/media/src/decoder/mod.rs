@@ -408,6 +408,13 @@ pub(crate) enum Partway {
 pub enum SeekMode {
     /// Land on the requested frame, even if many frames must be decoded first.
     Exact,
+    /// Land on the frame with this timestamp, in the time base of the video
+    /// stream.
+    ///
+    /// The time in the command is the time of that frame. A time alone does
+    /// not always find it: a container can round the times of its frames, and
+    /// the frame before then seems to last until after it.
+    Frame { timestamp: i64 },
     /// Skip some seconds, forward or back.
     ///
     /// The seek lands on the requested frame if a keyframe is at most 1 second
@@ -448,6 +455,10 @@ struct Session<'a> {
     serial: u64,
     /// After a seek, output before this time is decoded but thrown away.
     seek_target: Option<f64>,
+    /// The timestamp of the frame the last seek goes to, where it goes to
+    /// one (`SeekMode::Frame`): those before it are thrown away, whenever
+    /// they end.
+    seek_frame: Option<i64>,
     /// The demux thread has said where the last seek landed, so its packets
     /// can be decoded.
     settled: bool,
@@ -471,6 +482,14 @@ struct Session<'a> {
 }
 
 impl<'a> Session<'a> {
+    /// Another track of `kind` is decoded from now on. Its timestamps aren't
+    /// those of the frame the last seek went to.
+    fn switches(&mut self, kind: TrackKind) {
+        if kind == TrackKind::Video {
+            self.seek_frame = None;
+        }
+    }
+
     /// For making pictures apart from the decoder thread, for the seek
     /// `serial`: for logging, and tests' hooks.
     fn apart(shared: &'a Arc<Shared>, name: &'a str, serial: u64) -> Self {
@@ -479,6 +498,7 @@ impl<'a> Session<'a> {
             name,
             serial,
             seek_target: None,
+            seek_frame: None,
             settled: true,
             scrub: false,
             start_offset: None,
@@ -657,17 +677,13 @@ fn run(
         shared.settle_subtitles();
     }
 
+    // Before any seek, as one apart is.
     let mut session = Session {
-        shared,
-        name: &name,
-        serial: shared.serial(),
-        seek_target: None,
-        settled: true,
-        scrub: false,
         start_offset,
         captions_wait: looking.is_some(),
         leads: true,
         converts_apart: cfg!(target_os = "macos"),
+        ..Session::apart(shared, &name, shared.serial())
     };
     shared.reset_queues(session.serial);
 
@@ -766,6 +782,7 @@ fn decode_until_stopped(
         for select in selects {
             match select {
                 Select::Track(kind, index, pick) => {
+                    session.switches(kind);
                     decoders.switch(kind, index, pick, demuxer, shared, session);
                 }
                 Select::Forced(alone, pick) => {
@@ -1041,6 +1058,10 @@ fn seek_to(
     session.serial = serial;
     // Where a live stream is now is known once it has landed.
     session.seek_target = (mode != SeekMode::Live).then_some(time);
+    session.seek_frame = match mode {
+        SeekMode::Frame { timestamp } => Some(timestamp),
+        _ => None,
+    };
     session.scrub = scrub;
     if renewed && carries {
         if let Some(v) = &decoders.video {

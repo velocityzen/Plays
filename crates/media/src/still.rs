@@ -3,7 +3,8 @@
 //! A player keeps only the frames that it shows, and it can scale them down.
 //! This module therefore opens the file again, finds a frame by its timestamp,
 //! and converts it at full size on the CPU. If the video is Dolby Vision
-//! profile 7, it adds the enhancement layer, as playback does.
+//! profile 7, it adds the enhancement layer, as playback does. It also
+//! deinterlaces and deblocks the frame as the player does ([`Filtering`]).
 //!
 //! A live stream cannot be opened again at an earlier position. For such a
 //! stream, [`shown`] copies the picture that the player shows.
@@ -27,6 +28,7 @@ use super::raw::Developer;
 use super::source::Source;
 use enhancement::{Composer, Found, Layers};
 use ffmpeg_safe::Colors;
+use filters::{Filter, Filters};
 
 #[cfg(target_os = "macos")]
 #[path = "still+macos.rs"]
@@ -57,6 +59,17 @@ pub struct Still {
     /// The transfer function of the samples, in the color space BT.2020.
     /// `None` means that the picture is SDR, in sRGB.
     pub hdr: Option<Transfer>,
+}
+
+/// How a player filters the picture that a still shows. By default, it does not
+/// filter it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Filtering {
+    /// The filters.
+    pub filters: Filters,
+    /// Whether the picture is made of the second field of its frame, not of
+    /// the first one. This has an effect only if the frame is deinterlaced.
+    pub second_field: bool,
 }
 
 /// The place in a video to take a still from.
@@ -131,7 +144,8 @@ pub fn locate(source: &Source, at: At) -> Result<Located> {
 ///
 /// `stream` is the index of the video stream, and `timestamp` is in its time
 /// base. HDR video is tone mapped for an SDR screen, unless `keep_hdr` is
-/// `true`.
+/// `true`. The frame is filtered as `filtering` says. As in a player, ProRes
+/// RAW and Dolby Vision profile 7 with both layers are not filtered.
 ///
 /// For a network stream, pass the resolution limit that the player opened with
 /// as `max_short_side`. The same variant of the stream is then selected. The
@@ -146,9 +160,10 @@ pub fn grab(
     max_short_side: Option<u32>,
     stream: usize,
     timestamp: i64,
+    filtering: Filtering,
     keep_hdr: bool,
 ) -> Result<Still> {
-    let frame = decode(source, max_short_side, stream, timestamp)?;
+    let frame = decode(source, max_short_side, stream, timestamp, filtering)?;
     of_frame(&frame, keep_hdr)
 }
 
@@ -263,12 +278,14 @@ fn from_bgra(width: u32, height: u32, bgra: &[u8], alpha: bool) -> Still {
     }
 }
 
-/// Decode the frame at `timestamp`, or the nearest one.
+/// Decode the frame at `timestamp`, or the nearest one, filtered as
+/// `filtering` says.
 fn decode(
     source: &Source,
     max_short_side: Option<u32>,
     stream: usize,
     timestamp: i64,
+    filtering: Filtering,
 ) -> Result<frame::Video> {
     let mut input = open_input(source, max_short_side, || false)?;
     let (parameters, time_base, aspect) = {
@@ -295,15 +312,52 @@ fn decode(
             stream,
             layer: layer.as_mut(),
         };
-        if let Some(frame) = find(&mut reading, &mut decoder, timestamp, last)? {
-            let mut frame = reading.composed(frame);
-            Developer::default().develop(&mut frame)?;
+        let mut decoding = Decoding::new(&mut reading, &mut decoder);
+        if let Some(found) = decoding.find(timestamp, last)? {
+            // One of two layers is shown as it is, as is ProRes RAW, below.
+            let filtered = filtering.filters.any() && decoding.reading.layer.is_none();
+            // Fields are made from the frames either side too.
+            let around = if filtered && filtering.filters.deinterlace {
+                [found.before, decoding.after(found.after)?]
+            } else {
+                [None, None]
+            };
+            let mut frame = reading.composed(found.frame);
+            let mut developer = Developer::default();
+            let raw = developer.develop(&mut frame)?.is_some();
             set_aspect(&mut frame, aspect);
             set_colors(&mut frame, Colors::of_parameters(&parameters));
+            if filtered && !raw {
+                frame = filter(frame, around, filtering);
+            }
             return Ok(frame);
         }
     }
     bail!("the frame can't be found in the file")
+}
+
+/// `frame` as a player that filters as `filtering` says shows it, the frames
+/// before and after it `around` it.
+fn filter(
+    frame: frame::Video,
+    [before, after]: [Option<frame::Video>; 2],
+    filtering: Filtering,
+) -> frame::Video {
+    // Times in frames: this one at 1, its second field at 1.5.
+    let mut filter = Filter::new(filtering.filters, 1.0);
+    let mut made = Vec::new();
+    if let Some(before) = before {
+        made.extend(filter.push(&before, 0.0));
+    }
+    made.extend(filter.push(&frame, 1.0));
+    if let Some(after) = after {
+        made.extend(filter.push(&after, 2.0));
+    }
+    made.extend(filter.finish());
+    (made.into_iter())
+        .filter(|field| (1.0..2.0).contains(&field.time))
+        .rfind(|field| filtering.second_field || !field.second)
+        .map_or(frame, |field| field.frame)
 }
 
 /// Dolby Vision profile 7's enhancement layer, decoded with the video.
@@ -413,51 +467,115 @@ fn compose(base: &frame::Video, enhancement: &frame::Video) -> Option<frame::Vid
     Some(composed)
 }
 
-/// Decode from where `input` is until the frame at `timestamp`. `None` if
-/// the first frame is already past it (seeking landed too late), unless
-/// `or_later`, which takes it then.
-fn find(
-    reading: &mut Reading,
-    decoder: &mut ffmpeg::decoder::Video,
-    timestamp: i64,
-    or_later: bool,
-) -> Result<Option<frame::Video>> {
-    let mut frame = frame::Video::empty();
-    // The last frame before `timestamp`.
-    let mut before: Option<frame::Video> = None;
-    let mut packet = Packet::empty();
-    let mut ended = false;
-    loop {
-        while decoder.receive_frame(&mut frame).is_ok() {
+/// The frames of a file's video, decoded from where it's read.
+struct Decoding<'a, 'b> {
+    reading: &'a mut Reading<'b>,
+    decoder: &'a mut ffmpeg::decoder::Video,
+    packet: Packet,
+    /// The packets have ended, and the decoder knows.
+    ended: bool,
+}
+
+/// The frame looked for, and those either side of it, as far as they were
+/// decoded on the way.
+struct Around {
+    before: Option<frame::Video>,
+    frame: frame::Video,
+    after: Option<frame::Video>,
+}
+
+impl<'a, 'b> Decoding<'a, 'b> {
+    fn new(reading: &'a mut Reading<'b>, decoder: &'a mut ffmpeg::decoder::Video) -> Self {
+        Self {
+            reading,
+            decoder,
+            packet: Packet::empty(),
+            ended: false,
+        }
+    }
+
+    /// Decode the next frame `into` it; whether there was one.
+    fn next(&mut self, into: &mut frame::Video) -> Result<bool> {
+        loop {
+            if self.decoder.receive_frame(into).is_ok() {
+                return Ok(true);
+            }
+            if self.ended {
+                return Ok(false);
+            }
+            match self.reading.next(&mut self.packet)? {
+                Some(()) => {
+                    if let Err(err) = self.decoder.send_packet(&self.packet) {
+                        log::debug!("screenshot decode error: {err}");
+                    }
+                }
+                None => {
+                    let _ = self.decoder.send_eof();
+                    self.ended = true;
+                }
+            }
+        }
+    }
+
+    /// Decode until the frame at `timestamp`. `None` if the first frame is
+    /// already past it (seeking landed too late), unless `or_later`, which
+    /// takes it then.
+    fn find(&mut self, timestamp: i64, or_later: bool) -> Result<Option<Around>> {
+        let mut frame = frame::Video::empty();
+        // The last frame before `timestamp`.
+        let mut before: Option<frame::Video> = None;
+        while self.next(&mut frame)? {
             match frame.timestamp() {
                 Some(ts) if ts < timestamp => {
                     std::mem::swap(before.get_or_insert_with(frame::Video::empty), &mut frame);
                 }
                 Some(ts) if ts > timestamp => {
                     let Some(before) = before else {
-                        return Ok(or_later.then_some(frame));
+                        return Ok(or_later.then_some(Around {
+                            before: None,
+                            frame,
+                            after: None,
+                        }));
                     };
                     // Not exactly there: whichever is nearer.
                     let gap = before.timestamp().map_or(i64::MAX, |b| timestamp - b);
-                    return Ok(Some(if gap < ts - timestamp { before } else { frame }));
+                    return Ok(Some(if gap < ts - timestamp {
+                        Around {
+                            before: None,
+                            frame: before,
+                            after: Some(frame),
+                        }
+                    } else {
+                        Around {
+                            before: Some(before),
+                            frame,
+                            after: None,
+                        }
+                    }));
                 }
-                _ => return Ok(Some(frame)),
-            }
-        }
-        if ended {
-            return Ok(before);
-        }
-        match reading.next(&mut packet)? {
-            Some(()) => {
-                if let Err(err) = decoder.send_packet(&packet) {
-                    log::debug!("screenshot decode error: {err}");
+                _ => {
+                    return Ok(Some(Around {
+                        before,
+                        frame,
+                        after: None,
+                    }));
                 }
             }
-            None => {
-                let _ = decoder.send_eof();
-                ended = true;
-            }
         }
+        Ok(before.map(|frame| Around {
+            before: None,
+            frame,
+            after: None,
+        }))
+    }
+
+    /// The frame after the one found: `known`, or the next decoded, if any.
+    fn after(&mut self, known: Option<frame::Video>) -> Result<Option<frame::Video>> {
+        if known.is_some() {
+            return Ok(known);
+        }
+        let mut frame = frame::Video::empty();
+        Ok(self.next(&mut frame)?.then_some(frame))
     }
 }
 

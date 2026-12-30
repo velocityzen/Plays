@@ -89,6 +89,18 @@ pub fn gpu_decodes() -> bool {
     says
 }
 
+/// Returns `true` if there is a GPU to draw and filter pictures with.
+/// Otherwise it reports that the test is skipped.
+pub fn gpu_draws() -> bool {
+    match gpui::OffscreenRenderer::new() {
+        Ok(_) => true,
+        Err(err) => {
+            test_skipped::skip(test_skipped::Need::Gpu, &format!("no GPU here ({err:#})"));
+            false
+        }
+    }
+}
+
 /// Copies a part of an HLS stream of Apple to the folder of `test`, and
 /// returns the path of its new playlist `defined.m3u8`.
 ///

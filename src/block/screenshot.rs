@@ -1,8 +1,9 @@
 //! Screenshots of the frame that a block shows, saved as PNG or JPEG files, or
 //! copied to the clipboard as PNG.
 //!
-//! A screenshot has the full resolution of the video. It is rotated, shaped
-//! and cropped as the block shows it, and it includes the subtitles.
+//! A screenshot has the full resolution of the video. It is deinterlaced,
+//! deblocked, rotated, shaped and cropped as the block shows it, and it
+//! includes the subtitles.
 //!
 //! The frame is decoded again for this (`media::still`), because the frame in
 //! the block can be scaled down or can be on the GPU. A live stream cannot be
@@ -40,7 +41,7 @@ use media::canvas::{Canvas, Encoding};
 use media::framing::{Adjustments, Framing};
 use media::hdr::ToneMapping;
 use media::picture::{self, Look};
-use media::still::{self, Still};
+use media::still::{self, Filtering, Still};
 use media::{Orientation, Picture, Source};
 use ui::theme::Theme;
 
@@ -140,6 +141,10 @@ impl Block {
                     max_short_side: player.max_short_side(),
                     stream,
                     timestamp,
+                    filtering: Filtering {
+                        filters: self.filters(),
+                        second_field: player.shows_second_field(),
+                    },
                 })
         };
         let shown = frame.zip(player.frame_pts());
@@ -222,11 +227,13 @@ pub enum Frame {
     /// `stream` is the index of the video stream, and `timestamp` is the time
     /// of the frame in the time base of that stream. `max_short_side` is the
     /// resolution limit that the source was opened with. It selects the same
-    /// variant of a network stream.
+    /// variant of a network stream. `filtering` is how the block filters the
+    /// frame.
     Decoded {
         max_short_side: Option<u32>,
         stream: usize,
         timestamp: i64,
+        filtering: Filtering,
     },
     /// The picture that the block shows. This is for live streams.
     Shown(Picture),
@@ -273,11 +280,13 @@ fn drawn_as_set(request: &Request) -> Result<Canvas> {
             max_short_side,
             stream,
             timestamp,
+            filtering,
         } => still::grab(
             &request.source,
             max_short_side,
             stream,
             timestamp,
+            filtering,
             settings.keeps_hdr(),
         )?,
         Frame::Shown(picture) => still::shown(picture, settings.keeps_hdr())?,

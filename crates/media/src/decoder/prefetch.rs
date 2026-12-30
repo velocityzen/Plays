@@ -463,6 +463,7 @@ impl Prefetcher {
             name: &self.name,
             serial: 1,
             seek_target: None,
+            seek_frame: None,
             settled: true,
             scrub: false,
             start_offset: Some(around.start),

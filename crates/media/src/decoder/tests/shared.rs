@@ -15,6 +15,7 @@ fn frame(serial: u64, pts: f64) -> VideoFrame {
         timestamp: None,
         serial,
         picture: Picture::Image(Arc::new(image)),
+        second_field: false,
         lead: false,
     }
 }
@@ -369,6 +370,7 @@ fn a_scrub_carries_the_frame_of_the_one_before_over() {
     let first = shared.serial();
     shared.reset_queues(first);
     shared.push_frame(VideoFrame {
+        second_field: false,
         lead: true,
         ..frame(first, 0.0)
     });
@@ -386,6 +388,7 @@ fn a_scrub_carries_the_frame_of_the_one_before_over() {
     shared.carry_frames_over(fourth);
     assert_eq!(handed_out(&shared), Some(vec![]), "nothing to carry");
     shared.push_frame(VideoFrame {
+        second_field: false,
         lead: true,
         ..frame(fourth, 0.0)
     });

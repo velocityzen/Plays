@@ -713,6 +713,7 @@ impl Work {
             name,
             serial: shared.serial(),
             seek_target: Some(target),
+            seek_frame: None,
             settled: true,
             scrub: true,
             start_offset: Some(ask.start),

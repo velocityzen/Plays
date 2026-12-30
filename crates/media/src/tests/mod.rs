@@ -3267,7 +3267,15 @@ fn plays_a_dolby_vision_enhancement_layer_with_its_base_layer() {
             .frame_pts()
             .is_some_and(|pts| (0.3..0.4).contains(&pts))
     });
-    let still = super::still::grab(&Source::File(path), None, 1, 5, false).unwrap();
+    let still = super::still::grab(
+        &Source::File(path),
+        None,
+        1,
+        5,
+        super::still::Filtering::default(),
+        false,
+    )
+    .unwrap();
     assert_eq!((still.width, still.height), (320, 180));
 }
 
@@ -3293,7 +3301,17 @@ fn apart(a: &super::still::Still, b: &super::still::Still) -> f64 {
 /// How green the base layer of the profile 7 test files is, plain, in its
 /// first frame.
 pub(super) fn plain_green() -> f64 {
-    green(&super::still::grab(&Source::File(pq_media()), None, 0, 0, true).unwrap())
+    green(
+        &super::still::grab(
+            &Source::File(pq_media()),
+            None,
+            0,
+            0,
+            super::still::Filtering::default(),
+            true,
+        )
+        .unwrap(),
+    )
 }
 
 /// Dolby Vision profile 7, its enhancement layer in a track of its own or
@@ -3322,7 +3340,15 @@ fn plays_dolby_vision_profile_7_composed() {
             let shown = super::still::shown(&player.frame().unwrap(), true).unwrap();
             let timestamp = (player.frame_pts().unwrap() / time_base).round() as i64;
             let source = Source::File(path.clone());
-            let screenshot = super::still::grab(&source, None, video, timestamp, true).unwrap();
+            let screenshot = super::still::grab(
+                &source,
+                None,
+                video,
+                timestamp,
+                super::still::Filtering::default(),
+                true,
+            )
+            .unwrap();
             green(&shown) - plain > 0.1 && apart(&shown, &screenshot) < 0.002
         };
         for hardware in [false, true] {
@@ -3674,11 +3700,19 @@ fn stills_are_the_frame_shown_at_full_size() {
     let grey = |still: &still::Still| f64::from(still.pixels[still.pixels.len() / 2][1]) / 257.0;
     // Frame `n` in full-range RGB.
     let frame = |n: f64| 4.0 * n * 255.0 / 219.0;
-    let shot = still::grab(&source, None, stream, timestamp, false).unwrap();
+    let shot = still::grab(
+        &source,
+        None,
+        stream,
+        timestamp,
+        still::Filtering::default(),
+        false,
+    )
+    .unwrap();
     assert_eq!((shot.width, shot.height, shot.hdr), (640, 360, None));
     assert!((grey(&shot) - frame(25.0)).abs() < 1.5, "{}", grey(&shot));
     // The first frame, which is a keyframe, too.
-    let first = still::grab(&source, None, stream, 0, false).unwrap();
+    let first = still::grab(&source, None, stream, 0, still::Filtering::default(), false).unwrap();
     assert!(grey(&first) < 1.5, "{}", grey(&first));
 }
 
@@ -3713,8 +3747,8 @@ fn hdr_stills_keep_their_signal() {
         ],
     );
     let source = Source::File(path);
-    let sdr = still::grab(&source, None, 0, 0, false).unwrap();
-    let hdr = still::grab(&source, None, 0, 0, true).unwrap();
+    let sdr = still::grab(&source, None, 0, 0, still::Filtering::default(), false).unwrap();
+    let hdr = still::grab(&source, None, 0, 0, still::Filtering::default(), true).unwrap();
     assert_eq!(sdr.hdr, None);
     assert_eq!(hdr.hdr, Some(Transfer::Pq));
     assert_eq!((hdr.width, hdr.height), (sdr.width, sdr.height));

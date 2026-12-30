@@ -3,8 +3,8 @@
 //!
 //! It reads the video with FFmpeg in this process and does not connect to
 //! Plays, like `plays info`. The options that the command line leaves out come
-//! from the settings: the file format, the gamma, the tone curve, and whether
-//! to keep HDR.
+//! from the settings: the file format, the gamma, the tone curve, whether to
+//! keep HDR, and how to deinterlace and deblock.
 
 use std::ffi::OsString;
 use std::io::Write;
@@ -20,7 +20,7 @@ use crate::files::Folder;
 use crate::settings::{ScreenshotFormat, ScreenshotHdr, Settings};
 use media::Source;
 use media::picture::{self, Look};
-use media::still::{self, At};
+use media::still::{self, At, Filtering};
 
 /// The options of `plays screenshot`.
 pub struct Asked {
@@ -43,7 +43,14 @@ enum Destination {
 
 /// The settings a screenshot reads, all it needs of them: as the app
 /// saves one, how it looks.
-pub(super) const SETTINGS: &[&str] = &["screenshots", "tone_mapping", "sdr_gamma", "hdr_gamma"];
+pub(super) const SETTINGS: &[&str] = &[
+    "screenshots",
+    "tone_mapping",
+    "sdr_gamma",
+    "hdr_gamma",
+    "deinterlace",
+    "deblocking",
+];
 
 /// Saves the frame that `asked` describes, and prints the path of the new
 /// file.
@@ -70,6 +77,10 @@ pub fn screenshot(out: &mut dyn Write, err: &mut dyn Write, json: bool, asked: A
         gamma: settings.gamma(),
         tone: tone.mapping(),
     };
+    let filtering = Filtering {
+        filters: settings.filters(),
+        second_field: false,
+    };
     let source = Source::from_arg(PathBuf::from(&asked.path));
     let mut shots = settings.screenshots;
     shots.format = format;
@@ -81,8 +92,15 @@ pub fn screenshot(out: &mut dyn Write, err: &mut dyn Write, json: bool, asked: A
     info::ready();
     let written = picture::with_look(look, || -> anyhow::Result<PathBuf> {
         let frame = still::locate(&source, asked.at.unwrap_or(At::Time(0.0)))?;
-        let still = still::grab(&source, None, frame.stream, frame.timestamp, keep_hdr)
-            .with_context(|| source.to_string())?;
+        let still = still::grab(
+            &source,
+            None,
+            frame.stream,
+            frame.timestamp,
+            filtering,
+            keep_hdr,
+        )
+        .with_context(|| source.to_string())?;
         // A file is in the format it's named for; one named in a folder is
         // a PNG for video with alpha, as the app saves it.
         if let Destination::Folder(_) = into {

@@ -94,6 +94,7 @@ pub(in crate::decoder) fn session(shared: &Arc<Shared>) -> Session<'_> {
         name: "test",
         serial,
         seek_target: None,
+        seek_frame: None,
         settled: true,
         scrub: false,
         start_offset: None,
