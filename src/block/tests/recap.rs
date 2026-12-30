@@ -86,11 +86,21 @@ fn opened(cx: &mut TestAppContext) -> (Entity<Block>, VisualTestContext) {
     });
     assert_eq!(track(&block, &cx), FORCED, "as it opens");
     run("block.subtitles.off", Value::Null, &mut cx);
-    block.update(&mut cx, |block, _| {
-        block.hidden_subtitles = None;
-        block.picked = Default::default();
-    });
+    forget_picked(&block, &mut cx);
     (block, cx)
+}
+
+/// The user picked nothing in the file, as far as the block knows.
+fn forget_picked(block: &Entity<Block>, cx: &mut VisualTestContext) {
+    block.update(cx, |block, _| block.picked = Default::default());
+}
+
+/// Plays `file` in place of what plays, and waits for its subtitles.
+fn play_instead(block: &Entity<Block>, file: PathBuf, cx: &mut VisualTestContext) {
+    crate::block::block::effects::tests::play(block, file, cx);
+    testing::wait_until(cx, |cx| {
+        block.read_with(cx, |block, _| block.player().subtitles_settled())
+    });
 }
 
 /// The block that is [`opened`], at `from` seconds.
@@ -184,6 +194,106 @@ fn what_the_user_picked_stays(cx: &mut TestAppContext) {
     assert_eq!(track(&block, &cx), GERMAN, "hidden before");
 }
 
+/// Whatever turned the subtitles off, those that showed last are the ones that
+/// show for a while.
+#[gpui::test]
+fn the_subtitles_turned_off_last_show(cx: &mut TestAppContext) {
+    let (block, mut cx) = watching(5.0, cx);
+    for (command, args) in [
+        ("block.subtitles.off", Value::Null),
+        ("block.subtitles.toggle", Value::Null),
+        ("block.subtitles.select_track", json!({"number": null})),
+        // They come after the last track.
+        ("block.subtitles.next_track", Value::Null),
+    ] {
+        forget_picked(&block, &mut cx);
+        run(
+            "block.subtitles.select_track",
+            json!({"number": 3}),
+            &mut cx,
+        );
+        assert_eq!(track(&block, &cx), GERMAN);
+        run(command, args, &mut cx);
+        assert_eq!(track(&block, &cx), None, "{command}");
+        seek(&block, 5.0, &mut cx);
+        back(&block, 1.0, &mut cx);
+        assert_eq!(track(&block, &cx), GERMAN, "{command}");
+
+        // Off once more while none show, they are still the ones.
+        seek(&block, 5.0, &mut cx);
+        assert_eq!(track(&block, &cx), None, "{command}");
+        run(
+            "block.subtitles.select_track",
+            json!({"number": null}),
+            &mut cx,
+        );
+        back(&block, 1.0, &mut cx);
+        assert_eq!(track(&block, &cx), GERMAN, "{command}, twice");
+        seek(&block, 5.0, &mut cx);
+    }
+}
+
+/// Of two tracks in the same language, the one that the user turned off is
+/// kept with the file.
+#[gpui::test]
+fn a_file_opened_again_shows_the_subtitles_turned_off_in_it(cx: &mut TestAppContext) {
+    let file = film("recap-alike.mkv", &["english", "english"]);
+    let (block, mut cx) = playing(film("recap-none.mkv", &[]), cx);
+    play_instead(&block, file.clone(), &mut cx);
+    for number in [json!(2), Value::Null] {
+        run(
+            "block.subtitles.select_track",
+            json!({"number": number}),
+            &mut cx,
+        );
+    }
+    play_instead(&block, film("recap-none.mkv", &[]), &mut cx);
+    play_instead(&block, file, &mut cx);
+    seek(&block, 5.0, &mut cx);
+    assert_eq!(track(&block, &cx), None, "off, as it was left");
+    back(&block, 1.0, &mut cx);
+    assert_eq!(track(&block, &cx), Some(3));
+}
+
+/// The file has changed since, and the track turned off in it is gone.
+#[gpui::test]
+fn others_show_if_the_subtitles_turned_off_are_gone(cx: &mut TestAppContext) {
+    let (block, mut cx) = watching(5.0, cx);
+    block.update(&mut cx, |block, _| block.picked.hide_subtitles(9));
+    back(&block, 1.0, &mut cx);
+    assert_eq!(track(&block, &cx), ENGLISH);
+}
+
+/// The next files show the language that the user turned off, before those that
+/// Settings prefer. One without it shows another.
+#[gpui::test]
+fn the_files_after_it_show_the_language_turned_off(cx: &mut TestAppContext) {
+    let (block, mut cx) = opened(cx);
+    cx.update(|_, cx| {
+        Settings::update(cx, Save::Later, |s| {
+            s.languages.subtitles = vec!["eng".to_owned()];
+        });
+    });
+    for number in [json!(3), Value::Null] {
+        run(
+            "block.subtitles.select_track",
+            json!({"number": number}),
+            &mut cx,
+        );
+    }
+    for (name, kept, there) in [
+        ("recap-2.mkv", &["english", "german"][..], Some(3)),
+        ("recap-3.mkv", &["english"][..], Some(2)),
+        ("recap-4.mkv", &["english", "forced", "german"][..], Some(4)),
+    ] {
+        play_instead(&block, film(name, kept), &mut cx);
+        seek(&block, 5.0, &mut cx);
+        assert_eq!(track(&block, &cx), None, "{name}: off, as before");
+        back(&block, 1.0, &mut cx);
+        assert_eq!(track(&block, &cx), there, "{name}");
+    }
+}
+
 #[gpui::test]
 fn more_steps_in_a_row_look_for_another_part(cx: &mut TestAppContext) {
     let (block, mut cx) = watching(9.0, cx);
@@ -267,7 +377,7 @@ fn the_users_own_choice_stays_on(cx: &mut TestAppContext) {
         ("block.subtitles.select_track", json!({"number": 3}), GERMAN),
     ] {
         run("block.subtitles.off", Value::Null, &mut cx);
-        block.update(&mut cx, |block, _| block.hidden_subtitles = None);
+        forget_picked(&block, &mut cx);
         seek(&block, 5.0, &mut cx);
         back(&block, 1.0, &mut cx);
         assert_eq!(track(&block, &cx), ENGLISH);
@@ -275,7 +385,14 @@ fn the_users_own_choice_stays_on(cx: &mut TestAppContext) {
         testing::play_on(&mut cx, 30);
         assert_eq!(track(&block, &cx), there, "{command}");
         let picked = block.read_with(&cx, |block, _| block.picked.subtitles);
-        let kept = there.map_or(picking::Subtitles::Off, picking::Subtitles::Track);
+        // Hidden, they are those that showed for a while.
+        let kept = picking::Subtitles {
+            track: there.or(ENGLISH).unwrap(),
+            visibility: match there {
+                Some(_) => picking::Visibility::Whole,
+                None => picking::Visibility::Hidden,
+            },
+        };
         assert_eq!(picked, Some(kept), "{command}");
     }
 }

@@ -132,11 +132,13 @@ impl Block {
         {
             return None;
         }
-        let whole = (self.hidden_subtitles)
-            .filter(|&hidden| has_every_line(hidden))
+        let picked = self.picked.subtitles.map(|picked| picked.track);
+        let whole = picked
+            .filter(|&picked| has_every_line(picked))
             .or_else(|| {
-                let languages = &settings.languages.subtitles;
-                picking::whole_subtitles(languages, &info.tracks, info.audio_track)
+                let preferred = &settings.languages.subtitles;
+                let languages = self.carried.subtitle_languages(preferred);
+                picking::whole_subtitles(&languages, &info.tracks, info.audio_track)
             })?;
         let before = shown.map(|index| Showing {
             index,

@@ -89,7 +89,7 @@ impl Block {
             self.note(format!("Can't add {name} till what plays has opened"), cx);
             return;
         };
-        self.keep_pick(kind, Some(index));
+        self.keep_pick(kind, index);
         self.added.push(added);
         self.note_change(format!("Added {name}"), cx);
     }

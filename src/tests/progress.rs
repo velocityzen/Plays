@@ -7,7 +7,7 @@ use crate::settings::Save;
 use media::Orientation;
 use media::added::AddedKind;
 use media::framing::{ASPECT_RATIOS, CROPS};
-use media::picking::Subtitles;
+use media::picking::{Subtitles, Visibility};
 
 const DAY: u64 = 24 * 60 * 60;
 
@@ -30,6 +30,11 @@ fn with(file: &Path, position: f64, duration: f64, picked: Picked) -> Note {
         },
         ..at(file, position, duration)
     }
+}
+
+/// Subtitles picked in a file.
+fn picked_as(track: usize, visibility: Visibility) -> Subtitles {
+    Subtitles { track, visibility }
 }
 
 /// The app, as far as places go: Settings as they start out, which
@@ -92,7 +97,7 @@ fn the_tracks_picked_are_kept_with_the_place_or_without_one() {
     let file = Path::new("/videos/movie.mkv");
     let picked = Picked {
         audio: Some(2),
-        subtitles: Some(Subtitles::Track(4)),
+        subtitles: Some(picked_as(4, Visibility::Whole)),
     };
     progress.note(&with(file, 600.0, 7200.0, picked), 0);
     assert_eq!(progress.recall(file, 0), Some(600.0));
@@ -102,7 +107,7 @@ fn the_tracks_picked_are_kept_with_the_place_or_without_one() {
     progress.note(&with(file, 600.0, 7200.0, picked), DAY);
     assert!(!progress.changed, "as it was");
     let hidden = Picked {
-        subtitles: Some(Subtitles::Off),
+        subtitles: Some(picked_as(4, Visibility::Hidden)),
         ..picked
     };
     progress.note(&with(file, 600.0, 7200.0, hidden), DAY);
@@ -240,7 +245,7 @@ fn places_are_saved_by_whole_path() {
     );
     let picked = Picked {
         audio: None,
-        subtitles: Some(Subtitles::Off),
+        subtitles: Some(picked_as(4, Visibility::Hidden)),
     };
     progress.note(
         &with(Path::new("/videos/movie.mkv"), 1.0, 7200.0, picked),
@@ -249,7 +254,7 @@ fn places_are_saved_by_whole_path() {
     let json = serde_json::to_string(&progress.files).unwrap();
     assert_eq!(
         json,
-        r#"{"/videos/movie.mkv":{"played":7,"picked":{"subtitles":"off"}}}"#
+        r#"{"/videos/movie.mkv":{"played":7,"picked":{"subtitles":{"track":4,"visibility":"hidden"}}}}"#
     );
     let read: HashMap<String, Spot> = serde_json::from_str(&json).unwrap();
     assert_eq!(read, progress.files);
@@ -257,6 +262,26 @@ fn places_are_saved_by_whole_path() {
     progress.note(&at(relative, 60.0, 7200.0), 7);
     assert!(progress.files.contains_key(&key(relative)));
     assert!(Path::new(&key(relative)).is_absolute());
+}
+
+/// Subtitles picked that can't be read are left out, not the place in the file
+/// and the sound picked with them.
+#[test]
+fn a_place_is_read_without_subtitles_that_cannot_be() {
+    let spot = json!({
+        "position": 600.0,
+        "played": 7,
+        "picked": {"audio": 2, "subtitles": "none"},
+        "audio_delay": 0.5,
+    });
+    let read: Spot = serde_json::from_value(spot).unwrap();
+    assert_eq!((read.position, read.played), (Some(600.0), 7));
+    assert_eq!(read.kept.audio_delay, 0.5);
+    let heard = Picked {
+        audio: Some(2),
+        subtitles: None,
+    };
+    assert_eq!(read.kept.picked, heard);
 }
 
 /// Two files whose names are alike but for bytes that aren't UTF-8 are
@@ -480,7 +505,7 @@ fn the_tracks_picked_are_saved_and_read_back(cx: &mut TestAppContext) {
     let movie = Path::new("/videos/movie.mkv");
     let picked = Picked {
         audio: Some(1),
-        subtitles: Some(Subtitles::Track(3)),
+        subtitles: Some(picked_as(3, Visibility::Whole)),
     };
     cx.update(|cx| {
         note([with(movie, 1.0, 7200.0, picked)], true, cx);

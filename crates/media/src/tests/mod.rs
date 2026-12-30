@@ -12,7 +12,7 @@ use super::external;
 use super::loudness::Measured;
 use super::orientation::Orientation;
 use super::output::{self, AudioOutput};
-use super::picking::{Picked, Subtitles, Wanted};
+use super::picking::{Picked, Subtitles, Visibility, Wanted};
 use super::player::{Player, PlayerOptions};
 use super::source::Source;
 use super::tracks::TrackKind;
@@ -1670,6 +1670,11 @@ fn opened_wanting(wanted: Wanted, mixer: &Arc<Mixer>) -> (Player, Option<usize>,
     (player, audio, subtitles)
 }
 
+/// Subtitles picked in a file before.
+fn picked_as(track: usize, visibility: Visibility) -> Subtitles {
+    Subtitles { track, visibility }
+}
+
 #[test]
 fn opens_with_the_tracks_wanted() {
     // Video 0, English audio 1 and German 2, English subtitles 3 and
@@ -1679,7 +1684,7 @@ fn opens_with_the_tracks_wanted() {
         picked: Picked::default(),
         audio_languages: audio.iter().map(|&l| l.to_owned()).collect(),
         subtitle_languages: subtitles.iter().map(|&l| l.to_owned()).collect(),
-        forced_language: None,
+        carried_subtitles: None,
         added: Vec::new(),
         measured: None,
     };
@@ -1699,11 +1704,11 @@ fn opens_with_the_tracks_wanted() {
     let mut picked = languages(&["ger"], &["fre"]);
     picked.picked = Picked {
         audio: Some(1),
-        subtitles: Some(Subtitles::Track(3)),
+        subtitles: Some(picked_as(3, Visibility::Whole)),
     };
     let (_, audio, subtitles) = opened_wanting(picked.clone(), &mixer);
     assert_eq!((audio, subtitles), (Some(1), Some(3)), "as picked before");
-    picked.picked.subtitles = Some(Subtitles::Off);
+    picked.picked.subtitles = Some(picked_as(3, Visibility::Hidden));
     let (_, audio, subtitles) = opened_wanting(picked, &mixer);
     assert_eq!((audio, subtitles), (Some(1), None), "hidden before");
 }
@@ -1817,14 +1822,14 @@ fn where_nothing_else_shows_the_audios_pictures_show_their_forced_events_alone()
         },
         ..Wanted::default()
     };
-    let mut whole = open(picked(Subtitles::Track(2)));
+    let mut whole = open(picked(picked_as(2, Visibility::Whole)));
     assert_eq!(showing(&whole), (Some(2), false), "picked whole");
     assert!(pictures_at(&mut whole, 1.5));
     drop(whole);
-    let alone = open(picked(Subtitles::Forced(2)));
+    let alone = open(picked(picked_as(2, Visibility::Forced)));
     assert_eq!(showing(&alone), (Some(2), true), "picked alone");
     drop(alone);
-    let off = open(picked(Subtitles::Off));
+    let off = open(picked(picked_as(2, Visibility::Hidden)));
     assert_eq!(showing(&off), (None, false), "hidden");
 }
 
@@ -1850,7 +1855,7 @@ fn a_picture_file_gone_when_its_forced_events_turn_shows_nothing() {
             wanted: Wanted {
                 picked: Picked {
                     audio: None,
-                    subtitles: Some(Subtitles::Track(file)),
+                    subtitles: Some(picked_as(file, Visibility::Whole)),
                 },
                 ..Wanted::default()
             },

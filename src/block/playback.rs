@@ -1295,13 +1295,23 @@ impl Block {
     /// subtitles off.
     ///
     /// The block remembers the choice, and uses it when the file opens again.
+    /// Of subtitles that this turns off, it remembers the track.
     pub fn select_track(&mut self, kind: TrackKind, index: Option<usize>, cx: &App) {
+        let info = self.playback.local().info();
+        let shown = info.and_then(|info| info.subtitle_track);
         self.playback.select_track(kind, index, cx);
-        self.keep_pick(kind, index);
+        if let Some(index) = index {
+            self.keep_pick(kind, index);
+        } else if kind == TrackKind::Subtitle {
+            self.recap = Recap::default();
+            if let Some(shown) = shown {
+                self.picked.hide_subtitles(shown);
+            }
+        }
     }
 
     /// Keeps the track that the user picked. Subtitles picked stay on.
-    pub(super) fn keep_pick(&mut self, kind: TrackKind, index: Option<usize>) {
+    pub(super) fn keep_pick(&mut self, kind: TrackKind, index: usize) {
         if kind == TrackKind::Subtitle {
             self.recap = Recap::default();
         }

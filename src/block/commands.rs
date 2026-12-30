@@ -312,9 +312,6 @@ impl Block {
             None => 0,
         };
         self.select_track(kind, choices[at].index, cx);
-        if kind == TrackKind::Subtitle {
-            self.hidden_subtitles = None;
-        }
         let rows = choices.iter().map(Into::into).collect();
         self.roll_reel(Reel::round(rows, at, Roll::going(back)), cx);
     }
@@ -415,8 +412,7 @@ impl Block {
         };
         let shown = info.subtitle_track;
         match (shown, turn(shown.is_some())) {
-            (Some(index), false) => {
-                self.hidden_subtitles = Some(index);
+            (Some(_), false) => {
                 self.select_track(TrackKind::Subtitle, None, cx);
                 self.note_change("Subtitles hidden", cx);
                 return;
@@ -426,9 +422,9 @@ impl Block {
             _ => return,
         }
         let tracks: Vec<_> = info.tracks(TrackKind::Subtitle).collect();
-        let hidden = self.hidden_subtitles.take();
+        let picked = self.picked.subtitles.map(|picked| picked.track);
         let shown = shown
-            .or(hidden)
+            .or(picked)
             .and_then(|index| tracks.iter().position(|t| t.index == index))
             .or((!tracks.is_empty()).then_some(0));
         match shown {

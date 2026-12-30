@@ -220,8 +220,6 @@ pub struct Block {
     /// The panels it shows over its video, and the note on what a shortcut
     /// did.
     overlays: Overlays,
-    /// The subtitles hidden with a shortcut, to show again.
-    hidden_subtitles: Option<usize>,
     /// The subtitles that show for a while after the user went back.
     recap: recap::Recap,
     /// Its subtitles being fitted to its sound, stopped as it's let go.
@@ -433,7 +431,7 @@ fn wanted(kept: Kept, cx: &App) -> Wanted {
         picked: kept.picked,
         audio_languages: languages.audio.clone(),
         subtitle_languages: languages.subtitles.clone(),
-        forced_language: None,
+        carried_subtitles: None,
         added: kept.added,
         measured: kept.measured,
     }
@@ -513,7 +511,6 @@ impl Block {
             around,
             scrub: None,
             overlays: Overlays::new(settings.over_video),
-            hidden_subtitles: None,
             recap: recap::Recap::default(),
             syncing: None,
             measuring: Vec::new(),
@@ -828,7 +825,6 @@ impl Block {
         self.find_neighbors(&mut Folders::default(), cx);
         self.playback.set_muted(muted);
         self.scrub = None;
-        self.hidden_subtitles = None;
         self.recap = recap::Recap::default();
         self.syncing = None;
         self.overlays.opened();

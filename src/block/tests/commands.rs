@@ -71,6 +71,34 @@ fn no_subtitles_is_a_choice_but_no_sound_isnt(cx: &mut TestAppContext) {
     );
 }
 
+/// Turned on again, the subtitles are those that showed last, whatever turned
+/// them off.
+#[gpui::test]
+fn subtitles_turned_on_again_are_those_turned_off(cx: &mut TestAppContext) {
+    let (block, mut cx) = playing("clip-languages.mkv", cx);
+    type TurnOff = fn(&mut Block, &mut gpui::Context<Block>);
+    let ways: [(&str, TurnOff); 3] = [
+        ("hidden", |block, cx| block.turn_subtitles(|_| false, cx)),
+        ("none picked", |block, cx| {
+            block.select_track_number(TrackKind::Subtitle, None, cx);
+        }),
+        ("after the last", |block, cx| {
+            block.next_track(TrackKind::Subtitle, cx);
+        }),
+    ];
+    for (way, turn_off) in ways {
+        block.update(&mut cx, |block, cx| {
+            block.select_track_number(TrackKind::Subtitle, Some(2), cx)
+        });
+        let french = picked(&block, TrackKind::Subtitle, &cx);
+        assert_eq!(french, Some(4));
+        block.update(&mut cx, turn_off);
+        assert_eq!(picked(&block, TrackKind::Subtitle, &cx), None, "{way}");
+        block.update(&mut cx, |block, cx| block.turn_subtitles(|_| true, cx));
+        assert_eq!(picked(&block, TrackKind::Subtitle, &cx), french, "{way}");
+    }
+}
+
 /// How many times `block` was sought, and where to last.
 fn seeks(block: &Entity<Block>, cx: &VisualTestContext) -> (u64, f64) {
     block.read_with(cx, |block, _| {
