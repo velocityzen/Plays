@@ -22,6 +22,7 @@ mod player_window;
 mod progress;
 mod receiving;
 mod recents;
+mod resources;
 mod screens;
 #[cfg(target_os = "macos")]
 #[path = "scripting/mod+macos.rs"]

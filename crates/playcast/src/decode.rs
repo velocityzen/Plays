@@ -17,7 +17,9 @@
 
 use std::collections::VecDeque;
 use std::io::Cursor;
+use std::sync::Arc;
 
+use decoders::pool::{Policy, Pool};
 use ffmpeg_next::format::context::{Input, StreamIo};
 use ffmpeg_next::format::{Sample, sample};
 use ffmpeg_next::{ChannelLayout, Dictionary, Packet, Stream, codec, format, frame, media};
@@ -170,6 +172,8 @@ pub struct Decoding {
     /// they started from was placed: none since a move between versions,
     /// or a segment whose times don't follow on.
     offset: Option<f64>,
+    /// Where the video's decoders come from.
+    pool: Arc<Pool>,
     video: Option<Video>,
     audio: Option<Audio>,
     pictures: Pictures,
@@ -184,6 +188,7 @@ impl Decoding {
             rate,
             version: None,
             offset: None,
+            pool: Pool::new(Policy::NONE),
             video: None,
             audio: None,
             pictures: Pictures::default(),
@@ -319,7 +324,7 @@ impl Decoding {
         if self.video.is_none()
             && let Some(stream) = video
         {
-            self.video = Some(open_video(&stream)?);
+            self.video = Some(open_video(&stream, &self.pool)?);
             opened = true;
         }
         if self.audio.is_none()
@@ -617,7 +622,7 @@ impl InTime {
     }
 }
 
-fn open_video(stream: &Stream<'_>) -> Result<Video, String> {
+fn open_video(stream: &Stream<'_>, pool: &Arc<Pool>) -> Result<Video, String> {
     let parameters = stream.parameters();
     let time_base = stream.time_base();
     let rate = stream.avg_frame_rate();
@@ -632,7 +637,7 @@ fn open_video(stream: &Stream<'_>) -> Result<Video, String> {
         threads: decoders::Threads::of(&parameters, THREADS),
         set_up: |_| {},
     };
-    let decoder = decoders::Decoder::open(decoders::pool::keeping_none(), &parameters, true, setup)
+    let decoder = decoders::Decoder::open(pool, &parameters, true, setup)
         .map_err(|err| format!("its video doesn't open: {err}"))?;
     let said = VideoStream {
         codec: parameters.id().name().to_owned(),

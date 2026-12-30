@@ -27,7 +27,7 @@ use crate::settings::{MusicMode, Rgb, Settings, Transparency, Visualizer};
 use media::Picture;
 use media::decoder::MediaInfo;
 use media::framing::Framing;
-use media::hdr::ToneMapping;
+use media::picture::Look;
 use ui::components::{ComponentSize, Icon};
 use ui::theme::panel;
 use ui::theme::player::{
@@ -83,7 +83,7 @@ impl BlockView {
                 .into_any_element();
         }
         if let Some(frame) = player.frame() {
-            let tone = block.tone_mapping();
+            let look = block.look();
             let upscaling = block.upscaling().drawn();
             let under = player
                 .info()
@@ -93,7 +93,7 @@ impl BlockView {
                 frame,
                 framing,
                 cover,
-                Drawn { tone, upscaling },
+                Drawn { look, upscaling },
                 under,
                 os::feed(player),
                 self.picture_bounds.clone(),
@@ -359,7 +359,7 @@ impl Under {
 /// How a block draws its frame: HDR tone mapped, and scaled up.
 #[derive(Clone, Copy)]
 struct Drawn {
-    tone: ToneMapping,
+    look: Look,
     upscaling: Upscaling,
 }
 
@@ -410,7 +410,7 @@ fn picture(
                     window,
                     shown,
                     frame,
-                    how.tone,
+                    how.look,
                     content,
                     how.upscaling,
                     background,

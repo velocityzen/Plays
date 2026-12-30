@@ -7,7 +7,7 @@ use super::*;
 use crate::clock::Time;
 use crate::decoder::MediaInfo;
 use crate::decoder::shared::Shared;
-use crate::decoder::tests::{giving_apart, stepped_shared, stepping};
+use crate::decoder::tests::{decoding, giving_apart, stepped_shared, stepping};
 use crate::testing::made::media;
 
 #[cfg(target_os = "macos")]
@@ -71,8 +71,13 @@ fn one_decoding_in_the_background_does_so_on_one_thread_opened_again_or_not() {
     let playing = VideoDecoder::new(&stream, None, false).unwrap();
     assert!(playing.threads() > 1, "playback's on more");
     for hardware in [false, true] {
-        let mut decoder =
-            VideoDecoder::on(&stream, None, hardware, Threading::One, &Time::System).unwrap();
+        let mut decoder = VideoDecoder::on(
+            &stream,
+            &decoding(None, hardware),
+            Threading::One,
+            &Time::System,
+        )
+        .unwrap();
         assert_eq!(decoder.threads(), 1);
         // Opened again on the GPU, as at an open GOP's keyframe.
         decoder.decoder.reopen();
@@ -89,8 +94,13 @@ fn one_decoding_in_the_background_does_so_on_one_thread_opened_again_or_not() {
 fn its_pictures_fit_within_a_long_side() {
     let (stream, _) = video(&crate::testing::fixture("clip.mp4"));
     let shown = |long| {
-        let decoder =
-            VideoDecoder::on(&stream, None, false, Threading::One, &Time::System).unwrap();
+        let decoder = VideoDecoder::on(
+            &stream,
+            &decoding(None, false),
+            Threading::One,
+            &Time::System,
+        )
+        .unwrap();
         decoder.within(long).display_size()
     };
     assert_eq!(shown(400), (160, 120));
@@ -98,9 +108,63 @@ fn its_pictures_fit_within_a_long_side() {
     assert_eq!(shown(80), (80, 60));
     assert_eq!(shown(1), (2, 2));
     // Within its resolution limit, too.
-    let limited =
-        VideoDecoder::on(&stream, Some(60), false, Threading::One, &Time::System).unwrap();
+    let limited = VideoDecoder::on(
+        &stream,
+        &decoding(Some(60), false),
+        Threading::One,
+        &Time::System,
+    )
+    .unwrap();
     assert_eq!(limited.within(120).display_size(), (80, 60));
+}
+
+/// A frame converted here is bent by the gamma the players share as it is by
+/// then, and its block is told what kind it is.
+#[test]
+fn a_picture_made_here_has_the_gamma_of_its_time_and_says_its_kind() {
+    use crate::picture::{Gamma, Offered, gamma_table};
+
+    let gamma = Gamma::default();
+    let block = SharedTone::with_gamma(gamma.clone());
+    let options = DecodeOptions {
+        tone: block.clone(),
+        ..decoding(None, false)
+    };
+    let (stream, _) = video(&crate::testing::fixture("clip.mp4"));
+    let mut decoder = VideoDecoder::timed(&stream, &options, &Time::System).unwrap();
+    let shared = Arc::new(Shared::new(None, 1.0));
+    // With alpha, converted on the CPU everywhere.
+    let mut frame = frame::Video::new(Pixel::BGRA, 64, 36);
+    if let Some((plane, _)) = ffmpeg_safe::plane_mut(&mut frame, 0) {
+        plane.fill(128);
+    }
+    let mut shown = || {
+        let look = decoder.look();
+        assert_eq!(decoder.made().look, look, "kept as it looks");
+        let picture = (decoder.pictures).picture(&frame, false, look, &session(&shared));
+        let Some(Picture::Image(image)) = picture else {
+            panic!("no picture in memory");
+        };
+        image.as_bytes(0).unwrap()[..4].to_vec()
+    };
+    assert_eq!(shown(), [128; 4]);
+    gamma.set([1.5, 1.0]);
+    let bent = gamma_table(1.5)[128];
+    assert_ne!(bent, 128);
+    assert_eq!(shown(), [bent, bent, bent, 128], "its alpha as it was");
+    gamma.set([1.0, 1.5]);
+    assert_eq!(shown(), [128; 4], "HDR's gamma alone");
+
+    assert_eq!(block.offered(), Offered::Sdr);
+    let mut hdr = frame::Video::new(Pixel::YUV420P10LE, 64, 36);
+    hdr.set_color_transfer_characteristic(ffmpeg::color::TransferCharacteristic::SMPTE2084);
+    let look = decoder.look();
+    assert!(
+        (decoder.pictures)
+            .picture(&hdr, false, look, &session(&shared))
+            .is_some()
+    );
+    assert_eq!(block.offered(), Offered::Hdr);
 }
 
 #[test]
@@ -108,7 +172,7 @@ fn of_the_frames_its_cache_refuses_the_nearest_its_playhead_is_noted() {
     let (stream, packets) = video(&crate::testing::fixture("clip.mp4"));
     let made = Made {
         pick: 0,
-        look: Look::now(),
+        look: Look::default(),
     };
     // With room for all, and for none; prefetching, for its playhead at
     // 0.29, and a player's own, where its clock is, there.
@@ -287,7 +351,7 @@ fn a_decoder_takes_threads_for_the_size_of_its_pictures() {
                 (*raw).width = width;
                 (*raw).height = height;
             }
-            let (decoder, _) = open_video(&parameters, false).unwrap();
+            let (decoder, _) = open_video(&parameters, None).unwrap();
             // SAFETY: reading the open decoder's thread count.
             let count = unsafe { (*decoder.as_ptr()).thread_count };
             let pixels = (width * height) as usize;
@@ -306,7 +370,8 @@ fn a_decoder_takes_threads_for_the_size_of_its_pictures() {
 fn gpu_decodes_av1(stream: &StreamInfo, packets: &[Packet]) -> Option<&'static str> {
     let codec = ffmpeg::decoder::find_by_name("av1")?;
     let mut context = codec::context::Context::from_parameters(stream.parameters.clone()).ok()?;
-    let api = decoders::attach(&mut context, &codec)?;
+    let devices = decoders::Devices::default();
+    let api = devices.attach(&mut context, &codec)?;
     let mut decoder = context.decoder().open_as(codec).ok()?.video().ok()?;
     let mut frame = frame::Video::empty();
     for packet in packets {
@@ -325,7 +390,7 @@ fn av1_decodes_on_the_gpu_where_it_can() {
     let (stream, packets) = video(&av1_media());
     let default = ffmpeg::decoder::find(codec::Id::AV1).unwrap();
     // Where the system says the GPU decodes AV1, and where it does.
-    let said = decoders::hardware_alternative(&default).is_some();
+    let said = (decoders::Devices::default().hardware_alternative(&default)).is_some();
     let api = gpu_decodes_av1(&stream, &packets);
     assert!(said || api.is_none(), "{api:?} decodes AV1, unasked");
     let mut decoder = VideoDecoder::new(&stream, None, true).unwrap();
@@ -398,7 +463,7 @@ fn open_gops_media() -> std::path::PathBuf {
 
 /// The luma of `picture`, averaged over blocks of 8 by 8.
 fn luma_blocks(picture: &Picture) -> Vec<f64> {
-    let still = crate::still::shown(picture, false).unwrap();
+    let still = crate::still::shown(picture, crate::picture::Look::default(), false).unwrap();
     let (width, height) = (still.width as usize, still.height as usize);
     let across = width.div_ceil(8);
     let mut blocks = vec![(0.0, 0.0); across * height.div_ceil(8)];
@@ -935,9 +1000,13 @@ fn played_faster_than_its_screen_refreshes_frames_filtered_are_each_queued() {
     for asked in [deblocked, debanded] {
         let filters = crate::filtering::SharedFilters::default();
         filters.set(asked);
-        filters.follow();
-        let queued = queued_running_on(4.0, -10.0, Some(1.0 / 30.0));
-        crate::filtering::SharedFilters::default().follow();
+        let options = DecodeOptions {
+            filters,
+            ..decoding(None, false)
+        };
+        let (stream, packets) = video(&crate::testing::fixture("clip.mp4"));
+        let decoder = VideoDecoder::timed(&stream, &options, &Time::System).unwrap();
+        let queued = queued_by(decoder, &packets, 4.0, -10.0, Some(1.0 / 30.0));
         assert_eq!(queued, (0..50).collect::<Vec<_>>(), "{asked:?}");
     }
 }
@@ -1042,8 +1111,13 @@ fn its_latency_is_what_the_last_frame_out_took_after_its_packet_went_in() {
     assert_eq!(decoder.latency(), Duration::from_millis(50));
     // Decoded, each packet's frame comes out and goes from those noted.
     let (stream, packets) = video(&crate::testing::fixture("clip-ip.mkv"));
-    let mut decoder =
-        VideoDecoder::on(&stream, None, false, Threading::One, &Time::System).unwrap();
+    let mut decoder = VideoDecoder::on(
+        &stream,
+        &decoding(None, false),
+        Threading::One,
+        &Time::System,
+    )
+    .unwrap();
     let shared = Arc::new(Shared::new(None, 1.0));
     shared.set_info(MediaInfo::default());
     let session = session(&shared);
@@ -1066,7 +1140,8 @@ fn on_its_players_time_a_decode_costs_what_a_test_slowed_it_by_however_far_that_
     let (stream, packets) = video(&crate::testing::fixture("clip-ip.mkv"));
     let (shared, time) = stepped_shared();
     shared.set_info(MediaInfo::default());
-    let mut decoder = VideoDecoder::on(&stream, None, false, Threading::One, &time).unwrap();
+    let mut decoder =
+        VideoDecoder::on(&stream, &decoding(None, false), Threading::One, &time).unwrap();
     let session = session(&shared);
     let decode = |decoder: &mut VideoDecoder, packets: &[Packet]| {
         for packet in packets {

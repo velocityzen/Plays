@@ -19,9 +19,9 @@ use crate::player_window::blocks::window_size_for;
 use crate::player_window::{Ask, PlayerWindow, PlayerWindowEvent, PlayerWindowHandle};
 use crate::recents;
 use crate::settings::{Settings, SeveralFiles};
-use media::Source;
 use media::playlist_file;
 use media::source::{kind_of, media_in};
+use media::{Certificates, Source};
 use ui::theme::layout::WINDOW_SIZE;
 
 /// The most files that open in a block or a window each at once, a decoder
@@ -29,7 +29,7 @@ use ui::theme::layout::WINDOW_SIZE;
 const MAX_AT_ONCE: usize = 32;
 
 /// How opened files play, if this is different from the settings.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Opening {
     /// Whether each file plays as soon as it opens. `None` uses the value in
     /// Settings → Playback.
@@ -40,8 +40,9 @@ pub struct Opening {
     /// Which files of a folder open: only videos, or only sound files. `None`
     /// opens all media files.
     pub kind: Option<file_types::Kind>,
-    /// Whether another Plays casts the media to this one.
-    pub received: bool,
+    /// The certificates of the servers of the media, if another Plays casts it
+    /// to this one. `None` is for media that is opened here.
+    pub received: Option<Certificates>,
 }
 
 impl PlayerWindow {
@@ -139,15 +140,15 @@ impl PlayerWindow {
         } in blocks
         {
             log::info!("opening {source}");
-            if !opening.received {
+            if opening.received.is_none() {
                 recents::note_source(from.as_ref().unwrap_or(&source), cx);
             }
             let mixer = mixer.clone();
             let block = cx.new(|cx| {
-                let mut block = Block::new(source, playlist, autoplay, mixer, cx);
-                if opening.received {
-                    block.set_received();
-                }
+                let mut block = match opening.received.clone() {
+                    Some(told) => Block::receiving(source, told, autoplay, mixer, cx),
+                    None => Block::new(source, playlist, autoplay, mixer, cx),
+                };
                 block.set_over_video(shown, cx);
                 block.resume(cx);
                 block.find_neighbors(&mut folders, cx);

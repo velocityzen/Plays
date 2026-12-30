@@ -9,7 +9,7 @@ use ffmpeg_next as ffmpeg;
 
 use super::os::Failing;
 use super::*;
-use crate::encode::{Colors, Prepared, VideoEncoder, VideoSettings};
+use crate::encode::{Colors, Encoders, Prepared, VideoEncoder, VideoSettings};
 use crate::layer::tests::samples;
 use crate::layer::{Drawn, Frames};
 use crate::overlay::{self, Image};
@@ -31,16 +31,14 @@ fn pictures(name: &str, gpu: bool, count: usize) -> Option<Vec<frame::Video>> {
         stream.parameters().clone(),
         stream.time_base(),
     );
-    let pool = Box::leak(Box::new(decoders::pool::Pool::new(
-        decoders::pool::Policy::NONE,
-    )));
+    let pool = decoders::pool::Pool::new(decoders::pool::Policy::NONE);
     let setup = decoders::Setup {
         time_base,
         frame_rate: 25.0,
         threads: decoders::Threads::of(&parameters, 1),
         set_up: |_| {},
     };
-    let mut decoder = decoders::Decoder::open(pool, &parameters, gpu, setup).unwrap();
+    let mut decoder = decoders::Decoder::open(&pool, &parameters, gpu, setup).unwrap();
     let mut pictures = Vec::new();
     let take = |decoder: &mut decoders::Decoder, pictures: &mut Vec<frame::Video>| {
         let mut frame = frame::Video::empty();
@@ -94,7 +92,7 @@ fn encoder(
         VideoCodec::H264
     };
     let encoder =
-        crate::encode::video_encoder(codec, size.0, size.1, ten_bit).expect("a hardware encoder");
+        (Encoders::default().video(codec, size.0, size.1, ten_bit)).expect("a hardware encoder");
     VideoEncoder::open(&VideoSettings {
         encoder,
         codec,

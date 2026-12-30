@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::pool::Policy;
-use crate::testing::{decoded, ignored, packets, pool, setup};
+use crate::testing::{decoded, ignored, packets, setup};
 use ffmpeg::frame;
 use ffmpeg_next as ffmpeg;
 
@@ -26,10 +26,10 @@ fn where_the_gpu_declines_a_stream_whose_keyframes_never_close_off_those_before_
         },
         ..setup(&parameters, time_base)
     };
-    let mut software = Decoder::open(pool(Policy::NONE), &parameters, false, setup).unwrap();
+    let mut software = Decoder::open(&Pool::new(Policy::NONE), &parameters, false, setup).unwrap();
     let pts = |frames: Vec<frame::Video>| frames.iter().map(|f| f.pts()).collect::<Vec<_>>();
     let wanted = pts(decoded(&mut software, &packets, true));
-    let mut decoder = Decoder::open(pool(Policy::NONE), &parameters, true, setup).unwrap();
+    let mut decoder = Decoder::open(&Pool::new(Policy::NONE), &parameters, true, setup).unwrap();
     if decoder.hardware().is_none() {
         test_skipped::skip(
             test_skipped::Need::Gpu,

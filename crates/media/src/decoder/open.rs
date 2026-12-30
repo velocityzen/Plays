@@ -31,6 +31,7 @@ use super::versions::{Switching, Versions, says_independent};
 use super::video::VideoDecoder;
 use super::{AV_TIME_BASE, DecodeOptions, MediaInfo, Session, Shared, guarded, timeshift};
 use crate::added::{Added, AddedKind};
+use crate::certificates::Certificates;
 use crate::chapters::Chapter;
 use crate::clock::Time;
 use crate::details::{AudioDetails, ContainerDetails, VideoDetails};
@@ -56,7 +57,8 @@ const PICK_WAIT: Duration = Duration::from_secs(5);
 /// in the variant that opened. For other sources, `max_short_side` has no
 /// effect.
 ///
-/// Network reads end early when `stop` returns `true`.
+/// If `certificates` has one for a URL, the server there must prove its
+/// identity with it. Network reads end early when `stop` returns `true`.
 ///
 /// # Errors
 ///
@@ -64,10 +66,12 @@ const PICK_WAIT: Duration = Duration::from_secs(5);
 /// attempt.
 pub fn open_input(
     source: &Source,
+    certificates: &Certificates,
     max_short_side: Option<u32>,
     stop: impl Fn() -> bool + Clone + Send + Sync + 'static,
 ) -> Result<ffmpeg::format::context::Input> {
-    opened(source, max_short_side, stop, ffmpeg::Dictionary::new())
+    let options = ffmpeg::Dictionary::new();
+    opened(source, certificates, max_short_side, stop, options)
 }
 
 /// Open the file at `path` whole, as `open_input` does: an HLS playlist
@@ -76,21 +80,24 @@ pub(crate) fn open_file(
     path: &Path,
     options: ffmpeg::Dictionary<'static>,
 ) -> Result<ffmpeg::format::context::Input> {
-    opened(&Source::File(path.to_owned()), None, || false, options)
+    let (source, none) = (Source::File(path.to_owned()), Certificates::default());
+    opened(&source, &none, None, || false, options)
 }
 
 /// `open_input`'s, opening what isn't HLS with `options`.
 fn opened(
     source: &Source,
+    certificates: &Certificates,
     max_short_side: Option<u32>,
     stop: impl Fn() -> bool + Clone + Send + Sync + 'static,
     options: ffmpeg::Dictionary<'static>,
 ) -> Result<ffmpeg::format::context::Input> {
-    let Some((master, reach)) = ladder::read(source, stop.clone())? else {
-        return open(source.location(), source, stop, options);
+    let Some((master, reach)) = ladder::read(source, certificates, stop.clone())? else {
+        return open(source, certificates, stop, options);
     };
     let ladders = ladder::ladders(&master, reach, max_short_side, false);
-    let opens = |ladder| Switching::open_alone(source, ladder, None, None, stop.clone());
+    let opens =
+        |ladder| Switching::open_alone(source, certificates, ladder, None, None, stop.clone());
     let (input, _) = open_ladders(source, ladders, &stop, opens)?;
     Ok(input)
 }
@@ -136,7 +143,8 @@ pub struct OpenedAgain {
 ///
 /// `from` is the position to start at. It applies only to an HLS stream that
 /// has an end, and no earlier segment is then read. Other sources start at the
-/// beginning. Network reads end early when `stop` returns `true`.
+/// beginning. The `certificates` are those of [`open_input`]. Network reads
+/// end early when `stop` returns `true`.
 ///
 /// # Errors
 ///
@@ -144,14 +152,15 @@ pub struct OpenedAgain {
 /// attempt.
 pub fn open_again(
     source: &Source,
+    certificates: &Certificates,
     from: Option<Place>,
     downloads: &Arc<Downloads>,
     stop: impl Fn() -> bool + Clone + Send + Sync + 'static,
 ) -> Result<OpenedAgain> {
-    let Some((master, reach)) = ladder::read(source, stop.clone())? else {
+    let Some((master, reach)) = ladder::read(source, certificates, stop.clone())? else {
         let options = ffmpeg::Dictionary::new();
         return Ok(OpenedAgain {
-            input: open(source.location(), source, stop, options)?,
+            input: open(source, certificates, stop, options)?,
             listed: None,
             placed: false,
         });
@@ -159,7 +168,7 @@ pub fn open_again(
     let ladders = ladder::ladders(&master, reach, None, false);
     let opens = |ladder| {
         let downloads = Some(Arc::clone(downloads));
-        Switching::open_alone(source, ladder, downloads, from, stop.clone())
+        Switching::open_alone(source, certificates, ladder, downloads, from, stop.clone())
     };
     let (input, switching) = open_ladders(source, ladders, &stop, opens)?;
     Ok(OpenedAgain {
@@ -174,17 +183,18 @@ pub fn open_again(
 /// its network reads giving up as `shared` says.
 pub(super) fn open_playing(
     source: &Source,
-    max_short_side: Option<u32>,
+    options: &DecodeOptions,
     shared: &Arc<Shared>,
     stop: impl Fn() -> bool + Clone + Send + Sync + 'static,
 ) -> Result<(ffmpeg::format::context::Input, Option<Switching>)> {
+    let certificates = &options.certificates;
     shared.hooks().opening(source);
-    let Some((master, reach)) = ladder::read(source, stop.clone())? else {
+    let Some((master, reach)) = ladder::read(source, certificates, stop.clone())? else {
         let options = ffmpeg::Dictionary::new();
-        return Ok((open(source.location(), source, stop, options)?, None));
+        return Ok((open(source, certificates, stop, options)?, None));
     };
-    let ladders = ladder::ladders(&master, reach, max_short_side, true);
-    let opens = |ladder| Switching::open(source, ladder, shared);
+    let ladders = ladder::ladders(&master, reach, options.max_short_side, true);
+    let opens = |ladder| Switching::open(source, certificates, ladder, shared);
     let (input, switching) = open_ladders(source, ladders, &stop, opens)?;
     Ok((input, Some(switching)))
 }
@@ -217,18 +227,18 @@ fn open_ladders(
     bail!("no version of {source} opens: {}", failed.join("; "))
 }
 
-/// Open `location`, where `source` is: a file with `options`.
+/// Open `source`: a file with `options`, and a stream whose server proves
+/// itself with one of the `certificates` where it's there.
 fn open(
-    location: &Path,
     source: &Source,
+    certificates: &Certificates,
     stop: impl Fn() -> bool + Send + 'static,
     options: ffmpeg::Dictionary<'static>,
 ) -> Result<ffmpeg::format::context::Input> {
-    if source.is_network() {
-        ffmpeg_safe::input_stream(location, stop)
-    } else {
+    match source {
+        Source::Url(url) => ffmpeg_safe::input_stream(url, certificates.of(url), stop),
         // Reaching only files, as what a file names isn't followed elsewhere.
-        ffmpeg_safe::input_file_with(location, stop, options)
+        Source::File(path) => ffmpeg_safe::input_file_with(path, stop, options),
     }
     .with_context(|| format!("could not open {source}"))
 }
@@ -424,15 +434,18 @@ pub(crate) fn best_video(
 pub(super) fn open_best_video(
     input: &ffmpeg::format::context::Input,
     decoders: &mut Decoders,
-    options: DecodeOptions,
+    options: &DecodeOptions,
     (source, time): (&Source, &Time),
 ) -> Option<VideoDecoder> {
     let mut cover: Option<VideoDecoder> = None;
     if let Some(stream) = best_video(input) {
         let is_cover = stream.disposition().contains(Disposition::ATTACHED_PIC);
-        let hardware = options.hardware && !is_cover;
+        let options = DecodeOptions {
+            hardware: options.hardware && !is_cover,
+            ..options.clone()
+        };
         let info = &decoders.streams[stream.index()];
-        match VideoDecoder::timed(info, options.max_short_side, hardware, time) {
+        match VideoDecoder::timed(info, &options, time) {
             Ok(decoder) if is_cover => cover = Some(decoder),
             Ok(decoder) => {
                 decoders.canvas = info.coded_size();
@@ -708,13 +721,16 @@ pub(super) fn start_demuxer(
     } else if let Feeding::Switched(switching) = feeding {
         spawn_demux(Versions::new(input, switching), &demuxer, name.to_owned())?;
     } else {
-        let (source, max_short_side) = (source.clone(), decoders.options.max_short_side);
+        let (source, options) = (source.clone(), &decoders.options);
+        let (certificates, max_short_side) = (options.certificates.clone(), options.max_short_side);
         // Given up for a seek, as it was first opened.
         let reopen = {
             let shared = shared.clone();
             move || {
                 let shared = shared.clone();
-                open_input(&source, max_short_side, move || shared.interrupted())
+                open_input(&source, &certificates, max_short_side, move || {
+                    shared.interrupted()
+                })
             }
         };
         spawn_demux(Opened { input, reopen }, &demuxer, name.to_owned())?;

@@ -50,6 +50,8 @@ pub(super) fn options(autoplay: bool, looping: bool) -> PlayerOptions {
         previews: true,
         time: crate::clock::Time::System,
         nudge: Default::default(),
+        certificates: Default::default(),
+        resources: crate::testing::resources(),
     }
 }
 
@@ -3268,11 +3270,8 @@ fn plays_a_dolby_vision_enhancement_layer_with_its_base_layer() {
             .is_some_and(|pts| (0.3..0.4).contains(&pts))
     });
     let still = super::still::grab(
-        &Source::File(path),
-        None,
-        1,
-        5,
-        super::still::Filtering::default(),
+        &super::still::Shot::new(Source::File(path), 1, 5),
+        crate::picture::Look::default(),
         false,
     )
     .unwrap();
@@ -3303,11 +3302,8 @@ fn apart(a: &super::still::Still, b: &super::still::Still) -> f64 {
 pub(super) fn plain_green() -> f64 {
     green(
         &super::still::grab(
-            &Source::File(pq_media()),
-            None,
-            0,
-            0,
-            super::still::Filtering::default(),
+            &super::still::Shot::new(Source::File(pq_media()), 0, 0),
+            crate::picture::Look::default(),
             true,
         )
         .unwrap(),
@@ -3337,15 +3333,17 @@ fn plays_dolby_vision_profile_7_composed() {
         let time_base = f64::from(input.stream(video).unwrap().time_base());
         drop(input);
         let composed = |player: &Player| {
-            let shown = super::still::shown(&player.frame().unwrap(), true).unwrap();
+            let shown = super::still::shown(
+                &player.frame().unwrap(),
+                crate::picture::Look::default(),
+                true,
+            )
+            .unwrap();
             let timestamp = (player.frame_pts().unwrap() / time_base).round() as i64;
             let source = Source::File(path.clone());
             let screenshot = super::still::grab(
-                &source,
-                None,
-                video,
-                timestamp,
-                super::still::Filtering::default(),
+                &super::still::Shot::new(source.clone(), video, timestamp),
+                crate::picture::Look::default(),
                 true,
             )
             .unwrap();
@@ -3398,7 +3396,12 @@ fn plays_a_base_layer_whose_enhancement_layer_is_missing() {
     let (options, time) = stepped_options(true, false);
     let mut player = Player::open(Source::File(path), None, options);
     let as_it_is = |player: &Player| {
-        let still = super::still::shown(&player.frame().unwrap(), true).unwrap();
+        let still = super::still::shown(
+            &player.frame().unwrap(),
+            crate::picture::Look::default(),
+            true,
+        )
+        .unwrap();
         (green(&still) - plain).abs() < 0.05
     };
     let shown = each_frame_shown(&mut player, &time, 10, |player, pts| {
@@ -3701,18 +3704,20 @@ fn stills_are_the_frame_shown_at_full_size() {
     // Frame `n` in full-range RGB.
     let frame = |n: f64| 4.0 * n * 255.0 / 219.0;
     let shot = still::grab(
-        &source,
-        None,
-        stream,
-        timestamp,
-        still::Filtering::default(),
+        &still::Shot::new(source.clone(), stream, timestamp),
+        crate::picture::Look::default(),
         false,
     )
     .unwrap();
     assert_eq!((shot.width, shot.height, shot.hdr), (640, 360, None));
     assert!((grey(&shot) - frame(25.0)).abs() < 1.5, "{}", grey(&shot));
     // The first frame, which is a keyframe, too.
-    let first = still::grab(&source, None, stream, 0, still::Filtering::default(), false).unwrap();
+    let first = still::grab(
+        &still::Shot::new(source.clone(), stream, 0),
+        crate::picture::Look::default(),
+        false,
+    )
+    .unwrap();
     assert!(grey(&first) < 1.5, "{}", grey(&first));
 }
 
@@ -3747,13 +3752,23 @@ fn hdr_stills_keep_their_signal() {
         ],
     );
     let source = Source::File(path);
-    let sdr = still::grab(&source, None, 0, 0, still::Filtering::default(), false).unwrap();
-    let hdr = still::grab(&source, None, 0, 0, still::Filtering::default(), true).unwrap();
+    let sdr = still::grab(
+        &still::Shot::new(source.clone(), 0, 0),
+        crate::picture::Look::default(),
+        false,
+    )
+    .unwrap();
+    let hdr = still::grab(
+        &still::Shot::new(source.clone(), 0, 0),
+        crate::picture::Look::default(),
+        true,
+    )
+    .unwrap();
     assert_eq!(sdr.hdr, None);
     assert_eq!(hdr.hdr, Some(Transfer::Pq));
     assert_eq!((hdr.width, hdr.height), (sdr.width, sdr.height));
     let mut mapper = ToneMapper::new(Transfer::Pq);
-    mapper.set_tone_curve(crate::picture::tone_mapping().curve);
+    mapper.set_tone_curve(crate::hdr::ToneMapping::default().curve);
     let mut worst = 0;
     for (kept, shown) in hdr.pixels.iter().zip(&sdr.pixels).step_by(97) {
         let light = kept.map(|s| pq_to_nits(f32::from(s) / 65535.0) / REFERENCE_WHITE_NITS);

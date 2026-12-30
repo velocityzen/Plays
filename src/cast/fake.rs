@@ -127,6 +127,16 @@ impl FakeTarget {
         device
     }
 
+    /// Adds a device in the same way as [`add`](Self::add), but with the id
+    /// `id`.
+    pub fn add_as(&self, id: &str, name: &str, shows: Shows) -> Device {
+        self.add(name, shows);
+        let mut devices = self.devices.lock();
+        let (device, _) = devices.last_mut().expect("the device added");
+        id.clone_into(&mut device.id);
+        device.clone()
+    }
+
     /// Removes a device. It is no longer found, and its session returns
     /// [`Error::Gone`].
     pub fn remove(&self, device: &Device) {

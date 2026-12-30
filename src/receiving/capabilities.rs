@@ -6,6 +6,7 @@
 
 use std::collections::BTreeSet;
 
+use decoders::Devices;
 use ffmpeg::codec::Id;
 use gpui::App;
 use peers::{Capabilities, Codec, Hdr, MAX_CHANNELS, MAX_PIXELS};
@@ -15,15 +16,15 @@ use crate::cast::plays;
 use crate::ffmpeg;
 use crate::screens::{self, Screen};
 
-/// Returns the codecs that the GPU of this computer decodes. Each kind of
-/// ProRes is a separate codec.
+/// Returns the codecs that `devices`, the GPU of this computer, decode. Each
+/// kind of ProRes is a separate codec.
 ///
 /// This call is slow, because it opens the GPU. Call it once, and not on the
 /// main thread.
-pub fn hardware_decodes() -> BTreeSet<Codec> {
+pub fn hardware_decodes(devices: &Devices) -> BTreeSet<Codec> {
     said_decoded(
-        decoders::hardware_decodes,
-        decoders::prores_hardware_decodes,
+        |codec| devices.hardware_decodes(codec),
+        |prores| devices.prores_hardware_decodes(prores),
     )
 }
 

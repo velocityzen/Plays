@@ -39,7 +39,8 @@
 //! use std::error::Error;
 //! use std::path::Path;
 //!
-//! use decoders::{Decoder, Setup, Threads, pool};
+//! use decoders::pool::{Policy, Pool};
+//! use decoders::{Decoder, Setup, Threads};
 //! use ffmpeg_next::{frame, media};
 //!
 //! /// Decodes a video file and returns the number of its frames.
@@ -54,7 +55,8 @@
 //!         threads: Threads::of(&parameters, 4),
 //!         set_up: |_| {},
 //!     };
-//!     let mut decoder = Decoder::open(pool::keeping_none(), &parameters, true, setup)?;
+//!     let pool = Pool::new(Policy::NONE);
+//!     let mut decoder = Decoder::open(&pool, &parameters, true, setup)?;
 //!     let mut frame = frame::Video::empty();
 //!     let mut count = 0;
 //!     for (stream, packet) in input.packets() {
@@ -73,9 +75,8 @@
 //! }
 //! ```
 
-use std::collections::HashMap;
 use std::ptr;
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 
 use ffmpeg::ffi;
 use ffmpeg::{Codec, codec, frame};
@@ -130,17 +131,23 @@ pub struct Hardware {
     pub only: bool,
 }
 
-/// A device context, created once and shared by every decoder of its type
-/// (like the ffmpeg command line tool does). Never freed.
+/// A device context, shared by the decoders of its kind, as each has a
+/// reference of its own.
 struct Device(*mut ffi::AVBufferRef);
 
 // SAFETY: FFmpeg device contexts may be used from several decoders on
-// different threads; we only ever hand out new references to it.
+// different threads; we only ever hand out new references to it, which are
+// counted atomically.
 unsafe impl Send for Device {}
+// SAFETY: as above.
+unsafe impl Sync for Device {}
 
-/// Opened devices by type; `None` records a type that failed to open, so it
-/// isn't retried (and doesn't log an error) for every file.
-static DEVICES: OnceLock<Mutex<HashMap<u32, Option<Device>>>> = OnceLock::new();
+impl Drop for Device {
+    fn drop(&mut self) {
+        // SAFETY: our own reference, which nothing uses after this.
+        unsafe { ffi::av_buffer_unref(&mut self.0) };
+    }
+}
 
 /// Set, tests find no device: for a GPU that opens and then fails on frames
 /// now and then, as VideoToolbox does in the virtual machine that GitHub
@@ -148,37 +155,129 @@ static DEVICES: OnceLock<Mutex<HashMap<u32, Option<Device>>>> = OnceLock::new();
 #[cfg(any(test, feature = "testing"))]
 const NO_GPU_DECODING: &str = "PLAYS_NO_GPU_DECODING";
 
-fn device(kind: Kind) -> Option<*mut ffi::AVBufferRef> {
-    #[cfg(any(test, feature = "testing"))]
-    if std::env::var_os(NO_GPU_DECODING).is_some() {
-        return None;
+/// The devices of this computer that decode on the GPU.
+///
+/// Each device opens when it is first needed, and closes after this value and
+/// all decoders that use it are dropped. A device that fails to open is not
+/// tried again. Use one value for the whole app. A [`Pool`](pool::Pool) has
+/// one.
+#[derive(Default)]
+pub struct Devices {
+    /// Those opened, or that failed to open, in the order of `KINDS`.
+    opened: [OnceLock<Option<Device>>; KINDS.len()],
+}
+
+impl Devices {
+    fn device(&self, kind: Kind) -> Option<*mut ffi::AVBufferRef> {
+        #[cfg(any(test, feature = "testing"))]
+        if std::env::var_os(NO_GPU_DECODING).is_some() {
+            return None;
+        }
+        let at = KINDS.iter().position(|&each| each == kind)?;
+        self.opened[at]
+            .get_or_init(|| {
+                let mut device = ptr::null_mut();
+                // SAFETY: `device` receives a new reference or stays null.
+                let result = unsafe {
+                    ffi::av_hwdevice_ctx_create(&mut device, kind, ptr::null(), ptr::null_mut(), 0)
+                };
+                if result < 0 || device.is_null() {
+                    log::info!(
+                        "{} isn't available: {}",
+                        api_name(kind),
+                        ffmpeg::Error::from(result)
+                    );
+                    None
+                } else {
+                    log::info!("hardware decoding with {} is available", api_name(kind));
+                    Some(Device(device))
+                }
+            })
+            .as_ref()
+            .map(|device| device.0)
     }
-    let mut devices = DEVICES
-        .get_or_init(Default::default)
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    devices
-        .entry(kind as u32)
-        .or_insert_with(|| {
-            let mut device = ptr::null_mut();
-            // SAFETY: `device` receives a new reference or stays null.
-            let result = unsafe {
-                ffi::av_hwdevice_ctx_create(&mut device, kind, ptr::null(), ptr::null_mut(), 0)
-            };
-            if result < 0 || device.is_null() {
-                log::info!(
-                    "{} isn't available: {}",
-                    api_name(kind),
-                    ffmpeg::Error::from(result)
-                );
-                None
-            } else {
-                log::info!("hardware decoding with {} is available", api_name(kind));
-                Some(Device(device))
-            }
+
+    /// Returns a different decoder for the same codec that can use the GPU of
+    /// this computer.
+    ///
+    /// `default` is the decoder that FFmpeg prefers. Returns `None` if
+    /// `default` can use a GPU itself, or if no other decoder can. In practice,
+    /// this returns the AV1 decoder of FFmpeg in place of `libdav1d`. That
+    /// decoder does not work without a GPU.
+    pub fn hardware_alternative(&self, default: &Codec) -> Option<Codec> {
+        if KINDS.iter().any(|&kind| supports(default, kind)) {
+            return None;
+        }
+        decoders(default.id()).find(|codec| {
+            KINDS.iter().any(|&kind| {
+                supports(codec, kind) && decodes(codec.id(), kind) && self.device(kind).is_some()
+            })
         })
-        .as_ref()
-        .map(|device| device.0)
+    }
+
+    /// Returns `true` if the GPU of this computer can decode a codec, according
+    /// to the system.
+    ///
+    /// This works before anything is decoded, for H.264, HEVC, VP9 and AV1. For
+    /// all other codecs the result is `false`. Use
+    /// [`prores_hardware_decodes`](Self::prores_hardware_decodes) for ProRes.
+    /// On Linux, only VA-API gives this information, so the result is `false`
+    /// for NVDEC and VDPAU.
+    pub fn hardware_decodes(&self, id: codec::Id) -> bool {
+        self.says_decodes(id, None)
+    }
+
+    /// Returns `true` if the GPU of this computer can decode a kind of ProRes,
+    /// according to the system.
+    ///
+    /// The result is always `false` for ProRes RAW. VideoToolbox can decode it,
+    /// but does not give the pictures in a format that FFmpeg supports.
+    pub fn prores_hardware_decodes(&self, prores: ProRes) -> bool {
+        prores != ProRes::Raw && self.says_decodes(prores.id(), Some(prores.fourcc()))
+    }
+
+    /// Whether the system says the GPU decodes `id`, of the kind `fourcc`
+    /// names where it names one.
+    fn says_decodes(&self, id: codec::Id, fourcc: Option<[u8; 4]>) -> bool {
+        KINDS.iter().any(|&kind| {
+            decoders(id).any(|codec| supports(&codec, kind))
+                && (self.device(kind))
+                    .is_some_and(|device| os::says_decodes(id, fourcc, kind, device))
+        })
+    }
+
+    /// Connects a decoder to the GPU, and returns the name of the API.
+    ///
+    /// Call this before you open the decoder with `context`. Returns `None` if
+    /// no hardware on this computer supports the codec.
+    ///
+    /// FFmpeg can still decode in software after this, for example if the GPU
+    /// does not support the profile or the size of the stream.
+    pub fn attach(
+        &self,
+        context: &mut codec::context::Context,
+        codec: &Codec,
+    ) -> Option<&'static str> {
+        for &kind in KINDS {
+            if !supports(codec, kind) {
+                continue;
+            }
+            let Some(device) = self.device(kind) else {
+                continue;
+            };
+            // SAFETY: the context isn't open yet, and it owns (and later frees)
+            // the new reference.
+            unsafe {
+                let reference = ffi::av_buffer_ref(device);
+                if reference.is_null() {
+                    continue;
+                }
+                (*context.as_mut_ptr()).hw_device_ctx = reference;
+            }
+            return Some(api_name(kind));
+        }
+        None
+    }
 }
 
 fn api_name(kind: Kind) -> &'static str {
@@ -200,53 +299,6 @@ fn supports(codec: &Codec, kind: Kind) -> bool {
         .any(|config| config.device_type == kind && config.methods & method != 0)
 }
 
-/// Returns a different decoder for the same codec that can use the GPU of this
-/// computer.
-///
-/// `default` is the decoder that FFmpeg prefers. Returns `None` if `default`
-/// can use a GPU itself, or if no other decoder can. In practice, this returns
-/// the AV1 decoder of FFmpeg in place of `libdav1d`. That decoder does not
-/// work without a GPU.
-pub fn hardware_alternative(default: &Codec) -> Option<Codec> {
-    if KINDS.iter().any(|&kind| supports(default, kind)) {
-        return None;
-    }
-    decoders(default.id()).find(|codec| {
-        KINDS.iter().any(|&kind| {
-            supports(codec, kind) && decodes(codec.id(), kind) && device(kind).is_some()
-        })
-    })
-}
-
-/// Returns `true` if the GPU of this computer can decode a codec, according to
-/// the system.
-///
-/// This works before anything is decoded, for H.264, HEVC, VP9 and AV1. For
-/// all other codecs the result is `false`. Use [`prores_hardware_decodes`] for
-/// ProRes. On Linux, only VA-API gives this information, so the result is
-/// `false` for NVDEC and VDPAU.
-pub fn hardware_decodes(id: codec::Id) -> bool {
-    says_decodes(id, None)
-}
-
-/// Returns `true` if the GPU of this computer can decode a kind of ProRes,
-/// according to the system.
-///
-/// The result is always `false` for ProRes RAW. VideoToolbox can decode it,
-/// but does not give the pictures in a format that FFmpeg supports.
-pub fn prores_hardware_decodes(prores: ProRes) -> bool {
-    prores != ProRes::Raw && says_decodes(prores.id(), Some(prores.fourcc()))
-}
-
-/// Whether the system says the GPU decodes `id`, of the kind `fourcc`
-/// names where it names one.
-fn says_decodes(id: codec::Id, fourcc: Option<[u8; 4]>) -> bool {
-    KINDS.iter().any(|&kind| {
-        decoders(id).any(|codec| supports(&codec, kind))
-            && device(kind).is_some_and(|device| os::says_decodes(id, fourcc, kind, device))
-    })
-}
-
 /// Every decoder FFmpeg has for `id`, in its order.
 fn decoders(id: codec::Id) -> impl Iterator<Item = Codec> {
     let id = ffi::AVCodecID::from(id);
@@ -260,35 +312,6 @@ fn decoders(id: codec::Id) -> impl Iterator<Item = Codec> {
         })
         // SAFETY: as above.
         .map(|codec| unsafe { Codec::wrap(codec) })
-}
-
-/// Connects a decoder to the GPU, and returns the name of the API.
-///
-/// Call this before you open the decoder with `context`. Returns `None` if no
-/// hardware on this computer supports the codec.
-///
-/// FFmpeg can still decode in software after this, for example if the GPU does
-/// not support the profile or the size of the stream.
-pub fn attach(context: &mut codec::context::Context, codec: &Codec) -> Option<&'static str> {
-    for &kind in KINDS {
-        if !supports(codec, kind) {
-            continue;
-        }
-        let Some(device) = device(kind) else {
-            continue;
-        };
-        // SAFETY: the context isn't open yet, and it owns (and later frees) the
-        // new reference.
-        unsafe {
-            let reference = ffi::av_buffer_ref(device);
-            if reference.is_null() {
-                continue;
-            }
-            (*context.as_mut_ptr()).hw_device_ctx = reference;
-        }
-        return Some(api_name(kind));
-    }
-    None
 }
 
 /// Returns `true` if the pixels of a frame are in GPU memory.

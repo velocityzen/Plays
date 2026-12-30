@@ -176,9 +176,9 @@ fn a_stream_is_opened_waiting_15_seconds_and_connecting_again() {
 fn a_stream_reaches_the_network_until_told_to_stop() {
     let watched = Watched::new();
     let url = format!("http://127.0.0.1:{}/stream.ts", watched.port);
-    assert!(input_stream(&url, || true).is_err(), "told to stop");
+    assert!(input_stream(&url, None, || true).is_err(), "told to stop");
     assert_eq!(watched.connected(), 0, "before connecting");
-    assert!(input_stream(&url, || false).is_err(), "cut off");
+    assert!(input_stream(&url, None, || false).is_err(), "cut off");
     assert!(watched.connected() >= 1);
 }
 
@@ -249,7 +249,7 @@ fn a_streams_playlist_plays_its_segments_over_the_network() {
             ("tune.flac", fs::read(fixture("tune.flac")).unwrap()),
         ]
     });
-    let input = input_stream(&served.url("list.m3u8"), || false).expect("the stream");
+    let input = input_stream(&served.url("list.m3u8"), None, || false).expect("the stream");
     assert!(plays(input));
 }
 
@@ -273,7 +273,7 @@ fn a_streams_playlist_opens_no_file_on_disk() {
     let file = fixture("tune.flac").canonicalize().unwrap();
     let segment = format!("file://{}", file.display());
     let list = format!("tcp://127.0.0.1:{}/list.m3u8", telling(playlist(&segment)));
-    let opened = input_stream(&list, || false);
+    let opened = input_stream(&list, None, || false);
     assert!(!opened.is_ok_and(plays), "nothing to play");
 
     // As FFmpeg opens it, unasked: a stream over TCP reaches anything,
@@ -406,7 +406,7 @@ fn one_segment() -> usize {
             ("a.flac", fs::read(fixture("tune.flac")).unwrap()),
         ]
     });
-    packets(input_stream(&served.url("list.m3u8"), || false).expect("the stream"))
+    packets(input_stream(&served.url("list.m3u8"), None, || false).expect("the stream"))
 }
 
 /// A stream of two segments, `a.flac` and `b.flac`, each `tune.flac`,
@@ -423,7 +423,7 @@ fn two_segments(last: Option<&'static str>) -> Input {
             ("b.flac", tune),
         ]
     });
-    input_stream(&served.url("list.m3u8"), || false).expect("the stream")
+    input_stream(&served.url("list.m3u8"), None, || false).expect("the stream")
 }
 
 #[test]
@@ -523,7 +523,7 @@ fn a_path_with_a_zero_in_it_is_refused() {
 /// Whatever a URL's bytes, one that can't be opened is told so.
 #[test]
 fn a_url_with_a_zero_in_it_or_that_isnt_text_is_refused() {
-    let opened = |url: &[u8]| input_stream(Path::new(OsStr::from_bytes(url)), || false).err();
+    let opened = |url: &[u8]| input_stream(Path::new(OsStr::from_bytes(url)), None, || false).err();
     for url in [&b"http://127.0.0.1/clip.mp4\0"[..], b"\0"] {
         assert_eq!(opened(url), Some(Error::Other { errno: EINVAL }));
     }

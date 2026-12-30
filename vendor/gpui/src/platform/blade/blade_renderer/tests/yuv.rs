@@ -530,7 +530,7 @@ fn shown_by(shot: hdr::ShotCurve, light: [f32; 3]) -> [f32; 3] {
     let fit = shot.fitted(GRADED_WHITE_NITS, Primaries::Bt709);
     let brightest = light[0].max(light[1]).max(light[2]);
     let fitted = light.map(|c| c * fit.light(brightest) / brightest);
-    let squeezed = (shot.squeeze(Primaries::Bt709))
+    let squeezed = (shot.squeeze(Primaries::Bt709, &mut hdr::Squeezes::default()))
         .map_or(fitted, |squeeze| squeeze.squeezed(fitted, fit.white));
     squeezed.map(|c| hdr::srgb_encode(c.clamp(0., 1.)))
 }

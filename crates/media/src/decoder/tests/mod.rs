@@ -15,19 +15,30 @@ use super::{
     DecodeOptions, MediaInfo, Rest, Seek, SeekMode, Session, Shared, StreamInfo, decode_video,
     seek_to, waits,
 };
+use crate::certificates::Certificates;
 use crate::clock::Time;
+use crate::filtering::SharedFilters;
 use crate::frame_cache::tests::picture;
 use crate::frame_cache::{self, Decoded, FrameCache, Keeper, Made, Place};
+use crate::picture::SharedTone;
 use crate::player::{Player, PlayerOptions};
 use crate::source::Source;
 use crate::testing::{changed, changes, fixture, until, wait_for_change};
 use crate::tests::{options, stepped_options};
 
-const OPTIONS: DecodeOptions = DecodeOptions {
-    max_short_side: None,
-    hardware: false,
-    live_recording: 0,
-};
+/// To decode with, scaled down to `max_short_side`, on the GPU if `hardware`:
+/// from this thread's pool, and nothing recorded.
+pub(in crate::decoder) fn decoding(max_short_side: Option<u32>, hardware: bool) -> DecodeOptions {
+    DecodeOptions {
+        max_short_side,
+        hardware,
+        live_recording: 0,
+        decoders: crate::testing::resources().decoders,
+        certificates: Certificates::default(),
+        tone: SharedTone::default(),
+        filters: SharedFilters::default(),
+    }
+}
 
 /// A player's shared state on a time the test steps, and the time.
 pub(in crate::decoder) fn stepped_shared() -> (Arc<Shared>, Time) {
@@ -221,7 +232,7 @@ fn a_video_is_wide_by_its_size_and_its_pixels_shape_or_where_unknown() {
 fn a_scrub_waits_for_the_one_decoding_to_its_frame() {
     let clip = fixture("clip.mp4");
     let input = ffmpeg_safe::input_file(&clip).unwrap();
-    let mut decoders = Decoders::new(&input, OPTIONS, &Source::File(clip));
+    let mut decoders = Decoders::new(&input, decoding(None, false), &Source::File(clip));
     let picture = StreamInfo::of(&input.streams().best(ffmpeg::media::Type::Video).unwrap());
     decoders.video = Some(VideoDecoder::new(&picture, None, false).unwrap());
     let shared = Arc::new(Shared::new(None, 1.0));
@@ -394,7 +405,7 @@ const MAKING: Duration = Duration::from_millis(200);
 fn scrubbing_apart(shared: &Arc<Shared>) -> (Decoders, Demuxer) {
     let clip = fixture("clip.mp4");
     let input = ffmpeg_safe::input_file(&clip).unwrap();
-    let mut decoders = Decoders::new(&input, OPTIONS, &Source::File(clip));
+    let mut decoders = Decoders::new(&input, decoding(None, false), &Source::File(clip));
     let picture = StreamInfo::of(&input.streams().best(ffmpeg::media::Type::Video).unwrap());
     decoders.video = Some(VideoDecoder::new(&picture, None, false).unwrap());
     shared.set_info(MediaInfo::default());
@@ -561,7 +572,7 @@ fn a_players_frames_decoded_on_the_gpu_are_made_into_pictures_apart_on_macos() {
 fn read_through(shared: &Arc<Shared>) -> (Decoders, Demuxer, bool) {
     let clip = fixture("clip-ip.mkv");
     let mut input = ffmpeg_safe::input_file(&clip).unwrap();
-    let mut decoders = Decoders::new(&input, OPTIONS, &Source::File(clip));
+    let mut decoders = Decoders::new(&input, decoding(None, false), &Source::File(clip));
     let video = VideoDecoder::new(&decoders.streams[0], None, true).unwrap();
     let on_gpu = video.on_hardware();
     let queue = decoders.video_queue(&video);

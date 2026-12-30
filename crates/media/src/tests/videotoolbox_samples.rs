@@ -1,6 +1,6 @@
 //! Files put in `ignore/`.
 
-use super::tests::{assert_alike, drawn, drawn_as, on_the_cpu, on_the_gpu};
+use super::tests::{assert_alike, drawn, drawn_as, on_the_cpu, on_the_gpu, toned};
 use super::*;
 
 #[test]
@@ -40,8 +40,8 @@ fn credits_on_black_whose_shots_level_1_is_too_dim_draw_as_by_bt2390() {
         own,
         curve: hdr::ToneCurve::Bt2390,
     };
-    let own = drawn_as(&mut sdr, &[&surface], at, tone(true));
-    let bt2390 = drawn_as(&mut sdr, &[&surface], at, tone(false));
+    let own = drawn_as(&mut sdr, &[&surface], at, toned(tone(true)));
+    let bt2390 = drawn_as(&mut sdr, &[&surface], at, toned(tone(false)));
     assert!(own == bt2390, "not as by BT.2390");
     let brightest = own.iter().flatten().fold(0.0, |a: f32, &b| a.max(b));
     assert!(brightest > 0.8, "the brightest is {brightest} of SDR white");

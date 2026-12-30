@@ -29,17 +29,15 @@ pub use ::hdr::{
     srgb_encode,
 };
 
-use super::picture::{self, bgra_rows};
+use super::dovi;
+use super::picture::{Offered, bgra_rows};
 
 /// Returns the HDR10+ curve for the scene of `frame`.
 ///
-/// Returns `None` if the frame has none, or if the user turned off the curves
-/// of the video.
-pub fn scene_curve(frame: &frame::Video) -> Option<SceneCurve> {
-    picture::tone_mapping()
-        .own
-        .then(|| SceneCurve::of(frame))
-        .flatten()
+/// Returns `None` if the frame has none, or if `tone` ignores the curves of
+/// the video.
+pub fn scene_curve(frame: &frame::Video, tone: ToneMapping) -> Option<SceneCurve> {
+    tone.own.then(|| SceneCurve::of(frame)).flatten()
 }
 
 /// Attaches the HDR10+ curve of its scene to a frame that was read back from
@@ -57,27 +55,25 @@ pub fn attach_scene_curve(frame: &mut frame::Video, curve: &SceneCurve) -> Resul
 
 /// Returns the Dolby Vision curve for the shot of `frame`.
 ///
-/// Returns `None` if the frame has none, or if the user turned off the curves
-/// of the video.
-pub fn shot_curve(frame: &frame::Video) -> Option<ShotCurve> {
-    picture::tone_mapping()
-        .own
-        .then(|| ShotCurve::of(frame))
-        .flatten()
+/// Returns `None` if the frame has none, or if `tone` ignores the curves of
+/// the video.
+pub fn shot_curve(frame: &frame::Video, tone: ToneMapping) -> Option<ShotCurve> {
+    tone.own.then(|| ShotCurve::of(frame)).flatten()
 }
 
 /// Returns whether `frame` is SDR or HDR, and which tone mapping curves come
 /// with it.
 ///
-/// `dolby_vision` says whether the video is Dolby Vision. Its curves come
-/// before those of HDR10+.
-pub fn offered(frame: &frame::Video, dolby_vision: bool) -> picture::Offered {
-    use picture::Offered;
+/// The curves of Dolby Vision come before those of HDR10+.
+pub fn offered(frame: &frame::Video) -> Offered {
     if ShotCurve::of(frame).is_some() {
         Offered::DolbyVision
-    } else if !dolby_vision && SceneCurve::of(frame).is_some() {
+    } else if dovi::reshaping(frame).is_some() {
+        // It's shown by its own metadata alone.
+        Offered::Hdr
+    } else if SceneCurve::of(frame).is_some() {
         Offered::Hdr10Plus
-    } else if dolby_vision || Transfer::of(frame).is_some() {
+    } else if Transfer::of(frame).is_some() {
         Offered::Hdr
     } else {
         Offered::Sdr

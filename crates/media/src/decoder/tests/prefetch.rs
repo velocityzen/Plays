@@ -1,5 +1,5 @@
 use super::*;
-use crate::filtering::SharedFilters;
+use crate::picture::Look;
 use crate::testing::{fixture, until};
 
 /// How its frames are made, as a player with no tone mapping or track
@@ -7,7 +7,7 @@ use crate::testing::{fixture, until};
 fn made() -> Made {
     Made {
         pick: 0,
-        look: Look::now(),
+        look: Look::default(),
     }
 }
 
@@ -28,13 +28,8 @@ fn around(time: f64, end: f64) -> Around {
 fn prefetching(name: &str, bound: usize) -> (Prefetch, Arc<FrameCache>) {
     let cache = Arc::new(FrameCache::new(bound));
     cache.open(made());
-    let options = DecodeOptions {
-        max_short_side: None,
-        hardware: false,
-        live_recording: 0,
-    };
-    let looks = (SharedTone::default(), SharedFilters::default());
-    let prefetch = Prefetch::spawn(Source::File(fixture(name)), cache.clone(), options, looks);
+    let options = crate::decoder::tests::decoding(None, false);
+    let prefetch = Prefetch::spawn(Source::File(fixture(name)), cache.clone(), options);
     (prefetch, cache)
 }
 

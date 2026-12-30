@@ -107,22 +107,6 @@ fn a_name_and_version_are_shown_without_what_cant_be_shown() {
 }
 
 #[test]
-fn this_plays_own_advert_is_left_out_while_it_receives() {
-    let id = id_of(&[42; 32]);
-    let txt = advert(&id, "1.4.0", &capabilities());
-    let record = record("Here", &txt);
-    assert!(Plays::device(&[Some(&record)]).is_some());
-    own(&id);
-    own(&id);
-    assert_eq!(Plays::device(&[Some(&record)]), None);
-    disown(&id);
-    assert_eq!(Plays::device(&[Some(&record)]), None, "another still runs");
-    disown(&id);
-    assert!(Plays::device(&[Some(&record)]).is_some());
-    assert_eq!(Plays::device(&[None]), None);
-}
-
-#[test]
 fn a_receivers_id_is_a_hash_of_its_key() {
     let id = id_of(&[1; 32]);
     assert!(is_id(&id), "{id}");

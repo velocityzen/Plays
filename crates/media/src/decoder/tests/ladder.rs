@@ -384,7 +384,11 @@ fn serving(made: impl Fn(&str) -> Option<Vec<u8>> + Send + Sync + 'static) -> So
 
 /// What Plays reads of `url`, as a source.
 fn read_at(url: &str) -> Result<Option<hls::Master>> {
-    let read = read(&Source::Url(url.to_owned()), || false)?;
+    let read = read(
+        &Source::Url(url.to_owned()),
+        &Certificates::default(),
+        || false,
+    )?;
     Ok(read.map(|(master, reach)| {
         assert_eq!(reach, Reach::Network);
         master
@@ -474,7 +478,11 @@ fn folder(name: &str, files: &[(&str, &str)]) -> PathBuf {
 
 /// What Plays reads of the file at `path`.
 fn read_file_at(path: &std::path::Path) -> Result<Option<hls::Master>> {
-    let read = read(&Source::File(path.to_owned()), || false)?;
+    let read = read(
+        &Source::File(path.to_owned()),
+        &Certificates::default(),
+        || false,
+    )?;
     Ok(read.map(|(master, reach)| {
         assert_eq!(reach, Reach::Files);
         master

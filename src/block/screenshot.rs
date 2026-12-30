@@ -39,9 +39,8 @@ use crate::settings::{ScreenshotFormat, ScreenshotSettings, Settings, SubtitleSt
 use crate::time::{Clock, Seconds};
 use media::canvas::{Canvas, Encoding};
 use media::framing::{Adjustments, Framing};
-use media::hdr::ToneMapping;
-use media::picture::{self, Look};
-use media::still::{self, Filtering, Still};
+use media::picture::Look;
+use media::still::{self, Filtering, Shot, Still};
 use media::{Orientation, Picture, Source};
 use ui::theme::Theme;
 
@@ -137,14 +136,16 @@ impl Block {
         } else {
             info.video_track
                 .zip(player.frame_timestamp())
-                .map(|(stream, timestamp)| Frame::Decoded {
-                    max_short_side: player.max_short_side(),
-                    stream,
-                    timestamp,
-                    filtering: Filtering {
-                        filters: self.filters(),
-                        second_field: player.shows_second_field(),
-                    },
+                .map(|(stream, timestamp)| {
+                    Frame::Decoded(Shot {
+                        certificates: player.certificates().clone(),
+                        max_short_side: player.max_short_side(),
+                        filtering: Filtering {
+                            filters: self.filters(),
+                            second_field: player.shows_second_field(),
+                        },
+                        ..Shot::new(player.source().clone(), stream, timestamp)
+                    })
                 })
         };
         let shown = frame.zip(player.frame_pts());
@@ -167,7 +168,7 @@ impl Block {
                 .local()
                 .frame()
                 .and_then(|frame| frame.active_area()),
-            tone: self.tone_mapping(),
+            look: self.look(),
             subtitles: Subtitles {
                 cues,
                 style: settings.subtitles.clone(),
@@ -203,8 +204,8 @@ pub struct Request {
     ///
     /// If the crop cuts the bars, it uses this area.
     pub bars: Option<ActiveArea>,
-    /// How HDR is tone mapped. This is the same as in the block.
-    pub tone: ToneMapping,
+    /// The gamma, and how HDR is tone mapped. This is the same as in the block.
+    pub look: Look,
     pub subtitles: Subtitles,
     pub settings: ScreenshotSettings,
 }
@@ -222,19 +223,9 @@ pub struct Subtitles {
 
 /// The frame of a screenshot.
 pub enum Frame {
-    /// A frame to decode again from the source.
-    ///
-    /// `stream` is the index of the video stream, and `timestamp` is the time
-    /// of the frame in the time base of that stream. `max_short_side` is the
-    /// resolution limit that the source was opened with. It selects the same
-    /// variant of a network stream. `filtering` is how the block filters the
-    /// frame.
-    Decoded {
-        max_short_side: Option<u32>,
-        stream: usize,
-        timestamp: i64,
-        filtering: Filtering,
-    },
+    /// A frame to decode again from the source, filtered as the block filters
+    /// it.
+    Decoded(Shot),
     /// The picture that the block shows. This is for live streams.
     Shown(Picture),
 }
@@ -248,7 +239,7 @@ pub fn take(request: &Request, folder: &Path) -> Result<PathBuf> {
         format: request.settings.format_for(canvas.alpha.is_some()),
         ..request.settings.clone()
     };
-    let bytes = canvas.encode(encoding(&settings))?;
+    let bytes = canvas.encode(encoding(&settings), request.look)?;
     let name = file_name(&request.source.name(), request.position);
     save(folder, &name, settings.format.extension(), &bytes)
 }
@@ -259,37 +250,16 @@ pub fn take(request: &Request, folder: &Path) -> Result<PathBuf> {
 /// It is a PNG also if screenshots are saved as JPEG, because each program
 /// that takes a picture from the clipboard takes a PNG.
 pub fn png(request: &Request) -> Result<Image> {
-    let bytes = drawn(request)?.encode(Encoding::Png)?;
+    let bytes = drawn(request)?.encode(Encoding::Png, request.look)?;
     Ok(Image::from_bytes(ImageFormat::Png, bytes))
 }
 
 /// Decodes the frame, and draws it as the block shows it.
 fn drawn(request: &Request) -> Result<Canvas> {
-    let look = Look {
-        gamma: [picture::gamma(false), picture::gamma(true)],
-        tone: request.tone,
-    };
-    picture::with_look(look, || drawn_as_set(request))
-}
-
-/// Draws the frame with the look that is set now, as [`drawn`] sets it.
-fn drawn_as_set(request: &Request) -> Result<Canvas> {
     let settings = &request.settings;
     let still = match &request.frame {
-        &Frame::Decoded {
-            max_short_side,
-            stream,
-            timestamp,
-            filtering,
-        } => still::grab(
-            &request.source,
-            max_short_side,
-            stream,
-            timestamp,
-            filtering,
-            settings.keeps_hdr(),
-        )?,
-        Frame::Shown(picture) => still::shown(picture, settings.keeps_hdr())?,
+        Frame::Decoded(shot) => still::grab(shot, request.look, settings.keeps_hdr())?,
+        Frame::Shown(picture) => still::shown(picture, request.look, settings.keeps_hdr())?,
     };
     let canvas = Canvas::from(still);
     let framing = Framing::new(
@@ -308,7 +278,8 @@ fn drawn_as_set(request: &Request) -> Result<Canvas> {
 }
 
 /// Encodes `still` in the format of `settings`, without subtitles. The command
-/// `plays screenshot` uses it.
+/// `plays screenshot` uses it. `look` is the gamma and the tone mapping for HDR
+/// in a JPEG.
 ///
 /// `orientation` is the rotation that the file asks for. A JPEG has no
 /// transparency, so transparent parts of the video become black.
@@ -316,6 +287,7 @@ pub fn encoded(
     still: Still,
     orientation: Orientation,
     settings: &ScreenshotSettings,
+    look: Look,
 ) -> Result<Vec<u8>> {
     let canvas = Canvas::from(still);
     let framing = Framing::new(
@@ -324,7 +296,7 @@ pub fn encoded(
         &Adjustments::default(),
     )
     .context("the picture has no size")?;
-    canvas.framed(&framing).encode(encoding(settings))
+    canvas.framed(&framing).encode(encoding(settings), look)
 }
 
 /// What `settings` say a screenshot is encoded as.

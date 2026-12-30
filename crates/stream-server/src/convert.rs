@@ -13,8 +13,8 @@ use std::sync::Arc;
 
 use ::hdr::{
     GRADED_WHITE_NITS, GamutSqueeze, Primaries, REFERENCE_WHITE_NITS, Reshaping, SCENE_PARAMS,
-    SHOT_DETAIL_PARAM, SHOT_PARAMS, SceneCurve, ShaderParams, ShotCurve, TONE_PARAMS, TV_GAMMA,
-    ToneMapping, Transfer, WHOLE_PICTURE, bt2020_to_bt709, peak_nits,
+    SHOT_DETAIL_PARAM, SHOT_PARAMS, SceneCurve, ShaderParams, ShotCurve, Squeezes, TONE_PARAMS,
+    TV_GAMMA, ToneMapping, Transfer, WHOLE_PICTURE, bt2020_to_bt709, peak_nits,
 };
 use ffmpeg::util::{chroma, color};
 use ffmpeg::{ffi, frame};
@@ -499,8 +499,15 @@ impl Tone {
     /// If `tone.own` is `true`, the frame uses its own curves: first those of
     /// Dolby Vision, then those of HDR10+. Without them, it uses `tone.curve`.
     /// `peak` is the peak brightness of the video in nits, or `None` if it is
-    /// not known.
-    pub fn of(decoded: &frame::Video, mode: Mode, tone: ToneMapping, peak: Option<f32>) -> Self {
+    /// not known. `squeezed` says whether [`squeeze`](Self::squeeze) returned a
+    /// table for the frame.
+    pub fn of(
+        decoded: &frame::Video,
+        mode: Mode,
+        tone: ToneMapping,
+        peak: Option<f32>,
+        squeezed: bool,
+    ) -> Self {
         let own = mode.fits() && tone.own;
         let scene = own
             .then(|| SceneCurve::of(decoded))
@@ -510,10 +517,7 @@ impl Tone {
             });
         let shot = own_shot(decoded, mode, tone);
         let fit = shot.map(|curve| curve.fitted(GRADED_WHITE_NITS, Primaries::Bt709));
-        let gamut_white = match (fit, shot) {
-            (Some(fit), Some(shot)) if shot.squeeze(Primaries::Bt709).is_some() => fit.white,
-            _ => 0.0,
-        };
+        let gamut_white = fit.filter(|_| squeezed).map_or(0.0, |fit| fit.white);
         Self {
             scene,
             shot: fit.map_or([0.0; SHOT_PARAMS], |fit| fit.params()),
@@ -526,15 +530,17 @@ impl Tone {
     /// Returns the table that reduces the colors of a Dolby Vision shot to the
     /// BT.709 gamut.
     ///
-    /// A gamut is the range of colors that a display can show. Returns `None`
-    /// if the shot does not use its own curve, or if the gamut of its
+    /// A gamut is the range of colors that a display can show. The table comes
+    /// from `squeezes`, which keeps it for the next frames. Returns `None` if
+    /// the shot does not use its own curve, or if the gamut of its
     /// mastering display is not wider than BT.709.
     pub fn squeeze(
         decoded: &frame::Video,
         mode: Mode,
         tone: ToneMapping,
+        squeezes: &mut Squeezes,
     ) -> Option<Arc<GamutSqueeze>> {
-        own_shot(decoded, mode, tone)?.squeeze(Primaries::Bt709)
+        own_shot(decoded, mode, tone)?.squeeze(Primaries::Bt709, squeezes)
     }
 
     /// Returns `true` if the pass reduces the colors of the shot to the BT.709

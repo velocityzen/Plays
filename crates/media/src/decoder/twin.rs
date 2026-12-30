@@ -12,11 +12,11 @@ use std::sync::Arc;
 
 use decoders::decoding::{Decoding, Options, Watch as Told};
 pub(super) use decoders::decoding::{Job, Out};
+use decoders::pool::Pool;
 use decoders::{Decoder, Setup};
 use ffmpeg::codec;
 use ffmpeg_next as ffmpeg;
 
-use super::pool;
 use crate::decoder::Shared;
 use crate::decoder::hooks::Hooks as _;
 use crate::details::sample_bits;
@@ -66,12 +66,14 @@ fn frames_ahead(width: i32, height: i32, bits: Option<u32>) -> usize {
     (AHEAD_BYTES / frame.max(1)).clamp(*AHEAD_FRAMES.start(), *AHEAD_FRAMES.end())
 }
 
-/// Decode the stream of `parameters` on the GPU, opened as `setup` says,
+/// Decode the stream of `parameters` on the GPU, by a decoder of `pool`
+/// opened as `setup` says,
 /// for the player `name`, whose decode thread `shared` wakes as frames
 /// come out, no more than `most_ahead` frames ahead of those taken; `None`
 /// where no thread can be had. Its thread's gone where the GPU can't
 /// decode the stream, or keeps failing on it.
 pub(super) fn spawn(
+    pool: Arc<Pool>,
     parameters: codec::Parameters,
     setup: Setup,
     shared: Arc<Shared>,
@@ -79,7 +81,7 @@ pub(super) fn spawn(
     most_ahead: usize,
 ) -> Option<Twin> {
     let own_name = name.to_owned();
-    let open = move || match Decoder::open(pool::global(), &parameters, true, setup) {
+    let open = move || match Decoder::open(&pool, &parameters, true, setup) {
         Ok(decoder) if decoder.hardware().is_some() => Some(decoder),
         Ok(_) => {
             log::info!("{own_name}: no second video decoder on the GPU");

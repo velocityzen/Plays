@@ -73,7 +73,7 @@ use ffi::{
 };
 use frames::{Fitting, Turner, Turning};
 use media::framing::Framing;
-use media::picture::{Frame as Surface, PictureId};
+use media::picture::{Frame as Surface, Look, PictureId};
 use media::{Orientation, Picture, videotoolbox};
 
 #[path = "delegate+macos.rs"]
@@ -304,14 +304,15 @@ impl Pip {
         })
     }
 
-    /// Shows `picture` with the crop, the shape and the rotation of `framing`.
+    /// Shows `picture` with the crop, the shape and the rotation of `framing`,
+    /// and the gamma of `look`.
     ///
     /// If the window already shows the same picture in the same way, the
     /// method does nothing.
-    pub fn show(&mut self, picture: &Picture, framing: &Framing) {
+    pub fn show(&mut self, picture: &Picture, framing: &Framing, look: Look) {
         // Converted frames have it already; surfaces get it as drawn.
         let gamma = match picture {
-            Picture::Frame(surface) => surface.gamma(),
+            Picture::Frame(surface) => surface.gamma(look),
             Picture::Image(_) => 1.0,
         };
         let shown = (picture.id(), *framing, gamma.to_bits(), self.revision);

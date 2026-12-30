@@ -5,7 +5,7 @@
 //! FLAC encoders of FFmpeg, or goes out as PCM samples.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use ::hdr::ToneMapping;
@@ -23,6 +23,7 @@ use network::lock;
 use crate::convert::{self, Convert, Tone};
 use crate::hdr;
 use crate::layer::Layer;
+use crate::playlist::Names;
 use crate::profile::{AudioCodec, Hdr, VideoCodec};
 use crate::sound::{self, Sound, SoundEffects};
 use crate::{Adjustments, Error, adjust};
@@ -34,40 +35,56 @@ mod os;
 #[path = "encode+linux.rs"]
 mod os;
 
-/// The hardware encoder that opens here for `codec`, if any: one that has
-/// opened is had from then on; one that didn't isn't tried again at that
-/// size for a while.
-pub(crate) fn video_encoder(
-    codec: VideoCodec,
-    width: u32,
-    height: u32,
-    ten_bit: bool,
-) -> Option<&'static str> {
-    static PROBED: OnceLock<Mutex<Probed>> = OnceLock::new();
-    let probed = PROBED.get_or_init(Default::default);
-    let mut probed = lock(probed);
-    probed.encoder(codec, (width, height), ten_bit, Instant::now(), |name| {
-        let settings = VideoSettings {
-            encoder: name,
-            codec,
-            width,
-            height,
-            ten_bit,
-            bit_rate: 2_000_000,
-            time_base: Rational::new(1, 25),
-            frame_rate: Some(Rational::new(25, 1)),
-            colors: ten_bit.then(Colors::default),
-            reshapes: false,
-            global_header: true,
-        };
-        match VideoEncoder::open(&settings) {
-            Ok(_) => true,
-            Err(err) => {
-                log::info!("{name} doesn't open here: {err}");
-                false
+/// The hardware encoders of this computer that can open.
+///
+/// Encoders are tried when a cast or a clip first needs them, and the result is
+/// kept. An encoder that does not open at a size is tried again after one
+/// minute. Use one value for the whole app, because the hardware can encode
+/// only a few videos at the same time, and each try is one of them.
+#[derive(Debug, Default)]
+pub struct Encoders {
+    /// What opening them has shown: held while one is tried, so that no two
+    /// tries take the hardware's sessions from each other.
+    probed: Mutex<Probed>,
+    /// The codecs of what they encode, by name.
+    pub(crate) names: Names,
+}
+
+impl Encoders {
+    /// The hardware encoder that opens here for `codec`, if any: one that has
+    /// opened is had from then on; one that didn't isn't tried again at that
+    /// size for a while.
+    pub(crate) fn video(
+        &self,
+        codec: VideoCodec,
+        width: u32,
+        height: u32,
+        ten_bit: bool,
+    ) -> Option<&'static str> {
+        let mut probed = lock(&self.probed);
+        probed.encoder(codec, (width, height), ten_bit, Instant::now(), |name| {
+            let settings = VideoSettings {
+                encoder: name,
+                codec,
+                width,
+                height,
+                ten_bit,
+                bit_rate: 2_000_000,
+                time_base: Rational::new(1, 25),
+                frame_rate: Some(Rational::new(25, 1)),
+                colors: ten_bit.then(Colors::default),
+                reshapes: false,
+                global_header: true,
+            };
+            match VideoEncoder::open(&settings) {
+                Ok(_) => true,
+                Err(err) => {
+                    log::info!("{name} doesn't open here: {err}");
+                    false
+                }
             }
-        }
-    })
+        })
+    }
 }
 
 /// How long an encoder that didn't open at a size isn't tried there again:
@@ -75,7 +92,7 @@ pub(crate) fn video_encoder(
 const RETRY_AFTER: Duration = Duration::from_secs(60);
 
 /// What opening the hardware encoders has shown.
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Probed {
     /// Each codec and depth's encoder, once one has opened.
     found: HashMap<(VideoCodec, bool), &'static str>,
@@ -301,6 +318,9 @@ pub(crate) struct VideoEncoder {
     converter: Option<Box<hdr::Converter>>,
     /// How HDR is fitted to SDR.
     tone: ToneMapping,
+    /// The squeezes of its frames' shots into BT.709's gamut on the GPU.
+    #[cfg(target_os = "macos")]
+    squeezes: ::hdr::Squeezes,
     /// Whether that conversion failed, after which frames are only scaled.
     conversion_failed: bool,
     /// The last frame encoded, to scale the next into once the encoder's
@@ -408,6 +428,8 @@ impl VideoEncoder {
             reshapes: settings.reshapes,
             converter: None,
             tone: ToneMapping::default(),
+            #[cfg(target_os = "macos")]
+            squeezes: ::hdr::Squeezes::default(),
             conversion_failed: false,
             spare: None,
             upload,
@@ -489,10 +511,11 @@ impl VideoEncoder {
                 ten_bit: self.format == Pixel::P010LE,
                 picture: fitted.unwrap_or([0, 0, self.width, self.height]),
             };
+            let gamut = Tone::squeeze(&decoded, mode, self.tone, &mut self.squeezes);
             return Ok(Prepared::OnGpu(Box::new(OnGpu {
                 convert: Convert::new(&described, mode, &target, adjustments, peak),
-                tone: Tone::of(&decoded, mode, self.tone, peak),
-                gamut: Tone::squeeze(&decoded, mode, self.tone),
+                tone: Tone::of(&decoded, mode, self.tone, peak, gamut.is_some()),
+                gamut,
                 dovi: convert::dovi_bytes(reshaping.as_ref()),
                 source: decoded,
                 layout,

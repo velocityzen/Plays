@@ -273,3 +273,44 @@ fn a_tests_speakers_find_its_fakes_as_it_sets_them() {
     speakers.set_fakes(vec![then.device()]);
     assert_eq!(ids(&speakers), [then.device().id]);
 }
+
+/// Listening on this computer's loopback alone, on any free ports.
+fn listening() -> airplay::Result<Ptp> {
+    let here = Ipv4Addr::LOCALHOST.into();
+    Ok(Ptp::listen(airplay::Clock::system(), 1, here, (0, 0), 320)?)
+}
+
+#[test]
+fn streams_share_a_follower_till_the_last_lets_go_of_it() {
+    let follower = Follower::default();
+    let first = follower.get(listening).expect("a follower");
+    let again = || panic!("one is there");
+    let second = follower.get(again).expect("the same");
+    assert!(Arc::ptr_eq(&first, &second));
+    let ended = Arc::downgrade(&first);
+    drop((first, second));
+    assert!(ended.upgrade().is_none(), "its ports are free again");
+    let mut started = false;
+    let next = follower.get(|| {
+        started = true;
+        listening()
+    });
+    assert!(next.is_some() && started, "a new one");
+}
+
+/// Two sets of speakers each have a follower of their own.
+#[test]
+fn followers_of_two_sets_are_two() {
+    let sets = [Follower::default(), Follower::default()];
+    let [one, other] = sets.each_ref().map(|set| set.get(listening).unwrap());
+    assert!(!Arc::ptr_eq(&one, &other));
+    assert_ne!(one.addresses(), other.addresses());
+}
+
+#[test]
+fn a_follower_that_doesnt_start_is_tried_again_for_the_next_stream() {
+    let follower = Follower::default();
+    let taken = || Err(airplay::Error::Io(std::io::ErrorKind::AddrInUse.into()));
+    assert!(follower.get(taken).is_none(), "no buffered sound");
+    assert!(follower.get(listening).is_some());
+}

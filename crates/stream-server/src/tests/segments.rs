@@ -493,7 +493,14 @@ fn the_longest_at_first_is_waited_for_till_its_read() {
 fn hung() -> (TcpListener, Source) {
     let host = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let url = format!("http://{}/recording.ts", host.local_addr().unwrap());
-    (host, Source::Stream { url, live: false })
+    (
+        host,
+        Source::Stream {
+            url,
+            certificate: None,
+            live: false,
+        },
+    )
 }
 
 /// What's asked on `held`, read to the end of its head: what asked waits
@@ -777,7 +784,14 @@ fn as_a_stream() -> (Source, Opener) {
             .map_err(|err| err.to_string())
     });
     let url = "http://example.test/recording.ts".to_owned();
-    (Source::Stream { url, live: false }, opener)
+    (
+        Source::Stream {
+            url,
+            certificate: None,
+            live: false,
+        },
+        opener,
+    )
 }
 
 /// Segments of two seconds, none found yet by a scan over a network.

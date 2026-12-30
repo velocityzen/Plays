@@ -90,74 +90,54 @@ fn gamma_keeps_black_and_white() {
     assert!(gamma_table(0.67)[128] < 100);
 }
 
-/// A thread converting as a look of its own says sees that, and only for
-/// as long: another sees every player's.
+/// Blocks with a gamma in common look by it as it changes, each with a tone
+/// mapping of its own; one with another gamma isn't changed.
 #[test]
-fn a_thread_looks_as_its_own_look_says_while_it_does() {
+fn blocks_share_a_gamma_and_have_a_tone_of_their_own() {
+    let gamma = Gamma::default();
+    assert_eq!(gamma.get(), [1.0, 1.0], "pictures as they are");
+    let [one, other] = [(); 2].map(|()| SharedTone::with_gamma(gamma.clone()));
+    let apart = SharedTone::default();
+    assert_eq!(
+        [&one, &other, &apart].map(SharedTone::look),
+        [Look::default(); 3]
+    );
+
+    gamma.set([1.25, 0.8]);
+    one.set(Tone::Curve(ToneCurve::DolbyStatic));
     let tone = ToneMapping {
         own: false,
         curve: ToneCurve::DolbyStatic,
     };
-    let own = Look {
-        gamma: [1.25, 0.8],
-        tone,
-    };
-    let seen = with_look(own, || {
-        let elsewhere = thread::spawn(|| OWN_LOOK.get()).join().unwrap();
-        ([gamma(false), gamma(true)], tone_mapping(), elsewhere)
-    });
-    assert_eq!(seen, ([1.25, 0.8], tone, None));
-    assert_eq!(OWN_LOOK.get(), None);
+    let look = one.look();
+    assert_eq!((look.gamma, look.tone), ([1.25, 0.8], tone));
+    assert_eq!((look.gamma_of(false), look.gamma_of(true)), (1.25, 0.8));
+    assert_eq!(other.look().gamma, [1.25, 0.8]);
+    assert_eq!(other.look().tone, ToneMapping::default());
+    assert_eq!(apart.look(), Look::default());
 }
 
-/// A player's decoder thread converts as its block says, as that changes,
-/// and tells it what it converts; another thread doesn't, nor tells.
+/// A block's decoder threads have a clone of its tone: they convert as it
+/// says, as that changes, and tell it what they convert.
 #[test]
-fn a_decoder_thread_follows_its_blocks_tone_and_says_what_it_sees() {
+fn a_decoder_thread_has_its_blocks_tone_and_says_what_it_sees() {
     let block = SharedTone::default();
     assert_eq!(block.get(), Tone::Auto);
     let (decoder, picked) = (block.clone(), Tone::Curve(ToneCurve::Reinhard));
     let seen = thread::spawn(move || {
-        decoder.follow();
-        let before = tone_mapping();
+        let before = decoder.look().tone;
         decoder.set(picked);
-        offer(Offered::DolbyVision);
-        (before, tone_mapping())
+        decoder.offer(Offered::DolbyVision);
+        (before, decoder.look().tone)
     })
     .join()
     .unwrap();
-    assert_eq!(seen.0, Tone::Auto.mapping());
-    assert!(seen.0.own);
-    assert_eq!(
-        seen.1,
-        ToneMapping {
-            own: false,
-            curve: ToneCurve::Reinhard
-        }
-    );
+    assert_eq!(seen, (Tone::Auto.mapping(), picked.mapping()));
+    assert!(seen.0.own && !seen.1.own);
     assert_eq!(block.offered(), Offered::DolbyVision);
-    offer(Offered::Hdr);
-    assert_eq!(block.offered(), Offered::DolbyVision);
+    assert_eq!(SharedTone::default().offered(), Offered::Sdr, "another's");
     block.forget_offered();
     assert_eq!(block.offered(), Offered::Sdr);
-    // This thread follows no block.
-    assert!(tone_mapping().own);
-}
-
-/// The block a thread follows is had again, for another to follow too.
-#[test]
-fn the_block_a_thread_follows_is_had_again_for_another() {
-    let block = SharedTone::default();
-    let follows = block.clone();
-    let followed = thread::spawn(move || {
-        follows.follow();
-        followed()
-    })
-    .join()
-    .unwrap();
-    followed.unwrap().set(Tone::Curve(ToneCurve::DolbyStatic));
-    assert_eq!(block.get(), Tone::Curve(ToneCurve::DolbyStatic));
-    assert!(super::followed().is_none(), "this thread follows none");
 }
 
 #[test]

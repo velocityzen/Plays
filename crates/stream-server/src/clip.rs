@@ -33,6 +33,7 @@ use subtitles::SubtitleStyle;
 
 use crate::Error;
 use crate::adjust::Adjustments;
+use crate::encode::Encoders;
 use crate::hvcc;
 use crate::job::{Encoded, Media};
 use crate::media::{MediaInfo, Opener, Source, StreamKind, Track, open};
@@ -95,8 +96,13 @@ pub struct ClipRequest {
     /// The filters for the frames. A clip that is saved as it is does not have
     /// them.
     pub filters: Filters,
-    /// The pool that the video decoders come from.
-    pub decoders: &'static Pool,
+    /// The pool that the video decoders come from. With `None`, the clip makes
+    /// a pool that keeps no decoders.
+    pub decoders: Option<Arc<Pool>>,
+    /// The hardware encoders for the exact way.
+    ///
+    /// Give the same value to all casts and clips of an app. See [`Encoders`].
+    pub encoders: Arc<Encoders>,
 }
 
 impl ClipRequest {
@@ -114,7 +120,8 @@ impl ClipRequest {
             subtitle_speed: 1.0,
             adjustments: None,
             filters: Filters::default(),
-            decoders: decoders::pool::keeping_none(),
+            decoders: None,
+            encoders: Arc::default(),
         }
     }
 }
@@ -274,7 +281,14 @@ impl Clip {
             })
             .collect();
         let plan = (video.as_ref()).and_then(|video| {
-            plan::for_a_clip(&media, video.stream, request.adjustments, request.filters)
+            let (adjustments, filters) = (request.adjustments, request.filters);
+            plan::for_a_clip(
+                &media,
+                video.stream,
+                adjustments,
+                filters,
+                &request.encoders,
+            )
         });
         Ok(Self {
             request,
@@ -545,7 +559,7 @@ impl Clip {
             hvcc: None,
             text: None,
             subtitle_style: SubtitleStyle::default(),
-            decoders: self.request.decoders,
+            decoders: self.request.decoders.clone(),
         }
     }
 

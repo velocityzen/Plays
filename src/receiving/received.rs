@@ -17,7 +17,6 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use ffmpeg_safe::Pinned;
 use filters::Filters;
 use futures::StreamExt;
 use gpui::{App, AppContext, Context, Entity, EntityId, Global, Subscription, WeakEntity};
@@ -37,7 +36,7 @@ use media::hdr::ToneCurve;
 use media::loudness::Measured;
 use media::picture::Tone;
 use media::tracks::TrackKind;
-use media::{Orientation, Source, Tags};
+use media::{Certificates, Orientation, Source, Tags};
 
 /// What a command is refused with while nothing plays.
 const NOTHING: &str = "nothing plays";
@@ -76,14 +75,6 @@ impl Global for Placed {}
 struct Fetched(HashMap<EntityId, Vec<PathBuf>>);
 
 impl Global for Fetched {}
-
-/// What the servers of what each block plays prove themselves with, by its
-/// id: taken there while the block is here, as it plays on though its
-/// sender went.
-#[derive(Default)]
-struct Proven(HashMap<EntityId, Vec<Pinned>>);
-
-impl Global for Proven {}
 
 /// The block playing what's cast here.
 struct Playing {
@@ -252,8 +243,7 @@ impl ReceivedCast {
         };
         // What it played, it plays no longer: it's told nothing of it.
         self.playing = None;
-        // Before it opens.
-        let proven = proven(&source, &load);
+        let certificates = certificates(&source, &load);
         if let Some(block) = block {
             // The connection that played it is told it's replaced, though
             // it's the same file again.
@@ -263,8 +253,9 @@ impl ReceivedCast {
                     .update(cx, |before, _| before.over(Event::Replaced))
                     .ok();
             }
-            block.update(cx, |block, cx| block.open_in_place(source.clone(), cx));
-            keep_proven(&block, proven, cx);
+            block.update(cx, |block, cx| {
+                block.open_in_place(source.clone(), certificates, cx);
+            });
             self.play_in(block, source, load, cx);
             return Ok(());
         }
@@ -274,7 +265,7 @@ impl ReceivedCast {
         let opening = Opening {
             autoplay: Some(false),
             several_files: Some(SeveralFiles::Together),
-            received: true,
+            received: Some(certificates),
             ..Opening::default()
         };
         let block = window
@@ -284,7 +275,6 @@ impl ReceivedCast {
             })
             .map_err(|_| "the window closed".to_owned())?
             .ok_or_else(|| "the block didn't open".to_owned())?;
-        keep_proven(&block, proven, cx);
         self.play_in(block, source, load, cx);
         Ok(())
     }
@@ -603,8 +593,7 @@ impl ReceivedCast {
     ) {
         let asked = url.clone();
         let fetched = cx.background_spawn(async move {
-            let _proven = certificate.map(|certificate| Pinned::new(&url, certificate));
-            let fetched = decoder::fetch_small(&url, MAX_SUBTITLES)
+            let fetched = decoder::fetch_small(&url, certificate.as_deref(), MAX_SUBTITLES)
                 .map_err(|err| err.to_string())?
                 .ok_or("too large")?;
             let path = kept_as(&url);
@@ -836,9 +825,8 @@ fn made(path: &Path) -> std::io::Result<()> {
 }
 
 /// What the servers of `source`, which `load` loads, and of its cover
-/// prove themselves with, where the sender says: taken there from now on,
-/// till they're dropped.
-fn proven(source: &Source, load: &Load) -> Vec<Pinned> {
+/// prove themselves with, where the sender says.
+fn certificates(source: &Source, load: &Load) -> Certificates {
     let media = match source {
         Source::Url(url) => Some((url, &load.certificate)),
         Source::File(_) => None,
@@ -846,26 +834,8 @@ fn proven(source: &Source, load: &Load) -> Vec<Pinned> {
     let cover = load.cover.as_ref();
     (media.into_iter())
         .chain(cover.map(|cover| (&cover.url, &cover.certificate)))
-        .filter_map(|(url, certificate)| Some(Pinned::new(url, certificate.as_ref()?)))
+        .filter_map(|(url, certificate)| Some((url.clone(), certificate.clone()?)))
         .collect()
-}
-
-/// Keep what's `proven` for what `block` plays till the block goes, in
-/// place of what was for what it played before. Their files are deleted
-/// away from here.
-fn keep_proven(block: &Entity<Block>, proven: Vec<Pinned>, cx: &mut App) {
-    let id = block.entity_id();
-    let kept = &mut cx.default_global::<Proven>().0;
-    let first = !kept.contains_key(&id);
-    let before = kept.insert(id, proven);
-    cx.background_spawn(async move { drop(before) }).detach();
-    if first {
-        cx.observe_release(block, move |_, cx| {
-            let proven = cx.default_global::<Proven>().0.remove(&id);
-            cx.background_spawn(async move { drop(proven) }).detach();
-        })
-        .detach();
-    }
 }
 
 /// A number for a folder of its own.

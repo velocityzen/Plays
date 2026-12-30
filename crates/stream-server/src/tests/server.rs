@@ -237,6 +237,7 @@ fn a_cast_the_device_fetches_itself_is_listened_for_only_for_its_subtitles() {
     let here = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
     let source = Source::Stream {
         url: crate::tests::streamed("clip.mp4"),
+        certificate: None,
         live: false,
     };
     let request = CastRequest::new(source, Profile::default());
@@ -265,6 +266,7 @@ fn a_cast_the_device_fetches_itself_is_listened_for_only_for_its_subtitles() {
     // Its sound alone, with subtitles that go only into a picture.
     let sound = Source::Stream {
         url: crate::tests::streamed("tune.flac"),
+        certificate: None,
         live: false,
     };
     let speaker = Profile {
@@ -292,6 +294,7 @@ fn a_stream_with_a_password_is_cast_through_the_server_and_one_without_as_it_is(
     let cast = |url: &str| {
         let source = Source::Stream {
             url: url.to_owned(),
+            certificate: None,
             live: false,
         };
         server
@@ -324,6 +327,7 @@ fn a_player_is_told_a_streams_own_url_with_its_user_and_password() {
     let url = crate::tests::streamed("clip.mp4").replacen("://", "://viewer:secret@", 1);
     let source = Source::Stream {
         url: url.clone(),
+        certificate: None,
         live: false,
     };
     let cast = server
@@ -673,7 +677,14 @@ fn a_cast_called_off_while_its_media_is_read_is_given_up_on_soon() {
     // A host that takes the request and sends nothing back.
     let host = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let url = format!("http://{}/recording.ts", host.local_addr().unwrap());
-    let request = CastRequest::new(Source::Stream { url, live: false }, Profile::default());
+    let request = CastRequest::new(
+        Source::Stream {
+            url,
+            certificate: None,
+            live: false,
+        },
+        Profile::default(),
+    );
     let cancel = Arc::new(AtomicBool::new(false));
     let here = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
     thread::scope(|scope| {
@@ -710,7 +721,7 @@ fn in_segments(state: &CastState, kind: Segments) -> Arc<Media> {
         hvcc: media.hvcc.clone(),
         text: None,
         subtitle_style: SubtitleStyle::default(),
-        decoders: decoders::pool::keeping_none(),
+        decoders: None,
     })
 }
 
@@ -730,7 +741,7 @@ fn subtitles_timed(state: &CastState, delay: f64, speed: f64) -> Arc<Media> {
         hvcc: None,
         text: None,
         subtitle_style: SubtitleStyle::default(),
-        decoders: decoders::pool::keeping_none(),
+        decoders: None,
     })
 }
 
@@ -1296,7 +1307,7 @@ fn versions_of(
         hvcc: media.hvcc.clone(),
         text: None,
         subtitle_style: SubtitleStyle::default(),
-        decoders: decoders::pool::keeping_none(),
+        decoders: None,
     });
     let cuts = segments::Cuts::scanned_as(found.clone(), 1.0);
     if done {
@@ -1633,6 +1644,7 @@ fn a_stream_goes_to_a_player_by_its_url() {
         ..CastRequest::new(
             Source::Stream {
                 url: url.clone(),
+                certificate: None,
                 live: false,
             },
             Profile::player(),
@@ -1693,6 +1705,7 @@ fn a_file_beside_is_served_to_its_casts_device_alone() {
     let here = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
     let stream = Source::Stream {
         url: crate::tests::streamed("clip.mp4"),
+        certificate: None,
         live: false,
     };
     let cast = server
@@ -1755,6 +1768,7 @@ fn a_picture_beside_is_served_to_its_casts_device() {
     let here = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
     let stream = Source::Stream {
         url: crate::tests::streamed("clip.mp4"),
+        certificate: None,
         live: false,
     };
     let cast = server
@@ -1874,8 +1888,7 @@ fn to_a_player(path: PathBuf) -> (Server, Cast, String) {
 /// `certificate`, if it is.
 fn played(url: &str, certificate: Option<&str>) -> Result<usize, ffmpeg_next::Error> {
     crate::init();
-    let _told = certificate.map(|told| ffmpeg_safe::Pinned::new(url, told));
-    let mut input = ffmpeg_safe::input_stream(url, || false)?;
+    let mut input = ffmpeg_safe::input_stream(url, certificate, || false)?;
     Ok(input.packets().count())
 }
 
@@ -1892,8 +1905,7 @@ fn a_player_plays_and_seeks_over_tls() {
         .count();
     assert_eq!(played(&url, Some(&certificate)), Ok(all));
 
-    let _told = ffmpeg_safe::Pinned::new(&url, certificate);
-    let mut input = ffmpeg_safe::input_stream(&url, || false).unwrap();
+    let mut input = ffmpeg_safe::input_stream(&url, Some(&certificate), || false).unwrap();
     assert_eq!(input.packets().count(), all);
     input.seek(0, ..).unwrap();
     assert_eq!(input.packets().count(), all, "again from its start");
@@ -1985,6 +1997,7 @@ fn a_streams_own_url_has_no_certificate_and_whats_beside_it_does() {
     let here = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
     let stream = Source::Stream {
         url: crate::tests::streamed("clip.mp4"),
+        certificate: None,
         live: false,
     };
     let cast = server

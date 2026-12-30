@@ -18,10 +18,10 @@
 
 use std::collections::HashMap;
 use std::net::Ipv4Addr;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::thread;
 
-use airplay::{AudioStream, Browser, Found, Remote};
+use airplay::{AudioStream, Browser, Found, Ptp, Remote};
 use futures::StreamExt as _;
 use futures::channel::mpsc::Receiver;
 use gpui::App;
@@ -118,6 +118,8 @@ pub struct Speakers {
     volumes: Arc<Mutex<HashMap<String, f32>>>,
     /// The receivers held for casts, once for each (`hold_receiver`).
     held: Mutex<Vec<String>>,
+    /// What follows the clocks of the speakers that take buffered sound.
+    follower: Follower,
     /// What a test has it find: nothing outside tests.
     hooks: Hooked,
     /// Where the speakers played through ask for play, pause and so on, from
@@ -126,6 +128,28 @@ pub struct Speakers {
     /// The address it's at: every one of this computer's, or, in a test, its
     /// loopback.
     asked_at: Ipv4Addr,
+}
+
+/// The follower of the speakers' clocks that every stream shares, as its
+/// ports take one alone. It's there while a stream holds it.
+#[derive(Default)]
+struct Follower(Mutex<Weak<Ptp>>);
+
+impl Follower {
+    /// The one there, or else the one `start` starts; `None` where that
+    /// fails, which the next stream tries again.
+    fn get(&self, start: impl FnOnce() -> airplay::Result<Ptp>) -> Option<Arc<Ptp>> {
+        let mut kept = self.0.lock();
+        if let Some(ptp) = kept.upgrade() {
+            return Some(ptp);
+        }
+        let ptp = start()
+            .inspect_err(|err| log::info!("airplay: no PTP, so no buffered sound: {err}"))
+            .ok()?;
+        let ptp = Arc::new(ptp);
+        *kept = Arc::downgrade(&ptp);
+        Some(ptp)
+    }
 }
 
 /// A remote control, advertised for speakers to find.
@@ -148,6 +172,7 @@ impl Speakers {
                 formats,
                 volumes: Arc::default(),
                 held: Mutex::default(),
+                follower: Follower::default(),
                 hooks: Hooked::default(),
                 asked: Mutex::default(),
                 asked_at: Ipv4Addr::UNSPECIFIED,
@@ -282,6 +307,7 @@ impl Speakers {
             &sender,
             start,
             &media::speaker_encoders::encoder,
+            &|| self.follower.get(|| Ptp::start(&sender)),
         ) {
             Ok(connected) => connected,
             Err(airplay::Error::NeedsPin) => return Err(OpenError::NeedsPin),

@@ -1076,7 +1076,7 @@ impl BladeRenderer {
                     surfaces,
                     &mut pass,
                     &self.pipelines.yuv,
-                    &self.yuv,
+                    &mut self.yuv,
                     globals,
                     self.atlas_sampler,
                     self.target_info.format,

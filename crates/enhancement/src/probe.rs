@@ -38,7 +38,7 @@ fn first_pictures(input: &mut Input, stream: usize) -> Option<(frame::Video, fra
     let (mut decoder, _) = decoders::open(
         &video.parameters(),
         Opening {
-            hardware: false,
+            devices: None,
             threads: &|_| 1,
             set_up: &|_| {},
         },

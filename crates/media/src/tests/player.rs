@@ -652,7 +652,8 @@ fn played_at(path: &Path, speed: f64) -> Played {
             shown.push(pts);
             if first.is_none() {
                 let picture = player.frame().unwrap();
-                first = Some(still::shown(&picture, false).unwrap());
+                first =
+                    Some(still::shown(&picture, crate::picture::Look::default(), false).unwrap());
             }
         }
         player.has_played_out()
@@ -2745,9 +2746,13 @@ fn prefetched(player: &mut Player, from: f64, to: f64) {
 
 /// What `picture` shows, pixel by pixel.
 fn pixels(picture: Option<Picture>) -> Vec<[u16; 3]> {
-    still::shown(&picture.expect("a picture"), false)
-        .unwrap()
-        .pixels
+    still::shown(
+        &picture.expect("a picture"),
+        crate::picture::Look::default(),
+        false,
+    )
+    .unwrap()
+    .pixels
 }
 
 #[test]
@@ -3111,7 +3116,9 @@ fn a_file_is_told_apart_on_its_decode_thread_not_where_it_opens() {
 
 #[test]
 fn its_previews_look_first_in_the_cache_of_its_file() {
-    let place = Arc::new(frame_cache::Place::waiting());
+    let place = Arc::new(frame_cache::Place::waiting(
+        crate::testing::resources().files,
+    ));
     let shared = Shared::caching(None, 1.0, time_of_its_own(), place.clone());
     let previews = previews_from(&shared).expect("a cache");
     assert!(Arc::ptr_eq(&previews, &place));
@@ -3140,7 +3147,12 @@ fn a_preview_is_the_frame_an_exact_seek_shows() {
                 "{} at {time}",
                 preview.time
             );
-            let seen = still::shown(&player.frame().unwrap(), false).unwrap();
+            let seen = still::shown(
+                &player.frame().unwrap(),
+                crate::picture::Look::default(),
+                false,
+            )
+            .unwrap();
             let image = &preview.image;
             let (width, height) = (image.size(0).width.0, image.size(0).height.0);
             assert_eq!((width as u32, height as u32), (seen.width, seen.height));

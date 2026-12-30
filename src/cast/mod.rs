@@ -213,6 +213,12 @@ pub struct Casting {
 
 impl Global for Casting {}
 
+/// The id that this Plays announces itself with, once it did. It stays after
+/// the announcement ends, as that is still heard for a moment then.
+struct OwnId(String);
+
+impl Global for OwnId {}
+
 impl Casting {
     /// Creates the casting state. No protocol looks for devices until
     /// [`look_as_set`](Self::look_as_set) or [`watch`](Self::watch) runs.
@@ -238,7 +244,7 @@ impl Casting {
             server: Arc::new(Server::on(address).with_openers(opener)),
             spawner: Spawner::Threads,
         };
-        casting.devices = casting.found();
+        casting.devices = casting.found(None);
         casting
     }
 
@@ -269,7 +275,7 @@ impl Casting {
             return;
         }
         let set = set.clone();
-        cx.update_global::<Self, _>(|casting, _| {
+        cx.update_global::<Self, _>(|casting, cx| {
             for kept in &mut casting.protocols {
                 let on = set.looks_with(kept.looker.protocol);
                 if !on {
@@ -284,7 +290,7 @@ impl Casting {
                     kept.target = Some(started);
                 }
             }
-            casting.devices = casting.found();
+            casting.devices = casting.found(Self::own_id(cx));
         });
     }
 
@@ -328,12 +334,28 @@ impl Casting {
             .collect()
     }
 
-    fn found(&self) -> Vec<Device> {
+    /// Leaves the Plays with this `id` out of the devices, because it is this
+    /// Plays itself. A cast to it would play here again.
+    ///
+    /// Call this when this Plays announces itself.
+    pub fn leave_out(id: &str, cx: &mut App) {
+        cx.set_global(OwnId(id.to_owned()));
+        Self::refresh(cx);
+    }
+
+    fn own_id(cx: &App) -> Option<&str> {
+        cx.try_global::<OwnId>().map(|own| own.0.as_str())
+    }
+
+    /// What the targets have found, but this Plays itself, which has the id
+    /// `own`.
+    fn found(&self, own: Option<&str>) -> Vec<Device> {
         let mut devices: Vec<Device> = self
             .protocols
             .iter()
             .filter_map(Kept::target)
             .flat_map(|target| target.devices())
+            .filter(|device| device.kind != Protocol::Plays || Some(device.id.as_str()) != own)
             .collect();
         told_apart(&mut devices);
         devices.sort_by_cached_key(|device| (device.name.to_lowercase(), device.kind));
@@ -346,7 +368,7 @@ impl Casting {
         let Some(casting) = cx.try_global::<Self>() else {
             return;
         };
-        let found = casting.found();
+        let found = casting.found(Self::own_id(cx));
         if found != casting.devices {
             cx.global_mut::<Self>().devices = found;
         }
@@ -447,15 +469,23 @@ fn told_apart(devices: &mut [Device]) {
 fn opener() -> Opener {
     let downloads = Arc::new(Downloads::default());
     Opener::new(move |source, place, stopped| {
-        let source = match source {
-            stream_server::Source::File(path) => media::source::Source::File(path.clone()),
-            stream_server::Source::Stream { url, .. } => media::source::Source::Url(url.clone()),
+        let (source, certificates) = match source {
+            stream_server::Source::File(path) => (
+                media::source::Source::File(path.clone()),
+                media::Certificates::default(),
+            ),
+            stream_server::Source::Stream {
+                url, certificate, ..
+            } => {
+                let told = certificate.iter().map(|told| (url.clone(), told.clone()));
+                (media::source::Source::Url(url.clone()), told.collect())
+            }
         };
         let place = place.map(|place| media::decoder::Place {
             picture: place.picture,
             sound: place.sound,
         });
-        let opened = open_again(&source, place, &downloads, move || stopped());
+        let opened = open_again(&source, &certificates, place, &downloads, move || stopped());
         opened.map(cast_from).map_err(|err| format!("{err:#}"))
     })
 }

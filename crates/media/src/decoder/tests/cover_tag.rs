@@ -171,6 +171,6 @@ fn ffmpegs_mp4_format_is_mp4() {
 
 #[test]
 fn a_picture_that_doesnt_decode_is_an_error() {
-    assert!(decode(codec::Id::MJPEG, JPEG, None).is_err());
-    assert!(decode(codec::Id::PNG, PNG, None).is_err());
+    assert!(decode(codec::Id::MJPEG, JPEG, None, Look::default()).is_err());
+    assert!(decode(codec::Id::PNG, PNG, None, Look::default()).is_err());
 }

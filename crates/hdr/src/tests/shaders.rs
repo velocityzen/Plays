@@ -392,13 +392,13 @@ struct Look {
 
 impl Case {
     #[cfg(target_os = "macos")]
-    fn look(&self, function: Function) -> Look {
+    fn look(&self, function: Function, squeezed: bool) -> Look {
         Look {
             headroom: self.headroom,
             peak: self.peak.map_or(0.0, |nits| nits / REFERENCE_WHITE_NITS),
             which: function as u32,
             gamut_white: (self.shot)
-                .filter(|_| self.squeeze().is_some())
+                .filter(|_| squeezed)
                 .map_or(0.0, |shot| self.shot_fit(&shot).white),
             scene: (self.scene).map_or([0.0; SCENE_PARAMS], |scene| {
                 scene.params(self.headroom * REFERENCE_WHITE_NITS)
@@ -411,7 +411,8 @@ impl Case {
 
     /// How the shot's colors are squeezed into BT.709's gamut, if they are.
     fn squeeze(&self) -> Option<std::sync::Arc<crate::GamutSqueeze>> {
-        self.shot?.squeeze(Primaries::Bt709)
+        self.shot?
+            .squeeze(Primaries::Bt709, &mut crate::Squeezes::default())
     }
 
     /// `shot` fitted to the screen, whose SDR white Dolby grades at 100
@@ -421,7 +422,12 @@ impl Case {
     }
 
     /// What `function` gives `v` on the CPU.
-    fn expected(&self, function: Function, v: [f32; 3]) -> [f32; 3] {
+    fn expected(
+        &self,
+        function: Function,
+        v: [f32; 3],
+        squeeze: Option<&crate::GamutSqueeze>,
+    ) -> [f32; 3] {
         let peak = self.peak.map(|nits| nits / REFERENCE_WHITE_NITS);
         match function {
             PqToNits | PqToNits3 => v.map(pq_to_nits),
@@ -457,8 +463,7 @@ impl Case {
             // As it is without a squeeze: the screen's white is 0.
             GamutSqueezed => {
                 let white = self.shot_fit(&self.shot.expect("a shot")).white;
-                self.squeeze()
-                    .map_or(v, |squeeze| squeeze.squeezed(v, white))
+                squeeze.map_or(v, |squeeze| squeeze.squeezed(v, white))
             }
         }
     }
@@ -721,9 +726,10 @@ fn largest_error(
     samples: &[[f32; 3]],
     results: &[[f32; 3]],
 ) -> (f32, [f32; 3]) {
+    let squeeze = case.squeeze();
     let expected: Vec<[f32; 3]> = samples
         .iter()
-        .map(|&v| case.expected(function, v))
+        .map(|&v| case.expected(function, v, squeeze.as_deref()))
         .collect();
     let most = expected
         .iter()
@@ -756,7 +762,7 @@ fn the_error_found_is_the_worst_samples() {
     let samples = [[0.5; 3], [0.25, 0.5, 1.0]];
     let mut results: Vec<[f32; 3]> = samples
         .iter()
-        .map(|&v| case.expected(PqToNits, v))
+        .map(|&v| case.expected(PqToNits, v, None))
         .collect();
     assert_eq!(largest_error(&case, PqToNits, &samples, &results).0, 0.0);
     results[1][2] *= 1.01;
@@ -939,7 +945,7 @@ fn check(
         for at in runs {
             let case = &cases[at];
             let squeeze = case.squeeze();
-            let look = case.look(function);
+            let look = case.look(function, squeeze.is_some());
             let results = gpu::run(
                 device,
                 kernel,

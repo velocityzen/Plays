@@ -66,18 +66,15 @@ fn prores_4444s_alpha_is_kept_in_the_frame_shown_and_its_screenshot() {
         assert!(info.alpha, "said, hardware {hardware_decoding}");
         let frame = player.frame().unwrap();
         assert!(matches!(frame, Picture::Image(_)), "in memory, with alpha");
-        let shown = still::shown(&frame, false).unwrap();
+        let shown = still::shown(&frame, crate::picture::Look::default(), false).unwrap();
         assert!(
             shown.alpha.as_deref().is_some_and(clear_and_opaque),
             "shown, hardware {hardware_decoding}"
         );
         let timestamp = player.frame_timestamp().unwrap();
         let shot = still::grab(
-            &source,
-            None,
-            info.video_track.unwrap(),
-            timestamp,
-            still::Filtering::default(),
+            &still::Shot::new(source.clone(), info.video_track.unwrap(), timestamp),
+            crate::picture::Look::default(),
             false,
         )
         .unwrap();
@@ -98,11 +95,8 @@ fn prores_4444s_alpha_is_kept_in_the_frame_shown_and_its_screenshot() {
     assert!(!info.alpha);
     let timestamp = player.frame_timestamp().unwrap();
     let shot = still::grab(
-        &source,
-        None,
-        info.video_track.unwrap(),
-        timestamp,
-        still::Filtering::default(),
+        &still::Shot::new(source.clone(), info.video_track.unwrap(), timestamp),
+        crate::picture::Look::default(),
         false,
     )
     .unwrap();
@@ -221,11 +215,14 @@ fn every_prores_sample_shows_on_the_gpu_and_the_cpu_alike() {
             // rest on the CPU.
             #[cfg(target_os = "macos")]
             assert_eq!(
-                still::shown(&frame, true).unwrap().hdr.is_some(),
+                still::shown(&frame, crate::picture::Look::default(), true)
+                    .unwrap()
+                    .hdr
+                    .is_some(),
                 hdr,
                 "{on}"
             );
-            let shown = still::shown(&frame, false).unwrap();
+            let shown = still::shown(&frame, crate::picture::Look::default(), false).unwrap();
             assert_eq!((shown.width, shown.height), size, "{on}");
             assert_eq!(shown.alpha.is_some(), clear, "{on}");
             firsts.push(player.frame_timestamp());
@@ -235,11 +232,8 @@ fn every_prores_sample_shows_on_the_gpu_and_the_cpu_alike() {
                 let source = Source::File(path.clone());
                 let grab = |keep_hdr| {
                     still::grab(
-                        &source,
-                        None,
-                        track,
-                        timestamp.unwrap(),
-                        still::Filtering::default(),
+                        &still::Shot::new(source.clone(), track, timestamp.unwrap()),
+                        crate::picture::Look::default(),
                         keep_hdr,
                     )
                     .unwrap()

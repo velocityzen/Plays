@@ -1,7 +1,7 @@
 // Plays: HDR video, see `hdr_video.rs`.
 mod hdr_video;
 pub(crate) use hdr_video::{is_hdr, light_of};
-use hdr_video::{HdrSurfaceParams, gamut_squeeze};
+use hdr_video::HdrSurfaceParams;
 /// Plays: how a surface's samples code its picture, see `ycbcr.rs`.
 mod ycbcr;
 /// Plays: Dolby Vision's colors squeezed into the screen's gamut, see
@@ -1541,16 +1541,17 @@ impl MetalRenderer {
                 } else {
                     &self.hdr_surfaces_pipeline_state
                 });
+                let squeeze = self.gamuts.squeeze(&surface.look, self.screen_primaries);
                 let mut params = HdrSurfaceParams::new(
                     &surface.image_buffer,
                     &surface.look,
                     self.edr_headroom,
                     self.screen_primaries,
+                    squeeze.is_some(),
                 );
                 let detail = self.tone_detail_of(surface, &mut params);
                 command_encoder
                     .set_fragment_texture(SurfaceInputIndex::DetailTexture as u64, Some(&detail));
-                let squeeze = gamut_squeeze(&surface.look, self.screen_primaries);
                 let gamut = self.gamuts.texture(&self.device, squeeze.as_ref());
                 command_encoder
                     .set_fragment_texture(SurfaceInputIndex::GamutTexture as u64, Some(&gamut));

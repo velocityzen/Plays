@@ -16,7 +16,7 @@ use parking_lot::Mutex;
 
 use super::OnScreen;
 use crate::decoder::Shared;
-use crate::hdr::ToneMapping;
+use crate::picture::Look;
 use crate::picture::{Frame, Picture};
 
 /// The source of the frames for the video layer of a player.
@@ -51,11 +51,11 @@ impl PlayerFeed {
 
     /// Returns the pixel buffer of `frame`, and the settings to draw it with.
     ///
-    /// HDR video is tone mapped with `tone`. The frames that are drawn after
-    /// this call use `tone` too.
-    pub fn for_drawing(&self, frame: &Frame, tone: ToneMapping) -> (CVPixelBuffer, SurfaceLook) {
-        self.on_screen.lock().tone = Some(tone);
-        frame.for_drawing(tone)
+    /// The frame has the gamma and the tone mapping of `look`. The frames that
+    /// are drawn after this call use `look` too.
+    pub fn for_drawing(&self, frame: &Frame, look: Look) -> (CVPixelBuffer, SurfaceLook) {
+        self.on_screen.lock().look = Some(look);
+        frame.for_drawing(look)
     }
 }
 
@@ -85,12 +85,12 @@ impl VideoFeed for PlayerFeed {
             Some(Picture::Frame(frame)) => Some(frame.clone()),
             _ => None,
         };
-        let tone = on_screen.tone;
+        let look = on_screen.look;
         drop(on_screen);
         drop(passed);
         drop(gone);
         let frame = frame?;
-        let (image_buffer, look) = frame.for_drawing(tone?);
+        let (image_buffer, look) = frame.for_drawing(look?);
         Some(VideoFrame {
             id: frame.id(),
             image_buffer,

@@ -39,7 +39,7 @@ pub(super) fn tone_in(hls: Option<Segments>) -> (Media, Timeline) {
         hvcc: None,
         text: None,
         subtitle_style: SubtitleStyle::default(),
-        decoders: decoders::pool::keeping_none(),
+        decoders: None,
     };
     (media, timeline)
 }
@@ -84,7 +84,7 @@ pub(super) fn copied_in(name: &str, segment: f64) -> Media {
         hvcc: None,
         text: None,
         subtitle_style: SubtitleStyle::default(),
-        decoders: decoders::pool::keeping_none(),
+        decoders: None,
     }
 }
 

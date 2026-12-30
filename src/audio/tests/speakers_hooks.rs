@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use parking_lot::Mutex;
 
-use super::{Hooks, SpeakerFormats, Speakers};
+use super::{Follower, Hooks, SpeakerFormats, Speakers};
 use crate::cast::Pairings;
 use crate::files::Folder;
 
@@ -33,6 +33,7 @@ impl Speakers {
             formats: Arc::new(SpeakerFormats::load(&Folder::default())),
             volumes: Arc::default(),
             held: Mutex::default(),
+            follower: Follower::default(),
             hooks: Hooked {
                 fakes: Mutex::new(fakes),
             },

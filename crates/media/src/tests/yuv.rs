@@ -262,7 +262,7 @@ fn the_gpu_develops_prores_raw_as_the_cpu_does() {
     use crate::hdr::{REFERENCE_WHITE_NITS, ToneCurve, ToneMapper, Transfer, pq_to_nits};
     use crate::raw::tests::{DEVELOPED, at_twice_the_size, developed_signals, developing};
 
-    let gamma = picture::gamma(true);
+    let gamma = 1.0;
     // Reinhard's curve, the same on the GPU and the CPU.
     let curve = ToneCurve::Reinhard;
     let (width, height) = (DEVELOPED.0 as usize, DEVELOPED.1 as usize);
@@ -333,7 +333,7 @@ fn upscaled(
     let at = size(DevicePixels(width as i32), DevicePixels(height as i32));
     let frames = [(bounds, picture.frame.clone())];
     let curve = ToneCurve::Reinhard;
-    let gamma = picture::gamma(true);
+    let gamma = 1.0;
     match gpui::render_offscreen_frames_upscaled(at, &frames, gamma, curve, upscaling) {
         Ok(drawn) => Some(drawn),
         Err(err) => {

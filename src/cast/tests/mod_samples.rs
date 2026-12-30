@@ -75,7 +75,11 @@ fn the_stream_server_casts_hls_that_ffmpeg_alone_cannot_read() {
     // Over HTTP too.
     let at = media::testing::http::serve(folder.clone(), None);
     let url = format!("http://{at}/defined.m3u8");
-    let source = Source::Stream { url, live: false };
+    let source = Source::Stream {
+        url,
+        certificate: None,
+        live: false,
+    };
     let profile = Profile {
         files: Vec::new(),
         hls: Some(Segments::Fmp4),
@@ -111,7 +115,14 @@ fn cast_apple(stream: &str) -> Option<(Casting, Cast, String, media::testing::ht
         fetches_urls: false,
         ..Profile::default()
     };
-    let request = CastRequest::new(Source::Stream { url, live: false }, profile);
+    let request = CastRequest::new(
+        Source::Stream {
+            url,
+            certificate: None,
+            live: false,
+        },
+        profile,
+    );
     let casting = Casting::local(Vec::new());
     let here = SocketAddr::from(([127, 0, 0, 1], 0));
     let cast = casting.server.add(request, here).unwrap();

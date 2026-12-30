@@ -15,7 +15,11 @@ use crate::{CastRequest, Profile, VideoCodec};
 
 /// The fixture `name` cast as HLS in MPEG-TS, with the subtitles of its
 /// track `subtitles` drawn in, if any, its video's decoders from `pool`.
-fn re_encoded(name: &str, subtitles: Option<usize>, pool: &'static Pool) -> (Media, Arc<Cuts>) {
+fn re_encoded(
+    name: &str,
+    subtitles: Option<usize>,
+    pool: Option<&Arc<Pool>>,
+) -> (Media, Arc<Cuts>) {
     crate::init();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/fixtures")
@@ -57,7 +61,7 @@ fn re_encoded(name: &str, subtitles: Option<usize>, pool: &'static Pool) -> (Med
         hvcc: None,
         text: None,
         subtitle_style: SubtitleStyle::default(),
-        decoders: pool,
+        decoders: pool.cloned(),
     };
     (media, cuts)
 }
@@ -73,11 +77,6 @@ fn segments_of(media: &Media, cuts: &Cuts) -> usize {
     made
 }
 
-/// A pool of its own doing as `policy` says, apart from others'.
-fn pool(policy: Policy) -> &'static Pool {
-    Box::leak(Box::new(Pool::new(policy)))
-}
-
 /// Video re-encoded is decoded on the GPU where it can, with decoders from
 /// the pool its media names, given back as its job ends: kept where the
 /// pool keeps them, closed where it keeps none.
@@ -87,8 +86,8 @@ fn decodes_video_it_re_encodes_with_decoders_of_its_pool_given_back_at_the_end()
         return;
     }
     for (policy, kept) in [(Policy::POOLED, 1), (Policy::NONE, 0)] {
-        let pool = pool(policy);
-        let (media, cuts) = re_encoded("clip-dvdsub.mkv", Some(2), pool);
+        let pool = Pool::new(policy);
+        let (media, cuts) = re_encoded("clip-dvdsub.mkv", Some(2), Some(&pool));
         assert!(segments_of(&media, &cuts) > 1);
         if pool.stats().opened == 0 {
             test_skipped::skip(
@@ -113,8 +112,8 @@ fn decodes_video_the_gpu_cant_in_software() {
     if !encodes_here(VideoCodec::H264, false) {
         return;
     }
-    let pool = pool(Policy::POOLED);
-    let (media, cuts) = re_encoded("clip-odd-colors.mkv", None, pool);
+    let pool = Pool::new(Policy::POOLED);
+    let (media, cuts) = re_encoded("clip-odd-colors.mkv", None, Some(&pool));
     assert!(segments_of(&media, &cuts) > 0);
     assert_eq!(pool.stats().opened, 0, "none on the GPU");
     assert_eq!(pool.counts(), (0, 0));
@@ -206,7 +205,7 @@ fn shows_as_copied(path: PathBuf, segment: f64, profile: &Profile) {
         hvcc: None,
         text: None,
         subtitle_style: SubtitleStyle::default(),
-        decoders: decoders::pool::keeping_none(),
+        decoders: None,
     };
     // When the video of segments 0 and 1 shows, as made from `from`.
     let shown = |media: &Media, from: usize| {
@@ -252,7 +251,7 @@ fn as_planned(media: &Media, plan: Plan) -> Media {
         hvcc: media.hvcc.clone(),
         text: None,
         subtitle_style: SubtitleStyle::default(),
-        decoders: media.decoders,
+        decoders: media.decoders.clone(),
     }
 }
 
@@ -319,8 +318,8 @@ fn versions_one_job_makes_share_its_decode_and_show_what_their_own_jobs_do() {
     if !encodes_here(VideoCodec::H264, false) {
         return;
     }
-    let pool = pool(Policy::NONE);
-    let (media, cuts) = re_encoded("clip-dvdsub.mkv", Some(2), pool);
+    let pool = Pool::new(Policy::NONE);
+    let (media, cuts) = re_encoded("clip-dvdsub.mkv", Some(2), Some(&pool));
     let count = cuts.known().timeline.len();
     assert!(count >= 3, "{count}");
     let mut plan = media.plan.clone();
@@ -363,7 +362,7 @@ fn a_version_decoded_otherwise_is_not_made_with_another() {
     if !encodes_here(VideoCodec::H264, false) {
         return;
     }
-    let (media, cuts) = re_encoded("clip-dvdsub.mkv", Some(2), decoders::pool::keeping_none());
+    let (media, cuts) = re_encoded("clip-dvdsub.mkv", Some(2), None);
     let mut plan = media.plan.clone();
     plan.filters.deinterlace = !plan.filters.deinterlace;
     let deinterlaced = as_planned(&media, plan);

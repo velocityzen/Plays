@@ -17,13 +17,14 @@ use ffmpeg_next as ffmpeg;
 use gpui::RenderImage;
 
 use super::Orientation;
+use super::certificates::Certificates;
 use super::decoder::{
     Threading, best_video, convert_pixels, open_input, open_video, output_size, set_aspect,
     set_colors, set_colorspace, thread_count,
 };
 use super::dovi::{self, Reshaping};
 use super::hdr::{self, ToneMapper, Transfer};
-use super::picture::{self, Picture, rows};
+use super::picture::{self, Look, Picture, rows};
 use super::raw::Developer;
 use super::source::Source;
 use enhancement::{Composer, Found, Layers};
@@ -109,7 +110,7 @@ pub struct Located {
 /// returns an error for a frame number if the video does not state its frame
 /// rate.
 pub fn locate(source: &Source, at: At) -> Result<Located> {
-    let input = open_input(source, None, || false)?;
+    let input = open_input(source, &Certificates::default(), None, || false)?;
     let video = best_video(&input).with_context(|| format!("{source} has no video"))?;
     let starts = |stream: &ffmpeg::format::stream::Stream| {
         (stream.start_time() != i64::MIN)
@@ -139,49 +140,71 @@ pub fn locate(source: &Source, at: At) -> Result<Located> {
     })
 }
 
-/// Decodes the frame at `timestamp`, or the nearest frame, and returns it at
-/// its display size.
+/// A frame to decode again from its source, for [`grab`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shot {
+    /// The source of the frame.
+    pub source: Source,
+    /// The certificates that the player opened the source with.
+    pub certificates: Certificates,
+    /// The resolution limit that the player opened the source with.
+    ///
+    /// It selects the same variant of a network stream. It does not scale the
+    /// still.
+    pub max_short_side: Option<u32>,
+    /// The index of the video stream.
+    pub stream: usize,
+    /// The time of the frame in the time base of the stream.
+    pub timestamp: i64,
+    /// How to filter the frame.
+    pub filtering: Filtering,
+}
+
+impl Shot {
+    /// Creates a shot of the frame at `timestamp` in the video stream with the
+    /// index `stream`, with no filter, no resolution limit and no certificate.
+    pub fn new(source: Source, stream: usize, timestamp: i64) -> Self {
+        Self {
+            source,
+            certificates: Certificates::default(),
+            max_short_side: None,
+            stream,
+            timestamp,
+            filtering: Filtering::default(),
+        }
+    }
+}
+
+/// Decodes the frame of `shot`, or the nearest frame, and returns it at its
+/// display size.
 ///
-/// `stream` is the index of the video stream, and `timestamp` is in its time
-/// base. HDR video is tone mapped for an SDR screen, unless `keep_hdr` is
-/// `true`. The frame is filtered as `filtering` says. As in a player, ProRes
-/// RAW and Dolby Vision profile 7 with both layers are not filtered.
-///
-/// For a network stream, pass the resolution limit that the player opened with
-/// as `max_short_side`. The same variant of the stream is then selected. The
-/// limit does not scale the still.
+/// The picture has the gamma and the tone mapping of `look`. HDR video is tone
+/// mapped for an SDR screen, unless `keep_hdr` is `true`. As in a player,
+/// ProRes RAW and Dolby Vision profile 7 with both layers are not filtered.
 ///
 /// # Errors
 ///
 /// Returns an error if the source cannot be opened, if it does not have the
 /// stream, or if the frame cannot be found or converted.
-pub fn grab(
-    source: &Source,
-    max_short_side: Option<u32>,
-    stream: usize,
-    timestamp: i64,
-    filtering: Filtering,
-    keep_hdr: bool,
-) -> Result<Still> {
-    let frame = decode(source, max_short_side, stream, timestamp, filtering)?;
-    of_frame(&frame, keep_hdr)
+pub fn grab(shot: &Shot, look: Look, keep_hdr: bool) -> Result<Still> {
+    of_frame(&decode(shot)?, look, keep_hdr)
 }
 
 /// Copies the picture that a player shows, at the size that it plays at.
 ///
-/// Use it for a live stream, and use [`grab`] for other sources. HDR video is
-/// tone mapped for an SDR screen, unless `keep_hdr` is `true`. A
-/// [`Picture::Image`] is already tone mapped, so `keep_hdr` has no effect on
-/// it.
+/// Use it for a live stream, and use [`grab`] for other sources. The picture
+/// has the gamma and the tone mapping of `look`. HDR video is tone mapped for an
+/// SDR screen, unless `keep_hdr` is `true`. A [`Picture::Image`] is already
+/// converted, so `look` and `keep_hdr` have no effect on it.
 ///
 /// # Errors
 ///
 /// Returns an error if the picture cannot be read back from the GPU or
 /// converted.
-pub fn shown(picture: &Picture, keep_hdr: bool) -> Result<Still> {
+pub fn shown(picture: &Picture, look: Look, keep_hdr: bool) -> Result<Still> {
     match picture {
         Picture::Image(image) => in_memory(image),
-        Picture::Frame(frame) => os::shown(frame, keep_hdr),
+        Picture::Frame(frame) => os::shown(frame, look, keep_hdr),
     }
 }
 
@@ -236,14 +259,15 @@ pub(super) fn frame_of(
     Ok(frame)
 }
 
-/// `frame` as a still: tone mapped for an SDR screen, unless `keep_hdr`.
-fn of_frame(frame: &frame::Video, keep_hdr: bool) -> Result<Still> {
+/// `frame` as a still: tone mapped for an SDR screen as `look` says, unless
+/// `keep_hdr`.
+fn of_frame(frame: &frame::Video, look: Look, keep_hdr: bool) -> Result<Still> {
     let transfer = Transfer::of(frame);
     let reshaping = dovi::reshaping(frame);
     match (keep_hdr, reshaping, transfer) {
         (true, Some(reshaping), _) => dolby_vision(frame, &reshaping),
         (true, None, Some(transfer)) => hdr(frame, transfer),
-        _ => sdr(frame),
+        _ => sdr(frame, look),
     }
 }
 
@@ -278,16 +302,17 @@ fn from_bgra(width: u32, height: u32, bgra: &[u8], alpha: bool) -> Still {
     }
 }
 
-/// Decode the frame at `timestamp`, or the nearest one, filtered as
-/// `filtering` says.
-fn decode(
-    source: &Source,
-    max_short_side: Option<u32>,
-    stream: usize,
-    timestamp: i64,
-    filtering: Filtering,
-) -> Result<frame::Video> {
-    let mut input = open_input(source, max_short_side, || false)?;
+/// Decode the frame of `shot`, or the nearest one, filtered as it says.
+fn decode(shot: &Shot) -> Result<frame::Video> {
+    let &Shot {
+        ref source,
+        ref certificates,
+        max_short_side,
+        stream,
+        timestamp,
+        filtering,
+    } = shot;
+    let mut input = open_input(source, certificates, max_short_side, || false)?;
     let (parameters, time_base, aspect) = {
         let found = input
             .stream(stream)
@@ -295,7 +320,7 @@ fn decode(
         let aspect = ffmpeg_safe::container_aspect(&found);
         (found.parameters(), f64::from(found.time_base()), aspect)
     };
-    let (mut decoder, _) = open_video(&parameters, false)?;
+    let (mut decoder, _) = open_video(&parameters, None)?;
     let mut layer = Layer::of(&input, stream);
     for (attempt, back) in SEEK_BACK.into_iter().enumerate() {
         let micros = ((timestamp as f64 * time_base - back) * 1_000_000.0) as i64;
@@ -579,9 +604,9 @@ impl<'a, 'b> Decoding<'a, 'b> {
     }
 }
 
-/// As a player shows it on an SDR screen.
-fn sdr(frame: &frame::Video) -> Result<Still> {
-    let (width, height, bgra) = convert_pixels(&mut None, None, frame)?;
+/// As a player with `look` shows it on an SDR screen.
+fn sdr(frame: &frame::Video, look: Look) -> Result<Still> {
+    let (width, height, bgra) = convert_pixels(&mut None, None, frame, look)?;
     Ok(from_bgra(
         width,
         height,

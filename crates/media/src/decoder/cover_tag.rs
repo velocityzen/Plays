@@ -21,6 +21,7 @@ use subtitles::mp4::{each_box, read_span};
 
 use super::convert::convert;
 use super::shared::Found;
+use crate::picture::Look;
 
 /// The most of a picture read; a cover is a few megabytes at most.
 pub(super) const MAX_PICTURE_BYTES: u64 = 32 * 1024 * 1024;
@@ -31,11 +32,11 @@ pub(super) fn is_mp4(name: &str) -> bool {
 }
 
 /// The cover in the tags of the MP4 file at `path`, scaled down to
-/// `max_short_side`, and as the tag holds it; none if it holds none
-/// `read` finds.
-pub(super) fn open(path: &Path, max_short_side: Option<u32>) -> Option<Result<Found>> {
+/// `max_short_side` and converted as `look` says, and as the tag holds it;
+/// none if it holds none `read` finds.
+pub(super) fn open(path: &Path, max_short_side: Option<u32>, look: Look) -> Option<Result<Found>> {
     let (codec, picture) = read(&mut File::open(path).ok()?)?;
-    let image = decode(codec, &picture, max_short_side);
+    let image = decode(codec, &picture, max_short_side, look);
     Some(image.map(|image| Found {
         image,
         coded: picture.into(),
@@ -141,11 +142,13 @@ pub(super) fn codec_of(bytes: &[u8]) -> Option<codec::Id> {
     }
 }
 
-/// `picture`, decoded by `codec`'s decoder, scaled down to `max_short_side`.
+/// `picture`, decoded by `codec`'s decoder, scaled down to `max_short_side`
+/// and converted as `look` says.
 fn decode(
     codec: codec::Id,
     picture: &[u8],
     max_short_side: Option<u32>,
+    look: Look,
 ) -> Result<Arc<RenderImage>> {
     let mut decoder = codec::context::Context::new()
         .decoder()
@@ -158,7 +161,7 @@ fn decode(
     decoder.send_eof().context("decoding it")?;
     let mut decoded = frame::Video::empty();
     decoder.receive_frame(&mut decoded).context("decoding it")?;
-    convert(&mut None, max_short_side, &decoded)
+    convert(&mut None, max_short_side, &decoded, look)
 }
 
 #[cfg(test)]

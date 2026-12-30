@@ -20,6 +20,20 @@ fn a_senders_clock_id_is_its_mac_with_ff_fe_between_its_halves() {
     }
 }
 
+/// No port is opened for a sender whose id gives no clock id.
+#[test]
+fn a_sender_whose_id_is_no_mac_gets_no_follower() {
+    let sender = Sender {
+        id: "not a MAC".into(),
+        ..Sender::new("Plays")
+    };
+    let refused = Ptp::start(&sender).map(|_| ());
+    assert!(
+        matches!(&refused, Err(Error::Protocol(why)) if why.contains("not a MAC")),
+        "{refused:?}"
+    );
+}
+
 #[test]
 fn a_follow_up_gives_when_its_sync_left_corrected() {
     let sent = 1_700_000_000 * SECOND as u128 + 123_456_789;

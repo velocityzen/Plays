@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use hdr::{GamutSqueeze, HUES, INTENSITIES};
+use hdr::{GamutSqueeze, HUES, INTENSITIES, Primaries, Squeezes};
 use metal::MTLPixelFormat;
 
 /// The most squeezes whose textures are kept: one for each video on
@@ -16,6 +16,8 @@ const KEPT: usize = 4;
 /// where there is none, whose screen's white is then 0.
 pub(super) struct Gamuts {
     none: metal::Texture,
+    /// This renderer's own squeezes, found by their gamuts.
+    squeezes: Squeezes,
     kept: Vec<(Arc<GamutSqueeze>, metal::Texture)>,
 }
 
@@ -23,8 +25,21 @@ impl Gamuts {
     pub(super) fn new(device: &metal::DeviceRef) -> Self {
         Self {
             none: table_texture(device, &[[0.; 2]], (1, 1)),
+            squeezes: Squeezes::default(),
             kept: Vec::new(),
         }
+    }
+
+    /// How a surface's Dolby Vision shot squeezes its colors from the gamut
+    /// of the display it was mastered on into a screen's of
+    /// `screen_primaries`, if it does.
+    pub(super) fn squeeze(
+        &mut self,
+        look: &crate::SurfaceLook,
+        screen_primaries: Primaries,
+    ) -> Option<Arc<GamutSqueeze>> {
+        look.shot_curve?
+            .squeeze(screen_primaries, &mut self.squeezes)
     }
 
     /// The texture of `squeeze`'s table, made once for each squeeze, or

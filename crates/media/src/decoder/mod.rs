@@ -49,7 +49,6 @@ pub mod hooks;
 mod ladder;
 mod media_playlist;
 mod open;
-pub mod pool;
 mod prefetch;
 pub mod preview;
 mod segments;
@@ -68,6 +67,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use ::decoders::pool::Pool;
 use anyhow::{Result, bail};
 use ffmpeg::{Rational, codec, media};
 use ffmpeg_next as ffmpeg;
@@ -93,6 +93,7 @@ pub use shared::{Shared, VideoFrame};
 pub(super) use video::{Threading, open_video, thread_count};
 
 use self::hooks::Hooks as _;
+use super::certificates::Certificates;
 use super::chapters::Chapters;
 use super::details::{AudioDetails, ContainerDetails, VideoDetails};
 use super::filtering::SharedFilters;
@@ -100,7 +101,7 @@ use super::frame_cache::{self, Follow, Followed, Made};
 use super::loudness::{self, Measured};
 use super::orientation::Orientation;
 use super::picking::Wanted;
-use super::picture::{Look, SharedTone};
+use super::picture::SharedTone;
 use super::source::Source;
 use super::tags::Tags;
 use super::tracks::{Track, TrackKind};
@@ -315,7 +316,7 @@ impl MediaInfo {
 }
 
 /// How a player decodes its media.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct DecodeOptions {
     /// The limit for the shorter side of the video, in pixels. Larger video is
     /// scaled down. `None` means no limit.
@@ -328,6 +329,16 @@ pub struct DecodeOptions {
     /// It is not used for HLS, where the server keeps a part of the stream. 0
     /// turns the recording off.
     pub live_recording: u64,
+    /// The certificates of the servers that the source and its cover art come
+    /// from, if no certificate authority has signed them.
+    pub certificates: Certificates,
+    /// Where the decoders come from.
+    pub decoders: Arc<Pool>,
+    /// The gamma and the tone mapping of the pictures. A change applies to the
+    /// next frame. The decoder reports here which kind of pictures it converts.
+    pub tone: SharedTone,
+    /// The filters for the frames. A change applies to the next frame.
+    pub filters: SharedFilters,
 }
 
 /// Starts to decode `source` on a new thread.
@@ -342,15 +353,12 @@ pub fn spawn(
     options: DecodeOptions,
     wanted: Wanted,
     commands: Receiver<Command>,
-    (tone, filters): (SharedTone, SharedFilters),
 ) {
     let name = source.name();
     let told = shared.clone();
     let spawned = thread::Builder::new()
         .name(::decoders::thread_name("decode", &name))
         .spawn(move || {
-            tone.follow();
-            filters.follow();
             // What tells its file apart is read here, as reading it may
             // wait on the file's disk.
             let limit = options.max_short_side;
@@ -515,14 +523,21 @@ impl<'a> Session<'a> {
 
 /// Downloads the small file at `url`, such as a playlist.
 ///
-/// Returns `None` if the file has more than `limit` bytes. This blocks until
-/// the network answers or the usual timeout of a stream ends.
+/// If there is a `certificate`, in PEM format, the server must prove its
+/// identity with it. Returns `None` if the file has more than `limit` bytes.
+/// This blocks until the network answers or the usual timeout of a stream
+/// ends.
 ///
 /// # Errors
 ///
 /// Returns an error if the file cannot be read.
-pub fn fetch_small(url: &str, limit: usize) -> Result<Option<fetch::Fetched>> {
-    fetch::fetch(url, ffmpeg_safe::network_options(), limit, || false)
+pub fn fetch_small(
+    url: &str,
+    certificate: Option<&str>,
+    limit: usize,
+) -> Result<Option<fetch::Fetched>> {
+    let options = ffmpeg_safe::network_options();
+    fetch::fetch(url, certificate, options, limit, || false)
 }
 
 /// What the decode thread keeps of each stream once the demux thread has the file.
@@ -607,11 +622,11 @@ fn run(
     let looking = look_for_files(source, &wanted.added, shared);
     let recorded = Arc::new(AtomicBool::new(false));
     let stop = interrupt(shared, &recorded);
-    let (input, switching) = open_playing(source, options.max_short_side, shared, stop)?;
+    let (input, switching) = open_playing(source, &options, shared, stop)?;
     let name = source.name();
     let mut tracks: Vec<Track> = input.streams().filter_map(|s| Track::of(&s)).collect();
     loudness::tag_only_track(&input, &mut tracks);
-    let mut decoders = Decoders::new(&input, options, source);
+    let mut decoders = Decoders::new(&input, options.clone(), source);
     let looking = match looking {
         Some(looking) if waits_for_files(&wanted.added) => {
             let found = found(&looking, || shared.stopped())?;
@@ -622,7 +637,7 @@ fn run(
     };
     shared.number_tracks_from(decoders.streams.len() + decoders.files.len());
 
-    let mut cover = open_best_video(&input, &mut decoders, options, (source, shared.time()));
+    let mut cover = open_best_video(&input, &mut decoders, &options, (source, shared.time()));
     let audio = wanted.audio_track(&tracks);
     // Another file's sound plays once there's a demux thread to read
     // along with: its own, or none, till then.
@@ -666,7 +681,7 @@ fn run(
     // or not, sees what the file holds too.
     if cover.is_none() && decoders.video.is_none() {
         let mp4 = cover_tag::is_mp4(input.format().name());
-        cover_file::show(source, shared, options.max_short_side, mp4);
+        cover_file::show(source, shared, options, mp4);
     } else if cover.is_none() {
         shared.found_cover(None);
     }
@@ -1271,7 +1286,7 @@ fn follow_on(
             taker: shared.taker(),
             made: Made {
                 pick,
-                look: Look::now(),
+                look: decoders.options.tone.look(),
             },
             seek: session.serial,
             now,

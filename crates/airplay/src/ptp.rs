@@ -6,19 +6,22 @@
 //! master clock is ahead of the clock of this computer. If a master is silent,
 //! the follower wakes it with two Announce messages.
 //!
-//! PTP uses the ports 319 and 320, and all streams share one follower. If
-//! another program uses these ports, there is no buffered sound.
+//! PTP uses the ports 319 and 320, so all streams of an app share one follower.
+//! If another program uses these ports, there is no buffered sound.
 
 use std::collections::HashMap;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use network::clock::{self, Clock};
 use network::lock;
 use network::sync::Stop;
+
+use crate::error::{Error, Result};
+use crate::session::Sender;
 
 /// PTP's ports: Sync comes to the first, Announce and Follow_Up to the
 /// second.
@@ -333,38 +336,27 @@ pub struct Ptp {
     threads: Vec<JoinHandle<()>>,
 }
 
-/// The follower the app's streams share, while any holds it.
-static SHARED: Mutex<Weak<Ptp>> = Mutex::new(Weak::new());
-
 impl Ptp {
-    /// Returns the follower that all streams of this process share, on the
-    /// ports 319 and 320.
+    /// Starts a follower for the streams of `sender`, on the ports 319 and 320
+    /// of this computer.
     ///
-    /// The first call starts it with the identity `me`. Returns `None` if the
-    /// ports cannot be used.
-    pub fn shared(me: ClockId) -> Option<Arc<Self>> {
-        let mut shared = lock(&SHARED);
-        if let Some(ptp) = shared.upgrade() {
-            return Some(ptp);
-        }
-        let ports = (EVENT_PORT, GENERAL_PORT);
-        match Self::listen(
+    /// Only one follower at a time can use these ports. Let all streams of an
+    /// app share it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the ports cannot be used, or if a thread cannot
+    /// start.
+    pub fn start(sender: &Sender) -> Result<Self> {
+        let me = clock_id(&sender.id)
+            .ok_or_else(|| Error::protocol(format!("{} is no sender's id", sender.id)))?;
+        Ok(Self::listen(
             Clock::system(),
             me,
             Ipv4Addr::UNSPECIFIED.into(),
-            ports,
+            (EVENT_PORT, GENERAL_PORT),
             GENERAL_PORT,
-        ) {
-            Ok(ptp) => {
-                let ptp = Arc::new(ptp);
-                *shared = Arc::downgrade(&ptp);
-                Some(ptp)
-            }
-            Err(err) => {
-                log::info!("airplay: no PTP, so no buffered sound: ports 319 and 320: {err}");
-                None
-            }
-        }
+        )?)
     }
 
     /// Starts a follower at the address `host`.

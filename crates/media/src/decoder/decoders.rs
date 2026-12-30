@@ -273,10 +273,8 @@ impl Decoders {
     /// Track `index`'s video decoder, opened again, for the player
     /// `shared` is of.
     fn reopened(&self, index: usize, shared: &Shared) -> Result<VideoDecoder> {
-        let options = self.options;
         let stream = self.stream(index)?;
-        let (side, hardware) = (options.max_short_side, options.hardware);
-        let decoder = VideoDecoder::timed(stream, side, hardware, shared.time())?;
+        let decoder = VideoDecoder::timed(stream, &self.options, shared.time())?;
         Ok(decoder.with_layers(stream, &self.streams))
     }
 
@@ -532,8 +530,7 @@ impl Decoders {
             Some(PacketQueue::new(index, f64::from(stream.time_base)).ending_at(stream.end));
         match kind {
             TrackKind::Video => {
-                let (side, hardware) = (self.options.max_short_side, self.options.hardware);
-                let decoder = VideoDecoder::timed(stream, side, hardware, shared.time())?
+                let decoder = VideoDecoder::timed(stream, &self.options, shared.time())?
                     .with_layers(stream, &self.streams);
                 queue = self.video_queue(&decoder);
                 shared.update_info(|info| {

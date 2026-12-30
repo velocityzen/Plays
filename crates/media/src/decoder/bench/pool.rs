@@ -266,7 +266,9 @@ pub(super) fn record(bench: &str, mut record: Value) {
 
 /// Open a decoder, on the GPU if `hardware`; whether it is.
 pub(super) fn open(loaded: &Loaded, hardware: bool) -> (ffmpeg::decoder::Video, bool) {
-    let (decoder, on) = open_video(&loaded.parameters, hardware).unwrap();
+    let pool = crate::testing::resources().decoders;
+    let devices = hardware.then(|| pool.devices());
+    let (decoder, on) = open_video(&loaded.parameters, devices).unwrap();
     (decoder, on.is_some())
 }
 
@@ -1175,14 +1177,14 @@ fn decode_for_streaming(loaded: &Loaded, gpu: bool) -> (usize, Duration, Duratio
     let mut frames = 0;
     let (start, cpu) = (Instant::now(), cpu_time());
     if gpu {
-        let pool = decoders::pool::keeping_none();
+        let pool = decoders::pool::Pool::new(decoders::pool::Policy::NONE);
         let setup = decoders::Setup {
             time_base: loaded.time_base,
             frame_rate: loaded.fps,
             threads: decoders::Threads::of(&loaded.parameters, threads),
             set_up: |_| {},
         };
-        let mut decoder = decoders::Decoder::open(pool, &loaded.parameters, true, setup).unwrap();
+        let mut decoder = decoders::Decoder::open(&pool, &loaded.parameters, true, setup).unwrap();
         assert!(decoder.hardware().is_some(), "{} on the GPU", loaded.name);
         for packet in &loaded.packets {
             decoder.send(packet);
@@ -1196,7 +1198,7 @@ fn decode_for_streaming(loaded: &Loaded, gpu: bool) -> (usize, Duration, Duratio
         }
     } else {
         let opening = decoders::Opening {
-            hardware: false,
+            devices: None,
             threads: &|_| threads,
             set_up: &|_| {},
         };

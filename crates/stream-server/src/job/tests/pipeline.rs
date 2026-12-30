@@ -441,16 +441,14 @@ fn decoding_of(name: &str) -> (Decoding, Vec<Packet>) {
         .filter(|(stream, _)| stream.index() == index)
         .map(|(_, packet)| packet)
         .collect();
-    let pool = Box::leak(Box::new(decoders::pool::Pool::new(
-        decoders::pool::Policy::NONE,
-    )));
+    let pool = decoders::pool::Pool::new(decoders::pool::Policy::NONE);
     let setup = decoders::Setup {
         time_base,
         frame_rate: 25.0,
         threads: decoders::Threads::of(&parameters, 1),
         set_up: |_| {},
     };
-    let decoder = decoders::Decoder::open(pool, &parameters, false, setup).unwrap();
+    let decoder = decoders::Decoder::open(&pool, &parameters, false, setup).unwrap();
     let options = decoders::decoding::Options {
         max_ahead: 4,
         in_memory: true,

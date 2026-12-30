@@ -99,9 +99,8 @@ pub(super) fn get(url: &str) -> (u16, Vec<u8>) {
 /// What `url` serves over TLS, its server proven with `certificate`, as
 /// another Plays fetches it.
 pub(super) fn get_proven(url: &str, certificate: Option<&str>) -> Vec<u8> {
-    let certificate = certificate.expect("a certificate");
-    let _proven = ffmpeg_safe::Pinned::new(url, certificate);
-    let fetched = media::decoder::fetch_small(url, 16 << 20).unwrap();
+    assert!(certificate.is_some(), "a certificate");
+    let fetched = media::decoder::fetch_small(url, certificate, 16 << 20).unwrap();
     fetched.expect("a small file").body
 }
 

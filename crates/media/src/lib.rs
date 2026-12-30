@@ -38,7 +38,7 @@
 //! use media::nudge::Nudge;
 //! use media::picking::Wanted;
 //! use media::picture::SharedTone;
-//! use media::{AudioOutput, Effects, Player, PlayerOptions, Source, output};
+//! use media::{AudioOutput, Certificates, Effects, Player, PlayerOptions, Resources, Source, output};
 //!
 //! let mixer = output::mixer(Time::System);
 //! let mut output = AudioOutput::with_mixer(mixer.clone());
@@ -58,9 +58,11 @@
 //!     tone: SharedTone::default(),
 //!     filters: SharedFilters::default(),
 //!     prefetch: true,
+//!     certificates: Certificates::default(),
 //!     previews: false,
 //!     time: Time::System,
 //!     nudge: Nudge::default(),
+//!     resources: Resources::new(),
 //! };
 //! let source = Source::File("movie.mkv".into());
 //! let mut player = Player::open(source, Some(mixer), options);
@@ -78,6 +80,7 @@
 pub mod added;
 pub mod audio;
 pub mod canvas;
+mod certificates;
 pub mod chapters;
 pub mod clock;
 pub mod decoder;
@@ -106,6 +109,7 @@ pub mod probe;
 pub mod raw;
 #[cfg(any(target_os = "macos", test))]
 mod refreshes;
+mod resources;
 #[cfg(test)]
 #[path = "tests/mod_samples.rs"]
 mod samples;
@@ -132,6 +136,7 @@ pub mod videotoolbox;
 pub mod yuv;
 
 pub use audio::Mixer;
+pub use certificates::Certificates;
 pub use effects::{
     BAND_FREQUENCIES, BANDS, Bands, Effects, Equalizer, MAX_BAND_GAIN, MAX_VOLUME, PresetFormat,
 };
@@ -140,6 +145,7 @@ pub use orientation::Orientation;
 pub use output::AudioOutput;
 pub use picture::Picture;
 pub use player::{Player, PlayerOptions};
+pub use resources::{POLICY, Resources};
 pub use source::{Neighbors, Source};
 pub use tags::Tags;
 

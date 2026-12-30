@@ -19,9 +19,9 @@
 //! A [`Policy`] sets what the pool does. It can change at any time.
 
 use std::fmt;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, LazyLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -29,7 +29,7 @@ use ffmpeg::codec;
 use ffmpeg_next as ffmpeg;
 use parking_lot::{Condvar, Mutex};
 
-use crate::Hardware;
+use crate::{Devices, Hardware};
 
 /// Pixels a second the hardware decodes in all, as measured on an M4 Max:
 /// about 730 frames of 4K. A pool for real would learn it from what its
@@ -286,23 +286,18 @@ enum Job {
 
 /// Keeps decoders, and counts the ones that decode now.
 ///
-/// Most methods need a `'static` reference, because each decoder keeps a
-/// reference to its pool. Store the pool in a `static`, or leak it.
+/// Use one pool for the whole app, because all its decoders share the GPU. Each
+/// decoder keeps a reference to its pool.
 pub struct Pool {
     state: Arc<Mutex<State>>,
     admitted: Condvar,
     /// What the closing thread is sent; none where it couldn't start.
     closing: Option<Sender<Job>>,
+    /// What its decoders decode on.
+    devices: Devices,
     /// Rung as a background packet starts waiting, for tests to wait on.
     #[cfg(test)]
     waits: Condvar,
-}
-
-/// Returns a shared pool that keeps no decoders. Use it if you do not need a
-/// pool.
-pub fn keeping_none() -> &'static Pool {
-    static NONE: LazyLock<Pool> = LazyLock::new(|| Pool::new(Policy::NONE));
-    &NONE
 }
 
 /// Returns a new id for [`Pool::report_playing`]. Each id is unique in the
@@ -322,7 +317,7 @@ impl fmt::Debug for Pool {
 
 impl Pool {
     /// Creates an empty pool.
-    pub fn new(policy: Policy) -> Self {
+    pub fn new(policy: Policy) -> Arc<Self> {
         let state = Arc::new(Mutex::new(State {
             policy,
             idle: Vec::new(),
@@ -332,18 +327,24 @@ impl Pool {
             background: 0,
             waiting: 0,
         }));
-        Self {
+        Arc::new(Self {
             closing: start_closing(&state),
             state,
             admitted: Condvar::new(),
+            devices: Devices::default(),
             #[cfg(test)]
             waits: Condvar::new(),
-        }
+        })
+    }
+
+    /// Returns the devices of the decoders.
+    pub fn devices(&self) -> &Devices {
+        &self.devices
     }
 
     /// Changes the policy. The pool closes kept decoders that the new policy
     /// does not allow.
-    pub fn set_policy(&'static self, policy: Policy) {
+    pub fn set_policy(&self, policy: Policy) {
         let closed: Vec<_> = {
             let mut state = self.state.lock();
             state.policy = policy;
@@ -398,7 +399,7 @@ impl Pool {
 
     /// Closes all kept decoders, and waits until the separate thread has
     /// closed its decoders too.
-    pub fn drain(&'static self) {
+    pub fn drain(&self) {
         let idle = std::mem::take(&mut self.state.lock().idle);
         for idle in idle {
             self.close(idle.decoder, false, true);
@@ -416,7 +417,7 @@ impl Pool {
     /// `hardware` is the hardware that it uses. The pool keeps the decoder
     /// later only if this is not `None`. `key` identifies its stream.
     pub fn register(
-        &'static self,
+        self: &Arc<Self>,
         decoder: ffmpeg::decoder::Video,
         key: Key,
         hardware: Option<Hardware>,
@@ -428,7 +429,7 @@ impl Pool {
             state.note_open();
         }
         Pooled {
-            pool: self,
+            pool: Arc::clone(self),
             decoder: Some(decoder),
             key: hardware.map(|_| key),
             hardware,
@@ -440,7 +441,7 @@ impl Pool {
     /// Takes the newest kept decoder with this key.
     ///
     /// Returns `None` if there is none, or if the policy does not allow reuse.
-    pub fn take(&'static self, key: &Key) -> Option<Pooled> {
+    pub fn take(self: &Arc<Self>, key: &Key) -> Option<Pooled> {
         let mut state = self.state.lock();
         if !state.policy.reuse {
             return None;
@@ -450,7 +451,7 @@ impl Pool {
         state.stats.reused += 1;
         state.active += 1;
         Some(Pooled {
-            pool: self,
+            pool: Arc::clone(self),
             decoder: Some(idle.decoder),
             key: Some(idle.key),
             hardware: Some(idle.hardware),
@@ -461,7 +462,7 @@ impl Pool {
 
     /// Take back a decoder let go of: kept, or closed.
     fn give_back(
-        &'static self,
+        &self,
         decoder: ffmpeg::decoder::Video,
         kept: Option<(Key, Hardware)>,
         spoiled: bool,
@@ -473,7 +474,7 @@ impl Pool {
     /// let go of: a flush on VideoToolbox waits for the frames in flight,
     /// and every decoder decoding takes the lock for each.
     fn give_back_resting(
-        &'static self,
+        &self,
         mut decoder: ffmpeg::decoder::Video,
         kept: Option<(Key, Hardware)>,
         spoiled: bool,
@@ -522,7 +523,7 @@ impl Pool {
     }
 
     /// Have the closing thread look again at when those kept are due.
-    fn look(&'static self) {
+    fn look(&self) {
         if let Some(sender) = &self.closing {
             let _ = sender.send(Job::Look);
         }
@@ -530,7 +531,7 @@ impl Pool {
 
     /// Close `decoder`: on the closing thread if `apart`, else here, timed.
     /// `counted` where it's on the GPU.
-    fn close(&'static self, decoder: ffmpeg::decoder::Video, apart: bool, counted: bool) {
+    fn close(&self, decoder: ffmpeg::decoder::Video, apart: bool, counted: bool) {
         if counted {
             self.state.lock().stats.closed += 1;
         }
@@ -581,7 +582,7 @@ impl Pool {
 
     /// Waits until the policy allows the background to decode a packet. Keep
     /// the permit until the packet is decoded.
-    pub fn admit(&'static self) -> Permit {
+    pub fn admit(self: &Arc<Self>) -> Permit {
         let mut state = self.state.lock();
         let started = Instant::now();
         let mut waited = false;
@@ -615,7 +616,7 @@ impl Pool {
 
     /// Room for a background packet at `now`, where the policy leaves it
     /// any.
-    fn admitted(&'static self, state: &mut State, now: Instant) -> Option<Permit> {
+    fn admitted(self: &Arc<Self>, state: &mut State, now: Instant) -> Option<Permit> {
         let most = match state.policy.admission {
             Admission::Free => usize::MAX,
             Admission::Cap(most) => most.max(1),
@@ -632,7 +633,9 @@ impl Pool {
         };
         (state.background < most).then(|| {
             state.background += 1;
-            Permit { pool: self }
+            Permit {
+                pool: Arc::clone(self),
+            }
         })
     }
 }
@@ -661,7 +664,7 @@ fn share(state: &mut State, now: Instant) -> f64 {
 /// When this value is dropped, the decoder returns to the pool, which keeps or
 /// closes it.
 pub struct Pooled {
-    pool: &'static Pool,
+    pool: Arc<Pool>,
     decoder: Option<ffmpeg::decoder::Video>,
     /// Its key, where it decodes on the GPU and may be kept.
     key: Option<Key>,
@@ -718,7 +721,7 @@ impl Drop for Pooled {
 /// The permission to decode one packet in the background. It counts against
 /// the limit until it is dropped.
 pub struct Permit {
-    pool: &'static Pool,
+    pool: Arc<Pool>,
 }
 
 impl Drop for Permit {

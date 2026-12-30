@@ -19,7 +19,7 @@ use gpui::{YuvColor, YuvFrame, YuvLayout, YuvTransfer};
 use super::decoder::output_size;
 use super::details::matrix;
 use super::raw::{ForGpu, Kept};
-use super::{dovi, hdr, picture, still};
+use super::{dovi, hdr, still};
 use ffmpeg_safe::Colors;
 
 /// A frame as planes that gpui can draw.
@@ -152,7 +152,6 @@ impl YuvConverter {
             return None;
         }
         samples(frame.format())?;
-        picture::offer(hdr::offered(frame, false));
         let size = output_size(
             frame.width(),
             frame.height(),

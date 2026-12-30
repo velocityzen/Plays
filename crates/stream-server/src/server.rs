@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 
 use ::hdr::ToneMapping;
 use ::subtitles::SubtitleStyle;
-use decoders::pool::{self, Pool};
+use decoders::pool::Pool;
 use effects::Effects;
 use filters::Filters;
 use network::lock;
@@ -23,6 +23,7 @@ use network::lock;
 use network::sync::Watched;
 
 use crate::adjust::Adjustments;
+use crate::encode::Encoders;
 use crate::http::{self, Body, Request, Response};
 use crate::job::{self, Live, Media, Vod};
 use crate::listening::{Kept, Places, Told, listen, local_address};
@@ -109,9 +110,13 @@ pub struct CastRequest {
     /// The pool that supplies the video decoders for re-encoding.
     ///
     /// The decoders use the GPU if it can decode the video. Give the pool of a
-    /// video player here to share its decoders. The default pool keeps no
-    /// decoders.
-    pub decoders: &'static Pool,
+    /// video player here to share its decoders. With `None`, the server makes
+    /// a pool that keeps no decoders each time it needs one.
+    pub decoders: Option<Arc<Pool>>,
+    /// The hardware encoders for re-encoding.
+    ///
+    /// Give the same value to all casts and clips of an app. See [`Encoders`].
+    pub encoders: Arc<Encoders>,
 }
 
 impl CastRequest {
@@ -135,7 +140,8 @@ impl CastRequest {
             tone: ToneMapping::default(),
             filters: Filters::default(),
             text: None,
-            decoders: pool::keeping_none(),
+            decoders: None,
+            encoders: Arc::default(),
         }
     }
 }
@@ -307,7 +313,7 @@ impl Server {
         let versions = versions(&info, &request, &plan, cuts.is_some());
         let variants = std::iter::once(&plan)
             .chain(&versions)
-            .map(|plan| playlist::variant(input, &info, plan))
+            .map(|plan| playlist::variant(input, &info, plan, &request.encoders))
             .collect();
         let hvcc = hvcc::of_copied(input, &plan);
         drop(opened);
@@ -332,7 +338,7 @@ impl Server {
                 hvcc,
                 text: text.clone(),
                 subtitle_style: subtitle_style.clone(),
-                decoders: request.decoders,
+                decoders: request.decoders.clone(),
             })
         };
         // Versions re-encode the video, which has no record to add.

@@ -504,9 +504,13 @@ fn an_hdr_buffer_as_drawn_is_its_own_surface() {
         .unwrap();
     assert_eq!(surface.buffer().as_concrete_TypeRef(), raw);
     // Drawn by the gamma handed over with it.
-    let (drawn, look) = surface.for_drawing(hdr::ToneMapping::default());
+    let bent = Look {
+        gamma: [1.25, 0.8],
+        ..Look::default()
+    };
+    let (drawn, look) = surface.for_drawing(bent);
     assert_eq!(drawn.as_concrete_TypeRef(), raw);
-    assert_eq!(look.gamma, surface.gamma());
+    assert_eq!(look.gamma, bent.gamma_of(surface.hdr));
     let smaller = converter
         .convert_buffer(&frame, (raw, Holder::Decoder), 8, 8)
         .unwrap();
@@ -828,7 +832,7 @@ fn a_buffer_handed_on_twice_keeps_the_values_of_each() {
             assert_ne!(look(&second).reshaping, as_handed.reshaping);
             let tone = hdr::ToneMapping::default();
             let mut drawing = drawing((16, 16));
-            let mut drawn = |surface| drawn_as(&mut drawing, &[surface], (16, 16), tone);
+            let mut drawn = |surface| drawn_as(&mut drawing, &[surface], (16, 16), toned(tone));
             assert_ne!(drawn(&first), drawn(&second), "drawn by the same");
         }
     }
@@ -856,7 +860,7 @@ pub fn shown(surface: &Surface, (width, height): (u32, u32)) -> Vec<[f32; 3]> {
         point(px(0.), px(0.)),
         size(px(width as f32), px(height as f32)),
     );
-    let (buffer, look) = surface.for_drawing(hdr::ToneMapping::default());
+    let (buffer, look) = surface.for_drawing(Look::default());
     drawing((width, height))
         .draw(&[(bounds, buffer, look)])
         .into_iter()
@@ -883,15 +887,23 @@ fn drawn_by(
         own: false,
         curve: hdr::ToneCurve::Reinhard,
     };
-    drawn_as(drawing, surfaces, size, reinhard)
+    drawn_as(drawing, surfaces, size, toned(reinhard))
 }
 
-/// As `drawn_by`, tone mapped as `tone` says.
+/// The look with `tone`, no gamma bent.
+pub(super) fn toned(tone: hdr::ToneMapping) -> Look {
+    Look {
+        tone,
+        ..Look::default()
+    }
+}
+
+/// As `drawn_by`, as `look` says.
 pub(super) fn drawn_as(
     drawing: &mut gpui::OffscreenSurfaces,
     surfaces: &[&Surface],
     (width, height): (u32, u32),
-    tone: hdr::ToneMapping,
+    look: Look,
 ) -> Vec<[f32; 3]> {
     use gpui::{Bounds, point, px, size};
 
@@ -907,11 +919,11 @@ pub(super) fn drawn_as(
                 point(px((at as u32 * width) as f32), px(0.)),
                 size(px(width as f32), px(height as f32)),
             );
-            let (buffer, look) = surface.for_drawing(tone);
+            let (buffer, look) = surface.for_drawing(look);
             (bounds, buffer, look)
         })
         .collect();
-    let gamma = picture::gamma(true);
+    let gamma = look.gamma_of(true);
     // Undoing the gamma it's drawn with, then extended sRGB's curve.
     let light = |drawn: f32| {
         let encoded = drawn.abs().powf(gamma);
@@ -1067,10 +1079,10 @@ fn upscaled(
 ) -> Vec<[f32; 4]> {
     use gpui::{Bounds, point, px, size};
 
-    let (buffer, look) = surface.for_drawing(hdr::ToneMapping {
+    let (buffer, look) = surface.for_drawing(toned(hdr::ToneMapping {
         own: false,
         curve: hdr::ToneCurve::Reinhard,
-    });
+    }));
     let bounds = Bounds::new(
         point(px(0.), px(0.)),
         size(px(width as f32), px(height as f32)),
@@ -1318,14 +1330,14 @@ fn a_surface_is_drawn_by_how_its_handed_over_its_buffer_written_to_never() {
     let frame = numbered_shot((16, 8));
     let surface = Converter::new().unwrap().upload(&frame, 16, 8).unwrap();
     let before = attachments(surface.buffer());
-    let tone = |own, curve| hdr::ToneMapping { own, curve };
+    let tone = |own, curve| toned(hdr::ToneMapping { own, curve });
     let (buffer, own) = surface.for_drawing(tone(true, hdr::ToneCurve::Bt2390));
     assert_eq!(
         buffer.as_concrete_TypeRef(),
         surface.buffer().as_concrete_TypeRef()
     );
     assert!(own.shot_curve.is_some(), "its shot's curve");
-    assert_eq!(own.gamma, surface.gamma());
+    assert_eq!(own.gamma, 1.);
     let (_, plays) = surface.for_drawing(tone(false, hdr::ToneCurve::Bt2390));
     assert_eq!((plays.scene_curve, plays.shot_curve), (None, None));
     let bt2390 = hdr::ToneCurve::Bt2390;
@@ -1338,7 +1350,7 @@ fn a_surface_is_drawn_by_how_its_handed_over_its_buffer_written_to_never() {
     // Drawn by them, on an SDR screen: Plays' curve isn't the shot's.
     let at = (16, 8);
     let mut drawing = gpui::OffscreenSurfaces::new(size(DevicePixels(16), DevicePixels(8)), 1.);
-    let mut drawn = |tone| drawn_as(&mut drawing, &[&surface], at, tone);
+    let mut drawn = |look| drawn_as(&mut drawing, &[&surface], at, look);
     let by_own = drawn(tone(true, hdr::ToneCurve::Reinhard));
     assert_ne!(by_own, drawn(tone(false, hdr::ToneCurve::Reinhard)));
     assert_eq!(
@@ -1347,24 +1359,23 @@ fn a_surface_is_drawn_by_how_its_handed_over_its_buffer_written_to_never() {
         "the shot's"
     );
     // And by the gamma handed over with it.
-    let bent = picture::Look {
+    let plain = tone(false, hdr::ToneCurve::Reinhard);
+    let bent = Look {
         gamma: [1., 2.],
-        tone: tone(false, hdr::ToneCurve::Reinhard),
+        ..plain
     };
-    let (_, look) = picture::with_look(bent, || surface.for_drawing(bent.tone));
+    let (_, look) = surface.for_drawing(bent);
     assert_eq!(look.gamma, 2.);
-    let by_gamma = picture::with_look(bent, || drawn(bent.tone));
-    assert_ne!(by_gamma, drawn(bent.tone), "its gamma");
+    assert_ne!(drawn(bent), drawn(plain), "its gamma");
     // An SDR surface's too.
     let sdr = Converter::new()
         .unwrap()
         .upload(&planar_8_bit(16, 8), 16, 8)
         .unwrap();
-    let bent = picture::Look {
+    let bent = Look {
         gamma: [2., 1.],
-        ..bent
+        ..plain
     };
-    let mut drawn = |tone| drawn_as(&mut drawing, &[&sdr], at, tone);
-    let by_gamma = picture::with_look(bent, || drawn(bent.tone));
-    assert_ne!(by_gamma, drawn(bent.tone), "an SDR surface's gamma");
+    let mut drawn = |look| drawn_as(&mut drawing, &[&sdr], at, look);
+    assert_ne!(drawn(bent), drawn(plain), "an SDR surface's gamma");
 }

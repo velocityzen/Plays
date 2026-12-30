@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use gpui::{App, Task};
 
-use media::decoder::pool;
+use crate::resources::Resources;
 use media::frame_cache::FrameCache;
 
 /// Returns the frame caches of all players. A cache that several players share
@@ -34,11 +34,12 @@ pub fn frame_caches(cx: &App) -> Vec<Arc<FrameCache>> {
 /// GPU. Keep or detach the task, because dropping it cancels the work.
 pub fn clear(cx: &mut App) -> Task<()> {
     let caches = frame_caches(cx);
+    let decoders = Resources::of(cx).media.decoders.clone();
     cx.background_executor().spawn(async move {
         for cache in caches {
             cache.clear();
         }
-        pool::global().drain();
+        decoders.drain();
     })
 }
 

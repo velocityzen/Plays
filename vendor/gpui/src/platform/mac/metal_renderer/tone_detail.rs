@@ -115,6 +115,8 @@ impl MetalRenderer {
                 &surface.look,
                 self.edr_headroom,
                 self.screen_primaries,
+                // Read before its colors are squeezed.
+                false,
             );
             if params.tone_detail() <= 0. {
                 continue;

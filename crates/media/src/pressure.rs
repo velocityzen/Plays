@@ -2,11 +2,13 @@
 //!
 //! Memory pressure tells how much the system needs memory back from programs.
 //! The frame caches keep fewer frames when it is high. See
-//! [`frame_cache::pressure`](crate::frame_cache::pressure). macOS reports it
+//! [`Files::set_pressure`]. macOS reports it
 //! through a dispatch source, and Linux through PSI (pressure stall
 //! information) if its kernel supports that.
 
-use super::frame_cache::Pressure;
+use std::sync::Arc;
+
+use super::frame_cache::{Files, Pressure};
 
 #[cfg(target_os = "linux")]
 #[path = "pressure+linux.rs"]
@@ -16,10 +18,10 @@ mod os;
 mod os;
 
 /// Starts to follow the memory pressure of the system, and passes each change
-/// to the frame caches. It continues for as long as the program runs, so call
-/// it once.
-pub fn watch() {
-    os::watch();
+/// to `files`. It continues for as long as the program runs, so call it once for
+/// each value.
+pub fn watch(files: Arc<Files>) {
+    os::watch(files);
 }
 
 /// Converts the `data` of a dispatch source for memory pressure on macOS.

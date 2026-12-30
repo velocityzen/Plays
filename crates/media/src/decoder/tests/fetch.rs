@@ -29,7 +29,7 @@ fn folder(name: &str, body: &[u8]) -> PathBuf {
 /// The file at `url`, as Plays fetches one; none if it is read past
 /// `LIMIT`.
 fn fetched(url: &str, options: Dictionary) -> Option<Vec<u8>> {
-    let fetched = fetch(url, options, LIMIT, || false).unwrap();
+    let fetched = fetch(url, None, options, LIMIT, || false).unwrap();
     fetched.map(|fetched| fetched.body)
 }
 
@@ -116,7 +116,7 @@ fn a_file_of_a_length_goes_on_where_it_broke_off() {
 #[test]
 fn a_file_of_a_length_broken_off_for_good_isnt_whole() {
     let (url, server) = served_in(&[[0, LONG / 2]]);
-    let got = fetch(&url, Dictionary::new(), LIMIT, || false);
+    let got = fetch(&url, None, Dictionary::new(), LIMIT, || false);
     assert!(got.is_err(), "half of it isn't taken for all of it");
     server.join().unwrap();
 }

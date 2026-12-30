@@ -15,7 +15,8 @@ use ffmpeg_next as ffmpeg;
 use gpui::RenderImage;
 
 use super::rational;
-use crate::{dovi, hdr, picture};
+use crate::picture::{self, Look};
+use crate::{dovi, hdr};
 use ffmpeg_safe::Colors;
 
 /// What a frame is converted to before it becomes BGRA.
@@ -48,13 +49,14 @@ pub(crate) struct Scaler {
     tone_mapper: Option<hdr::ToneMapper>,
 }
 
-/// Convert a decoded frame to a BGRA image gpui can draw.
+/// Convert a decoded frame to a BGRA image gpui can draw, as `look` says.
 pub(super) fn convert(
     scaler: &mut Option<Scaler>,
     max_short_side: Option<u32>,
     frame: &frame::Video,
+    look: Look,
 ) -> Result<Arc<RenderImage>> {
-    let (width, height, pixels) = convert_pixels(scaler, max_short_side, frame)?;
+    let (width, height, pixels) = convert_pixels(scaler, max_short_side, frame, look)?;
     // gpui reads image bytes as BGRA, which is exactly what we converted to.
     let buffer = image::RgbaImage::from_raw(width, height, pixels)
         .ok_or_else(|| anyhow!("frame buffer has the wrong size"))?;
@@ -74,11 +76,13 @@ fn scaling_flags(frame: &frame::Video, light: Light) -> scaling::Flags {
 
 /// Convert a decoded frame to tightly packed BGRA for an SDR screen, its
 /// width and height and its pixels: corrected for non-square pixels,
-/// scaled down to `max_short_side`, HDR tone mapped, with the gamma set.
+/// scaled down to `max_short_side`, HDR tone mapped, bent by the gamma, both
+/// as `look` says.
 pub(crate) fn convert_pixels(
     scaler: &mut Option<Scaler>,
     max_short_side: Option<u32>,
     frame: &frame::Video,
+    look: Look,
 ) -> Result<(u32, u32, Vec<u8>)> {
     let reshaping = dovi::reshaping(frame);
     let light = match (&reshaping, hdr::Transfer::of(frame)) {
@@ -111,8 +115,6 @@ pub(crate) fn convert_pixels(
         tone_mapper,
         ..
     } = scaler.insert(made);
-    let gamma = picture::gamma(light != Light::Sdr);
-    picture::offer(hdr::offered(frame, reshaping.is_some()));
     let pixels = match tone_mapper {
         Some(mapper) => tone_mapped(
             mapper,
@@ -120,9 +122,9 @@ pub(crate) fn convert_pixels(
             frame,
             reshaping.as_ref(),
             size,
-            gamma,
+            look,
         )?,
-        None => sdr_pixels(context, frame, size, gamma)?,
+        None => sdr_pixels(context, frame, size, look.gamma_of(false))?,
     };
     Ok((size.0, size.1, pixels))
 }
@@ -190,25 +192,27 @@ fn sdr_pixels(
 }
 
 /// An HDR `frame` scaled with `context` into `output`'s 16-bit samples,
-/// `width` x `height`, and tone mapped with `mapper` to BGRA, bent by
-/// `gamma`: reshaped first where it's Dolby Vision, as `reshaping` says.
+/// `width` x `height`, and tone mapped with `mapper` to BGRA, as `look`
+/// says: reshaped first where it's Dolby Vision, as `reshaping` says.
 fn tone_mapped(
     mapper: &mut hdr::ToneMapper,
     (context, output): (&mut scaling::Context, &mut frame::Video),
     frame: &frame::Video,
     reshaping: Option<&dovi::Reshaping>,
     (width, height): (u32, u32),
-    gamma: f32,
+    look: Look,
 ) -> Result<Vec<u8>> {
-    mapper.set_gamma(gamma);
+    mapper.set_gamma(look.gamma_of(true));
     mapper.set_peak(match reshaping {
         Some(reshaping) => reshaping.peak_nits(),
         None => hdr::peak_nits(frame),
     });
-    let curve = reshaping.is_none().then(|| hdr::scene_curve(frame));
+    let curve = reshaping
+        .is_none()
+        .then(|| hdr::scene_curve(frame, look.tone));
     mapper.set_curve(curve.flatten().as_ref());
-    mapper.set_shot_curve(hdr::shot_curve(frame).as_ref());
-    mapper.set_tone_curve(picture::tone_mapping().curve);
+    mapper.set_shot_curve(hdr::shot_curve(frame, look.tone).as_ref());
+    mapper.set_tone_curve(look.tone.curve);
     context.run(frame, output)?;
     let plane = |index| ffmpeg_safe::plane(output, index).context("a scaled plane is missing");
     Ok(match reshaping {

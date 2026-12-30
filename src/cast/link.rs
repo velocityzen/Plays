@@ -32,9 +32,9 @@ use super::target::{
     Subtitles, Target,
 };
 use crate::hooks::{Unhooked, changed};
+use crate::resources::Resources;
 use crate::settings::SubtitleStyle;
 use crate::time::Seconds;
-use media::decoder::pool;
 use media::framing;
 use media::hdr::ToneMapping;
 use media::loudness::Measured;
@@ -88,6 +88,9 @@ pub struct Request {
     /// It stays the same for all files that the block plays. Another Plays
     /// uses it to play them all in the same place.
     pub cast_id: String,
+    /// The decoders and the encoders that the cast shares with playback and
+    /// with other casts.
+    pub resources: Resources,
 }
 
 /// The changes that a block makes to its media, such as delays and picture
@@ -850,7 +853,8 @@ impl Item {
             video: request.video,
             audio: request.audio,
             // Casting shares decoders and room on the GPU with playback.
-            decoders: pool::global(),
+            decoders: Some(request.resources.media.decoders),
+            encoders: request.resources.encoders,
             ..CastRequest::new(request.source, profile.clone())
         });
         let cast = server

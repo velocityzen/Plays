@@ -431,7 +431,7 @@ impl PreviewView {
         };
         let mut subtitles = self.parts().subtitles.borrow_mut();
         subtitles.show(&cues, self, &video_view(video));
-        let (image_buffer, look) = shown.feed.for_drawing(&shown.frame, shown.tone);
+        let (image_buffer, look) = shown.feed.for_drawing(&shown.frame, shown.look);
         video.show(
             picture,
             image_buffer,

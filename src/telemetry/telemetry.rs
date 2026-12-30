@@ -13,7 +13,7 @@ use stream_server::Load;
 use super::process::{self, Usage};
 use crate::audio::AudioEngine;
 use crate::cast::Casting;
-use media::decoder::pool;
+use crate::resources::Resources;
 use media::frame_cache::FrameCache;
 use media::player::PlaybackStats;
 
@@ -205,7 +205,7 @@ pub fn read(usage: Usage, before: Option<&Usage>, cx: &App) -> Facts {
             preview,
         });
     }
-    let pool = pool::global();
+    let pool = &Resources::of(cx).media.decoders;
     let (at_work, kept) = pool.counts();
     let cpu = before.and_then(|before| {
         let own = process::cores((before.at, before.cpu), (usage.at, usage.cpu))?;

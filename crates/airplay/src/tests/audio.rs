@@ -191,8 +191,8 @@ fn buffered_comes_before_realtime_of_each_format_listed() {
 }
 
 /// A follower's clock identity.
-fn me() -> ptp::ClockId {
-    ptp::clock_id("02:00:00:00:00:99").unwrap()
+fn me() -> crate::ptp::ClockId {
+    crate::ptp::clock_id("02:00:00:00:00:99").unwrap()
 }
 
 /// A speaker that lists `realtime` and `buffered` formats, its PTP clock

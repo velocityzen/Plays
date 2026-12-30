@@ -25,6 +25,7 @@ use url::Url;
 
 use super::fetch::Connection;
 use super::segments::{Ffmpeg, Files, Network};
+use crate::certificates::Certificates;
 use crate::source::Source;
 
 /// A playlist longer than this isn't read.
@@ -57,10 +58,11 @@ impl Reach {
         }
     }
 
-    /// Returns the reader for the playlists, segments and keys of the stream.
-    pub fn network(self) -> Arc<dyn Network> {
+    /// Returns the reader for the playlists, segments and keys of the stream,
+    /// whose servers prove their identity with `certificates`.
+    pub fn network(self, certificates: &Certificates) -> Arc<dyn Network> {
         match self {
-            Self::Network => Arc::new(Ffmpeg),
+            Self::Network => Arc::new(Ffmpeg(certificates.clone())),
             Self::Files => Arc::new(Files),
         }
     }
@@ -81,15 +83,18 @@ impl Reach {
 
 /// The master playlist of `source`, if it is an HLS stream, and what it
 /// reaches: as its server or file lists it, or one listing it alone where
-/// it is a media playlist. Network reads give up once `stop` says so.
+/// it is a media playlist. Its server proves itself with one of the
+/// `certificates` where it's there. Network reads give up once `stop` says so.
 pub(super) fn read(
     source: &Source,
+    certificates: &Certificates,
     stop: impl Fn() -> bool,
 ) -> Result<Option<(hls::Master, Reach)>> {
     let master = match source {
         Source::File(path) => read_file(source, path)?.map(|master| (master, Reach::Files)),
         Source::Url(location) => {
-            read_url(source, location, stop)?.map(|master| (master, Reach::Network))
+            let certificate = certificates.of(location);
+            read_url(source, location, certificate, stop)?.map(|master| (master, Reach::Network))
         }
     };
     Ok(master)
@@ -145,6 +150,7 @@ fn is_hls(text: &str) -> bool {
 fn read_url(
     source: &Source,
     location: &str,
+    certificate: Option<&str>,
     stop: impl Fn() -> bool,
 ) -> Result<Option<hls::Master>> {
     let Some(url) = Url::parse(location)
@@ -156,9 +162,9 @@ fn read_url(
     if names_media(&url) {
         return Ok(None);
     }
-    let mut connection =
-        Connection::open(location.as_bytes(), ffmpeg_safe::network_options(), stop)
-            .with_context(|| format!("could not open {source}"))?;
+    let options = ffmpeg_safe::network_options();
+    let mut connection = Connection::open(location.as_bytes(), certificate, options, stop)
+        .with_context(|| format!("could not open {source}"))?;
     let typed = connection
         .mime_type()
         .is_some_and(|kind| is_playlist_type(&kind));

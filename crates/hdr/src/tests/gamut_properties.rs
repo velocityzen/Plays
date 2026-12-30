@@ -33,7 +33,7 @@ fn color_in(tc: &TestCase, from: Gamut) -> [f32; 3] {
 #[hegel::test]
 fn a_squeeze_keeps_a_colors_intensity_and_hue_and_takes_chroma_from_it(tc: TestCase) {
     let (from, screen) = (gamut(&tc), screen(&tc));
-    let Some(squeeze) = GamutSqueeze::of(from, screen) else {
+    let Some(squeeze) = GamutSqueeze::new(from, screen) else {
         return;
     };
     let rgb = color_in(&tc, from);
@@ -53,7 +53,7 @@ fn a_squeeze_keeps_a_colors_intensity_and_hue_and_takes_chroma_from_it(tc: TestC
 #[hegel::test]
 fn more_chroma_is_never_squeezed_to_less(tc: TestCase) {
     let (from, screen) = (gamut(&tc), screen(&tc));
-    let Some(squeeze) = GamutSqueeze::of(from, screen) else {
+    let Some(squeeze) = GamutSqueeze::new(from, screen) else {
         return;
     };
     let rgb = color_in(&tc, from);
@@ -75,7 +75,7 @@ fn more_chroma_is_never_squeezed_to_less(tc: TestCase) {
 #[hegel::test]
 fn a_color_of_the_mastering_displays_gamut_comes_into_the_screens(tc: TestCase) {
     let (from, screen) = (gamut(&tc), screen(&tc));
-    let Some(squeeze) = GamutSqueeze::of(from, screen) else {
+    let Some(squeeze) = GamutSqueeze::new(from, screen) else {
         return;
     };
     // Between black's PQ signal and a fifth's, the screen's edge is close
@@ -93,7 +93,7 @@ fn a_color_of_the_mastering_displays_gamut_comes_into_the_screens(tc: TestCase) 
 #[hegel::test]
 fn a_protected_color_is_one_a_squeeze_leaves(tc: TestCase) {
     let from = gamut(&tc);
-    let Some(squeeze) = GamutSqueeze::of(from, Primaries::Bt709) else {
+    let Some(squeeze) = GamutSqueeze::new(from, Primaries::Bt709) else {
         return;
     };
     // A color whose dimmest channel has at least the protected share of

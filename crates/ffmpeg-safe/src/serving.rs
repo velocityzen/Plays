@@ -17,8 +17,8 @@ use ffmpeg_next::util::error::{EINVAL, EIO, ENOMEM};
 use ffmpeg_next::util::interrupt;
 use ffmpeg_next::{Dictionary, Error, ffi};
 
-use crate::input::open_context;
-use crate::pinned::pinned;
+use crate::input::{network_options, open_context};
+use crate::pinned::Pinned;
 
 /// A source of bytes that FFmpeg reads in place of an address.
 pub type Reader = Box<dyn Read + Send>;
@@ -68,6 +68,9 @@ type Close = unsafe extern "C" fn(*mut ffi::AVFormatContext, *mut ffi::AVIOConte
 /// FFmpeg's own open.
 struct Server {
     serve: Mutex<Serve>,
+    /// The address of a server that no authority signed, and its
+    /// certificate.
+    pinned: Option<(CString, Pinned)>,
     interrupt: Mutex<Box<dyn FnMut() -> bool + Send>>,
     /// FFmpeg's open and close, as the input had them.
     open: Open,
@@ -96,9 +99,7 @@ fn locked<T: ?Sized>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// `interrupt` and `serve` until it is dropped.
 ///
 /// This function turns off the options `http_persistent` and `http_multiple`,
-/// because they work only with connections that FFmpeg opened itself. If
-/// `serve` returns `None` for an address with a [`Pinned`](crate::Pinned)
-/// certificate, the server must prove its identity with that certificate.
+/// because they work only with connections that FFmpeg opened itself.
 ///
 /// If `serve` or a reader panics, the open or the read fails with an
 /// input/output error.
@@ -111,13 +112,40 @@ fn locked<T: ?Sized>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub fn input_stream_serving(
     url: &str,
     mut interrupt: impl FnMut() -> bool + Send + 'static,
-    mut options: Dictionary<'_>,
+    options: Dictionary<'_>,
     serve: Serve,
 ) -> Result<Input, Error> {
     if interrupt() {
         return Err(Error::Exit);
     }
     let address = CString::new(url).map_err(|_| Error::InvalidData)?;
+    open(&address, None, Box::new(interrupt), options, serve)
+}
+
+/// Open the network stream at `address`, whose server proves itself with
+/// `certificate`; FFmpeg opens the other addresses its stream refers to as
+/// ever.
+pub(crate) fn input_pinned(
+    address: &CStr,
+    certificate: &str,
+    interrupt: impl FnMut() -> bool + Send + 'static,
+) -> Result<Input, Error> {
+    let pinned = (address.to_owned(), Pinned::new(certificate)?);
+    let serve = Box::new(|_: &str, _: &[(String, String)]| None);
+    let interrupt = Box::new(interrupt);
+    open(address, Some(pinned), interrupt, network_options(), serve)
+}
+
+/// Open the stream at `address`, the server of the address in `pinned`
+/// proving itself with the certificate there, and `serve` asked first for
+/// every address.
+fn open(
+    address: &CStr,
+    pinned: Option<(CString, Pinned)>,
+    interrupt: Box<dyn FnMut() -> bool + Send>,
+    mut options: Dictionary<'_>,
+    serve: Serve,
+) -> Result<Input, Error> {
     options.set("http_persistent", "0");
     options.set("http_multiple", "0");
     // SAFETY: making a context has no preconditions. Null means it failed.
@@ -135,7 +163,8 @@ pub fn input_stream_serving(
     };
     let server = Arc::new(Server {
         serve: Mutex::new(serve),
-        interrupt: Mutex::new(Box::new(interrupt)),
+        pinned,
+        interrupt: Mutex::new(interrupt),
         open,
         close,
         served: Mutex::new(HashSet::new()),
@@ -154,7 +183,7 @@ pub fn input_stream_serving(
         (*context).io_close2 = Some(close_served);
     }
     // SAFETY: the context is ours, made above and not yet open.
-    unsafe { open_context(context, &address, options, stops) }
+    unsafe { open_context(context, address, options, stops) }
 }
 
 /// The open an input served by `input_stream_serving` makes: a reader of
@@ -195,10 +224,11 @@ unsafe extern "C" fn open_served(
         // SAFETY: as FFmpeg called this, so this calls its own, or one that
         // stands in for it. The address is null or nul-terminated.
         return unsafe {
-            let pin = (!url.is_null()).then(|| pinned(CStr::from_ptr(url).to_bytes()));
-            match pin.flatten() {
-                Some(pin) => pin.open(context, connection, url, flags, options),
-                None => (server.open)(context, connection, url, flags, options),
+            match &server.pinned {
+                Some((at, pinned)) if !url.is_null() && CStr::from_ptr(url) == &**at => {
+                    pinned.open(context, connection, url, flags, options)
+                }
+                _ => (server.open)(context, connection, url, flags, options),
             }
         };
     };

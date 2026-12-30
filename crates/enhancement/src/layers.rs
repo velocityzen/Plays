@@ -151,7 +151,7 @@ impl Layers {
         let (decoder, _) = decoders::open(
             &parameters,
             Opening {
-                hardware: false,
+                devices: None,
                 threads: &|_| threads,
                 set_up: &|_| {},
             },

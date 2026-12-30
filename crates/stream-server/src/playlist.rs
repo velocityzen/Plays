@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 use std::fmt::Write;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
 use ffmpeg::codec;
 use ffmpeg::codec::Id;
@@ -15,7 +15,7 @@ use ffmpeg::format::context::Input;
 use ffmpeg_next as ffmpeg;
 use network::lock;
 
-use crate::encode::{Colors, VideoEncoder, VideoSettings};
+use crate::encode::{Colors, Encoders, VideoEncoder, VideoSettings};
 use crate::job::LiveWindow;
 use crate::media::MediaInfo;
 use crate::plan::{AudioPlan, Plan, VideoPlan};
@@ -371,7 +371,7 @@ fn copied_video(
 
 /// What an encoded video's codec name is found by: its encoder, codec,
 /// size, depth, bit rate and frame rate.
-type Encoding = (
+pub(crate) type Encoding = (
     &'static str,
     VideoCodec,
     (u32, u32),
@@ -384,37 +384,40 @@ type Encoding = (
 /// forgotten all at once past it.
 const MAX_NAMED: usize = 64;
 
-/// The encoded codecs' names found so far.
-fn named_codecs() -> &'static Mutex<HashMap<Encoding, String>> {
-    static NAMED: OnceLock<Mutex<HashMap<Encoding, String>>> = OnceLock::new();
-    NAMED.get_or_init(Mutex::default)
+/// The names of the encoded codecs found so far, by what they were encoded
+/// as.
+#[derive(Debug)]
+pub(crate) struct Names<K = Encoding>(Mutex<HashMap<K, String>>);
+
+impl<K> Default for Names<K> {
+    fn default() -> Self {
+        Self(Mutex::default())
+    }
 }
 
-/// What `key` is named, as `names` has it, or as `name` names it, and
-/// kept, if it does: looked for without `names` held, which it's kept in
-/// no more than `MAX_NAMED` of.
-fn named<K: std::hash::Hash + Eq>(
-    names: &Mutex<HashMap<K, String>>,
-    key: K,
-    name: impl FnOnce() -> Option<String>,
-) -> Option<String> {
-    if let Some(named) = lock(names).get(&key) {
-        return Some(named.clone());
+impl<K: std::hash::Hash + Eq> Names<K> {
+    /// What `key` is named, as kept, or as `name` names it, and kept, if it
+    /// does: looked for without the names held, no more than `MAX_NAMED` of
+    /// them.
+    fn named(&self, key: K, name: impl FnOnce() -> Option<String>) -> Option<String> {
+        if let Some(named) = lock(&self.0).get(&key) {
+            return Some(named.clone());
+        }
+        let named = name()?;
+        let mut names = lock(&self.0);
+        if names.len() >= MAX_NAMED {
+            names.clear();
+        }
+        names.insert(key, named.clone());
+        Some(named)
     }
-    let named = name()?;
-    let mut names = lock(names);
-    if names.len() >= MAX_NAMED {
-        names.clear();
-    }
-    names.insert(key, named.clone());
-    Some(named)
 }
 
 /// An encoded video's codec as the master playlist names it: as the
 /// encoder's parameter sets name its profile and level, an encoder opened
 /// to find them once for what it's encoded as, as each takes a session of
 /// the hardware.
-fn encoded_video(plan: &VideoPlan, frame_rate: Option<f64>) -> Option<String> {
+fn encoded_video(plan: &VideoPlan, frame_rate: Option<f64>, encoders: &Encoders) -> Option<String> {
     let VideoPlan::Encode {
         to,
         encoder,
@@ -445,7 +448,7 @@ fn encoded_video(plan: &VideoPlan, frame_rate: Option<f64>) -> Option<String> {
         .frame_rate
         .map(|rate| (rate.numerator(), rate.denominator()));
     let key = (*encoder, *to, (*width, *height), *ten_bit, *bit_rate, rate);
-    named(named_codecs(), key, || {
+    encoders.names.named(key, || {
         VideoEncoder::open(&settings)
             .ok()
             .and_then(|encoder| video_codec(&encoder.parameters()))
@@ -453,7 +456,12 @@ fn encoded_video(plan: &VideoPlan, frame_rate: Option<f64>) -> Option<String> {
 }
 
 /// What the master playlist says: bandwidth, codecs, size and rate.
-pub(crate) fn variant(input: &Input, info: &MediaInfo, plan: &Plan) -> Variant {
+pub(crate) fn variant(
+    input: &Input,
+    info: &MediaInfo,
+    plan: &Plan,
+    encoders: &Encoders,
+) -> Variant {
     let mut codecs = Vec::new();
     let mut known = true;
     let mut supplemental = None;
@@ -484,7 +492,7 @@ pub(crate) fn variant(input: &Input, info: &MediaInfo, plan: &Plan) -> Variant {
             resolution = Some((*width, *height));
             // A frame each field, where it's deinterlaced.
             frame_rate = plan.frame_rate(info);
-            match encoded_video(video, frame_rate) {
+            match encoded_video(video, frame_rate, encoders) {
                 Some(codec) => codecs.push(codec),
                 None => known = false,
             }

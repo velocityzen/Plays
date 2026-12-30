@@ -66,10 +66,10 @@ use crate::cast::{self, Casting};
 use crate::id::Id;
 use crate::palette::Listing;
 use crate::progress;
+use crate::resources::Resources;
 use crate::screens;
 use crate::settings::{Debanding, Deblocking, OverVideo, Settings, Upscaling, VideoFit};
 use media::Equalizer;
-use media::picture;
 use media::picture::Tone;
 use ui::APP_ID;
 use ui::theme;
@@ -344,7 +344,7 @@ impl PlayerWindow {
         let now = Starting::of(settings);
         let was = std::mem::replace(&mut self.applied, now);
         if now.gamma != was.gamma {
-            picture::set_gamma(now.gamma[0], now.gamma[1]);
+            Resources::of(cx).gamma.set(now.gamma);
         }
         if now != was {
             for block in &self.blocks {

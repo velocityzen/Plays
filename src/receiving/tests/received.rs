@@ -626,7 +626,7 @@ fn a_failure_once_the_cast_is_over_is_not_told(cx: &mut TestAppContext) {
     // sender is told so, not of the failure.
     let missing = crate::testing::fixture("clip.mp4").with_file_name("none.mp4");
     block.update(&mut cx, |block, cx| {
-        block.open_in_place(Source::File(missing), cx);
+        block.open_in_place(Source::File(missing), Default::default(), cx);
         crate::testing::until(|| block.player().error().is_some());
     });
     testing::tick(window, &mut cx);
@@ -924,14 +924,15 @@ fn sent_over_tls(
     (server, load)
 }
 
-/// Whether what's at `url` is fetched here now.
-fn fetches(url: &str) -> bool {
-    decoder::fetch_small(url, MAX_SUBTITLES).is_ok()
+/// Whether what's at `url` is fetched with the certificate that `block` has
+/// for it.
+fn fetches(cx: &mut VisualTestContext, block: &Entity<Block>, url: &str) -> bool {
+    let certificates = block.read_with(cx, |block, _| block.player().certificates().clone());
+    decoder::fetch_small(url, certificates.of(url), MAX_SUBTITLES).is_ok()
 }
 
 /// What another Plays sends over TLS plays here with its subtitles, told
-/// the certificate, which is taken while its block is here, though its
-/// sender goes, and no longer.
+/// the certificate, which its block keeps though its sender goes.
 #[gpui::test]
 fn what_is_sent_over_tls_plays_with_its_subtitles(cx: &mut TestAppContext) {
     let (_, mut cx) = app(cx, true);
@@ -956,16 +957,14 @@ fn what_is_sent_over_tls_plays_with_its_subtitles(cx: &mut TestAppContext) {
     let (_, block) = playing(&mut cx, &source);
     let shown = shown_file(&mut cx, &block);
     assert!(shown.ends_with("beside1.srt"), "{}", shown.display());
-    assert!(fetches(&url), "taken while it plays");
+    assert!(fetches(&mut cx, &block, &url), "taken while it plays");
     drop(sender);
     wait_until(&mut cx, |cx| {
         let made = made.borrow();
         let cast = made.last().unwrap().upgrade();
         cast.is_none_or(|cast| cast.read_with(cx, |cast, _| cast.playing.is_none()))
     });
-    assert!(fetches(&url), "taken though its sender went");
-    close(&mut cx, block);
-    assert!(!fetches(&url), "and no longer");
+    assert!(fetches(&mut cx, &block, &url), "though its sender went");
 }
 
 /// A cover sent over TLS shows, told its certificate.
@@ -1027,11 +1026,16 @@ fn what_is_cast_next_to_the_block_has_only_its_own_server_proven(cx: &mut TestAp
     let served = [(); 2].map(|()| sent_over_tls("clip.mp4", |_, _, _| {}));
     let [first, next] = served.each_ref().map(|(_, load)| load.clone());
     let urls = [first.url.clone(), next.url.clone()];
+    let mut blocks = Vec::new();
     for load in [first, next] {
         let source = source_of(&load.url);
         ask(&mut cx, &sender, move |sender| sender.load(&load)).expect("loaded");
-        playing(&mut cx, &source);
+        blocks.push(playing(&mut cx, &source).1);
     }
-    cx.run_until_parked();
-    assert_eq!(urls.map(|url| fetches(&url)), [false, true]);
+    let [first, next] = blocks.as_slice() else {
+        unreachable!("a block for each load");
+    };
+    assert_eq!(first, next, "in the same block");
+    let next = next.clone();
+    assert_eq!(urls.map(|url| fetches(&mut cx, &next, &url)), [false, true]);
 }

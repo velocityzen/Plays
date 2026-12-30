@@ -3,6 +3,7 @@
 use ffmpeg::format::stream::Disposition;
 
 use super::*;
+use crate::certificates::Certificates;
 use crate::source::Source;
 use crate::testing::ignored;
 
@@ -12,7 +13,13 @@ fn an_m4as_cover_that_ffmpeg_passes_over_is_read_and_decoded() {
         return;
     };
     // FFmpeg makes no stream of it.
-    let input = super::super::open_input(&Source::File(path.clone()), None, || false).unwrap();
+    let input = super::super::open_input(
+        &Source::File(path.clone()),
+        &Certificates::default(),
+        None,
+        || false,
+    )
+    .unwrap();
     assert!(is_mp4(input.format().name()));
     assert!(
         input
@@ -26,12 +33,12 @@ fn an_m4as_cover_that_ffmpeg_passes_over_is_read_and_decoded() {
         let size = cover.size(0);
         (size.width.0, size.height.0)
     };
-    let cover = open(&path, None).unwrap().unwrap();
+    let cover = open(&path, None, Look::default()).unwrap().unwrap();
     assert_eq!(size(cover.image), (500, 500));
     // Kept as the tag holds it, for a speaker.
     assert_eq!(&cover.coded[..], &picture[..]);
     // Scaled down as video is.
-    let cover = open(&path, Some(100)).unwrap().unwrap();
+    let cover = open(&path, Some(100), Look::default()).unwrap().unwrap();
     assert_eq!(size(cover.image), (100, 100));
 }
 

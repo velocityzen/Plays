@@ -34,13 +34,13 @@ use threads::{Ended, Runs};
 use super::convert_pixels;
 use super::demux::{next_packet_of, packet_time};
 use super::hooks::{PreviewHooked, PreviewHooks as _, changed};
-use super::pool;
 use super::prefetch;
 use super::video::{Threading, VideoDecoder};
 use super::{DecodeOptions, Session, Shared, StreamInfo, VideoFrame, open_input};
 use crate::clock::{Time, Wake};
+use crate::filtering::SharedFilters;
 use crate::frame_cache::Place;
-use crate::picture::{Picture, SharedTone, Tone};
+use crate::picture::{Look, Picture, Tone};
 use crate::source::Source;
 use crate::still;
 
@@ -122,7 +122,6 @@ pub struct Previewing {
 struct Control {
     source: Source,
     options: DecodeOptions,
-    tone: SharedTone,
     idle: Idle,
     /// Where it reads the time, to tell how long nothing's been asked.
     time: Time,
@@ -213,25 +212,23 @@ impl Preview {
     /// Creates the previews for `source`. The thread starts with the first
     /// request.
     ///
-    /// `options` says how to decode, `tone` is the tone mapping of the block,
-    /// and `time` measures how long nothing was requested. If `cache` is
+    /// `options` says how to decode, and `time` measures how long nothing was
+    /// requested. If `cache` is
     /// given, the previews first look for a frame in the frame cache of the
     /// file.
     pub fn new(
         source: Source,
         options: DecodeOptions,
-        tone: SharedTone,
         time: Time,
         cache: Option<Arc<Place>>,
     ) -> Self {
-        Self::idling(source, options, tone, IDLE, time, cache)
+        Self::idling(source, options, IDLE, time, cache)
     }
 
     /// As `new`, letting go of what it holds after `idle`.
     fn idling(
         source: Source,
         options: DecodeOptions,
-        tone: SharedTone,
         idle: Idle,
         time: Time,
         cache: Option<Arc<Place>>,
@@ -239,8 +236,11 @@ impl Preview {
         let last = time.now();
         let control = Arc::new(Control {
             source,
-            options,
-            tone,
+            // Small, they show no more for being filtered.
+            options: DecodeOptions {
+                filters: SharedFilters::default(),
+                ..options
+            },
             idle,
             time,
             cache,
@@ -313,7 +313,7 @@ impl Previewing {
             end: self.end,
         };
         let now = control.time.now();
-        let tone = control.tone.get();
+        let tone = control.options.tone.get();
         let mut state = control.state.lock();
         state.last = now;
         if state.asked != Some(ask) {
@@ -342,7 +342,6 @@ impl Control {
         let (control, after) = (self.clone(), self.clone());
         let name = ::decoders::thread_name("preview", &self.source.name());
         let work = move || {
-            control.tone.follow();
             Previewer::new(control).run();
         };
         if let Err(err) = (state.runs).start(name, work, move |ended| after.ended(ended)) {
@@ -382,7 +381,7 @@ impl Control {
     /// Whether a picture of the frame at `time` would be nearer to the spot
     /// `ask` than those kept.
     fn lacks(&self, ask: Ask, time: f64) -> bool {
-        let tone = self.tone.get();
+        let tone = self.options.tone.get();
         let state = self.state.lock();
         (state.kept.no_further(ask.stream, tone, ask.time, time)).is_none()
     }
@@ -391,7 +390,7 @@ impl Control {
     /// `changes`, till its own is made, however far off: whether it does,
     /// being no further off than the spot's keyframe, at `key`.
     fn stands_in(&self, ask: Ask, changes: u64, key: f64) -> bool {
-        let tone = self.tone.get();
+        let tone = self.options.tone.get();
         let mut state = self.state.lock();
         let nearest = state.kept.no_further(ask.stream, tone, ask.time, key);
         let Some(nearest) = nearest.cloned() else {
@@ -409,7 +408,7 @@ impl Control {
     /// video stream `stream`, a frame `duration` long, to show near where
     /// the pointer is by now.
     fn show(&self, changes: u64, previewed: Previewed, kept: Option<(usize, f64)>) {
-        let tone = self.tone.get();
+        let tone = self.options.tone.get();
         let mut state = self.state.lock();
         if let (
             Previewed::Exact(thumbnail) | Previewed::Near(thumbnail),
@@ -642,9 +641,10 @@ impl Previewer {
         let Some((found, till)) = cache.peek(ask.pick, time) else {
             return false;
         };
-        let Some(image) = (image_within(&found.picture, LONG_SIDE))
-            .inspect_err(|err| log::debug!("previewing from the cache: {err:#}"))
-            .ok()
+        let Some(image) =
+            (image_within(&found.picture, LONG_SIDE, self.control.options.tone.look()))
+                .inspect_err(|err| log::debug!("previewing from the cache: {err:#}"))
+                .ok()
         else {
             return false;
         };
@@ -667,23 +667,20 @@ impl Previewer {
         }
         self.let_go();
         let control = self.control.clone();
-        let options = control.options;
+        let options = &control.options;
         let stopping = control.clone();
-        let input = open_input(&control.source, options.max_short_side, move || {
-            stopping.stopped()
-        })?;
+        let input = open_input(
+            &control.source,
+            &options.certificates,
+            options.max_short_side,
+            move || stopping.stopped(),
+        )?;
         let streams: Vec<StreamInfo> = input.streams().map(|s| StreamInfo::of(&s)).collect();
         let Some(info) = streams.get(stream) else {
             bail!("no stream {stream}");
         };
-        let decoder = VideoDecoder::on(
-            info,
-            options.max_short_side,
-            options.hardware,
-            Threading::One,
-            &Time::System,
-        )?
-        .within(LONG_SIDE);
+        let decoder =
+            VideoDecoder::on(info, options, Threading::One, &Time::System)?.within(LONG_SIDE);
         let shared = Arc::new(Shared::new(None, 1.0));
         shared.reset_queues(shared.serial());
         self.work = Some(Work {
@@ -772,7 +769,7 @@ impl Work {
                 return;
             }
             control.hooks.decoding(&control.time);
-            let _room = pool::global().admit();
+            let _room = self.decoder.admit();
             self.decoder.decode(&packet, &session);
             if let Some(run) = &mut self.run {
                 run.given += 1;
@@ -845,12 +842,12 @@ impl Work {
         if first {
             // The keyframe alone, taken out at once.
             session.seek_target = None;
-            let room = pool::global().admit();
+            let room = self.decoder.admit();
             self.decoder.decode(&key, session);
             self.decoder.finish(session);
             drop(room);
             if let Some(frame) = self.take()
-                && let Some(thumbnail) = thumbnail_of(&frame)
+                && let Some(thumbnail) = thumbnail_of(&frame, self.decoder.look())
             {
                 let kept = Some((self.stream, self.decoder.frame_duration));
                 control.show(changes, Previewed::Near(thumbnail), kept);
@@ -862,7 +859,7 @@ impl Work {
                 return false;
             }
         }
-        let _room = pool::global().admit();
+        let _room = self.decoder.admit();
         self.decoder.decode(&key, session);
         self.run = Some(Run {
             key: key_time,
@@ -876,7 +873,7 @@ impl Work {
     /// Keep the picture of `frame`, on the way to the spot counted
     /// `changes`, to show near where the pointer is by now.
     fn passed(&self, frame: &VideoFrame, changes: u64, control: &Control) {
-        if let Some(thumbnail) = thumbnail_of(frame) {
+        if let Some(thumbnail) = thumbnail_of(frame, self.decoder.look()) {
             let kept = Some((self.stream, self.decoder.frame_duration));
             control.show(changes, Previewed::Near(thumbnail), kept);
         }
@@ -888,7 +885,9 @@ impl Work {
     fn shown(&self, frame: &VideoFrame, target: f64, changes: u64, control: &Control) -> bool {
         let duration = self.decoder.frame_duration;
         let near = frame.pts <= target + duration;
-        let thumbnail = near.then(|| thumbnail_of(frame)).flatten();
+        let thumbnail = near
+            .then(|| thumbnail_of(frame, self.decoder.look()))
+            .flatten();
         let shown = thumbnail.is_some();
         match thumbnail {
             Some(thumbnail) => control.show(
@@ -956,9 +955,9 @@ impl Work {
 }
 
 /// `frame`'s picture in memory, as it shows on an SDR screen, its HDR
-/// tone mapped as its block says; none where it can't be read.
-fn thumbnail_of(frame: &VideoFrame) -> Option<Thumbnail> {
-    let image = image_of(&frame.picture)
+/// tone mapped as `look` says; none where it can't be read.
+fn thumbnail_of(frame: &VideoFrame, look: Look) -> Option<Thumbnail> {
+    let image = image_of(&frame.picture, look)
         .inspect_err(|err| log::debug!("previewing: {err:#}"))
         .ok()?;
     Some(Thumbnail {
@@ -970,13 +969,13 @@ fn thumbnail_of(frame: &VideoFrame) -> Option<Thumbnail> {
 /// `picture` as `image_of` has it, at most `long` pixels across its longer
 /// side: a frame on the GPU read back and scaled down as it's converted,
 /// a picture in memory scaled down.
-pub(super) fn image_within(picture: &Picture, long: u32) -> Result<Arc<RenderImage>> {
+pub(super) fn image_within(picture: &Picture, long: u32, look: Look) -> Result<Arc<RenderImage>> {
     let (width, height) = picture.size();
     let longer = width.max(height);
     if longer <= long {
         return match picture {
             Picture::Image(image) => Ok(image.clone()),
-            Picture::Frame(_) => image_of(picture),
+            Picture::Frame(_) => image_of(picture, look),
         };
     }
     let fit =
@@ -991,8 +990,8 @@ pub(super) fn image_within(picture: &Picture, long: u32) -> Result<Arc<RenderIma
             (to_width, to_height, small.into_raw())
         }
         Picture::Frame(frame) => match still::read_back(frame)? {
-            Some(read) => convert_pixels(&mut None, Some(to_width.min(to_height)), &read)?,
-            None => return image_of(picture),
+            Some(read) => convert_pixels(&mut None, Some(to_width.min(to_height)), &read, look)?,
+            None => return image_of(picture, look),
         },
     };
     let buffer = image::RgbaImage::from_raw(width, height, bgra)
@@ -1000,9 +999,9 @@ pub(super) fn image_within(picture: &Picture, long: u32) -> Result<Arc<RenderIma
     Ok(Arc::new(RenderImage::new(vec![image::Frame::new(buffer)])))
 }
 
-/// `picture` as BGRA in memory, for gpui to draw.
-fn image_of(picture: &Picture) -> Result<Arc<RenderImage>> {
-    let still = still::shown(picture, false)?;
+/// `picture` as BGRA in memory, for gpui to draw, converted as `look` says.
+fn image_of(picture: &Picture, look: Look) -> Result<Arc<RenderImage>> {
+    let still = still::shown(picture, look, false)?;
     // Back to 8 bits from the 16 they were widened to, rounded.
     let byte = |sample: u16| ((u32::from(sample) + 128) / 257) as u8;
     let mut bgra = Vec::with_capacity(still.pixels.len() * 4);

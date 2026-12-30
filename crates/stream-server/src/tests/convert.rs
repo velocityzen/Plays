@@ -224,7 +224,7 @@ fn fits_a_scene_by_its_own_curve_only_where_its_fitted_and_asked() {
         own: true,
         curve: ToneCurve::Bt2390,
     };
-    let by_scene = Tone::of(&frame, fitted, own, peak);
+    let by_scene = Tone::of(&frame, fitted, own, peak, false);
     let curve = SceneCurve::of(&frame).expect("an HDR10+ curve");
     assert_eq!(by_scene.scene, curve.params(REFERENCE_WHITE_NITS));
     assert!(by_scene.scene[0] > 0.0);
@@ -232,11 +232,11 @@ fn fits_a_scene_by_its_own_curve_only_where_its_fitted_and_asked() {
     assert_eq!(by_scene.curve, ToneCurve::Bt2390.params(1.0, peak));
     let not_own = ToneMapping { own: false, ..own };
     assert_eq!(
-        Tone::of(&frame, fitted, not_own, peak).scene,
+        Tone::of(&frame, fitted, not_own, peak, false).scene,
         [0.0; SCENE_PARAMS]
     );
     assert_eq!(
-        Tone::of(&frame, Mode::Scaled, own, peak).scene,
+        Tone::of(&frame, Mode::Scaled, own, peak, false).scene,
         [0.0; SCENE_PARAMS]
     );
 }

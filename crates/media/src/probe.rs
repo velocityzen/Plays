@@ -20,6 +20,7 @@ use ffmpeg_next as ffmpeg;
 use serde::Serialize;
 use subtitles::demuxed::Demuxed;
 
+use super::certificates::Certificates;
 use super::chapters::Chapter;
 use super::decoder;
 use super::details::Enhancement;
@@ -276,7 +277,7 @@ impl Probe {
 
     /// The contents of `source`, without the files next to it.
     fn opened(source: &Source) -> Result<Self> {
-        let mut input = decoder::open_input(source, None, || false)?;
+        let mut input = decoder::open_input(source, &Certificates::default(), None, || false)?;
         let size = match source {
             Source::File(path) => std::fs::metadata(path).ok().map(|file| file.len()),
             Source::Url(_) => None,
@@ -347,7 +348,7 @@ fn developed(input: &mut Input) -> Vec<(usize, Developed)> {
         .streams()
         .filter(|stream| stream.parameters().id() == codec::Id::PRORES_RAW)
         .filter_map(|stream| {
-            let (decoder, _) = decoder::open_video(&stream.parameters(), false).ok()?;
+            let (decoder, _) = decoder::open_video(&stream.parameters(), None).ok()?;
             Some((stream.index(), decoder))
         })
         .collect();

@@ -46,6 +46,7 @@ use super::open::{Listed as ListedSegments, Place};
 use super::segments::{Control, Ending, Fetching, HELD, Listed, Reading, serve, wait_until};
 use super::splice::{Splice, Stream};
 use super::{AV_TIME_BASE, Partway, Shared};
+use crate::certificates::Certificates;
 use crate::clock::Time;
 use crate::source::Source;
 
@@ -145,14 +146,19 @@ impl Switching {
     /// # Errors
     ///
     /// Returns an error if the version cannot be opened.
-    pub fn open(source: &Source, ladder: Ladder, shared: &Arc<Shared>) -> Result<(Input, Self)> {
+    pub fn open(
+        source: &Source,
+        certificates: &Certificates,
+        ladder: Ladder,
+        shared: &Arc<Shared>,
+    ) -> Result<(Input, Self)> {
         // One with no bitrate is alone: it is never switched from.
         let bitrates = ladder.versions.iter().map(|v| v.bandwidth.max(1)).collect();
         let control = Control::new(bitrates, ladder.start).context("no versions")?;
         let (ahead, stop, waits) = (Arc::clone(shared), Arc::clone(shared), Arc::clone(shared));
         let time = shared.time().clone();
         let fetching = Arc::new(Fetching {
-            network: ladder.reach.network(),
+            network: ladder.reach.network(certificates),
             time: time.clone(),
             ahead: Arc::new(move || ahead.read_ahead()),
             stop: Arc::new(move || stop.interrupted()),
@@ -177,6 +183,7 @@ impl Switching {
     /// attempt.
     pub fn open_alone(
         source: &Source,
+        certificates: &Certificates,
         ladder: Ladder,
         downloads: Option<Arc<Downloads>>,
         from: Option<Place>,
@@ -187,7 +194,7 @@ impl Switching {
         let stop: super::segments::Stop = Arc::new(stop);
         let waits = Arc::clone(&stop);
         let fetching = Arc::new(Fetching {
-            network: ladder.reach.network(),
+            network: ladder.reach.network(certificates),
             time: Time::System,
             ahead: Arc::new(|| 0.0),
             stop,

@@ -631,7 +631,7 @@ fn plans_the_least_work_that_plays() {
         CastRequest::new(Source::File(fixture("clip.mp4")), hevc),
         LOCALHOST,
     );
-    match crate::encode::video_encoder(VideoCodec::Hevc, 1280, 720, false) {
+    match crate::Encoders::default().video(VideoCodec::Hevc, 1280, 720, false) {
         Some(here) => {
             let cast = result.expect("the encoder here encodes HEVC");
             assert!(matches!(
@@ -1355,6 +1355,7 @@ fn sound_with_no_end_goes_in_no_wav() {
     let server = server();
     let source = Source::Stream {
         url: streamed("clip-sound-ac3.mkv"),
+        certificate: None,
         live: true,
     };
     let mut request = CastRequest::new(source, takes_wav());
@@ -1368,6 +1369,7 @@ fn serves_a_live_stream_as_it_comes() {
     let server = server();
     let source = Source::Stream {
         url: streamed("clip-ip.mkv"),
+        certificate: None,
         live: true,
     };
     let cast = server
@@ -1398,6 +1400,7 @@ fn serves_a_live_stream_in_fragmented_mp4() {
     let server = server();
     let source = Source::Stream {
         url: streamed("clip-sound-ac3.mkv"),
+        certificate: None,
         live: true,
     };
     let surround = Profile {

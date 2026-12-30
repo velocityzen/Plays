@@ -87,7 +87,7 @@ fn it_opens_set_up_on_the_threads_asked_for_where_it_decodes(tc: TestCase) {
         if on_gpu { counts.0 } else { counts.1 }
     };
     let opening = Opening {
-        hardware,
+        devices: hardware.then_some(&*DEVICES),
         threads: &threads,
         set_up: &|_| set_up.set(true),
     };
@@ -134,7 +134,7 @@ fn it_decodes_on_the_gpu_just_where_asked_on_ffmpegs_pick_but_where_that_cant(tc
     let parameters = &clips[tc.draw(gs::integers::<usize>().max_value(clips.len() - 1))];
     let hardware = tc.draw(gs::booleans());
     let opening = Opening {
-        hardware,
+        devices: hardware.then_some(&*DEVICES),
         threads: &|_| 1,
         set_up: &|_| {},
     };
@@ -152,7 +152,11 @@ fn it_decodes_on_the_gpu_just_where_asked_on_ffmpegs_pick_but_where_that_cant(tc
                 tc.event("on the GPU, not on FFmpeg's pick");
             }
             assert_eq!(on.only, opened.name() != pick.name(), "{id:?}");
-            assert_eq!(on.only, hardware_alternative(&pick).is_some(), "{id:?}");
+            assert_eq!(
+                on.only,
+                DEVICES.hardware_alternative(&pick).is_some(),
+                "{id:?}"
+            );
         }
         None => assert_eq!(
             opened.name(),
@@ -162,9 +166,12 @@ fn it_decodes_on_the_gpu_just_where_asked_on_ffmpegs_pick_but_where_that_cant(tc
     }
 }
 
+/// The devices these open decoders on, each opened once.
+static DEVICES: LazyLock<Devices> = LazyLock::new(Devices::default);
+
 /// A pool keeping decoders on the GPU for an hour, as long as these run.
-static KEEPING: LazyLock<&'static Pool> = LazyLock::new(|| {
-    crate::testing::pool(Policy {
+static KEEPING: LazyLock<Arc<Pool>> = LazyLock::new(|| {
+    Pool::new(Policy {
         idle_ttl: Duration::from_secs(3600),
         ..Policy::POOLED
     })
@@ -177,12 +184,12 @@ static KEEPING: LazyLock<&'static Pool> = LazyLock::new(|| {
 /// alone is kept, four at most, the oldest closed past them.
 #[hegel::test(test_cases = 60)]
 fn from_a_pool_the_last_decoder_on_the_gpu_let_go_of_is_taken_where_reused(tc: TestCase) {
-    let pool = *KEEPING;
+    let pool = &KEEPING;
     pool.drain();
     let clips = clips();
     let clips = [&clips[0], &clips[1], &clips[2]];
-    let opening = |hardware| Opening {
-        hardware,
+    let opening = |hardware: bool| Opening {
+        devices: hardware.then(|| pool.devices()),
         threads: &|_| 1,
         set_up: &|_| {},
     };

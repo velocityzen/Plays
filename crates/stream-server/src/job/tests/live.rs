@@ -208,6 +208,7 @@ fn a_live_job_that_never_holds_is_waited_for_till_it_ends() {
     let (mut media, _) = tone_in(None);
     media.source = Source::Stream {
         url: "tcp://127.0.0.1:1".into(),
+        certificate: None,
         live: true,
     };
     let live = Live::made_by(Arc::new(media), made::<{ 2 * AHEAD }>);

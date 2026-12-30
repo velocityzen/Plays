@@ -21,12 +21,9 @@ use ffmpeg_next as ffmpeg;
 
 use super::demux::{next_packet_of, packet_time};
 use super::hooks::{PrefetchHooked, PrefetchHooks as _, changed};
-use super::pool;
 use super::video::{Keeping, Threading, VideoDecoder};
 use super::{DecodeOptions, Session, Shared, StreamInfo, open_input};
-use crate::filtering::SharedFilters;
 use crate::frame_cache::{FrameCache, Keeper, Made};
-use crate::picture::{Look, SharedTone};
 use crate::source::Source;
 
 /// How far around the playhead it fills first, then next, in seconds.
@@ -82,12 +79,7 @@ impl Prefetch {
     /// The thread waits until [`want`](Self::want) gives it a position.
     /// `options` says how to decode. `tone` and `filters` are the settings of
     /// the block, so that the frames look the same as those of the player.
-    pub fn spawn(
-        source: Source,
-        cache: Arc<FrameCache>,
-        options: DecodeOptions,
-        (tone, filters): (SharedTone, SharedFilters),
-    ) -> Self {
+    pub fn spawn(source: Source, cache: Arc<FrameCache>, options: DecodeOptions) -> Self {
         let control = Arc::new(Control {
             stop: AtomicBool::new(false),
             busy: AtomicBool::new(false),
@@ -102,8 +94,6 @@ impl Prefetch {
         let spawned = thread::Builder::new()
             .name(::decoders::thread_name("prefetch", &source.name()))
             .spawn(move || {
-                tone.follow();
-                filters.follow();
                 Prefetcher::new(source, cache, options, wanted).run();
                 // Its cache let go of.
                 changed();
@@ -402,17 +392,20 @@ impl Prefetcher {
         }
         self.work = None;
         let control = self.control.clone();
-        let input = open_input(&self.source, self.options.max_short_side, move || {
-            control.stopped()
-        })?;
+        let options = &self.options;
+        let input = open_input(
+            &self.source,
+            &options.certificates,
+            options.max_short_side,
+            move || control.stopped(),
+        )?;
         let streams: Vec<StreamInfo> = input.streams().map(|s| StreamInfo::of(&s)).collect();
         let Some(info) = streams.get(around.stream) else {
             bail!("no stream {}", around.stream);
         };
         let decoder = VideoDecoder::on(
             info,
-            self.options.max_short_side,
-            self.options.hardware,
+            &self.options,
             Threading::One,
             &crate::clock::Time::System,
         )?
@@ -531,7 +524,7 @@ impl Work {
             if !keyed {
                 continue;
             }
-            let _room = pool::global().admit();
+            let _room = self.decoder.admit();
             self.decoder.decode(&packet, &session);
             let at = self.decoder.position();
             // Past the playhead, each frame's further than the last.
@@ -582,7 +575,7 @@ impl Work {
         }
         if forward.is_some() && near(key) && !cache.has(made, key) {
             self.decoder.reset();
-            let _room = pool::global().admit();
+            let _room = self.decoder.admit();
             self.decoder.decode(&packet, &session);
             self.finish(&session);
         }
@@ -642,7 +635,7 @@ impl Work {
     fn made(&self) -> Made {
         Made {
             pick: self.decoder.pick,
-            look: Look::now(),
+            look: self.decoder.look(),
         }
     }
 }

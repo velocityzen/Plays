@@ -52,8 +52,14 @@ fn hevc_of_two_layers_decodes_its_base_layer_on_the_gpu() {
 
     // The same picture either way, as `surfaces_match_software_colors`
     // compares them.
-    let [gpu, cpu] =
-        [true, false].map(|hardware| still::shown(&first_frame(&path, hardware), false).unwrap());
+    let [gpu, cpu] = [true, false].map(|hardware| {
+        still::shown(
+            &first_frame(&path, hardware),
+            crate::picture::Look::default(),
+            false,
+        )
+        .unwrap()
+    });
     assert_eq!((gpu.width, gpu.height), (cpu.width, cpu.height));
     let (width, height) = (gpu.width as usize, gpu.height as usize);
     let (gpu, cpu) = (&gpu.pixels, &cpu.pixels);
@@ -93,7 +99,7 @@ fn frames_that_may_be_kept_are_surfaces_of_their_own_on_the_gpu_or_not() {
             if takes {
                 cache.open(Made {
                     pick: 0,
-                    look: Look::now(),
+                    look: Look::default(),
                 });
             }
             decoder.keeping = kept_for.then(|| Keeping::decoder(cache));
@@ -131,14 +137,10 @@ fn hdr_with_alpha_in_memory_is_drawn_with_it_not_as_a_surface() {
 
     let shared = Arc::new(Shared::new(None, 1.0));
     let session = session(&shared);
-    let mut show = Show {
-        max_short_side: None,
-        scaler: None,
-        frames: os::Frames::default(),
-    };
-    let opaque = show.in_memory(&grey_hdr10_444(610, false), &session);
+    let mut show = Pictures::new(None, SharedTone::default()).show;
+    let opaque = show.in_memory(&grey_hdr10_444(610, false), Look::default(), &session);
     assert!(matches!(opaque, Some(Picture::Frame(_))), "a surface");
-    let clear = show.in_memory(&grey_hdr10_444(610, true), &session);
+    let clear = show.in_memory(&grey_hdr10_444(610, true), Look::default(), &session);
     assert!(matches!(clear, Some(Picture::Image(_))), "converted");
 }
 
@@ -150,11 +152,7 @@ fn hdr_with_alpha_in_memory_is_drawn_with_it_not_as_a_surface() {
 fn sdr_420_in_memory_is_a_surface_and_more_chroma_a_picture() {
     let shared = Arc::new(Shared::new(None, 1.0));
     let session = session(&shared);
-    let mut show = Show {
-        max_short_side: None,
-        scaler: None,
-        frames: os::Frames::default(),
-    };
+    let mut show = Pictures::new(None, SharedTone::default()).show;
     let mut shown = |format: Pixel| {
         let mut frame = frame::Video::new(format, 64, 36);
         for index in 0..4 {
@@ -162,7 +160,7 @@ fn sdr_420_in_memory_is_a_surface_and_more_chroma_a_picture() {
                 plane.fill(0x80);
             }
         }
-        show.in_memory(&frame, &session)
+        show.in_memory(&frame, Look::default(), &session)
     };
     for format in [
         Pixel::YUV420P,
@@ -314,7 +312,7 @@ fn frames_made_apart_are_kept_as_those_made_here_are() {
     let cache = Arc::new(FrameCache::new(1 << 30));
     let made = Made {
         pick: 0,
-        look: Look::now(),
+        look: Look::default(),
     };
     cache.open(made);
     decoder.keeping = Some(Keeping::decoder(cache.clone()));
@@ -813,6 +811,7 @@ fn with_twin(most_ahead: usize, shared: &Arc<Shared>) -> Option<(VideoDecoder, P
     let mut decoder = VideoDecoder::new(&stream, None, true).unwrap();
     decoder.decoder.hardware()?;
     let twin = twin::spawn(
+        crate::testing::resources().decoders,
         stream.parameters.clone(),
         setup_of(&stream, Threading::Playback),
         shared.clone(),

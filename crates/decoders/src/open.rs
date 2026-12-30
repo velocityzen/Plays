@@ -1,17 +1,19 @@
 //! Functions that open a decoder, on the GPU or in software.
 
+use std::sync::Arc;
+
 use ffmpeg::codec;
 use ffmpeg_next as ffmpeg;
 
 use crate::base_layer::BaseLayer;
 use crate::pool::{Key, Pool, Pooled};
-use crate::{Error, Hardware, Result, attach, hardware_alternative};
+use crate::{Devices, Error, Hardware, Result};
 
 /// The options for opening a decoder.
 #[derive(Clone, Copy)]
 pub struct Opening<'a> {
-    /// Whether to use the GPU if possible.
-    pub hardware: bool,
+    /// The devices to decode on, if one can. `None` decodes in software.
+    pub devices: Option<&'a Devices>,
     /// Returns the number of threads for the decoder. The argument is whether
     /// the decoder uses the GPU.
     pub threads: &'a dyn Fn(bool) -> usize,
@@ -24,7 +26,7 @@ impl Opening<'_> {
     /// Returns the same options without the GPU.
     pub fn in_software(self) -> Self {
         Self {
-            hardware: false,
+            devices: None,
             ..self
         }
     }
@@ -55,17 +57,10 @@ pub fn open(
     }
     (opening.set_up)(&mut context);
     let default = ffmpeg::decoder::find(context.id()).ok_or(Error::NoDecoder(parameters.id()))?;
-    let instead = opening
-        .hardware
-        .then(|| hardware_alternative(&default))
-        .flatten();
+    let instead = (opening.devices).and_then(|devices| devices.hardware_alternative(&default));
     let only = instead.is_some();
     let codec = instead.unwrap_or(default);
-    let api = if opening.hardware {
-        attach(&mut context, &codec)
-    } else {
-        None
-    };
+    let api = (opening.devices).and_then(|devices| devices.attach(&mut context, &codec));
     // `safe` only exists with older FFmpeg versions, hence the struct update.
     #[allow(clippy::needless_update)]
     let config = codec::threading::Config {
@@ -103,20 +98,17 @@ pub fn open(
 /// Returns [`Error::NoDecoder`] if FFmpeg has no decoder for the codec.
 /// Returns [`Error::Open`] if the decoder cannot be opened in software either.
 pub fn open_pooled(
-    pool: &'static Pool,
+    pool: &Arc<Pool>,
     parameters: &codec::Parameters,
     opening: Opening<'_>,
     reuse: bool,
 ) -> Result<(Pooled, Option<Hardware>, Option<BaseLayer>)> {
-    let base = opening
-        .hardware
-        .then(|| BaseLayer::of(parameters))
-        .flatten();
+    let base = (opening.devices).and_then(|_| BaseLayer::of(parameters));
     let used = base
         .as_ref()
         .map_or(parameters, |(_, parameters)| parameters);
     let key = Key::new(used, (opening.threads)(true));
-    if opening.hardware
+    if opening.devices.is_some()
         && reuse
         && let Some(kept) = pool.take(&key)
     {

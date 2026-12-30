@@ -7,14 +7,13 @@ use std::time::{Duration, Instant};
 use media::clock::Time;
 use media::filtering::SharedFilters;
 use media::framing::{Adjustments, Framing};
-use media::hdr::ToneMapping;
 use media::nudge::Nudge;
 use media::picking::Wanted;
-use media::picture::{Frame, Picture, SharedTone};
+use media::picture::{Frame, Look, Picture, SharedTone};
 use media::player::os::PlayerFeed;
 use media::time::Seconds;
 use media::tracks::TrackKind;
-use media::{Effects, Mixer, Player, PlayerOptions, Source};
+use media::{Certificates, Effects, Mixer, Player, PlayerOptions, Resources, Source};
 use subtitles::Showing;
 
 use crate::badge::badge;
@@ -60,7 +59,7 @@ impl Track {
 /// The picture of a video that is on screen, and how to draw it.
 pub struct Shown {
     pub frame: Frame,
-    pub tone: ToneMapping,
+    pub look: Look,
     pub framing: Framing,
     pub feed: Arc<PlayerFeed>,
 }
@@ -113,6 +112,9 @@ impl Preview {
             previews: false,
             time: Time::System,
             nudge: Nudge::default(),
+            certificates: Certificates::default(),
+            // One file plays at a time: nothing to share.
+            resources: Resources::new(),
         };
         Self {
             player: Player::open(source, Some(mixer), options),
@@ -226,7 +228,7 @@ impl Preview {
         };
         Some(Shown {
             frame,
-            tone: self.tone.get().mapping(),
+            look: self.tone.look(),
             framing: Framing::new(info.video_size?, info.orientation, &Adjustments::default())?
                 .with_ycbcr(info.video_details.as_ref().and_then(|video| video.ycbcr)),
             feed: self.player.feed(),

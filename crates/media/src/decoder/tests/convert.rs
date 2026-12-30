@@ -22,7 +22,7 @@ fn sdr_is_scaled_straight_into_the_pictures_pixels() {
     for (width, height) in [(160, 90), (162, 91), (2, 2)] {
         let frame = pattern(width, height);
         let mut scaler = None;
-        let (w, h, pixels) = convert_pixels(&mut scaler, None, &frame).unwrap();
+        let (w, h, pixels) = convert_pixels(&mut scaler, None, &frame, Look::default()).unwrap();
         assert_eq!((w, h), (width, height & !1));
 
         // As swscale makes it in a frame of its own.
@@ -81,8 +81,8 @@ fn grey_hdr10(luma: u16) -> frame::Video {
 /// Grey of `luma` as a tone mapper fitted to `peak` shows it.
 fn grey_mapped(luma: u16, peak: Option<f32>) -> [u8; 4] {
     let mut mapper = hdr::ToneMapper::new(hdr::Transfer::Pq);
-    mapper.set_gamma(picture::gamma(true));
-    mapper.set_tone_curve(picture::tone_mapping().curve);
+    mapper.set_gamma(1.0);
+    mapper.set_tone_curve(Look::default().tone.curve);
     mapper.set_peak(peak);
     let light = mapper.pq_light(f32::from(luma - 64) / 876.0);
     mapper.output([light; 3])
@@ -101,7 +101,7 @@ fn hdr10_is_tone_mapped_to_its_peak() {
     let luma = 610;
     let mut frame = grey_hdr10(luma);
     hdr::attach_peak(&mut frame, 4000.0).unwrap();
-    let (_, _, pixels) = convert_pixels(&mut None, None, &frame).unwrap();
+    let (_, _, pixels) = convert_pixels(&mut None, None, &frame, Look::default()).unwrap();
     let (fitted, unfitted) = (grey_mapped(luma, Some(4000.0)), grey_mapped(luma, None));
     assert!(apart(fitted, unfitted) > 3, "{fitted:?} and {unfitted:?}");
     for &pixel in pixels.as_chunks::<4>().0 {
@@ -114,7 +114,7 @@ fn hdr10_is_tone_mapped_to_its_peak() {
 fn hdr_with_alpha_is_tone_mapped_its_alpha_kept() {
     let luma = 610;
     let frame = crate::tests::grey_hdr10_444(luma, true);
-    let (width, _, pixels) = convert_pixels(&mut None, None, &frame).unwrap();
+    let (width, _, pixels) = convert_pixels(&mut None, None, &frame, Look::default()).unwrap();
     let mapped = grey_mapped(luma, None);
     for (at, &pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
         assert!(apart(pixel, mapped) <= 1, "{pixel:?}, not {mapped:?}");
@@ -140,7 +140,9 @@ fn hdr10_plus_is_tone_mapped_to_its_scenes_peak() {
         if let Some(maxscl) = scene {
             ::hdr::testing::attach_hdr10_plus(&mut frame, maxscl);
         }
-        convert_pixels(&mut None, None, &frame).unwrap().2
+        convert_pixels(&mut None, None, &frame, Look::default())
+            .unwrap()
+            .2
     };
     let scene = converted(4000.0, Some([2_000, 1_500, 1_000]));
     assert_eq!(scene, converted(203.0, None));
@@ -160,11 +162,11 @@ fn dolby_vision_is_tone_mapped_to_its_mastering_display() {
     let codes = [922, 461, 461];
     let frame = rpu_frame((16, 16), codes, 3696);
     let reshaping = dovi::reshaping(&frame).unwrap();
-    let (_, _, pixels) = convert_pixels(&mut None, None, &frame).unwrap();
+    let (_, _, pixels) = convert_pixels(&mut None, None, &frame, Look::default()).unwrap();
     let mapped = |peak| {
         let mut mapper = hdr::ToneMapper::new(hdr::Transfer::Pq);
-        mapper.set_gamma(picture::gamma(true));
-        mapper.set_tone_curve(picture::tone_mapping().curve);
+        mapper.set_gamma(1.0);
+        mapper.set_tone_curve(Look::default().tone.curve);
         mapper.set_peak(peak);
         let samples = codes.map(|code| f32::from(code << 6) / 65536.0);
         let lms = reshaping.lms_signal(samples).map(|s| mapper.pq_light(s));
@@ -226,12 +228,12 @@ fn a_frame_whose_pixels_change_shape_is_converted_to_its_own() {
         frame
     };
     let (narrow, wide) = (shaped(Rational::new(16, 15)), shaped(Rational::new(64, 45)));
-    let first = convert_pixels(&mut scaler, None, &narrow).unwrap();
-    let then = convert_pixels(&mut scaler, None, &wide).unwrap();
+    let first = convert_pixels(&mut scaler, None, &narrow, Look::default()).unwrap();
+    let then = convert_pixels(&mut scaler, None, &wide, Look::default()).unwrap();
     assert_eq!((first.0, first.1), (768, 576));
     assert_eq!((then.0, then.1), (1024, 576));
     assert!(
-        then == convert_pixels(&mut None, None, &wide).unwrap(),
+        then == convert_pixels(&mut None, None, &wide, Look::default()).unwrap(),
         "converted as the frame before it was"
     );
 }
@@ -254,8 +256,12 @@ fn a_frame_whose_range_or_matrix_changes_is_converted_with_its_own() {
     let mut scaler = None;
     let mut last: Option<Vec<u8>> = None;
     for frame in &frames {
-        let pixels = convert_pixels(&mut scaler, None, frame).unwrap().2;
-        let own = convert_pixels(&mut None, None, frame).unwrap().2;
+        let pixels = convert_pixels(&mut scaler, None, frame, Look::default())
+            .unwrap()
+            .2;
+        let own = convert_pixels(&mut None, None, frame, Look::default())
+            .unwrap()
+            .2;
         assert!(pixels == own, "converted as the frame before it was");
         assert!(
             last.as_ref() != Some(&pixels),
@@ -291,7 +297,7 @@ fn flat_422_10bit(luma: u16, (cb, cr): (u16, u16)) -> frame::Video {
 fn deeper_sdr_keeps_its_brightness() {
     for luma in [64u16, 284, 504, 724, 940] {
         let frame = flat_422_10bit(luma, (512, 512));
-        let (_, _, pixels) = convert_pixels(&mut None, None, &frame).unwrap();
+        let (_, _, pixels) = convert_pixels(&mut None, None, &frame, Look::default()).unwrap();
         let grey = (f64::from(luma - 64) * 255.0 / 876.0).round() as u8;
         let off = pixels
             .as_chunks::<4>()

@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::thread;
 
 use decoders::decoding::{Decoding, Options};
+use decoders::pool::{Policy, Pool};
 use decoders::{Decoder, Setup, Threads};
 use ffmpeg::format::context::Input;
 use ffmpeg::{Rational, codec, frame};
@@ -524,7 +525,9 @@ fn open_video_decoder(
         threads: Threads::of(parameters, threads),
         set_up: |_| {},
     };
-    let decoder = Decoder::open(media.decoders, parameters, true, setup)
+    let pool = media.decoders.clone();
+    let pool = pool.unwrap_or_else(|| Pool::new(Policy::NONE));
+    let decoder = Decoder::open(&pool, parameters, true, setup)
         .map_err(|err| Error::Source(format!("can't decode the video: {err:#}")))?;
     let options = Options {
         max_ahead: FRAMES_AHEAD,

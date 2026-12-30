@@ -140,7 +140,7 @@ fn encodes_png_and_jpeg() {
         reader.next_frame(&mut pixels).unwrap();
         (reader.info().clone(), pixels)
     };
-    let (info, pixels) = read(picture.encode(Encoding::Png).unwrap());
+    let (info, pixels) = read(picture.encode(Encoding::Png, Look::default()).unwrap());
     assert_eq!((info.width, info.height), (16, 8));
     assert_eq!(
         (info.color_type, info.bit_depth),
@@ -153,7 +153,7 @@ fn encodes_png_and_jpeg() {
 
     let mut hdr = canvas(16, 8, |_, _| [40000; 3]);
     hdr.hdr = Some(Transfer::Hlg);
-    let (info, pixels) = read(hdr.encode(Encoding::Png).unwrap());
+    let (info, pixels) = read(hdr.encode(Encoding::Png, Look::default()).unwrap());
     assert_eq!(info.bit_depth, png::BitDepth::Sixteen);
     let cicp = info.coding_independent_code_points.expect("a cICP chunk");
     assert_eq!(
@@ -167,7 +167,7 @@ fn encodes_png_and_jpeg() {
     assert!(cicp.is_video_full_range_image);
     assert_eq!(u16::from_be_bytes([pixels[0], pixels[1]]), 40000);
 
-    let jpeg = picture.encode(Encoding::Jpeg(90)).unwrap();
+    let jpeg = picture.encode(Encoding::Jpeg(90), Look::default()).unwrap();
     let decoded = image::load_from_memory(&jpeg).unwrap();
     assert_eq!((decoded.width(), decoded.height()), (16, 8));
 }
@@ -187,9 +187,13 @@ fn fits_hdr_to_sdr_in_jpeg() {
                 .map(|at| if at / 48 < 8 { 65535 } else { 0 })
                 .collect(),
         );
-        let jpeg = image::load_from_memory(&picture.encode(Encoding::Jpeg(100)).unwrap())
-            .unwrap()
-            .to_rgb8();
+        let jpeg = image::load_from_memory(
+            &picture
+                .encode(Encoding::Jpeg(100), Look::default())
+                .unwrap(),
+        )
+        .unwrap()
+        .to_rgb8();
         let grey = |x: u32, y: u32| {
             let [red, green, blue] = jpeg.get_pixel(x, y).0;
             assert!(red.abs_diff(green) < 4 && green.abs_diff(blue) < 4);
@@ -226,7 +230,7 @@ fn encodes_alpha_in_png_and_lays_jpeg_over_black() {
         reader.next_frame(&mut pixels).unwrap();
         (reader.info().clone(), pixels)
     };
-    let (info, pixels) = read(picture.encode(Encoding::Png).unwrap());
+    let (info, pixels) = read(picture.encode(Encoding::Png, Look::default()).unwrap());
     assert_eq!(
         (info.color_type, info.bit_depth),
         (png::ColorType::Rgba, png::BitDepth::Eight)
@@ -235,7 +239,7 @@ fn encodes_alpha_in_png_and_lays_jpeg_over_black() {
     assert_eq!(&pixels[15 * 4..16 * 4], &[255; 4]);
 
     picture.hdr = Some(Transfer::Pq);
-    let (info, pixels) = read(picture.encode(Encoding::Png).unwrap());
+    let (info, pixels) = read(picture.encode(Encoding::Png, Look::default()).unwrap());
     assert_eq!(
         (info.color_type, info.bit_depth),
         (png::ColorType::Rgba, png::BitDepth::Sixteen)
@@ -245,9 +249,10 @@ fn encodes_alpha_in_png_and_lays_jpeg_over_black() {
     assert_eq!(&pixels[15 * 8..16 * 8], &[255; 8]);
 
     picture.hdr = None;
-    let jpeg = image::load_from_memory(&picture.encode(Encoding::Jpeg(90)).unwrap())
-        .unwrap()
-        .to_rgb8();
+    let jpeg =
+        image::load_from_memory(&picture.encode(Encoding::Jpeg(90), Look::default()).unwrap())
+            .unwrap()
+            .to_rgb8();
     assert!(
         jpeg.get_pixel(1, 4).0.iter().all(|&c| c < 8),
         "clear is black"

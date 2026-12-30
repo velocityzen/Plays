@@ -109,7 +109,7 @@ fn bench_reencoding() {
             hvcc: None,
             text: None,
             subtitle_style: SubtitleStyle::default(),
-            decoders: decoders::pool::keeping_none(),
+            decoders: None,
         };
         let mut made = 0;
         let (start, cpu) = (Instant::now(), cpu_time());

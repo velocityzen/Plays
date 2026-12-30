@@ -7,6 +7,7 @@ use gpui::{Bounds, Pixels, Window};
 use super::{PipEvent, Playback, Subtitles};
 use media::Picture;
 use media::framing::Framing;
+use media::picture::Look;
 
 /// Returns `false`, because this system has no Picture in Picture.
 pub fn supported() -> bool {
@@ -33,7 +34,7 @@ impl Pip {
     }
 
     /// Does nothing on this system.
-    pub fn show(&mut self, _picture: &Picture, _framing: &Framing) {}
+    pub fn show(&mut self, _picture: &Picture, _framing: &Framing, _look: Look) {}
 
     /// Does nothing on this system.
     pub fn update(&mut self, _playback: Playback) {}

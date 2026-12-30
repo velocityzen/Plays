@@ -92,7 +92,7 @@ fn read_at(path: &Path, depth: usize) -> Option<Vec<Source>> {
 }
 
 fn fetch_at(url: &str, depth: usize) -> Option<Vec<Source>> {
-    let fetched = match decoder::fetch_small(url, MAX_BYTES) {
+    let fetched = match decoder::fetch_small(url, None, MAX_BYTES) {
         Ok(Some(fetched)) => fetched,
         Ok(None) => {
             log::warn!("{url} is too long to read as a playlist");

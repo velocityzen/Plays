@@ -310,6 +310,7 @@ pub(super) fn request() -> Request {
         picture_here: false,
         changes: Changes::default(),
         cast_id: String::new(),
+        resources: Resources::default(),
     }
 }
 
@@ -708,7 +709,11 @@ fn a_link_let_go_of_while_its_media_is_read_stops_reading_it() {
     let host = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let url = format!("http://{}/recording.ts", host.local_addr().unwrap());
     let request = Request {
-        source: Source::Stream { url, live: false },
+        source: Source::Stream {
+            url,
+            certificate: None,
+            live: false,
+        },
         ..request()
     };
     let cancel = Arc::new(AtomicBool::new(false));

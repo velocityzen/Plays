@@ -167,11 +167,11 @@ fn a_master_playlist_plays_the_variant_within_the_resolution_limit() {
     assert_eq!(player.max_short_side(), Some(200));
     let video = player.info().unwrap().video_track.unwrap();
     let still = still::grab(
-        player.source(),
-        player.max_short_side(),
-        video,
-        0,
-        still::Filtering::default(),
+        &still::Shot {
+            max_short_side: player.max_short_side(),
+            ..still::Shot::new(player.source().clone(), video, 0)
+        },
+        crate::picture::Look::default(),
         false,
     )
     .unwrap();
@@ -207,6 +207,7 @@ fn fetches_a_file_whole_and_says_where_it_came_from() {
     let moved = redirecting(addr);
     let fetched = fetch(
         &format!("http://{moved}/old.m3u8"),
+        None,
         ffmpeg_next::Dictionary::new(),
         MASTER.len(),
         || false,
@@ -218,7 +219,13 @@ fn fetches_a_file_whole_and_says_where_it_came_from() {
 
     // Unmoved, it came from where it was asked for.
     let url = format!("http://{addr}/master.m3u8");
-    let fetched = fetch(&url, ffmpeg_next::Dictionary::new(), MASTER.len(), || false);
+    let fetched = fetch(
+        &url,
+        None,
+        ffmpeg_next::Dictionary::new(),
+        MASTER.len(),
+        || false,
+    );
     assert_eq!(fetched.unwrap().unwrap().location, url);
 }
 
@@ -229,6 +236,7 @@ fn fetches_nothing_longer_than_asked() {
     let url = format!("http://{addr}/master.m3u8");
     let fetched = fetch(
         &url,
+        None,
         ffmpeg_next::Dictionary::new(),
         MASTER.len() - 1,
         || false,
@@ -241,7 +249,9 @@ fn fetching_fails_saying_why() {
     ffmpeg_next::init().unwrap();
     let addr = http::serve(variants(), None);
     let url = format!("http://{addr}/missing.m3u8");
-    let failed = fetch(&url, ffmpeg_next::Dictionary::new(), 1 << 20, || false);
+    let failed = fetch(&url, None, ffmpeg_next::Dictionary::new(), 1 << 20, || {
+        false
+    });
     let err = failed.err().unwrap().to_string();
     assert!(err.contains("404"), "{err}");
 }
@@ -263,7 +273,7 @@ fn fetching_stops_when_told_to() {
             // Kept open, unanswered, till the fetch is done.
             connection
         });
-        fetch(&url, ffmpeg_next::Dictionary::new(), 1 << 20, || {
+        fetch(&url, None, ffmpeg_next::Dictionary::new(), 1 << 20, || {
             asked.load(Ordering::Acquire)
         })
     });

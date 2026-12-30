@@ -70,7 +70,7 @@ mod session;
 mod tests;
 mod video;
 
-pub use audio::AudioStream;
+pub use audio::{AudioStream, Follower};
 pub use browser::{Browser, Found};
 pub use codec::{Codec, Encoder, Encoders, Format, Sound};
 pub use credentials::Credentials;

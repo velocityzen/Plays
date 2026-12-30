@@ -400,7 +400,9 @@ fn a_shot_mastered_in_a_wider_gamut_is_squeezed_into_the_screens() {
     let outside = on(plain, Primaries::Bt709);
     assert!(dimmest_share(outside) < -0.1, "{outside:?}");
     let squeezed = on(mastered, Primaries::Bt709);
-    let squeeze = mastered.squeeze(Primaries::Bt709).expect("a squeeze");
+    let squeeze = mastered
+        .squeeze(Primaries::Bt709, &mut hdr::Squeezes::default())
+        .expect("a squeeze");
     let expected = squeeze.squeezed(outside, GRADED_WHITE_NITS);
     let brightest = expected.iter().fold(0f32, |most, c| most.max(c.abs()));
     for (shown, expected) in squeezed.iter().zip(expected) {

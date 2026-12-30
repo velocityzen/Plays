@@ -18,7 +18,7 @@ use crate::settings::{Debanding, Deblocking, Settings, Upscaling, VideoFit};
 use media::decoder::MediaInfo;
 use media::framing::{ASPECT_RATIOS, Adjustments, CROPS, Ratio, ratio_place, step_ratio};
 use media::hdr::ToneMapping;
-use media::picture::{Offered, Tone};
+use media::picture::{Look, Offered, Tone};
 
 /// The number of frames per second that the video of a file shows, if it has
 /// video with a frame rate. Deinterlaced video shows two for each frame of the
@@ -425,6 +425,11 @@ impl Block {
     /// Returns the tone mapping that fits HDR to the screen now.
     pub fn tone_mapping(&self) -> ToneMapping {
         self.tone().mapping()
+    }
+
+    /// Returns the gamma and the tone mapping of the pictures now.
+    pub fn look(&self) -> Look {
+        self.tone.look()
     }
 
     /// Changes to the next tone mapping, or to the previous one if `back` is

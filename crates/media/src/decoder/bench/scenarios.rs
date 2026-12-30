@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use decoders::pool::{Admission, Policy};
+use decoders::pool::{Admission, Policy, Pool};
 use serde_json::json;
 
 use super::bench::usage::Watched;
@@ -24,7 +24,6 @@ use super::bench::{
     AV1_4K, AV1_8K60, AVC_4K30_LONG_GOP, Clip, HEVC_4K60, HEVC10_4K60, HEVC10_1080P, median,
     path_of, percentile, record,
 };
-use super::pool;
 use super::preview::{self, Previewed};
 use crate::frame_cache::{self, Growth, Sharing};
 use crate::player::{Player, PlayerOptions};
@@ -77,12 +76,17 @@ fn landed(player: &Player) -> bool {
     !player.is_buffering() && player.seeking_to().is_none() && player.frame().is_some()
 }
 
+/// The pool of the players this thread opens.
+fn pool() -> Arc<Pool> {
+    crate::testing::resources().decoders
+}
+
 /// Run each setup afresh: the pool drained and counted from nothing.
 fn set_up(sharing: Sharing, policy: Policy) {
     frame_cache::hooks::set_sharing(sharing);
-    pool::global().set_policy(policy);
-    pool::global().drain();
-    pool::global().reset_stats();
+    pool().set_policy(policy);
+    pool().drain();
+    pool().reset_stats();
 }
 
 /// The peak footprint of this process and its decoder processes, in all,
@@ -122,7 +126,7 @@ fn clips(clips: &[Clip]) -> Vec<(Clip, PathBuf)> {
 }
 
 fn pool_json() -> serde_json::Value {
-    let stats = pool::global().stats();
+    let stats = pool().stats();
     json!({
         "opened": stats.opened,
         "reused": stats.reused,
@@ -270,7 +274,7 @@ fn blocks_on_one_file(
     });
     let land_ms = land.as_secs_f64() * 1000.0;
     let fill_ms = fill.as_secs_f64() * 1000.0;
-    let stats = pool::global().stats();
+    let stats = pool().stats();
     println!(
         "{:<18} {layout:<6} {setup:<19} {land_ms:>7.0} {fill_ms:>7.0} {frames:>6} {steps:>5} {:>7.0} {:>7.0} {peak:>7.0} {:>6} {:>6}{}",
         clip.name,
@@ -297,7 +301,7 @@ fn blocks_on_one_file(
             "pool": pool_json(),
         }),
     );
-    pool::global().drain();
+    pool().drain();
     thread::sleep(Duration::from_millis(300));
 }
 
@@ -489,7 +493,7 @@ fn scenario_preview_moves() {
         AV1_4K,
     ]) {
         for playing in [false, true] {
-            set_up(Sharing::SHARED, pool::POLICY);
+            set_up(Sharing::SHARED, crate::POLICY);
             preview::hooks::set_from_cache(true);
             let mut players = vec![open(&path, false, playing, true)];
             tick_until(&mut players, Duration::from_secs(20), |p| landed(&p[0]));
@@ -575,7 +579,7 @@ fn scenario_seek_storm() {
             let spots: Vec<f64> = (1..=16)
                 .map(|k| (f64::from(k) * 0.618_034).fract() * (duration - 2.0).max(1.0))
                 .collect();
-            pool::global().reset_stats();
+            pool().reset_stats();
             let mut took = Vec::new();
             for &spot in &spots {
                 let start = Instant::now();
@@ -584,7 +588,7 @@ fn scenario_seek_storm() {
                     took.push(start.elapsed().as_secs_f64() * 1000.0);
                 }
             }
-            let stats = pool::global().stats();
+            let stats = pool().stats();
             let max = took.iter().copied().fold(0.0, f64::max);
             println!(
                 "{:<20} {:<12} {:>8.1} {:>8.1} {max:>8.1} {:>6} {:>6} {:>6} {:>9.1}",
@@ -607,7 +611,7 @@ fn scenario_seek_storm() {
                 }),
             );
             drop(players);
-            pool::global().drain();
+            pool().drain();
             thread::sleep(Duration::from_millis(300));
         }
     }
@@ -653,7 +657,7 @@ fn scenario_playing_blocks_on_one_file() {
                     set_up(sharing, policy);
                     let ((shown, dropped, late, stall, followed), peak, _) =
                         peak_while(&watched, || playing_blocks(&path, apart));
-                    let stats = pool::global().stats();
+                    let stats = pool().stats();
                     println!(
                         "{:<18} {layout:<8} {setup:<14} {shown:>6} {dropped:>7} {late:>8.1} {stall:>6.0} {followed:>8} {peak:>8.0} {:>7} {:>6}",
                         clip.name, stats.opened, stats.reused,
@@ -775,7 +779,7 @@ fn scenario_playing_beside_background() {
                     .iter()
                     .filter_map(|p| p.frame_cache().map(|cache| cache.taken()))
                     .sum();
-                pool::global().reset_stats();
+                pool().reset_stats();
                 let start = Instant::now();
                 let mut next_move = start;
                 let mut moves = 0u32;
@@ -809,7 +813,7 @@ fn scenario_playing_beside_background() {
                     .filter_map(|p| p.frame_cache().map(|cache| cache.taken()))
                     .sum::<u64>()
                     - taken_before;
-                let stats = pool::global().stats();
+                let stats = pool().stats();
                 let late = median(&mut lateness);
                 println!(
                     "{:<20} {playing:>7} {name:<9} {shown:>7} {dropped:>8} {late:>8.1} {taken:>9} {:>8}",
@@ -864,7 +868,7 @@ fn scenario_speed_bursts() {
                     p[0].frame().is_some()
                 });
                 tick_until(&mut players, Duration::from_secs(1), |_| false);
-                pool::global().reset_stats();
+                pool().reset_stats();
                 let before = players[0].stats();
                 let start = Instant::now();
                 let mut next = start;
@@ -880,7 +884,7 @@ fn scenario_speed_bursts() {
                 }
                 let after = players[0].stats();
                 let (shown, dropped) = (after.shown - before.shown, after.dropped - before.dropped);
-                let stats = pool::global().stats();
+                let stats = pool().stats();
                 println!(
                     "{:<20} {name:<12} {shown:>7} {dropped:>8} {:>6} {:>6} {:>6} {:>9.1}",
                     clip.name,
@@ -901,7 +905,7 @@ fn scenario_speed_bursts() {
                     }),
                 );
                 drop(players);
-                pool::global().drain();
+                pool().drain();
                 thread::sleep(Duration::from_millis(300));
             }
         }

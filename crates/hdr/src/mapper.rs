@@ -10,6 +10,7 @@
 //! compiler can use vector instructions. On x86_64, the code is also compiled
 //! for AVX2 and FMA, and uses them if the CPU has them.
 
+use crate::Squeezes;
 use crate::curve::CurveTable;
 use crate::detail::{Detail, DetailRows};
 use crate::light::bt2020_luma;
@@ -512,13 +513,16 @@ impl Curve {
 struct Shot {
     curve: Option<ShotCurve>,
     table: Option<ShotTable>,
+    /// The squeezes of its curves' mastering displays: a video's shots mostly
+    /// have one.
+    squeezes: Squeezes,
 }
 
 impl Shot {
     fn set(&mut self, curve: Option<&ShotCurve>) {
         if self.curve.as_ref() != curve {
             self.curve = curve.copied();
-            self.table = curve.map(ShotTable::new);
+            self.table = curve.map(|curve| ShotTable::new(curve, &mut self.squeezes));
         }
     }
 }

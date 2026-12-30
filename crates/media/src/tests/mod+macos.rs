@@ -1,5 +1,5 @@
 use super::*;
-use crate::hdr::ToneMapping;
+use crate::picture::Look;
 
 /// Hardware-decoded frames stay on the GPU, and SDR 4:2:0 ones decoded in
 /// software are uploaded to it, both drawn by gpui's surface shader.
@@ -74,7 +74,7 @@ fn surfaces_match_software_colors() {
 /// another thread meanwhile, and Picture in Picture may hold it.
 #[test]
 fn a_decoded_surface_is_drawn_by_its_gamma_handed_over_its_buffer_written_to_never() {
-    use crate::picture::{self, Picture};
+    use crate::picture::Picture;
     use crate::videotoolbox::tests::attachments;
 
     let source = "testsrc2=size=640x360:rate=30:duration=1";
@@ -86,9 +86,12 @@ fn a_decoded_surface_is_drawn_by_its_gamma_handed_over_its_buffer_written_to_nev
         panic!("hardware frames should stay on the GPU");
     };
     let before = attachments(surface.buffer());
-    for _ in 0..2 {
-        let (_, look) = surface.for_drawing(ToneMapping::default());
-        assert_eq!(look.gamma, picture::gamma(false));
+    for gamma in [1.0, 1.25] {
+        let (_, look) = surface.for_drawing(Look {
+            gamma: [gamma, 0.5],
+            ..Look::default()
+        });
+        assert_eq!(look.gamma, gamma);
     }
     assert_eq!(attachments(surface.buffer()), before, "written to");
 }
@@ -116,7 +119,8 @@ pub(crate) fn first_frame(path: &std::path::Path, hardware: bool) -> crate::pict
 /// BGRA.
 pub(crate) fn converted_first_frame(path: &std::path::Path) -> (usize, usize, Vec<u8>) {
     let frame = decoded_first_frame(path);
-    let (width, height, bgra) = crate::decoder::convert_pixels(&mut None, None, &frame).unwrap();
+    let (width, height, bgra) =
+        crate::decoder::convert_pixels(&mut None, None, &frame, Look::default()).unwrap();
     (width as usize, height as usize, bgra)
 }
 
@@ -142,7 +146,7 @@ pub(crate) fn decoded_first_frame_of(
     ffmpeg_next::init().unwrap();
     let mut input = ffmpeg_safe::input_file(path).unwrap();
     let parameters = input.stream(index).unwrap().parameters();
-    let (mut decoder, _) = open_video(&parameters, false).unwrap();
+    let (mut decoder, _) = open_video(&parameters, None).unwrap();
     let mut frame = ffmpeg_next::frame::Video::empty();
     let mut packets = input.packets();
     let mut ended = false;
@@ -408,7 +412,7 @@ pub(crate) fn hdr_media_in(name: &str, trc: &str, full_range: bool, metadata: &s
 
 /// How `surface` is handed to gpui to draw.
 pub(crate) fn look(surface: &crate::picture::Frame) -> gpui::SurfaceLook {
-    surface.for_drawing(crate::hdr::ToneMapping::default()).1
+    surface.for_drawing(Look::default()).1
 }
 
 /// RGB (0-255) of a 10-bit HDR surface as gpui's `surface_hdr_fragment`

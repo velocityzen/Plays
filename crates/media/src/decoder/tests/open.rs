@@ -7,6 +7,7 @@ use std::thread;
 use std::time::Duration;
 
 use super::open_input;
+use crate::certificates::Certificates;
 use crate::clock::Time;
 use crate::external;
 use crate::picking::Wanted;
@@ -77,7 +78,10 @@ fn a_playlist_on_disk_reaches_no_network() {
         format!("#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:10,\n{segment}\n#EXT-X-ENDLIST\n"),
     )
     .unwrap();
-    let refused = open_input(&Source::File(list), None, || false).map(|_| ());
+    let refused = open_input(&Source::File(list), &Certificates::default(), None, || {
+        false
+    })
+    .map(|_| ());
     let why = format!("{:#}", refused.unwrap_err());
     assert!(why.contains("which Plays does not reach from it"), "{why}");
     assert_eq!(connected.load(Ordering::SeqCst), 0);
@@ -99,7 +103,10 @@ fn a_live_stream_read_but_not_played_opens_at_its_edge_wherever_it_asks_to_start
     let asks = folder.join("asks.m3u8");
     fs::write(&asks, asking).unwrap();
     let [first, asked] = [list, asks].map(|list| {
-        let mut input = open_input(&Source::File(list), None, || false).unwrap();
+        let mut input = open_input(&Source::File(list), &Certificates::default(), None, || {
+            false
+        })
+        .unwrap();
         input.packets().next().unwrap().1.dts()
     });
     assert_eq!(asked, first);
@@ -138,7 +145,10 @@ fn a_playlist_whose_name_isnt_utf8_plays_the_segments_beside_it() {
     let list = folder.join(std::ffi::OsStr::from_bytes(b"vod\xff.m3u8"));
     fs::rename(folder.join("vod.m3u8"), &list).unwrap();
     let packets = |list: PathBuf| {
-        let mut input = open_input(&Source::File(list), None, || false).unwrap();
+        let mut input = open_input(&Source::File(list), &Certificates::default(), None, || {
+            false
+        })
+        .unwrap();
         input.packets().count()
     };
     let all = packets(made.join("vod.m3u8"));
@@ -153,7 +163,7 @@ fn a_path_no_file_can_have_is_an_error() {
     let mut cut = crate::testing::fixture("clip.mp4").into_os_string();
     cut.push("\0.mp4");
     let source = Source::File(cut.into());
-    let refused = open_input(&source, None, || false).map(|_| ());
+    let refused = open_input(&source, &Certificates::default(), None, || false).map(|_| ());
     let why = format!("{:#}", refused.unwrap_err());
     assert!(
         why.starts_with(&format!("could not open {source}")),

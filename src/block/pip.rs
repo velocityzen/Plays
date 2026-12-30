@@ -142,6 +142,7 @@ impl BlockView {
         let block = self.block.read(cx);
         let player = block.player();
         let (frame, cues, framing) = (player.frame(), player.subtitles(), block.framing());
+        let look = block.look();
         let live = player.is_live();
         // Where it plays, here or on the device its sound is cast to.
         let playing = block.is_playing();
@@ -163,7 +164,7 @@ impl BlockView {
         }
         let session = self.pip.as_mut()?;
         if let Some((frame, framing)) = &shown {
-            session.pip.show(frame, framing);
+            session.pip.show(frame, framing, look);
         }
         session.pip.update(playback);
         if !session.pip.start_when_possible()

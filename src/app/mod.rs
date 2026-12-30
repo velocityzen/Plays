@@ -53,10 +53,11 @@ use crate::player_window::PlayerWindowHandle;
 use crate::player_window::{PlayerWindow, follow_over_video_settings, save_place_on_quit};
 use crate::progress::{self, Progress};
 use crate::receiving::{self, Advertise, Receiving};
+use crate::resources::Resources;
 use crate::screens::{self, blackout};
 use crate::settings::Settings;
+use media::Source;
 use media::nudge::Nudge;
-use media::{Source, picture};
 use ui::fade::Fades;
 use ui::motion;
 use ui::theme::{Look, UiFont, pick_ui_font, refresh_system_colors};
@@ -88,7 +89,7 @@ pub fn run(
     );
     motion::follow_system(cx);
     awake::watch(cx);
-    media::pressure::watch();
+    media::pressure::watch(Resources::of(cx).media.files.clone());
     icon::follow(cx);
     media_session::start(cx);
     updates::start(cx);
@@ -185,11 +186,11 @@ fn set_up(
     protocols: fn(Known) -> Vec<Looker>,
     advertise: fn() -> Advertise,
 ) {
-    let [sdr_gamma, hdr_gamma] = settings.gamma();
-    picture::set_gamma(sdr_gamma, hdr_gamma);
+    let gamma = settings.gamma();
     cx.set_global(settings);
-    // Set up again, its windows wait on the same.
+    // Set up again, its windows wait on the same, and share the same.
     cx.default_global::<Nudge>();
+    cx.default_global::<Resources>().gamma.set(gamma);
     let folder = Folder::of(cx);
     cx.set_global(Progress::load(&folder));
     cx.set_global(Presets::load(&folder));

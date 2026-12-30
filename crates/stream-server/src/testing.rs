@@ -32,7 +32,7 @@ use subtitles::typeset::Target;
 use subtitles::typeset::Typeset;
 
 use crate::blend::{self, Patch, Tiles};
-use crate::encode::{self, Colors};
+use crate::encode::{Colors, Encoders};
 use crate::hdr::{Conversion, Converter};
 #[cfg(target_os = "macos")]
 use crate::layer::{self, Blend, Frames, Layer, Text};
@@ -47,7 +47,9 @@ use crate::{SubtitleSource, VideoCodec};
 /// skipped test, and the test must then return.
 pub fn encodes_here(codec: VideoCodec, ten_bit: bool) -> bool {
     crate::init();
-    let here = encode::video_encoder(codec, 1280, 720, ten_bit).is_some();
+    let here = Encoders::default()
+        .video(codec, 1280, 720, ten_bit)
+        .is_some();
     if !here {
         let depth = if ten_bit { 10 } else { 8 };
         test_skipped::skip(

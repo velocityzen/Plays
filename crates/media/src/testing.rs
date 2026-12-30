@@ -21,8 +21,21 @@ pub use test_hooks::testing::{
 };
 
 use crate::canvas::Canvas;
-use crate::external;
+use crate::{Resources, external};
 use made::{made_from, made_in, media, media_folder};
+
+thread_local! {
+    /// What `resources` returns on this thread.
+    static RESOURCES: Resources = Resources::new();
+}
+
+/// Returns the shared values for the players of a test.
+///
+/// Each thread has its own, so that tests that run at the same time do not
+/// share decoders and frames.
+pub fn resources() -> Resources {
+    RESOURCES.with(Clone::clone)
+}
 
 /// Returns the root folder of the repository.
 pub fn root() -> PathBuf {
@@ -79,7 +92,8 @@ pub fn ignored(name: &str) -> Option<PathBuf> {
 /// Returns `true` if the system reports a GPU that decodes H.264. Otherwise it
 /// reports that the test is skipped.
 pub fn gpu_decodes() -> bool {
-    let says = decoders::hardware_decodes(ffmpeg_next::codec::Id::H264);
+    let devices = decoders::Devices::default();
+    let says = devices.hardware_decodes(ffmpeg_next::codec::Id::H264);
     if !says {
         test_skipped::skip(
             test_skipped::Need::Gpu,

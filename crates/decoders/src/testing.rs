@@ -74,11 +74,6 @@ pub const PRORES: [(&str, crate::ProRes); 7] = [
     ),
 ];
 
-/// Creates a separate pool with a policy.
-pub fn pool(policy: Policy) -> &'static Pool {
-    Box::leak(Box::new(Pool::new(policy)))
-}
-
 /// Returns the settings for a stream, with one thread and 25 frames per
 /// second.
 ///
@@ -98,9 +93,9 @@ pub fn setup(parameters: &codec::Parameters, time_base: Rational) -> Setup {
 ///
 /// `only` is the value of [`Hardware::only`].
 pub fn without_its_gpu(parameters: &codec::Parameters, time_base: Rational, only: bool) -> Decoder {
-    let pool = pool(Policy::NONE);
+    let pool = Pool::new(Policy::NONE);
     let setup = setup(parameters, time_base);
-    let mut decoder = Decoder::open(pool, parameters, false, setup).unwrap();
+    let mut decoder = Decoder::open(&pool, parameters, false, setup).unwrap();
     let context = codec::context::Context::from_parameters(parameters.clone()).unwrap();
     let own = ffmpeg::decoder::find_by_name("av1").unwrap();
     let opened = context.decoder().open_as(own).unwrap().video().unwrap();

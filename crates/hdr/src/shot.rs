@@ -48,7 +48,7 @@ use crate::{
 };
 use crate::{
     Gamut, GamutSqueeze, PQ_C1, PQ_C2, PQ_C3, PQ_M1, PQ_M2, PQ_PEAK_NITS, REFERENCE_WHITE_NITS,
-    pq_to_nits,
+    Squeezes, pq_to_nits,
 };
 
 /// The value of [`ShotFit::picture`] for a frame without bars.
@@ -622,10 +622,11 @@ impl ShotCurve {
     /// Returns the squeeze of the colors into the gamut of a screen with the
     /// primaries `screen`.
     ///
+    /// The squeeze comes from `squeezes`, which keeps it for the next frames.
     /// Returns `None` if the gamut of the mastering display is not known, or
     /// if it fits in that of the screen.
-    pub fn squeeze(&self, screen: Primaries) -> Option<Arc<GamutSqueeze>> {
-        GamutSqueeze::of(self.mastering?, screen)
+    pub fn squeeze(&self, screen: Primaries, squeezes: &mut Squeezes) -> Option<Arc<GamutSqueeze>> {
+        squeezes.squeeze(self.mastering?, screen)
     }
 
     /// Fits the curve to a screen with a peak of `display` nits and the
@@ -1232,8 +1233,8 @@ pub(crate) struct ShotTable {
 
 #[cfg(feature = "frames")]
 impl ShotTable {
-    /// `curve` fitted to an SDR screen.
-    pub(crate) fn new(curve: &ShotCurve) -> Self {
+    /// `curve` fitted to an SDR screen, its squeeze out of `squeezes`.
+    pub(crate) fn new(curve: &ShotCurve, squeezes: &mut Squeezes) -> Self {
         let fitted = curve.fitted(GRADED_WHITE_NITS, Primaries::Bt709);
         let signals: Box<[f32]> = (0..=TABLE_STEPS)
             .map(|step| fitted.signal(step as f32 / TABLE_STEPS as f32))
@@ -1252,7 +1253,7 @@ impl ShotTable {
             vectors: (fitted.vectors != [[0.0; 6]; 2]).then_some(fitted.vectors),
             detail: fitted.detail,
             peak: fitted.peak_light,
-            squeeze: curve.squeeze(Primaries::Bt709).map(|squeeze| {
+            squeeze: curve.squeeze(Primaries::Bt709, squeezes).map(|squeeze| {
                 let protected = squeeze.protected_under(fitted.peak_light * fitted.white);
                 (squeeze, protected)
             }),

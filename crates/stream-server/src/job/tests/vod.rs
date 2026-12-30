@@ -138,7 +138,7 @@ fn unindexed() -> (Media, Timeline) {
         hvcc: None,
         text: None,
         subtitle_style: SubtitleStyle::default(),
-        decoders: decoders::pool::keeping_none(),
+        decoders: None,
     };
     (media, known.timeline)
 }
@@ -422,7 +422,11 @@ fn a_job_that_waits_for_its_device_leaves_the_network_to_the_scan() {
     let (mut media, _) = unindexed();
     let (opener, _) = streaming("clip-no-duration.mkv", 0.0);
     let url = "http://example.test/recording.ts".to_owned();
-    media.source = Source::Stream { url, live: false };
+    media.source = Source::Stream {
+        url,
+        certificate: None,
+        live: false,
+    };
     media.opener = opener;
     let scanned = (&media.source, &media.opener);
     // Segments of a second, so that it waits long before the end.
@@ -473,7 +477,11 @@ fn closing_stops_finding_keyframes() {
     // A host that takes the request and sends nothing back.
     let host = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
     let url = format!("http://{}/recording.ts", host.local_addr().unwrap());
-    let source = Source::Stream { url, live: false };
+    let source = Source::Stream {
+        url,
+        certificate: None,
+        live: false,
+    };
     let cuts = Cuts::scan((&source, &Default::default()), &media.info, (0, false), 2.0);
     let vod = Vod::new(Arc::new(media), cuts);
     let (mut held, _) = host.accept().unwrap();

@@ -14,6 +14,7 @@ use bytemuck::{Pod, Zeroable};
 use collections::FxHashMap;
 use hdr::{
     GRADED_WHITE_NITS, GamutSqueeze, HUES, INTENSITIES, Primaries, REFERENCE_WHITE_NITS,
+    Squeezes,
     SCENE_PARAMS, SHOT_DETAIL_PARAM, SHOT_PARAMS, TONE_PARAMS, WHOLE_PICTURE,
 };
 use std::sync::Arc;
@@ -62,7 +63,8 @@ pub(super) struct YuvParams {
 }
 
 impl YuvParams {
-    pub(super) fn new(surface: &PaintSurface) -> Self {
+    /// For `surface`, its shot's colors `squeezed` into BT.709's gamut, or not.
+    pub(super) fn new(surface: &PaintSurface, squeezed: bool) -> Self {
         let frame = &surface.frame;
         let color = frame.color();
         let content = surface.content;
@@ -70,10 +72,7 @@ impl YuvParams {
         // primaries BT.709's.
         let shot_fit =
             (surface.shot_curve).map(|curve| curve.fitted(GRADED_WHITE_NITS, Primaries::Bt709));
-        let gamut_white = match shot_fit {
-            Some(fit) if gamut_squeeze(surface).is_some() => fit.white,
-            _ => 0.,
-        };
+        let gamut_white = shot_fit.filter(|_| squeezed).map_or(0., |fit| fit.white);
         Self {
             bounds: surface.bounds.into(),
             content_mask: surface.content_mask.bounds.into(),
@@ -130,12 +129,6 @@ impl YuvParams {
     fn without_tone_detail(&mut self) {
         self.shot_curve[SHOT_DETAIL_PARAM / 4][SHOT_DETAIL_PARAM % 4] = 0.;
     }
-
-    /// Squeeze none of the shot's colors, where their table wasn't
-    /// uploaded.
-    fn without_gamut_squeeze(&mut self) {
-        self.gamut_white = 0.;
-    }
 }
 
 /// The step between two values of a target of `format`, where video's colors
@@ -145,13 +138,6 @@ fn step_of(format: gpu::TextureFormat) -> f32 {
         gpu::TextureFormat::Rgba16Float => 0.,
         _ => 1. / 255.,
     }
-}
-
-/// How `surface`'s Dolby Vision shot squeezes its colors from the gamut of
-/// the display it was mastered on into BT.709's, the swapchain's, if it
-/// does.
-fn gamut_squeeze(surface: &PaintSurface) -> Option<Arc<GamutSqueeze>> {
-    surface.shot_curve?.squeeze(Primaries::Bt709)
 }
 
 /// A texture for one plane.
@@ -191,6 +177,8 @@ pub(super) struct YuvTextures {
     gpu: Arc<gpu::Context>,
     upload_belt: BufferBelt,
     frames: FxHashMap<u64, Uploaded>,
+    /// This renderer's own squeezes, found by their gamuts.
+    squeezes: Squeezes,
     /// The tables of the squeezes of the frames on screen.
     gamuts: Vec<GamutTexture>,
     /// Textures no frame on screen uses any more, to use again.
@@ -230,6 +218,7 @@ impl YuvTextures {
                 alignment: 64,
             }),
             frames: FxHashMap::default(),
+            squeezes: Squeezes::default(),
             gamuts: Vec::new(),
             spare: Vec::new(),
         }
@@ -254,7 +243,7 @@ impl YuvTextures {
         let mut copies = Vec::new();
         let mut developing = Vec::new();
         for surface in surfaces {
-            if let Some(squeeze) = gamut_squeeze(surface) {
+            if let Some(squeeze) = self.squeeze(surface) {
                 self.upload_gamut(squeeze, &mut created, &mut copies);
             }
             let frame = &surface.frame;
@@ -349,10 +338,21 @@ impl YuvTextures {
         });
     }
 
-    /// The view of `squeeze`'s table, if it's uploaded.
-    fn gamut(&self, squeeze: &Arc<GamutSqueeze>) -> Option<gpu::TextureView> {
+    /// How `surface`'s Dolby Vision shot squeezes its colors from the gamut
+    /// of the display it was mastered on into BT.709's, the swapchain's, if
+    /// it does.
+    fn squeeze(&mut self, surface: &PaintSurface) -> Option<Arc<GamutSqueeze>> {
+        surface
+            .shot_curve?
+            .squeeze(Primaries::Bt709, &mut self.squeezes)
+    }
+
+    /// The view of the table of `surface`'s squeeze, if it has one and it's
+    /// uploaded.
+    fn gamut(&mut self, surface: &PaintSurface) -> Option<gpu::TextureView> {
+        let squeeze = self.squeeze(surface)?;
         (self.gamuts.iter())
-            .find(|gamut| Arc::ptr_eq(&gamut.squeeze, squeeze))
+            .find(|gamut| Arc::ptr_eq(&gamut.squeeze, &squeeze))
             .map(|gamut| gamut.texture.view)
     }
 
@@ -621,7 +621,8 @@ impl BladeRenderer {
     fn ready_tone_detail(&mut self, scene: &Scene) {
         for surface in &scene.surfaces {
             let frame = &surface.frame;
-            let yuv_params = YuvParams::new(surface);
+            // Read before its colors are squeezed.
+            let yuv_params = YuvParams::new(surface, false);
             if frame.raw().is_some() || !yuv_params.keeps_tone_detail() {
                 continue;
             }
@@ -697,7 +698,7 @@ impl BladeRenderer {
                     0,
                     &ShaderYuvData {
                         globals: GlobalParams::zeroed(),
-                        yuv_params: YuvParams::new(surface),
+                        yuv_params: YuvParams::new(surface, false),
                         t_yuv_y: mosaic,
                         t_yuv_cb: mosaic,
                         t_yuv_cr: mosaic,
@@ -720,7 +721,7 @@ pub(super) fn draw(
     surfaces: &[PaintSurface],
     pass: &mut gpu::RenderCommandEncoder,
     pipelines: &YuvPipelines,
-    textures: &YuvTextures,
+    textures: &mut YuvTextures,
     globals: GlobalParams,
     sampler: gpu::Sampler,
     format: gpu::TextureFormat,
@@ -734,17 +735,14 @@ pub(super) fn draw(
         } else {
             &pipelines.planes
         });
+        // The table of its squeeze into BT.709's gamut, or none.
+        let gamut = textures.gamut(surface);
         // Its tone detail, as readied for its shot, or none.
-        let mut yuv_params = YuvParams::new(surface);
+        let mut yuv_params = YuvParams::new(surface, gamut.is_some());
         yuv_params.step = step_of(format);
         let detail = textures.detail(surface.frame.id(), yuv_params.shot());
         if detail.is_none() {
             yuv_params.without_tone_detail();
-        }
-        // The table of its squeeze into BT.709's gamut, or none.
-        let gamut = gamut_squeeze(surface).and_then(|squeeze| textures.gamut(&squeeze));
-        if gamut.is_none() {
-            yuv_params.without_gamut_squeeze();
         }
         encoder.bind(
             0,

@@ -18,7 +18,7 @@ mod stream;
 mod vod;
 mod wav;
 
-use std::sync::{Condvar, MutexGuard};
+use std::sync::{Arc, Condvar, MutexGuard};
 use std::time::{Duration, Instant};
 
 use decoders::pool::Pool;
@@ -83,8 +83,9 @@ pub(crate) struct Media {
     /// How subtitles drawn in go, as the app has them: bitmaps at the
     /// bottom rise to where its text at the bottom goes.
     pub subtitle_style: SubtitleStyle,
-    /// The pool the video's decoders come from, where it's re-encoded.
-    pub decoders: &'static Pool,
+    /// The pool the video's decoders come from, where it's re-encoded: each
+    /// from one of its own, where there's none.
+    pub decoders: Option<Arc<Pool>>,
 }
 
 /// Wait for `changed` to be rung, until `deadline` at the most as `clock`

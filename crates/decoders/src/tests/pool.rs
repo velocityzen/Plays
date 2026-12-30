@@ -9,24 +9,19 @@ use ffmpeg::Discard;
 use crate::decoder::Decoder;
 use crate::testing::{bigger_clip, clip, decoded, media, packets, parameters, refused, setup};
 
-/// A pool of its own doing as `policy` says, apart from the app's.
-fn pool(policy: Policy) -> &'static Pool {
-    Box::leak(Box::new(Pool::new(policy)))
-}
-
 /// A decoder of `parameters`' stream held by `pool`, on the GPU where it
 /// can be: none where it can't.
-fn opened(pool: &'static Pool, parameters: &ffmpeg::codec::Parameters) -> Option<Pooled> {
+fn opened(pool: &Arc<Pool>, parameters: &ffmpeg::codec::Parameters) -> Option<Pooled> {
     let mut context = codec::context::Context::from_parameters(parameters.clone()).unwrap();
     let codec = ffmpeg::decoder::find(context.id()).unwrap();
-    let api = crate::attach(&mut context, &codec)?;
+    let api = pool.devices().attach(&mut context, &codec)?;
     let decoder = context.decoder().open_as(codec).and_then(|d| d.video());
     let hardware = Hardware { api, only: false };
     Some(pool.register(decoder.ok()?, Key::new(parameters, 1), Some(hardware)))
 }
 
 /// Room for a background packet in `pool` at `now`, without waiting.
-fn admitted(pool: &'static Pool, now: Instant) -> Option<Permit> {
+fn admitted(pool: &Arc<Pool>, now: Instant) -> Option<Permit> {
     pool.admitted(&mut pool.state.lock(), now)
 }
 
@@ -40,7 +35,7 @@ fn until_one_waits(pool: &Pool) {
 
 #[test]
 fn a_decoder_let_go_of_is_taken_again_for_a_stream_of_the_same_parameters_alone() {
-    let pool = pool(Policy::POOLED);
+    let pool = &Pool::new(Policy::POOLED);
     let clip = parameters(&clip());
     let Some(decoder) = opened(pool, &clip) else {
         return;
@@ -68,7 +63,7 @@ fn a_decoder_let_go_of_is_taken_again_for_a_stream_of_the_same_parameters_alone(
 
 #[test]
 fn past_how_many_it_keeps_the_oldest_are_closed() {
-    let pool = pool(Policy {
+    let pool = &Pool::new(Policy {
         idle_max: 2,
         ..Policy::POOLED
     });
@@ -92,7 +87,7 @@ fn one_kept_past_its_time_is_closed_and_none_is_kept_when_it_reuses_none() {
     // Long enough that the closing thread, which goes by the clock, lets
     // none go while the test runs: the test says when it is.
     let ttl = Duration::from_secs(3600);
-    let pool = pool(Policy {
+    let pool = &Pool::new(Policy {
         idle_ttl: ttl,
         ..Policy::POOLED
     });
@@ -126,7 +121,7 @@ fn one_kept_past_its_time_is_closed_and_none_is_kept_when_it_reuses_none() {
 
 /// Wait till the closing thread of `pool` has done what was sent to it
 /// before.
-fn closer_done(pool: &'static Pool) {
+fn closer_done(pool: &Arc<Pool>) {
     let (done, wait) = mpsc::channel();
     pool.closing
         .as_ref()
@@ -162,7 +157,7 @@ fn the_closing_thread_waits_for_a_job_while_none_is_kept_and_else_till_the_first
 
 #[test]
 fn the_closing_thread_closes_one_kept_once_due_with_nothing_else_sent_to_it() {
-    let pool = pool(Policy {
+    let pool = &Pool::new(Policy {
         idle_ttl: Duration::ZERO,
         ..Policy::POOLED
     });
@@ -198,7 +193,7 @@ fn the_closing_thread_closes_one_kept_once_due_with_nothing_else_sent_to_it() {
 
 /// A decoder of `parameters`' stream, in software, held by `pool` as
 /// one on the GPU: the pool keeps it all the same.
-fn opened_as_on_the_gpu(pool: &'static Pool, parameters: &ffmpeg::codec::Parameters) -> Pooled {
+fn opened_as_on_the_gpu(pool: &Arc<Pool>, parameters: &ffmpeg::codec::Parameters) -> Pooled {
     let context = codec::context::Context::from_parameters(parameters.clone()).unwrap();
     let decoder = context.decoder().video().unwrap();
     let hardware = Hardware {
@@ -212,14 +207,14 @@ fn opened_as_on_the_gpu(pool: &'static Pool, parameters: &ffmpeg::codec::Paramet
 fn given_back_resting(mut pooled: Pooled, rest: impl FnOnce(&mut ffmpeg::decoder::Video)) {
     let decoder = pooled.decoder.take().unwrap();
     let kept = pooled.key.take().zip(pooled.hardware);
-    let (pool, spoiled) = (pooled.pool, pooled.spoiled);
+    let (pool, spoiled) = (Arc::clone(&pooled.pool), pooled.spoiled);
     drop(pooled);
     pool.give_back_resting(decoder, kept, spoiled, rest);
 }
 
 #[test]
 fn a_decoder_let_go_of_is_flushed_with_the_pool_free_for_those_decoding() {
-    let pool = pool(Policy::POOLED);
+    let pool = &Pool::new(Policy::POOLED);
     let clip = parameters(&clip());
     let decoder = opened_as_on_the_gpu(pool, &clip);
     let mut rested = false;
@@ -237,7 +232,7 @@ fn a_decoder_let_go_of_is_flushed_with_the_pool_free_for_those_decoding() {
 
 #[test]
 fn a_decoder_let_go_of_as_the_pool_is_told_to_keep_none_is_closed_not_kept() {
-    let pool = pool(Policy::POOLED);
+    let pool = &Pool::new(Policy::POOLED);
     let clip = parameters(&clip());
     let decoder = opened_as_on_the_gpu(pool, &clip);
     given_back_resting(decoder, |decoder| {
@@ -258,7 +253,7 @@ fn a_decoder_let_go_of_as_the_pool_is_told_to_keep_none_is_closed_not_kept() {
 
 #[test]
 fn closed_apart_the_thread_letting_go_waits_for_nothing() {
-    let pool = pool(Policy::CLOSE_APART);
+    let pool = &Pool::new(Policy::CLOSE_APART);
     let clip = parameters(&clip());
     let decoders: Vec<_> = (0..3).filter_map(|_| opened(pool, &clip)).collect();
     if decoders.is_empty() {
@@ -275,7 +270,7 @@ fn closed_apart_the_thread_letting_go_waits_for_nothing() {
 
 #[test]
 fn capped_a_background_packet_waits_for_room() {
-    let pool = pool(Policy {
+    let pool = &Pool::new(Policy {
         admission: Admission::Cap(1),
         ..Policy::NONE
     });
@@ -284,7 +279,10 @@ fn capped_a_background_packet_waits_for_room() {
         admitted(pool, Instant::now()).is_none(),
         "room beside the first"
     );
-    let second = thread::spawn(move || drop(pool.admit()));
+    let second = {
+        let pool = Arc::clone(pool);
+        thread::spawn(move || drop(pool.admit()))
+    };
     until_one_waits(pool);
     assert_eq!(pool.stats().admission_waits, 0);
     // Room made, the one waiting is let in.
@@ -300,7 +298,7 @@ fn capped_a_background_packet_waits_for_room() {
 
 #[test]
 fn the_background_packets_decoding_are_those_let_in_and_not_yet_done() {
-    let pool = pool(Policy {
+    let pool = &Pool::new(Policy {
         admission: Admission::Cap(2),
         ..Policy::NONE
     });
@@ -309,7 +307,10 @@ fn the_background_packets_decoding_are_those_let_in_and_not_yet_done() {
     let second = pool.admit();
     assert_eq!(pool.background(), 2);
     // One waiting for room isn't decoding.
-    let third = thread::spawn(move || drop(pool.admit()));
+    let third = {
+        let pool = Arc::clone(pool);
+        thread::spawn(move || drop(pool.admit()))
+    };
     until_one_waits(pool);
     assert_eq!((pool.background(), pool.waiting()), (2, 1));
     drop(first);
@@ -320,7 +321,7 @@ fn the_background_packets_decoding_are_those_let_in_and_not_yet_done() {
 
 #[test]
 fn adaptive_the_background_gets_less_room_the_more_playback_takes() {
-    let pool = pool(Policy {
+    let pool = &Pool::new(Policy {
         admission: Admission::Adaptive,
         ..Policy::NONE
     });
@@ -345,7 +346,7 @@ fn adaptive_the_background_gets_less_room_the_more_playback_takes() {
 
 #[test]
 fn a_decoder_that_failed_to_decode_is_closed_not_kept() {
-    let pool = pool(Policy::POOLED);
+    let pool = &Pool::new(Policy::POOLED);
     let clip = parameters(&clip());
     let Some(mut decoder) = opened(pool, &clip) else {
         return;
@@ -360,7 +361,7 @@ fn a_decoder_that_failed_to_decode_is_closed_not_kept() {
 
 #[test]
 fn one_kept_passes_over_no_frame_whatever_its_last_holder_had_it_pass_over() {
-    let pool = pool(Policy::POOLED);
+    let pool = &Pool::new(Policy::POOLED);
     let (parameters, time_base, packets) = packets(&clip());
     let open = || Decoder::open(pool, &parameters, true, setup(&parameters, time_base)).unwrap();
     let mut first = open();
@@ -410,7 +411,7 @@ fn turned_clip() -> std::path::PathBuf {
 
 #[test]
 fn a_decoder_kept_for_one_stream_gives_none_of_its_colors_or_side_data_to_another() {
-    let pool = pool(Policy::POOLED);
+    let pool = &Pool::new(Policy::POOLED);
     let (plain, time_base, packets) = packets(&clip());
     let turned = turned_clip();
     let (turned, _, _) = crate::testing::packets(&turned);
@@ -488,7 +489,7 @@ fn a_stream_is_keyed_by_its_colors_as_numbers_also_where_ffmpeg_has_no_names_for
 
 #[test]
 fn keeping_fewer_closes_the_oldest_and_counts_them_as_kept_too_long() {
-    let pool = pool(Policy::POOLED);
+    let pool = &Pool::new(Policy::POOLED);
     let clip = parameters(&clip());
     let (Some(first), Some(second)) = (opened(pool, &clip), opened(pool, &clip)) else {
         return;
@@ -510,7 +511,7 @@ fn keeping_fewer_closes_the_oldest_and_counts_them_as_kept_too_long() {
 
 #[test]
 fn capped_after_it_was_free_those_decoding_count_against_the_cap() {
-    let pool = pool(Policy::NONE);
+    let pool = &Pool::new(Policy::NONE);
     let now = Instant::now();
     let free: Vec<_> = (0..2).map(|_| admitted(pool, now).unwrap()).collect();
     pool.set_policy(Policy {
@@ -524,7 +525,7 @@ fn capped_after_it_was_free_those_decoding_count_against_the_cap() {
 
 #[test]
 fn free_it_forgets_the_decoders_that_stopped_playing_all_the_same() {
-    let pool = pool(Policy::NONE);
+    let pool = &Pool::new(Policy::NONE);
     let now = Instant::now();
     for id in 0..100 {
         pool.playing_at(id, 1.0, now);

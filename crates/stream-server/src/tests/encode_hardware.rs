@@ -10,7 +10,9 @@ fn keeps_the_frame_it_encoded_to_scale_the_next_into() {
         return;
     }
     let mut encoder = VideoEncoder::open(&VideoSettings {
-        encoder: video_encoder(codec, width, height, false).unwrap(),
+        encoder: Encoders::default()
+            .video(codec, width, height, false)
+            .unwrap(),
         codec,
         width,
         height,
@@ -43,7 +45,9 @@ fn says_its_pixels_are_square() {
         }
         for global_header in [false, true] {
             let mut encoder = VideoEncoder::open(&VideoSettings {
-                encoder: video_encoder(codec, width, height, false).unwrap(),
+                encoder: Encoders::default()
+                    .video(codec, width, height, false)
+                    .unwrap(),
                 codec,
                 width,
                 height,

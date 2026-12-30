@@ -265,8 +265,8 @@ fn a_skip_before_any_keyframe_known_isnt_landed() {
 }
 
 /// Files of their own, shared as `sharing` says.
-fn files(sharing: Sharing) -> &'static Files {
-    Box::leak(Box::new(Files::new(sharing)))
+fn files(sharing: Sharing) -> Arc<Files> {
+    Arc::new(Files::new(sharing))
 }
 
 /// For `taker`'s playhead at `around` after its seek `seek`.
@@ -321,13 +321,12 @@ fn apart_or_for_a_stream_each_player_has_a_cache_of_its_own() {
     assert_eq!(apart.len(), 0);
 }
 
-/// Without a test's hooks, caches are joined from the app's files within
-/// what the machine has room for, and locking one or reading a file's key
-/// counts, holds and waits for nothing.
+/// Without a test's hooks, files keep within what the machine has room for,
+/// and locking a cache or reading a file's key counts, holds and waits for
+/// nothing.
 #[test]
-fn without_a_tests_hooks_caches_join_the_apps_files_and_nothing_is_counted_or_held() {
+fn without_a_tests_hooks_files_have_the_machines_budget_and_nothing_is_counted_or_held() {
     assert_eq!(size_of::<Unhooked>(), 0);
-    assert!(std::ptr::eq(<Unhooked as Hooks>::files(), &*FILES));
     assert_eq!(<Unhooked as Hooks>::budget(), budget_of(machine_memory()));
     let locks = hooks::locks_here();
     <Unhooked as Hooks>::locking();
@@ -355,8 +354,8 @@ fn a_tests_players_join_its_threads_own_files() {
         .join()
         .unwrap();
     assert!(!Arc::ptr_eq(&here.cache, &there), "another thread's");
-    assert_eq!(super::files().state.lock().budget, hooks::TEST_BUDGET);
-    assert!(!std::ptr::eq(super::files(), &*FILES), "not the app's");
+    let files = crate::testing::resources().files;
+    assert_eq!(files.state.lock().budget, hooks::TEST_BUDGET);
 }
 
 #[test]
@@ -789,7 +788,7 @@ fn a_cache_going_is_a_change() {
 /// player to join one looks again then.
 #[test]
 fn a_place_joining_its_cache_is_a_change() {
-    let place = Place::waiting();
+    let place = Place::waiting(files(Sharing::SHARED));
     let seen = crate::testing::changes_here();
     place.join(|| Some("joining".into()));
     assert!(place.cache().is_some());
@@ -852,27 +851,27 @@ fn cleared_under_a_follower_it_rings_it_to_find_its_frames_gone() {
 /// has no cache left joined.
 #[test]
 fn a_place_let_go_of_before_it_joins_joins_nothing() {
-    let files_before = super::files().len();
-    let place = Place::waiting();
+    let files = files(Sharing::SHARED);
+    let place = Place::waiting(files.clone());
     assert!(place.cache().is_none(), "joined before it's read");
     place.join(|| Some("a".into()));
     assert!(place.cache().is_some_and(|cache| cache.players() == 1));
     place.leave();
     assert!(place.cache().is_none());
-    assert_eq!(super::files().len(), files_before);
+    assert_eq!(files.len(), 0);
 
-    let before = Place::waiting();
+    let before = Place::waiting(files.clone());
     before.leave();
     before.join(|| panic!("read once let go of"));
     assert!(before.cache().is_none());
 
-    let reading = Place::waiting();
+    let reading = Place::waiting(files.clone());
     reading.join(|| {
         reading.leave();
         Some("b".into())
     });
     assert!(reading.cache().is_none());
-    assert_eq!(super::files().len(), files_before, "left again");
+    assert_eq!(files.len(), 0, "left again");
 }
 
 /// A picture let go of to make room for another is dropped once the
@@ -899,13 +898,13 @@ fn a_picture_let_go_of_is_dropped_once_the_lock_is() {
 }
 
 /// Files of their own keeping `budget` bytes of frames in all.
-fn budgeted(budget: usize) -> &'static Files {
-    Box::leak(Box::new(Files::with_budget(Sharing::SHARED, budget)))
+fn budgeted(budget: usize) -> Arc<Files> {
+    Arc::new(Files::with_budget(Sharing::SHARED, budget))
 }
 
 /// `n` caches of their own, of `files`, each taking frames for its one
 /// player, drawn one after another.
-fn taking(files: &'static Files, n: usize) -> Vec<Joined> {
+fn taking(files: &Arc<Files>, n: usize) -> Vec<Joined> {
     let joined: Vec<Joined> = (0..n).map(|_| files.join(None)).collect();
     for one in &joined {
         one.cache.open_for(one.taker, made(0));
@@ -922,7 +921,7 @@ fn bounds(caches: &[Joined]) -> Vec<usize> {
 
 #[test]
 fn caches_within_their_budget_keep_as_much_as_they_would_alone() {
-    let caches = taking(budgeted(3 * CACHE_BYTES), 3);
+    let caches = taking(&budgeted(3 * CACHE_BYTES), 3);
     assert_eq!(bounds(&caches), [CACHE_BYTES; 3]);
     assert!(caches.iter().all(|one| !one.cache.is_short()));
 }
@@ -934,7 +933,7 @@ fn caches_within_their_budget_keep_as_much_as_they_would_alone() {
 #[test]
 fn caches_over_their_budget_keep_least_where_paused_and_drawn_earliest() {
     let files = budgeted(2 * CACHE_BYTES);
-    let caches = taking(files, 3);
+    let caches = taking(&files, 3);
     let [playing, early, late] = &caches[..] else {
         unreachable!("three");
     };
@@ -980,7 +979,7 @@ fn caches_over_their_budget_keep_least_where_paused_and_drawn_earliest() {
 #[test]
 fn memory_pressure_shrinks_the_caches_till_its_over() {
     let files = budgeted(4 * CACHE_BYTES);
-    let caches = taking(files, 4);
+    let caches = taking(&files, 4);
     assert_eq!(bounds(&caches), [CACHE_BYTES; 4]);
     files.set_pressure(Pressure::Warning);
     assert_eq!(bounds(&caches), [0, 0, CACHE_BYTES, CACHE_BYTES]);

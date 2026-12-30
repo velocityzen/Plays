@@ -13,6 +13,8 @@ use peers::{Event, Load, Paired, Pick, Sender, State, Subtitles};
 
 use super::*;
 use crate::block::Block;
+use crate::cast::fake::FakeTarget;
+use crate::cast::{Casting, Shows};
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::Save;
 use crate::testing::{self, fixture, wait_until};
@@ -297,7 +299,7 @@ fn it_says_what_it_can_do_and_says_it_again_as_its_screens_change(cx: &mut TestA
     assert_eq!(told[0].screen, Some((1920, 1080)));
     assert_eq!(
         told[0].decodes,
-        capabilities::hardware_decodes(),
+        capabilities::hardware_decodes(&decoders::Devices::default()),
         "what its GPU decodes, as the system says"
     );
 
@@ -444,6 +446,31 @@ fn it_says_its_sounds_channels_again_as_its_sound_moves(cx: &mut TestAppContext)
     cx.run_until_parked();
     let told: Vec<_> = adverts.told().iter().map(|told| told.channels).collect();
     assert_eq!(told, [Some(6), Some(2)], "said once, as it opened");
+}
+
+/// Its own advert is found on the network too, a moment longer than it
+/// receives: no device to cast to, as what's cast to it plays here again.
+#[gpui::test]
+fn this_plays_is_no_device_of_its_own_while_it_receives_or_after(cx: &mut TestAppContext) {
+    let (_, mut cx) = app(cx, true);
+    let network = FakeTarget::of_players();
+    let id = cx.update(|_, cx| Receiving::id(cx)).expect("receiving");
+    network.add("Den", Shows::Video);
+    network.add_as(&id, "Here", Shows::Video);
+    let found = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            Casting::refresh(cx);
+            let devices = Casting::devices(cx).iter();
+            devices.map(|it| it.name.clone()).collect::<Vec<_>>()
+        })
+    };
+    let target = Arc::new(network.clone());
+    cx.update(|_, cx| cx.set_global(Casting::local(vec![target])));
+    assert_eq!(found(&mut cx), ["Den"]);
+    turn(&mut cx, false);
+    assert_eq!(found(&mut cx), ["Den"], "its advert is still heard");
+    network.add_as("0123456789abcdef", "Here", Shows::Video);
+    assert_eq!(found(&mut cx), ["Den", "Here"], "another of that name");
 }
 
 #[gpui::test]

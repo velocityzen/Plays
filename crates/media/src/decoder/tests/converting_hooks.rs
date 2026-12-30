@@ -25,7 +25,7 @@ impl Job {
             timestamp: Some((pts * 25.0).round() as i64),
             serial,
             lead: false,
-            look: Look::now(),
+            look: Look::default(),
             keep: None,
         }
     }

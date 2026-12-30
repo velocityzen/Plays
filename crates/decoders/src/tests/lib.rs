@@ -24,17 +24,18 @@ fn a_thread_is_named_for_a_name_but_its_zeros() {
 #[test]
 fn keeps_ffmpegs_pick_where_it_decodes_on_the_gpu_itself() {
     ffmpeg::init().unwrap();
+    let devices = Devices::default();
     for id in [codec::Id::H264, codec::Id::HEVC, codec::Id::VP9] {
         let default = ffmpeg::decoder::find(id).unwrap();
         assert!(
-            hardware_alternative(&default).is_none(),
+            devices.hardware_alternative(&default).is_none(),
             "{}",
             default.name()
         );
     }
     // Nor is there another to take for one with no hardware anywhere.
     let flac = ffmpeg::decoder::find(codec::Id::FLAC).unwrap();
-    assert!(hardware_alternative(&flac).is_none());
+    assert!(devices.hardware_alternative(&flac).is_none());
 }
 
 #[test]
@@ -46,10 +47,11 @@ fn takes_ffmpegs_own_av1_decoder_where_the_gpu_decodes_av1() {
     assert_eq!(names(codec::Id::HEVC), ["hevc"]);
     let default = ffmpeg::decoder::find(codec::Id::AV1).unwrap();
     assert_eq!(default.name(), "libdav1d");
+    let devices = Devices::default();
     let gpu = KINDS
         .iter()
-        .any(|&kind| decodes(codec::Id::AV1, kind) && device(kind).is_some());
-    let instead = hardware_alternative(&default);
+        .any(|&kind| decodes(codec::Id::AV1, kind) && devices.device(kind).is_some());
+    let instead = devices.hardware_alternative(&default);
     assert_eq!(
         instead.map(|codec| codec.name().to_owned()).as_deref(),
         gpu.then_some("av1")
@@ -76,15 +78,42 @@ fn told_to_do_without_the_gpu_nothing_decodes_there() {
         assert!(said.contains("1 passed"), "{said}");
         return;
     }
-    assert!(KINDS.iter().all(|&kind| device(kind).is_none()));
+    let devices = Devices::default();
+    assert!(KINDS.iter().all(|&kind| devices.device(kind).is_none()));
     for id in [
         codec::Id::H264,
         codec::Id::HEVC,
         codec::Id::VP9,
         codec::Id::AV1,
     ] {
-        assert!(!hardware_decodes(id), "{id:?}");
+        assert!(!devices.hardware_decodes(id), "{id:?}");
     }
+}
+
+/// Two sets of devices share none, and a decoder goes on once the set its
+/// device is of is gone.
+#[test]
+fn each_set_opens_devices_of_its_own_and_its_decoders_keep_them() {
+    let (parameters, _, packets) = crate::testing::packets(&crate::testing::clip());
+    let (one, other) = (Devices::default(), Devices::default());
+    let opened = |devices: &Devices| KINDS.iter().find_map(|&kind| devices.device(kind));
+    let Some(first) = opened(&one) else {
+        test_skipped::skip(test_skipped::Need::Gpu, "no GPU here to decode on");
+        return;
+    };
+    assert_eq!(opened(&one), Some(first), "opened once");
+    assert_ne!(opened(&other), Some(first));
+    let opening = Opening {
+        devices: Some(&one),
+        threads: &|_| 1,
+        set_up: &|_| {},
+    };
+    let (mut decoder, _) = open(&parameters, opening).unwrap();
+    drop(one);
+    let mut frame = frame::Video::empty();
+    decoder.send_packet(&packets[0]).unwrap();
+    decoder.send_eof().unwrap();
+    assert!(decoder.receive_frame(&mut frame).is_ok());
 }
 
 /// Whether a buffer `own` made was let go.

@@ -22,7 +22,12 @@ fn stepped() -> (Arc<Shared>, Time) {
 }
 
 fn spawned(shared: &Arc<Shared>) -> Converting {
-    Converting::spawn(shared.clone(), "test", None).unwrap()
+    spawned_for(shared, SharedTone::default())
+}
+
+/// As `spawned`, for a player with `tone`.
+fn spawned_for(shared: &Arc<Shared>, tone: SharedTone) -> Converting {
+    Converting::spawn(shared.clone(), "test", None, tone).unwrap()
 }
 
 fn job(pts: f64, serial: u64) -> Job {
@@ -192,21 +197,14 @@ fn a_thread_that_panics_says_why_and_never_holds_its_decoder_up() {
 }
 
 #[test]
-fn it_says_what_it_converts_to_the_block_its_decoder_thread_follows() {
+fn it_says_what_it_converts_to_its_players_block() {
     use ffmpeg::util::color::{Primaries, TransferCharacteristic};
 
-    use crate::picture::{Offered, SharedTone};
+    use crate::picture::Offered;
 
     let block = SharedTone::default();
     let shared = shared();
-    let (follows, given) = (block.clone(), shared.clone());
-    // Started from a player's decoder thread.
-    let converting = std::thread::spawn(move || {
-        follows.follow();
-        spawned(&given)
-    })
-    .join()
-    .unwrap();
+    let converting = spawned_for(&shared, block.clone());
     let mut job = job(0.0, shared.serial());
     let mut frame = frame::Video::new(ffmpeg::format::Pixel::YUV420P10LE, 64, 36);
     for index in 0..3 {

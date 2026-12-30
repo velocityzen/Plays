@@ -26,6 +26,9 @@ pub enum Source {
     Stream {
         /// The URL of the stream.
         url: String,
+        /// The certificate of the server at the URL, in PEM format, if no
+        /// certificate authority has signed it.
+        certificate: Option<String>,
         /// Whether the stream is live, so that it has no end and a device
         /// cannot seek in it.
         live: bool,
@@ -155,7 +158,12 @@ impl Opener {
                     .map(Opened::from)
                     .map_err(|err| err.to_string())
             }
-            (None, Source::Stream { url, .. }) => ffmpeg_safe::input_stream(url, stopped)
+            (
+                None,
+                Source::Stream {
+                    url, certificate, ..
+                },
+            ) => ffmpeg_safe::input_stream(url, certificate.as_deref(), stopped)
                 .map(Opened::from)
                 .map_err(|err| err.to_string()),
         };

@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use crate::clock::Time;
+use crate::decoder::fetch::Fetched;
 use crate::decoder::ladder::{Reach, Version, data_url, ladders};
 use crate::decoder::segments::{Link, Network, Stop};
 use crate::testing::{self, http};
@@ -150,12 +151,16 @@ impl Network for Throttled {
             .find(|(key, _)| key == "offset")
             .and_then(|(_, value)| value.parse().ok());
         self.asked.lock().push((url.to_owned(), offset));
-        let link = super::super::segments::Ffmpeg.connect(url, options, stop)?;
+        let link = super::super::segments::Ffmpeg::default().connect(url, options, stop)?;
         Ok(Box::new(Slowed {
             link,
             time: self.time.clone(),
             rate: (self.rate)(url, offset),
         }))
+    }
+
+    fn fetch(&self, url: &str, limit: usize, stop: Stop) -> anyhow::Result<Option<Fetched>> {
+        super::super::segments::Ffmpeg::default().fetch(url, limit, stop)
     }
 }
 

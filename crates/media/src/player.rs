@@ -19,6 +19,7 @@ use parking_lot::Mutex;
 use subtitles::Showing;
 
 use super::audio::Mixer;
+use super::certificates::Certificates;
 use super::clock::Time;
 use super::decoder::{
     self, Around, Command, DecodeOptions, FIRST_SERIAL, MediaInfo, Partway, Prefetch, Preview,
@@ -27,16 +28,17 @@ use super::decoder::{
 use super::filtering::SharedFilters;
 use super::fitting::Speed;
 use super::frame_cache::{self, Found, Made};
-#[cfg(target_os = "macos")]
-use super::hdr::ToneMapping;
 use super::kept::KeptFrames;
 use super::loudness::Measured;
 use super::moving::{Go, Moving};
 use super::nudge::Nudge;
 use super::picking::Wanted;
-use super::picture::{Look, Picture, SharedTone};
+#[cfg(target_os = "macos")]
+use super::picture::Look;
+use super::picture::{Picture, SharedTone};
 #[cfg(target_os = "macos")]
 use super::refreshes::Refreshes;
+use super::resources::Resources;
 use super::source::Source;
 use super::spectrum::{BANDS, Spectrum};
 use super::tempo::{MAX_SPEED, MIN_SPEED};
@@ -108,6 +110,11 @@ pub struct PlayerOptions {
     /// The signal that the player sends when it changes, to wake the windows
     /// of the application.
     pub nudge: Nudge,
+    /// The certificates of the servers of the source and of its cover art, if
+    /// no certificate authority has signed them.
+    pub certificates: Certificates,
+    /// What the player shares with the other players of the application.
+    pub resources: Resources,
 }
 
 /// What the view must do after a call of [`Player::tick`].
@@ -148,10 +155,6 @@ pub struct Player {
     nudge: Nudge,
     /// How it decodes, as it was opened: its resolution limit among it.
     decoding: DecodeOptions,
-    /// How its block tone maps HDR and filters frames, which its frames
-    /// are made by.
-    tone: SharedTone,
-    filters: SharedFilters,
     /// Its frames in its file's cache.
     kept: KeptFrames,
     /// Pictures of its frames for where the pointer is along the seek
@@ -374,7 +377,6 @@ impl Player {
     pub fn open(source: Source, mixer: Option<Arc<Mixer>>, mut options: PlayerOptions) -> Self {
         let wanted = std::mem::take(&mut options.wanted);
         let measured = wanted.measured;
-        let shared_with = (options.tone.clone(), options.filters.clone());
         let (mut player, commands) = Self::new(source, mixer, options);
         player.measured = measured;
         // Its first frames are kept, paused.
@@ -382,10 +384,9 @@ impl Player {
         decoder::spawn(
             player.source.clone(),
             player.shared.clone(),
-            player.decoding,
+            player.decoding.clone(),
             wanted,
             commands,
-            shared_with,
         );
         // Opening, it changes by itself till it shows its first frame.
         player.nudge();
@@ -428,7 +429,7 @@ impl Player {
                 mixer.as_ref().map(|mixer| mixer.sample_rate()),
                 volume,
                 options.time.clone(),
-                Arc::new(frame_cache::Place::waiting()),
+                Arc::new(frame_cache::Place::waiting(options.resources.files.clone())),
             )
             .nudging(options.nudge.clone()),
         );
@@ -445,13 +446,15 @@ impl Player {
             max_short_side: options.max_short_side,
             hardware: options.hardware_decoding,
             live_recording: options.live_recording,
+            certificates: options.certificates.clone(),
+            decoders: options.resources.decoders.clone(),
+            tone: options.tone.clone(),
+            filters: options.filters.clone(),
         };
-        let (tone, filters) = (options.tone.clone(), options.filters.clone());
         let preview = (options.previews && !network).then(|| {
             Preview::new(
                 source.clone(),
-                decoding,
-                tone.clone(),
+                decoding.clone(),
                 options.time.clone(),
                 previews_from(&shared),
             )
@@ -463,8 +466,6 @@ impl Player {
             source,
             nudge: options.nudge.clone(),
             decoding,
-            tone,
-            filters,
             kept: KeptFrames::new(options.prefetch && !network),
             preview,
             stats: Stats::new(name, opened),
@@ -619,6 +620,12 @@ impl Player {
         &self.source
     }
 
+    /// Returns the certificates that the player was opened with. See
+    /// [`PlayerOptions::certificates`].
+    pub fn certificates(&self) -> &Certificates {
+        &self.decoding.certificates
+    }
+
     /// Returns the resolution limit that the player was opened with. See
     /// [`PlayerOptions::max_short_side`].
     pub fn max_short_side(&self) -> Option<u32> {
@@ -644,7 +651,7 @@ impl Player {
     /// cover. The player ignores it if the file has cover art of its own, or a
     /// cover file next to it.
     pub fn show_sent_cover(&self, url: String) {
-        decoder::cover_file::show_sent(url, &self.shared, self.decoding.max_short_side);
+        decoder::cover_file::show_sent(url, &self.shared, self.decoding.clone());
     }
 
     /// Returns `true` if the player has finished its search for cover art.
@@ -1095,7 +1102,7 @@ impl Player {
     fn made(&self) -> Made {
         Made {
             pick: self.shared.pick_number(TrackKind::Video),
-            look: Look::of(&self.tone),
+            look: self.decoding.tone.look(),
         }
     }
 
@@ -1105,7 +1112,7 @@ impl Player {
     /// known.
     fn keeps_frames(&self) -> bool {
         (!self.is_set_to_play() || self.shared.cache().is_some_and(|cache| cache.shared()))
-            && !self.filters.get().any()
+            && !self.decoding.filters.get().any()
             && (self.info()).is_none_or(|info| info.has_video && !info.live)
     }
 
@@ -1327,12 +1334,10 @@ impl Player {
         if !on {
             self.preview = None;
         } else if self.preview.is_none() && !self.network {
-            let tone = self.tone.clone();
             let time = self.shared.time().clone();
             self.preview = Some(Preview::new(
                 self.source.clone(),
-                self.decoding,
-                tone,
+                self.decoding.clone(),
                 time,
                 previews_from(&self.shared),
             ));
@@ -1633,8 +1638,7 @@ impl Player {
         self.note_started();
         self.keep_frames();
         (self.kept).fill(self.around(), &self.shared, |cache| {
-            let look = (self.tone.clone(), self.filters.clone());
-            Prefetch::spawn(self.source.clone(), cache, self.decoding, look)
+            Prefetch::spawn(self.source.clone(), cache, self.decoding.clone())
         });
         // Moved on as it now plays, between ticks.
         let running = self.is_set_to_play() && !self.phase.is_waiting();
@@ -1815,10 +1819,10 @@ pub(super) struct OnScreen {
     /// Frames shown between ticks: when, how late, and how many were
     /// passed over for each.
     shown: Vec<(Instant, f64, u32)>,
-    /// How HDR is tone mapped, as last painted: nothing is drawn off the
-    /// main thread before that's known.
+    /// The look frames were last painted with: nothing is drawn off the main
+    /// thread before that's known.
     #[cfg(target_os = "macos")]
-    tone: Option<ToneMapping>,
+    look: Option<Look>,
     /// The screen refreshes its frames were drawn for lately.
     #[cfg(target_os = "macos")]
     refreshes: Refreshes,

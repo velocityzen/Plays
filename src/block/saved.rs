@@ -106,7 +106,7 @@ impl Block {
     /// does not work after the cast.
     pub fn saved(&self, saving: Saving) -> Option<SavedBlock> {
         let player = self.playback.local();
-        if self.received.as_ref() == Some(player.source()) {
+        if self.was_received(player.source()) {
             return None;
         }
         let playlist = self.around.playlist();
@@ -157,7 +157,7 @@ impl Block {
             false => Trust::New,
         };
         let around = Around::with(Some(playlist));
-        let mut block = Self::with(source, around, false, trust, mixer, cx);
+        let mut block = Self::with(source, around, false, trust, None, mixer, cx);
         block.set_volume(saved.volume);
         block.set_muted(saved.muted);
         block

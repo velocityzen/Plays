@@ -11,11 +11,11 @@ use super::Block;
 use crate::equalizer::BlockEqualizer;
 use crate::settings::{Debanding, Deblocking};
 use crate::time::Seconds;
-use media::Effects;
 use media::fitting::Speed;
 use media::framing::Adjustments;
 use media::loudness::Measured;
 use media::picture::Tone;
+use media::{Certificates, Effects, Source};
 
 /// How a block plays. [`Block::play_as`] sets all of it at once.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -38,13 +38,29 @@ pub struct PlayedAs {
     pub loudness: Option<Measured>,
 }
 
+/// What another Plays cast here.
+pub(super) struct Received {
+    pub source: Source,
+    /// What the servers of the source and of its cover prove themselves with.
+    pub certificates: Certificates,
+}
+
 impl Block {
-    /// Marks the current source as one that another Plays casts here.
+    /// Whether another Plays cast `source` here last.
     ///
-    /// Plays then does not add it to the recent files, even if the playlist
-    /// plays it again. Its URL does not work after the cast ends.
-    pub fn set_received(&mut self) {
-        self.received = Some(self.playback.local().source().clone());
+    /// Plays does not add such a source to the recent files, even if the
+    /// playlist plays it again. Its URL does not work after the cast ends.
+    pub(super) fn was_received(&self, source: &Source) -> bool {
+        (self.received.as_ref()).is_some_and(|received| received.source == *source)
+    }
+
+    /// The certificates that the servers of `source` prove themselves with:
+    /// those another Plays told with it.
+    pub(super) fn certificates_of(&self, source: &Source) -> Certificates {
+        (self.received.as_ref())
+            .filter(|received| received.source == *source)
+            .map(|received| received.certificates.clone())
+            .unwrap_or_default()
     }
 
     /// Sets how the block plays from now on. The delays are rounded to whole

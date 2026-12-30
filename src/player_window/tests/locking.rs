@@ -312,7 +312,7 @@ fn the_next_file_reshapes_the_window_once_its_known(cx: &mut TestAppContext) {
     let silent = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/clip.mp4", silent.local_addr().unwrap());
     block.update(&mut cx, |block, cx| {
-        block.open_in_place(Source::Url(url), cx);
+        block.open_in_place(Source::Url(url), Default::default(), cx);
     });
     assert_eq!(settle(&mut cx), before);
     let wider = drag(before + size(px(60.), px(0.)), &mut cx);
@@ -320,7 +320,9 @@ fn the_next_file_reshapes_the_window_once_its_known(cx: &mut TestAppContext) {
     assert!(!known(&mut cx));
 
     let next = Source::File(testing::fixture("shapes/wide.mp4"));
-    block.update(&mut cx, |block, cx| block.open_in_place(next, cx));
+    block.update(&mut cx, |block, cx| {
+        block.open_in_place(next, Default::default(), cx)
+    });
     testing::wait_until(&mut cx, known);
     testing::tick(window, &mut cx);
     let after = settle(&mut cx);

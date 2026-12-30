@@ -9,7 +9,7 @@ fn video_encoder(ten_bit: bool, colors: Option<Colors>, reshapes: bool) -> Video
     } else {
         VideoCodec::H264
     };
-    let encoder = crate::encode::video_encoder(codec, 32, 16, ten_bit).expect("a hardware encoder");
+    let encoder = (Encoders::default().video(codec, 32, 16, ten_bit)).expect("a hardware encoder");
     VideoEncoder::open(&VideoSettings {
         encoder,
         codec,

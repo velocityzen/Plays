@@ -7,7 +7,8 @@ use std::thread;
 use std::time::Duration;
 
 use anyhow::{Result, bail};
-use decoders::{Decoder, Hardware, Opening, Setup, Threads};
+use decoders::pool::Permit;
+use decoders::{Decoder, Devices, Hardware, Opening, Setup, Threads};
 use enhancement::Layers;
 use ffmpeg::format::Pixel;
 use ffmpeg::{Discard, Packet, Rational, codec, ffi, frame};
@@ -19,13 +20,13 @@ use gpui::RenderImage;
 use super::convert::{Scaler, convert, output_size, set_aspect, set_colors};
 use super::demux::packet_time;
 use super::hooks::Hooks as _;
-use super::pool;
-use super::{Session, Shared, StreamInfo, VideoFrame, codec_name};
+use super::{DecodeOptions, Session, Shared, StreamInfo, VideoFrame, codec_name};
 use crate::clock::{Clock, Time};
-use crate::filtering;
+use crate::filtering::SharedFilters;
 use crate::frame_cache::{FrameCache, Keeper, Made};
+use crate::hdr;
 use crate::orientation::Orientation;
-use crate::picture::{Look, Picture};
+use crate::picture::{Look, Picture, SharedTone};
 
 #[path = "converting.rs"]
 mod converting;
@@ -99,6 +100,8 @@ pub(super) struct VideoDecoder {
     /// Deinterlaces, deblocks and debands frames as their block asks, a frame
     /// behind where it deinterlaces.
     filter: Filter,
+    /// What the filter's set to: its player's choice.
+    filters: SharedFilters,
     next_pts: f64,
     /// The time of the frame out of the decoder last since it was flushed.
     position: Option<f64>,
@@ -213,6 +216,8 @@ struct Pictures {
 /// Makes frames in memory, or on the GPU on macOS, drawable.
 struct Show {
     max_short_side: Option<u32>,
+    /// The look of the player's pictures, and what kind they are.
+    tone: SharedTone,
     scaler: Option<Scaler>,
     /// Hands frames to the GPU in the form the system draws them.
     frames: os::Frames,
@@ -233,14 +238,14 @@ pub(crate) enum Threading {
     Layered,
 }
 
-/// Open a decoder for the stream, on the GPU when asked and possible.
+/// Open a decoder for the stream, on one of `devices` where it can.
 pub(crate) fn open_video(
     parameters: &codec::Parameters,
-    hardware: bool,
+    devices: Option<&Devices>,
 ) -> Result<(ffmpeg::decoder::Video, Option<Hardware>)> {
     let threads = |on_gpu| thread_count(parameters, Threading::Playback, on_gpu);
     let opening = Opening {
-        hardware,
+        devices,
         threads: &threads,
         set_up: &set_up,
     };
@@ -317,38 +322,36 @@ fn threads(cores: usize, pixels: usize) -> usize {
 }
 
 impl VideoDecoder {
+    /// One of the pool of this thread, for a test.
+    #[cfg(test)]
     pub(super) fn new(
         stream: &StreamInfo,
         max_short_side: Option<u32>,
         hardware: bool,
     ) -> Result<Self> {
-        Self::timed(stream, max_short_side, hardware, &Time::System)
+        let options = super::tests::decoding(max_short_side, hardware);
+        Self::timed(stream, &options, &Time::System)
     }
 
     /// A player's, what decoding costs read from `time`, the player's
     /// (`Time::cost_now`).
-    pub(super) fn timed(
-        stream: &StreamInfo,
-        max_short_side: Option<u32>,
-        hardware: bool,
-        time: &Time,
-    ) -> Result<Self> {
-        Self::on(stream, max_short_side, hardware, Threading::Playback, time)
+    pub(super) fn timed(stream: &StreamInfo, options: &DecodeOptions, time: &Time) -> Result<Self> {
+        Self::on(stream, options, Threading::Playback, time)
     }
 
     /// One decoding on as many threads as `threading` says, opened again
     /// on as many, what opening it costs read from `time`.
     pub(super) fn on(
         stream: &StreamInfo,
-        max_short_side: Option<u32>,
-        hardware: bool,
+        options: &DecodeOptions,
         threading: Threading,
         time: &Time,
     ) -> Result<Self> {
+        let (max_short_side, hardware) = (options.max_short_side, options.hardware);
         let opening = time.cost_now();
         let parameters = stream.parameters.clone();
         let setup = setup_of(stream, threading);
-        let decoder = Decoder::open(pool::global(), &parameters, hardware, setup)?;
+        let decoder = Decoder::open(&options.decoders, &parameters, hardware, setup)?;
         if decoder.width() == 0 || decoder.height() == 0 {
             bail!("video stream has no dimensions");
         }
@@ -362,7 +365,8 @@ impl VideoDecoder {
             setup,
             time_base: f64::from(stream.time_base),
             frame_duration,
-            pictures: Pictures::new(max_short_side),
+            pictures: Pictures::new(max_short_side, options.tone.clone()),
+            filters: options.filters.clone(),
             decoded: frame::Video::empty(),
             developing: Developing::new(hardware),
             reported: None,
@@ -390,6 +394,12 @@ impl VideoDecoder {
         })
     }
 
+    /// Room for it to decode a packet in the background, waited for while
+    /// playback needs the GPU.
+    pub(super) fn admit(&self) -> Permit {
+        self.decoder.pool().admit()
+    }
+
     /// What showing the frame at `time` again takes, opened again, as
     /// after resting: opening it and decoding on to it from the keyframe
     /// before it, as it last did. Not known where it's decoded no frame
@@ -408,8 +418,13 @@ impl VideoDecoder {
     pub(super) fn made(&self) -> Made {
         Made {
             pick: self.pick,
-            look: Look::now(),
+            look: self.look(),
         }
+    }
+
+    /// How the frames it makes now look.
+    pub(super) fn look(&self) -> Look {
+        self.pictures.show.tone.look()
     }
 
     /// Whether it may be let go of to follow another player of the file:
@@ -901,7 +916,7 @@ impl VideoDecoder {
         self.report_size(size, session);
         // ProRes RAW, and Dolby Vision's two layers, are shown as they
         // are.
-        let filters = filtering::current_filters();
+        let filters = self.filters.get();
         self.filter.set(filters);
         if filters.any() && !raw && self.enhanced.is_none() {
             let made = self.filtered(pts, session.scrub);
@@ -918,7 +933,7 @@ impl VideoDecoder {
             });
             self.release(session);
         } else {
-            let look = Look::now();
+            let look = self.look();
             if on_gpu && session.converts_apart {
                 let keep = self.keep_of(after, look, session);
                 let frame = reference(&self.decoded);
@@ -943,7 +958,7 @@ impl VideoDecoder {
             }
             let keeps = self.keeps();
             self.pictures.show.frames.set_kept(keeps);
-            if let Some(picture) = self.pictures.picture(&self.decoded, on_gpu, session) {
+            if let Some(picture) = self.pictures.picture(&self.decoded, on_gpu, look, session) {
                 self.keep(pts, timestamp, &picture, after, look, session);
                 self.queue(
                     VideoFrame {
@@ -967,9 +982,16 @@ impl VideoDecoder {
         if !session.converts_apart {
             return None;
         }
-        let max_short_side = self.pictures.show.max_short_side;
+        let show = &self.pictures.show;
         let apart = self.apart.get_or_insert_with(|| {
-            Converting::spawn(session.shared.clone(), session.name, max_short_side).ok_or(())
+            let tone = show.tone.clone();
+            Converting::spawn(
+                session.shared.clone(),
+                session.name,
+                show.max_short_side,
+                tone,
+            )
+            .ok_or(())
         });
         apart.as_ref().ok()
     }
@@ -991,9 +1013,10 @@ impl VideoDecoder {
     /// Whether its second decoder is there to decode a run, started for
     /// the first.
     fn twin_ready(&mut self, session: &Session) -> bool {
-        let (parameters, setup) = (&self.parameters, self.setup);
+        let (pool, parameters, setup) = (self.decoder.pool(), &self.parameters, self.setup);
         self.runs.ready(|| {
             let twin = twin::spawn(
+                Arc::clone(pool),
                 parameters.clone(),
                 setup,
                 session.shared.clone(),
@@ -1167,7 +1190,7 @@ impl VideoDecoder {
         // last frame shows.
         if !self.ending
             && self.enhanced.is_none()
-            && !filtering::current_filters().any()
+            && !self.filters.get().any()
             && let Some(refresh) = session.shared.refresh_length()
             && superseded(pts, self.frame_duration, session.shared.clock(), refresh)
         {
@@ -1207,13 +1230,14 @@ impl VideoDecoder {
         let second = (made.iter().find(|field| field.second))
             .map(|field| field.time)
             .filter(|&second| again.is_some_and(|to| second <= to));
+        let look = self.look();
         for filtered in made {
             if second.is_some_and(|second| filtered.time < second) {
                 continue;
             }
             let frame = &filtered.frame;
             let on_gpu = decoders::is_hardware_frame(frame);
-            if let Some(picture) = self.pictures.picture(frame, on_gpu, session) {
+            if let Some(picture) = self.pictures.picture(frame, on_gpu, look, session) {
                 self.queue(
                     VideoFrame {
                         pts: filtered.time,
@@ -1237,12 +1261,13 @@ impl VideoDecoder {
             (self.enhanced.as_mut()).and_then(|enhanced| enhanced.take(session.scrub))
         {
             let (frame, on_gpu) = (&waiting.frame, waiting.on_gpu);
+            let look = self.look();
             let picture = layer
                 .zip(self.enhanced.as_mut())
                 .and_then(|(layer, enhanced)| {
-                    (self.pictures).composed((frame, on_gpu), &layer, enhanced, session)
+                    (self.pictures).composed((frame, on_gpu), &layer, enhanced, look, session)
                 })
-                .or_else(|| self.pictures.picture(frame, on_gpu, session));
+                .or_else(|| self.pictures.picture(frame, on_gpu, look, session));
             if let Some(picture) = picture {
                 self.queue(
                     VideoFrame {
@@ -1316,8 +1341,9 @@ impl VideoDecoder {
         if !self.decoder.receive(&mut self.decoded) {
             return None;
         }
+        let look = self.look();
         let show = &mut self.pictures.show;
-        convert(&mut show.scaler, show.max_short_side, &self.decoded)
+        convert(&mut show.scaler, show.max_short_side, &self.decoded, look)
             .inspect_err(|err| log::warn!("cover art conversion failed: {err:#}"))
             .ok()
     }
@@ -1352,11 +1378,13 @@ fn reference(frame: &frame::Video) -> Option<frame::Video> {
 }
 
 impl Pictures {
-    /// Making pictures no more than `max_short_side` short.
-    fn new(max_short_side: Option<u32>) -> Self {
+    /// Making pictures no more than `max_short_side` short, saying in `tone`
+    /// what kind they are.
+    fn new(max_short_side: Option<u32>, tone: SharedTone) -> Self {
         Self {
             show: Show {
                 max_short_side,
+                tone,
                 scaler: None,
                 frames: os::Frames::default(),
             },
@@ -1364,21 +1392,24 @@ impl Pictures {
         }
     }
 
-    /// Make a decoded frame drawable. One with alpha is copied back from
-    /// the GPU, as the surfaces drawn from there have none.
+    /// Make a decoded frame drawable, as `look` says where it's converted
+    /// here. One with alpha is copied back from the GPU, as the surfaces
+    /// drawn from there have none.
     fn picture(
         &mut self,
         frame: &frame::Video,
         on_gpu: bool,
+        look: Look,
         session: &Session,
     ) -> Option<Picture> {
         session.shared.hooks().converting(session.shared.time());
         let show = &mut self.show;
         if on_gpu
             && !ffmpeg_safe::has_alpha(frame)
-            && let Some(frame) = show.frames.on_gpu(frame, show.max_short_side, session)
+            && let Some(made) = show.frames.on_gpu(frame, show.max_short_side, session)
         {
-            return Some(Picture::Frame(frame));
+            show.tone.offer(hdr::offered(frame));
+            return Some(Picture::Frame(made));
         }
         // Frames left on the GPU are copied back to draw.
         let frame = if on_gpu {
@@ -1390,7 +1421,7 @@ impl Pictures {
         } else {
             frame
         };
-        self.show.in_memory(frame, session)
+        self.show.in_memory(frame, look, session)
     }
 
     /// Make a picture of Dolby Vision's two layers composed, the frame of
@@ -1400,6 +1431,7 @@ impl Pictures {
         (base, on_gpu): (&frame::Video, bool),
         layer: &frame::Video,
         enhanced: &mut Enhanced,
+        look: Look,
         session: &Session,
     ) -> Option<Picture> {
         let base = if on_gpu {
@@ -1411,14 +1443,23 @@ impl Pictures {
             base
         };
         let composed = enhanced.compose(base, layer, session)?;
-        self.show.in_memory(composed, session)
+        self.show.in_memory(composed, look, session)
     }
 }
 
 impl Show {
     /// Make a frame in memory drawable: one with alpha as BGRA, which
     /// keeps it, where the GPU's forms don't.
-    fn in_memory(&mut self, frame: &frame::Video, session: &Session) -> Option<Picture> {
+    fn in_memory(
+        &mut self,
+        frame: &frame::Video,
+        look: Look,
+        session: &Session,
+    ) -> Option<Picture> {
+        let is_raw = frame.format() == Pixel::BAYER_RGGB16LE;
+        if !is_raw {
+            self.tone.offer(hdr::offered(frame));
+        }
         if !ffmpeg_safe::has_alpha(frame)
             && let Some(frame) = self.frames.in_memory(frame, self.max_short_side, session)
         {
@@ -1426,10 +1467,10 @@ impl Show {
         }
         // ProRes RAW's mosaic the GPU failed to take; the next is
         // developed on the CPU.
-        if frame.format() == Pixel::BAYER_RGGB16LE {
+        if is_raw {
             return None;
         }
-        convert(&mut self.scaler, self.max_short_side, frame)
+        convert(&mut self.scaler, self.max_short_side, frame, look)
             .inspect_err(|err| log::warn!("video conversion failed: {err:#}"))
             .ok()
             .map(Picture::Image)

@@ -38,7 +38,8 @@ pub use pin_view::PinView;
 pub use received::ReceivedCast;
 
 use crate::audio::{AudioEngine, Route};
-use crate::cast::computer;
+use crate::cast::{Casting, computer};
+use crate::resources::Resources;
 use crate::screens;
 use crate::settings::Settings;
 use crate::settings::fields::fitted_name;
@@ -133,8 +134,10 @@ impl Receiving {
     fn start(cx: &mut App) {
         let receiving = cx.global::<Self>();
         let (kept, asked) = (Arc::clone(&receiving.kept), receiving.decodes.clone());
+        let decoders = Resources::of(cx).media.decoders.clone();
         let found = cx.background_spawn(async move {
-            let decodes = asked.unwrap_or_else(capabilities::hardware_decodes);
+            let decodes =
+                asked.unwrap_or_else(|| capabilities::hardware_decodes(decoders.devices()));
             (kept.identity(), decodes)
         });
         let starting = cx.spawn(async move |cx| {
@@ -164,6 +167,7 @@ impl Receiving {
                 return;
             }
         };
+        Casting::leave_out(receiver.id(), cx);
         let name = shown_name(
             &cx.global::<Settings>().casting.receive_name,
             &computer::name(),

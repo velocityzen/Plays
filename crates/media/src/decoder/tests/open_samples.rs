@@ -9,6 +9,7 @@ use ffmpeg_next as ffmpeg;
 use ffmpeg_next::media::Type;
 
 use super::{Place, open_again, open_file, open_input};
+use crate::certificates::Certificates;
 use crate::decoder::Downloads;
 use crate::source::Source;
 use crate::testing::{self, http};
@@ -63,7 +64,13 @@ fn pictures(mut input: ffmpeg::format::context::Input) -> (u32, usize) {
 fn an_hls_stream_on_disk_opens_in_its_best_version_and_reads_to_its_end() {
     let Some(apple) = apple() else { return };
     let folder = on_disk(&apple, "whole", &[]);
-    let input = open_input(&Source::File(folder.join("master.m3u8")), None, || false).unwrap();
+    let input = open_input(
+        &Source::File(folder.join("master.m3u8")),
+        &Certificates::default(),
+        None,
+        || false,
+    )
+    .unwrap();
     assert_eq!(input.format().name(), "hls");
     assert_eq!(pictures(input), (768, 900), "30 s at 30 frames a second");
 }
@@ -72,7 +79,13 @@ fn an_hls_stream_on_disk_opens_in_its_best_version_and_reads_to_its_end() {
 fn a_version_on_disk_that_will_not_open_leaves_it_to_the_next() {
     let Some(apple) = apple() else { return };
     let folder = on_disk(&apple, "next", &["v4/prog_index.m3u8"]);
-    let input = open_input(&Source::File(folder.join("master.m3u8")), None, || false).unwrap();
+    let input = open_input(
+        &Source::File(folder.join("master.m3u8")),
+        &Certificates::default(),
+        None,
+        || false,
+    )
+    .unwrap();
     assert_eq!(pictures(input), (480, 900));
 }
 
@@ -82,7 +95,7 @@ fn a_stream_with_no_version_that_opens_says_why_each_would_not() {
     let left_out = ["v4/prog_index.m3u8", "v2/prog_index.m3u8"];
     let folder = on_disk(&apple, "none", &left_out);
     let source = Source::File(folder.join("master.m3u8"));
-    let why = match open_input(&source, None, || false) {
+    let why = match open_input(&source, &Certificates::default(), None, || false) {
         Ok(_) => panic!("it opened"),
         Err(err) => format!("{err:#}"),
     };
@@ -97,7 +110,7 @@ fn each_playlist_of_a_stream_over_http_is_read_once_by_plays_and_none_by_ffmpeg(
     let Some(apple) = apple() else { return };
     let (server, asked) = http::serve_noting(apple.parent().unwrap().to_path_buf(), None);
     let url = format!("http://{server}/apple-bipbop-fmp4/master.m3u8");
-    let input = open_input(&Source::Url(url), None, || false).unwrap();
+    let input = open_input(&Source::Url(url), &Certificates::default(), None, || false).unwrap();
     assert_eq!(pictures(input), (768, 900));
     let asked = asked.lock().unwrap().clone();
     let times = |path: &str| asked.iter().filter(|asked| asked.ends_with(path)).count();
@@ -170,10 +183,13 @@ fn a_stream_opened_again_downloads_none_of_its_segments_again() {
         "2/fileSequence1.ts",
         "2/fileSequence2.ts",
     ];
-    let whole = packets(open_input(&source, None, || false).unwrap());
+    let whole = packets(open_input(&source, &Certificates::default(), None, || false).unwrap());
     assert_eq!(times(&asked, segments), [1; 3], "as Plays opens it");
     for _ in 0..2 {
-        let again = open_again(&source, None, &downloads, || false).unwrap();
+        let again = open_again(&source, &Certificates::default(), None, &downloads, || {
+            false
+        })
+        .unwrap();
         assert!(!again.placed);
         assert!(packets(again.input) == whole);
         assert_eq!(times(&asked, segments), [2; 3], "once more for all of them");
@@ -183,7 +199,9 @@ fn a_stream_opened_again_downloads_none_of_its_segments_again() {
     // Another's downloads are its own.
     let other = Arc::new(Downloads::default());
     drop(packets(
-        open_again(&source, None, &other, || false).unwrap().input,
+        open_again(&source, &Certificates::default(), None, &other, || false)
+            .unwrap()
+            .input,
     ));
     assert_eq!(times(&asked, segments), [3; 3]);
 }
@@ -200,7 +218,14 @@ fn a_stream_opened_at_a_segment_downloads_none_before_it() {
         "2/fileSequence2.ts",
     ];
     for (at, first, expected) in [(25.0, 29.8, [0, 0, 1]), (12.0, 19.8, [0, 1, 1])] {
-        let opened = open_again(&source, from(at, at), &downloads, || false).unwrap();
+        let opened = open_again(
+            &source,
+            &Certificates::default(),
+            from(at, at),
+            &downloads,
+            || false,
+        )
+        .unwrap();
         assert!(opened.placed);
         let time_base = f64::from(opened.input.stream(0).unwrap().time_base());
         let packets = packets(opened.input);
@@ -210,7 +235,14 @@ fn a_stream_opened_at_a_segment_downloads_none_before_it() {
     }
     // Past its end it's read from its last, and before its start from it.
     for (at, expected) in [(99.0, [0, 1, 1]), (-1.0, [1, 1, 1])] {
-        let opened = open_again(&source, from(at, at), &downloads, || false).unwrap();
+        let opened = open_again(
+            &source,
+            &Certificates::default(),
+            from(at, at),
+            &downloads,
+            || false,
+        )
+        .unwrap();
         assert!(opened.placed);
         assert!(!packets(opened.input).is_empty());
         assert_eq!(times(&asked, segments), expected, "from {at}");
@@ -224,7 +256,14 @@ fn a_streams_sound_is_opened_at_its_own_place() {
     let Some(apple) = apple() else { return };
     let source = Source::Url(format!("http://{}/master.m3u8", http::serve(apple, None)));
     let downloads = Arc::new(Downloads::default());
-    let opened = open_again(&source, from(18.0, 11.0), &downloads, || false).unwrap();
+    let opened = open_again(
+        &source,
+        &Certificates::default(),
+        from(18.0, 11.0),
+        &downloads,
+        || false,
+    )
+    .unwrap();
     assert!(opened.placed);
     let first = |medium: Type| {
         let stream = opened.input.streams().best(medium).unwrap();
@@ -262,7 +301,14 @@ fn a_stream_opened_says_where_its_segments_start() {
         return;
     };
     let listed = |source: &Source| {
-        let opened = open_again(source, None, &Arc::default(), || false).unwrap();
+        let opened = open_again(
+            source,
+            &Certificates::default(),
+            None,
+            &Arc::default(),
+            || false,
+        )
+        .unwrap();
         opened.listed
     };
     let starts = [0.0, 9.97667, 2.0 * 9.97667];
@@ -302,7 +348,8 @@ fn what_does_not_end_or_is_no_stream_of_segments_is_opened_as_it_is() {
     let downloads = Arc::new(Downloads::default());
     let live = altered(apple, |text| text.replace("#EXT-X-ENDLIST", ""));
     let starts = [None, from(1.0, 1.0), from(12.0, 12.0), from(25.0, 25.0)].map(|from| {
-        let mut live = open_again(&live, from, &downloads, || false).unwrap();
+        let mut live =
+            open_again(&live, &Certificates::default(), from, &downloads, || false).unwrap();
         assert!(!live.placed);
         assert_eq!(live.listed, None);
         live.input.packets().next().unwrap().1.dts()
@@ -313,7 +360,14 @@ fn what_does_not_end_or_is_no_stream_of_segments_is_opened_as_it_is() {
     let server = http::serve(fixtures.clone(), None);
     let url = Source::Url(format!("http://{server}/clip.mp4"));
     for source in [url, Source::File(fixtures.join("clip.mp4"))] {
-        let opened = open_again(&source, from(1.0, 1.0), &downloads, || false).unwrap();
+        let opened = open_again(
+            &source,
+            &Certificates::default(),
+            from(1.0, 1.0),
+            &downloads,
+            || false,
+        )
+        .unwrap();
         assert!(!opened.placed);
         assert_eq!(opened.listed, None);
         assert!(!packets(opened.input).is_empty());
@@ -327,7 +381,14 @@ fn a_stream_on_disk_is_opened_at_a_segment_and_not_kept() {
     let Some(apple) = apple_ts() else { return };
     let source = Source::File(apple.join("master.m3u8"));
     let downloads = Arc::new(Downloads::default());
-    let opened = open_again(&source, from(25.0, 25.0), &downloads, || false).unwrap();
+    let opened = open_again(
+        &source,
+        &Certificates::default(),
+        from(25.0, 25.0),
+        &downloads,
+        || false,
+    )
+    .unwrap();
     assert!(opened.placed);
     let time_base = f64::from(opened.input.stream(0).unwrap().time_base());
     let starts = packets(opened.input)[0].1.unwrap() as f64 * time_base;
@@ -339,5 +400,14 @@ fn a_stream_on_disk_is_opened_at_a_segment_and_not_kept() {
 fn a_stream_told_to_stop_is_not_opened_again() {
     let Some(apple) = apple_ts() else { return };
     let source = altered(apple, str::to_owned);
-    assert!(open_again(&source, None, &Arc::default(), || true).is_err());
+    assert!(
+        open_again(
+            &source,
+            &Certificates::default(),
+            None,
+            &Arc::default(),
+            || true
+        )
+        .is_err()
+    );
 }

@@ -7,11 +7,6 @@ use super::*;
 use crate::pool::Policy;
 use crate::testing::{clip, mjpeg_clip, packets, parameters};
 
-/// A pool of its own doing as `policy` says, apart from others'.
-fn pool(policy: Policy) -> &'static Pool {
-    Box::leak(Box::new(Pool::new(policy)))
-}
-
 /// How many frames `decoder` decodes of `packets`.
 fn decoded(decoder: &mut ffmpeg::decoder::Video, packets: &[ffmpeg::Packet]) -> usize {
     let mut frame = frame::Video::empty();
@@ -39,8 +34,9 @@ fn opens_on_the_gpu_where_asked_and_it_can_its_threads_as_said_for_it() {
         asked.set(Some(on_gpu));
         if on_gpu { 1 } else { 3 }
     };
+    let devices = Devices::default();
     let opening = Opening {
-        hardware: true,
+        devices: Some(&devices),
         threads: &threads,
         set_up: &|_| set_up.set(true),
     };
@@ -67,8 +63,9 @@ fn opens_on_the_gpu_where_asked_and_it_can_its_threads_as_said_for_it() {
 fn a_codec_the_gpu_cant_decode_opens_in_software_and_one_with_no_decoder_fails() {
     let path = mjpeg_clip();
     let (parameters, _, packets) = packets(&path);
+    let devices = Devices::default();
     let opening = Opening {
-        hardware: true,
+        devices: Some(&devices),
         threads: &|_| 2,
         set_up: &|_| {},
     };
@@ -91,7 +88,7 @@ fn a_stream_whose_decoder_cant_open_fails_as_ffmpeg_says() {
         unsafe { (*context.as_mut_ptr()).err_recognition |= ffi::AV_EF_EXPLODE };
     };
     let opening = Opening {
-        hardware: false,
+        devices: None,
         threads: &|_| 1,
         set_up: &strict,
     };
@@ -110,10 +107,10 @@ fn a_stream_whose_decoder_cant_open_fails_as_ffmpeg_says() {
 
 #[test]
 fn from_a_pool_one_it_keeps_is_taken_where_reused_alone() {
-    let pool = pool(Policy::POOLED);
+    let pool = &Pool::new(Policy::POOLED);
     let clip = parameters(&clip());
     let opening = Opening {
-        hardware: true,
+        devices: Some(pool.devices()),
         threads: &|_| 1,
         set_up: &|_| {},
     };

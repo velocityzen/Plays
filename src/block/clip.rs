@@ -21,9 +21,9 @@ use stream_server::{Clip, ClipFormat, ClipRequest, ClipWay, Pick};
 
 use super::Block;
 use crate::files::{self, NewFile};
+use crate::resources::Resources;
 use crate::time::Seconds;
 use media::Source;
-use media::decoder::pool;
 use media::framing::Adjustments;
 
 /// Why a clip came to nothing, its block closed meanwhile.
@@ -175,6 +175,7 @@ impl Block {
             track.is_some_and(|track| track.file.is_none())
         };
         let changes = self.clip_changes(&info, cx);
+        let resources = Resources::of(cx);
         let mut request = ClipRequest {
             start: Some(info.start),
             video: match info.video_track {
@@ -189,7 +190,8 @@ impl Block {
                     ..adjustments
                 }),
             filters: changes.filters,
-            decoders: pool::global(),
+            decoders: Some(resources.media.decoders.clone()),
+            encoders: resources.encoders.clone(),
             ..ClipRequest::new(path.clone(), a, b)
         };
         if is_own(info.audio_track) {

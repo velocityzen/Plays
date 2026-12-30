@@ -1,14 +1,10 @@
 //! Finds other copies of Plays that accept casts.
 //!
-//! The search uses mDNS with the service type [`SERVICE`]. The receiver of
-//! this process is not in the results.
+//! The search uses mDNS with the service type [`SERVICE`].
 
-use std::collections::BTreeMap;
 use std::net::SocketAddr;
-use std::sync::Mutex;
 
 use network::events::Receiver;
-use network::lock;
 use network::mdns::{self, Protocol, Record};
 use sha2::{Digest, Sha512};
 
@@ -105,30 +101,6 @@ pub fn advert(id: &str, version: &str, capabilities: &Capabilities) -> Vec<(Stri
     txt
 }
 
-/// The ids of the receivers this Plays runs, each with how many: their
-/// adverts are its own.
-static OWN: Mutex<BTreeMap<String, usize>> = Mutex::new(BTreeMap::new());
-
-/// Take `id` as this Plays's own while a receiver of it runs.
-pub(crate) fn own(id: &str) {
-    *lock(&OWN).entry(id.to_owned()).or_default() += 1;
-}
-
-/// Its receiver stopped.
-pub(crate) fn disown(id: &str) {
-    let mut own = lock(&OWN);
-    if let Some(count) = own.get_mut(id) {
-        *count -= 1;
-        if *count == 0 {
-            own.remove(id);
-        }
-    }
-}
-
-fn is_own(id: &str) -> bool {
-    lock(&OWN).contains_key(id)
-}
-
 /// Receiving Plays, as their adverts make them.
 struct Plays;
 
@@ -143,9 +115,7 @@ impl Protocol for Plays {
     }
 
     fn device(records: &[Option<&Record>]) -> Option<Peer> {
-        let peer = Peer::from_record(records.first().copied().flatten()?)?;
-        // This Plays itself: what's cast to it plays here again.
-        (!is_own(&peer.id)).then_some(peer)
+        Peer::from_record(records.first().copied().flatten()?)
     }
 
     fn claiming(mut peer: Peer, id: &str) -> Peer {
@@ -155,6 +125,10 @@ impl Protocol for Plays {
 }
 
 /// Finds receivers in the background.
+///
+/// It finds each receiver on the network, also one that this program runs.
+/// Compare [`Peer::id`] with the id of [`Receiver`](crate::Receiver) to leave
+/// that one out.
 ///
 /// The search stops when the browser is dropped.
 pub struct Browser(mdns::Browser<Plays>);

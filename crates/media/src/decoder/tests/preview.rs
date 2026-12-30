@@ -7,11 +7,7 @@ use crate::testing::{Gate, fixture, until};
 use ::hdr::ToneCurve;
 
 fn options(hardware: bool) -> DecodeOptions {
-    DecodeOptions {
-        max_short_side: None,
-        hardware,
-        live_recording: 0,
-    }
+    crate::decoder::tests::decoding(None, hardware)
 }
 
 /// Previews of `path`'s first stream, its video, `end` long, letting go
@@ -23,8 +19,7 @@ pub(super) fn previewing_with(
     (idle, time): (Idle, Time),
 ) -> (Preview, Previewing) {
     let source = Source::File(path.to_path_buf());
-    let tone = SharedTone::default();
-    let preview = Preview::idling(source, options(hardware), tone, idle, time, None);
+    let preview = Preview::idling(source, options(hardware), idle, time, None);
     let previewing = preview.of(0, 0, 0.0, Some(end));
     (preview, previewing)
 }
@@ -125,7 +120,7 @@ impl ByHand {
     fn showing(&self, time: f64) -> Previewed {
         let control = &self.preview.control;
         let state = control.state.lock();
-        state.showing(self.ask(time), control.tone.get())
+        state.showing(self.ask(time), control.options.tone.get())
     }
 
     /// The frames whose pictures are kept, in the order they were made.
@@ -661,9 +656,8 @@ fn keeping_one() -> Arc<FrameCache> {
 /// of its video, letting go of what they hold after `idle` of `time`.
 fn previewing_kept(cache: Arc<FrameCache>, (idle, time): (Idle, Time)) -> (Preview, Previewing) {
     let source = Source::File(fixture("clip.mp4"));
-    let tone = SharedTone::default();
     let place = Arc::new(Place::of_its_own(cache));
-    let preview = Preview::idling(source, options(false), tone, idle, time, Some(place));
+    let preview = Preview::idling(source, options(false), idle, time, Some(place));
     let previewing = preview.of(0, 7, 0.0, Some(2.0));
     (preview, previewing)
 }

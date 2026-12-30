@@ -49,6 +49,8 @@ fn opened_on(name: &str, time: Time) -> Playback {
             previews: true,
             time,
             nudge: Default::default(),
+            certificates: Default::default(),
+            resources: Default::default(),
         },
     )
 }

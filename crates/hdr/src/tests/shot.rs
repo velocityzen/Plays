@@ -584,8 +584,8 @@ fn a_level_9_gives_the_gamut_of_the_display_it_was_mastered_on() {
         p3.own(),
         Some([[22282, 10485], [8683, 22609], [4915, 1966]])
     );
-    assert!(GamutSqueeze::of(p3, Primaries::Bt709).is_some());
-    assert!(GamutSqueeze::of(p3, Primaries::DisplayP3).is_none());
+    assert!(GamutSqueeze::new(p3, Primaries::Bt709).is_some());
+    assert!(GamutSqueeze::new(p3, Primaries::DisplayP3).is_none());
 }
 
 /// A frame of a shot's level 1 and, for each of `displays`, a level 8
@@ -692,16 +692,18 @@ fn a_level_9_of_no_known_number_or_no_gamut_is_unsaid() {
 
 #[test]
 fn a_curve_of_no_mastering_gamut_or_one_inside_the_screens_squeezes_nothing() {
+    let squeezes = &mut Squeezes::default();
     let p3 = Gamut::of_level9(0, [[0; 2]; 3]);
-    assert!(sample().squeeze(Primaries::Bt709).is_none());
+    assert!(sample().squeeze(Primaries::Bt709, squeezes).is_none());
     assert!(
         sample()
             .mastered_in(p3)
-            .squeeze(Primaries::DisplayP3)
+            .squeeze(Primaries::DisplayP3, squeezes)
             .is_none()
     );
-    let squeeze = sample().mastered_in(p3).squeeze(Primaries::Bt709);
-    assert_eq!(squeeze, GamutSqueeze::of(p3.unwrap(), Primaries::Bt709));
+    let squeeze = sample().mastered_in(p3).squeeze(Primaries::Bt709, squeezes);
+    let anew = GamutSqueeze::new(p3.unwrap(), Primaries::Bt709);
+    assert_eq!(squeeze.as_deref(), anew.as_ref());
     assert!(squeeze.is_some());
 }
 
@@ -976,9 +978,9 @@ fn saturation_scales_each_channel_by_its_share_of_the_luminance() {
 fn a_curves_table_squeezes_colors_of_its_mastering_gamut_into_bt709s() {
     let p3 = Gamut::of_level9(0, [[0; 2]; 3]).unwrap();
     let curve = ShotCurve::new([12, 1716, 3026], [2048; 3], 3079, &[]);
-    let plain = ShotTable::new(&curve);
-    let mastered = ShotTable::new(&curve.mastered_in(Some(p3)));
-    let squeeze = GamutSqueeze::of(p3, Primaries::Bt709).unwrap();
+    let plain = ShotTable::new(&curve, &mut Squeezes::default());
+    let mastered = ShotTable::new(&curve.mastered_in(Some(p3)), &mut Squeezes::default());
+    let squeeze = GamutSqueeze::new(p3, Primaries::Bt709).unwrap();
     // P3's green, out of BT.709's gamut, and a gray and a skin tone in it.
     let green = crate::bt2020_to_bt709([0.1, 0.5, 0.1]);
     for rgb in [green, [0.4; 3], [0.5, 0.35, 0.25]] {
@@ -1005,7 +1007,7 @@ fn a_curves_table_follows_it_for_an_sdr_screen() {
         &[trim(2081, [2310, 2048, 2363, 993, 2089])],
     );
     let fitted = curve.fitted(GRADED_WHITE_NITS, Primaries::Bt709);
-    let table = ShotTable::new(&curve);
+    let table = ShotTable::new(&curve, &mut Squeezes::default());
     for nits in [0.001, 0.05, 1.0, 20.0, 100.0, 203.0, 600.0, 1000.0, 4000.0] {
         let light = nits / REFERENCE_WHITE_NITS;
         let [tabled, ..] = table.tone([light; 3], [0.0; 2]);

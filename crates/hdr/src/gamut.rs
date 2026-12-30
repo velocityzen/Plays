@@ -17,7 +17,7 @@
 //! end, and start again farther out. The table has a stronger squeeze next to
 //! these places, for the colors that are between two of its steps.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 #[cfg(feature = "frames")]
 use crate::Tables;
@@ -224,22 +224,11 @@ pub struct GamutSqueeze {
 }
 
 impl GamutSqueeze {
-    /// Returns the squeeze from the gamut `from` to a screen with the
-    /// primaries `screen`.
-    ///
-    /// The function keeps the last few results, because a table takes time to
-    /// make. Returns `None` if `from` fits in the gamut of the screen.
-    pub fn of(from: Gamut, screen: Primaries) -> Option<Arc<Self>> {
-        static KEPT: Mutex<KeptSqueezes> = Mutex::new(KeptSqueezes(Vec::new()));
-        let mut kept = KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        kept.squeeze(from, screen)
-    }
-
     /// Creates the squeeze from the gamut `from` to a screen with the
     /// primaries `screen`.
     ///
-    /// This always calculates a new table, but [`of`](Self::of) can return an
-    /// existing one. Returns `None` if `from` fits in the gamut of the screen.
+    /// This takes time, because it calculates a new table. [`Squeezes`] keeps
+    /// the last few. Returns `None` if `from` fits in the gamut of the screen.
     pub fn new(from: Gamut, screen: Primaries) -> Option<Self> {
         let screens = Gamut::of_screen(screen);
         let to_screen = from_bt709(screens.chromaticities())?;
@@ -400,15 +389,20 @@ impl GamutSqueeze {
 /// A mastering display's gamut and the primaries of a screen.
 type Pair = (Gamut, Primaries);
 
-/// The squeezes made last, each with its pair, the oldest first:
-/// `KEPT_SQUEEZES` of them at the most.
-struct KeptSqueezes(Vec<(Pair, Option<Arc<GamutSqueeze>>)>);
+/// The last few squeezes that a renderer or a converter used.
+///
+/// Keep one value for each renderer, because a squeeze takes time to make.
+// Each with its pair, the oldest first: `KEPT_SQUEEZES` of them at the most.
+#[derive(Debug, Default)]
+pub struct Squeezes(Vec<(Pair, Option<Arc<GamutSqueeze>>)>);
 
-impl KeptSqueezes {
-    /// The squeeze from `from` into a screen of `screen`'s primaries, as
-    /// kept, or made and kept in the oldest's place where there's no room;
-    /// none where `from` fits in the screen's gamut.
-    fn squeeze(&mut self, from: Gamut, screen: Primaries) -> Option<Arc<GamutSqueeze>> {
+impl Squeezes {
+    /// Returns the squeeze from the gamut `from` to a screen with the
+    /// primaries `screen`.
+    ///
+    /// The same pair returns the same squeeze as long as it is kept. Returns
+    /// `None` if `from` fits in the gamut of the screen.
+    pub fn squeeze(&mut self, from: Gamut, screen: Primaries) -> Option<Arc<GamutSqueeze>> {
         let Self(kept) = self;
         if let Some((_, squeeze)) = kept.iter().find(|(pair, _)| *pair == (from, screen)) {
             return squeeze.clone();

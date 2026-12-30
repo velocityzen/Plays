@@ -119,6 +119,7 @@ mod samples;
 
 pub use adjust::Adjustments;
 pub use clip::{Clip, ClipFormat, ClipRequest, ClipWay, Saved};
+pub use encode::Encoders;
 pub use error::Error;
 pub use media::{
     AudioInfo, Listed, MediaInfo, Opened, Opener, Place, Source, Stopped, StreamInfo, StreamKind,

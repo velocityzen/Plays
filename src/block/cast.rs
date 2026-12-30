@@ -28,13 +28,14 @@ use crate::cast::{
     Casting, Changes, Device, Error, Holds, Link, Phase, Protocol, Request, Shows, SubtitleChoice,
 };
 use crate::progress::Note;
+use crate::resources::Resources;
 use crate::settings::{Debanding, Deblocking, Settings};
 use media::decoder::MediaInfo;
 use media::details::VideoDetails;
 use media::framing::{Adjustments, BARS_CUT, Framing};
 use media::loudness::Measured;
 use media::tracks::TrackKind;
-use media::{Player, Source, Tags};
+use media::{Certificates, Player, Source, Tags};
 
 /// How often a casting block looks at what its device last said, which
 /// moves its bar.
@@ -310,7 +311,9 @@ impl Block {
             ..note
         });
         let (next, opening) = match self.around.play_on() {
-            Some(next) if served(&next, false) == there => (next, Opening::There),
+            Some(next) if served(&next, &self.certificates_of(&next), false) == there => {
+                (next, Opening::There)
+            }
             Some(next) => (next, Opening::Playing),
             None => (self.playback.local().source().clone(), Opening::Paused),
         };
@@ -335,8 +338,9 @@ impl Block {
             title,
             ..
         } = casts;
+        let live = info.is_some_and(|info| info.live);
         Request {
-            source: served(player.source(), info.is_some_and(|info| info.live)),
+            source: served(player.source(), player.certificates(), live),
             tags: Tags {
                 title: tags.title.or_else(|| Some(title.to_string())),
                 ..tags
@@ -360,6 +364,7 @@ impl Block {
             picture_here,
             changes,
             cast_id: self.playback.cast_id.clone(),
+            resources: Resources::of(cx).clone(),
         }
     }
 
@@ -677,12 +682,14 @@ pub(in crate::block) fn subtitle_choice(info: &MediaInfo, cx: &App) -> Option<Su
     })
 }
 
-/// `source`, `live` or not, as the stream server is given it.
-fn served(source: &Source, live: bool) -> stream_server::Source {
+/// `source`, `live` or not, its server proving itself with one of the
+/// `certificates` where it's there, as the stream server is given it.
+fn served(source: &Source, certificates: &Certificates, live: bool) -> stream_server::Source {
     match source {
         Source::File(path) => stream_server::Source::File(path.clone()),
         Source::Url(url) => stream_server::Source::Stream {
             url: url.clone(),
+            certificate: certificates.of(url).map(str::to_owned),
             live,
         },
     }

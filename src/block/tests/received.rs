@@ -139,7 +139,7 @@ fn a_file_is_as_loud_as_the_other_plays_says(cx: &mut TestAppContext) {
     let mut heard = |file: std::path::PathBuf, track: usize| {
         let held = held_media(file.clone());
         block.update(&mut cx, |block, cx| {
-            block.open_in_place(media::Source::File(file), cx);
+            block.open_in_place(media::Source::File(file), Default::default(), cx);
             let played = PlayedAs {
                 effects,
                 loudness: Some(Measured {

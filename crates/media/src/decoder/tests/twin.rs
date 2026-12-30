@@ -5,13 +5,26 @@ use crate::testing::fixture;
 #[cfg(target_os = "macos")]
 use crate::testing::{gpu_decodes, until};
 
+/// The pool of this thread.
+fn pool() -> Arc<Pool> {
+    crate::testing::resources().decoders
+}
+
 /// A twin decoding `clip`'s picture, with the player it decodes for and
 /// the clip's packets.
 fn twin_of(clip: &str) -> (Twin, Arc<Shared>, Vec<ffmpeg::Packet>) {
     let (stream, packets) = video(&fixture(clip));
     let shared = Arc::new(Shared::new(None, 1.0));
     let setup = setup_of(&stream, Threading::Playback);
-    let twin = spawn(stream.parameters.clone(), setup, shared.clone(), clip, 6).unwrap();
+    let twin = spawn(
+        pool(),
+        stream.parameters.clone(),
+        setup,
+        shared.clone(),
+        clip,
+        6,
+    )
+    .unwrap();
     (twin, shared, packets)
 }
 
@@ -63,7 +76,15 @@ fn it_is_at_work_while_it_decodes_or_has_room_for_a_packet_given() {
     shared.slow_decoding(each);
     // Decoding one frame ahead.
     let setup = setup_of(&stream, Threading::Playback);
-    let twin = spawn(stream.parameters.clone(), setup, shared.clone(), "test", 1).unwrap();
+    let twin = spawn(
+        pool(),
+        stream.parameters.clone(),
+        setup,
+        shared.clone(),
+        "test",
+        1,
+    )
+    .unwrap();
     let seen = twin.seen();
     assert!(twin.wait_until_open());
     assert!(!seen.is_working(), "given nothing");

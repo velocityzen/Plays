@@ -62,7 +62,7 @@ fn a_feed_hands_over_each_frame_as_it_comes_due_ready_to_draw() {
     else {
         panic!("the first frame on screen");
     };
-    feed.for_drawing(&painted, ToneMapping::default());
+    feed.for_drawing(&painted, Look::default());
 
     let handed = feed.frame(None).expect("the first");
     assert_eq!(handed.id, ids[0]);
@@ -106,7 +106,7 @@ fn a_feed_hands_over_nothing_for_a_picture_in_memory_or_none_on_screen() {
     let Picture::Frame(surface) = surface_at(&mut converter, 0.0).picture else {
         unreachable!()
     };
-    feed.for_drawing(&surface, ToneMapping::default());
+    feed.for_drawing(&surface, Look::default());
     assert!(
         feed.frame(None).is_none(),
         "nothing on screen yet, an image put there"
@@ -129,7 +129,7 @@ fn a_feed_hands_over_nothing_for_a_picture_in_memory_or_none_on_screen() {
 
     // A seek that hasn't queued anything yet, from nothing on screen.
     let (shared_too, feed) = feed_of(vec![surface_at(&mut converter, 0.0)]);
-    feed.for_drawing(&surface, ToneMapping::default());
+    feed.for_drawing(&surface, Look::default());
     shared_too.new_serial();
     assert!(feed.frame(None).is_none(), "nothing on screen to hand over");
     assert_eq!(feed.moved_on(), 0);
@@ -154,7 +154,7 @@ fn a_feed_hands_over_the_frame_due_when_the_refresh_its_drawn_for_shows() {
     else {
         panic!("the first frame on screen");
     };
-    feed.for_drawing(&painted, ToneMapping::default());
+    feed.for_drawing(&painted, Look::default());
     shared.clock().start();
     let now = shared.time().now();
     assert_eq!(feed.frame(Some(now)).map(|frame| frame.id), Some(ids[0]));

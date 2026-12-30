@@ -408,7 +408,11 @@ fn another_file_isnt_sought_by_a_swipe_over_the_last(cx: &mut TestAppContext) {
     let block = blocks[0].clone();
     let mid = touch(&mut cx, &[(100., 0.)]);
     block.update(&mut cx, |block, cx| {
-        block.open_in_place(Source::File(fixture("clip-one-key.mp4")), cx)
+        block.open_in_place(
+            Source::File(fixture("clip-one-key.mp4")),
+            Default::default(),
+            cx,
+        )
     });
     cx.run_until_parked();
     fingers(&mut cx, mid, TouchPhase::Ended, (0., 0.));

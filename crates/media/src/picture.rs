@@ -2,10 +2,9 @@
 //! they are shown with.
 //!
 //! Gamma changes the brightness of the midtones. Tone mapping fits the wide
-//! brightness range of HDR video to the range of the screen. The gamma is the
-//! same for all players, and each [`SharedTone`] has its own tone mapping.
+//! brightness range of HDR video to the range of the screen. Players can share a
+//! [`Gamma`], and each [`SharedTone`] has its own tone mapping.
 
-use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::thread;
@@ -91,34 +90,39 @@ impl Picture {
     }
 }
 
-/// Gamma for SDR and HDR video, the same for every player: `[sdr, hdr]`,
-/// as f32 bits. 1 leaves pictures as they are.
-static GAMMA: [AtomicU32; 2] = [
-    AtomicU32::new(1f32.to_bits()),
-    AtomicU32::new(1f32.to_bits()),
-];
-
-/// Sets the gamma of SDR video and of HDR video, for all players. Dolby Vision
-/// counts as HDR.
+/// The gamma that players share.
 ///
 /// The value 1.0 leaves pictures as they are. Higher values make the midtones
 /// brighter. Pictures in memory use the values at the time of their
 /// conversion. Frames for the GPU use the values at the time when they are
 /// drawn.
-pub fn set_gamma(sdr: f32, hdr: f32) {
-    GAMMA[0].store(sdr.to_bits(), Ordering::Relaxed);
-    GAMMA[1].store(hdr.to_bits(), Ordering::Relaxed);
+///
+/// Clones share the same values.
+#[derive(Clone)]
+pub struct Gamma(Arc<[AtomicU32; 2]>);
+
+impl Default for Gamma {
+    /// Returns a gamma that leaves pictures as they are.
+    fn default() -> Self {
+        Self(Arc::new(
+            [1.0; 2].map(|one: f32| AtomicU32::new(one.to_bits())),
+        ))
+    }
 }
 
-/// Returns the gamma of HDR video if `hdr` is `true`, otherwise the gamma of
-/// SDR video.
-///
-/// Inside [`with_look`], this returns the gamma of that look.
-pub fn gamma(hdr: bool) -> f32 {
-    if let Some(look) = OWN_LOOK.get() {
-        return look.gamma[usize::from(hdr)];
+impl Gamma {
+    /// Returns the gamma of SDR video, then the gamma of HDR video. Dolby
+    /// Vision counts as HDR.
+    pub fn get(&self) -> [f32; 2] {
+        (self.0.each_ref()).map(|bits| f32::from_bits(bits.load(Ordering::Relaxed)))
     }
-    f32::from_bits(GAMMA[usize::from(hdr)].load(Ordering::Relaxed))
+
+    /// Sets the gamma of SDR video, then the gamma of HDR video, for all
+    /// players that share this value.
+    pub fn set(&self, [sdr, hdr]: [f32; 2]) {
+        self.0[0].store(sdr.to_bits(), Ordering::Relaxed);
+        self.0[1].store(hdr.to_bits(), Ordering::Relaxed);
+    }
 }
 
 /// The gamma and the tone mapping that pictures are converted with.
@@ -130,46 +134,23 @@ pub struct Look {
     pub tone: ToneMapping,
 }
 
+impl Default for Look {
+    /// Returns a look that leaves the gamma as it is, and that uses the curves
+    /// in the video.
+    fn default() -> Self {
+        Self {
+            gamma: [1.0; 2],
+            tone: ToneMapping::default(),
+        }
+    }
+}
+
 impl Look {
-    /// Returns the look that conversions on this thread use now.
-    pub fn now() -> Self {
-        Self {
-            gamma: [gamma(false), gamma(true)],
-            tone: tone_mapping(),
-        }
+    /// Returns the gamma of HDR video if `hdr` is `true`, otherwise the gamma
+    /// of SDR video.
+    pub fn gamma_of(&self, hdr: bool) -> f32 {
+        self.gamma[usize::from(hdr)]
     }
-
-    /// Returns the look that the decoder thread of a player uses now, if the
-    /// player has the tone mapping `tone`.
-    pub fn of(tone: &SharedTone) -> Self {
-        Self {
-            gamma: GAMMA
-                .each_ref()
-                .map(|bits| f32::from_bits(bits.load(Ordering::Relaxed))),
-            tone: tone.get().mapping(),
-        }
-    }
-}
-
-thread_local! {
-    /// The look pictures converted on this thread take, rather than every
-    /// player's, while `with_look` says.
-    static OWN_LOOK: Cell<Option<Look>> = const { Cell::new(None) };
-    /// The tone mapping of the block whose pictures this thread converts,
-    /// a player's decoder thread (`SharedTone::follow`).
-    static PLAYER_TONE: RefCell<Option<SharedTone>> = const { RefCell::new(None) };
-}
-
-/// Runs `convert`, and uses `look` for every picture that it converts on this
-/// thread.
-///
-/// The settings of the players have no effect during the call. Use this for a
-/// screenshot without a player.
-pub fn with_look<T>(look: Look, convert: impl FnOnce() -> T) -> T {
-    let before = OWN_LOOK.replace(Some(look));
-    let converted = convert();
-    OWN_LOOK.set(before);
-    converted
 }
 
 fn curve_bits(curve: ToneCurve) -> u8 {
@@ -350,73 +331,62 @@ impl Offered {
     }
 }
 
-/// A tone mapping choice that players share with their decoder threads.
+/// A tone mapping choice that players share with their decoder threads, and the
+/// gamma that all players share.
 ///
 /// The decoder threads convert pictures with it, and report which kind of
 /// pictures they convert. Clones share the same values.
 #[derive(Clone, Default)]
-pub struct SharedTone(Arc<[AtomicU8; 2]>);
+pub struct SharedTone {
+    /// The choice, then the kind of the pictures converted last.
+    bits: Arc<[AtomicU8; 2]>,
+    gamma: Gamma,
+}
 
 impl SharedTone {
+    /// Creates the default choice, with the gamma `gamma`.
+    pub fn with_gamma(gamma: Gamma) -> Self {
+        Self {
+            gamma,
+            ..Self::default()
+        }
+    }
+
     /// Returns the current choice.
     pub fn get(&self) -> Tone {
-        Tone::of_bits(self.0[0].load(Ordering::Relaxed))
+        Tone::of_bits(self.bits[0].load(Ordering::Relaxed))
     }
 
     /// Changes the choice. It applies to every picture that is converted from
     /// now on.
     pub fn set(&self, tone: Tone) {
-        self.0[0].store(tone.bits(), Ordering::Relaxed);
+        self.bits[0].store(tone.bits(), Ordering::Relaxed);
+    }
+
+    /// Returns the look of the pictures that are converted now: the gamma, and
+    /// the tone mapping of the current choice.
+    pub fn look(&self) -> Look {
+        Look {
+            gamma: self.gamma.get(),
+            tone: self.get().mapping(),
+        }
     }
 
     /// Returns the kind of the pictures that were converted last.
     pub fn offered(&self) -> Offered {
-        Offered::of_bits(self.0[1].load(Ordering::Relaxed))
+        Offered::of_bits(self.bits[1].load(Ordering::Relaxed))
+    }
+
+    /// Reports the kind of a picture that is converted now.
+    /// [`offered`](Self::offered) then returns it.
+    pub fn offer(&self, offered: Offered) {
+        self.bits[1].store(offered as u8, Ordering::Relaxed);
     }
 
     /// Resets the kind of the pictures to [`Offered::Sdr`], for another file.
     pub fn forget_offered(&self) {
-        self.0[1].store(Offered::Sdr as u8, Ordering::Relaxed);
+        self.offer(Offered::Sdr);
     }
-
-    /// Makes conversions on this thread use this choice from now on. The
-    /// decoder thread of a player calls this.
-    pub fn follow(&self) {
-        PLAYER_TONE.set(Some(self.clone()));
-    }
-}
-
-/// Returns the choice that this thread uses since [`SharedTone::follow`], so
-/// that another thread can use it too. Returns `None` if it uses none.
-pub fn followed() -> Option<SharedTone> {
-    PLAYER_TONE.with_borrow(Clone::clone)
-}
-
-/// Returns the tone mapping that conversions on this thread use.
-///
-/// This is the tone mapping of the look inside [`with_look`], or else the
-/// choice that the thread follows. Other threads use the curves in the video,
-/// or BT.2390 if it has none.
-pub fn tone_mapping() -> ToneMapping {
-    if let Some(look) = OWN_LOOK.get() {
-        return look.tone;
-    }
-    PLAYER_TONE
-        .with_borrow(|tone| tone.as_ref().map(SharedTone::get))
-        .unwrap_or_default()
-        .mapping()
-}
-
-/// Reports the kind of the picture that this thread converts now.
-///
-/// [`SharedTone::offered`] then returns it. This does nothing on a thread that
-/// follows no [`SharedTone`].
-pub fn offer(offered: Offered) {
-    PLAYER_TONE.with_borrow(|tone| {
-        if let Some(tone) = tone {
-            tone.0[1].store(offered as u8, Ordering::Relaxed);
-        }
-    });
 }
 
 /// The gamma function for one value of an encoded signal.

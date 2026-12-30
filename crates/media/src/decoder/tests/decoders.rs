@@ -16,11 +16,10 @@ use crate::source::Source;
 use crate::testing::fixture;
 use crate::tracks::TrackKind;
 
-const OPTIONS: DecodeOptions = DecodeOptions {
-    max_short_side: None,
-    hardware: false,
-    live_recording: 0,
-};
+/// In software, at the video's own size.
+fn options() -> DecodeOptions {
+    crate::decoder::tests::decoding(None, false)
+}
 
 #[test]
 fn a_files_own_webvtt_track_looks_as_its_movie_says() {
@@ -35,7 +34,7 @@ fn a_files_own_webvtt_track_looks_as_its_movie_says() {
     // FFmpeg keeps no header of it: a stream's own is read from the file
     // it's in, where it's one.
     let colors = |source: &Source| {
-        let decoders = Decoders::new(&input, OPTIONS, source);
+        let decoders = Decoders::new(&input, options(), source);
         let mut decoder = decoders.open_subtitles(0).unwrap();
         let mut colors = Vec::new();
         decoder.decode(&packet, 0.0, |cue| {
@@ -59,7 +58,7 @@ fn a_file_named_with_a_letter_beyond_ascii_opens() {
     let path = folder.join("Café 01.mp4");
     fs::copy(fixture("clip.mp4"), &path).unwrap();
     let input = ffmpeg_safe::input_file(&path).unwrap();
-    let decoders = Decoders::new(&input, OPTIONS, &Source::File(path));
+    let decoders = Decoders::new(&input, options(), &Source::File(path));
     assert!(!decoders.streams.is_empty());
     assert_eq!(decoders.palette, None);
 }
@@ -68,7 +67,7 @@ fn a_file_named_with_a_letter_beyond_ascii_opens() {
 fn a_seek_drops_the_captions_held() {
     let (_, packets, mut decoder) = decoding();
     let input = ffmpeg_safe::input_file(&captioned()).unwrap();
-    let mut decoders = Decoders::new(&input, OPTIONS, &Source::File(captioned()));
+    let mut decoders = Decoders::new(&input, options(), &Source::File(captioned()));
     decoders.captions = VideoCaptions::of(&decoders.streams[0]);
     let captions = decoders.captions.as_mut().unwrap();
     for packet in &packets[..HOLDING] {
@@ -85,7 +84,7 @@ fn a_seek_drops_the_captions_held() {
 fn a_files_sound_playing_leaves_the_videos_own_unread() {
     let clip = fixture("clip.mp4");
     let input = ffmpeg_safe::input_file(&clip).unwrap();
-    let mut decoders = Decoders::new(&input, OPTIONS, &Source::File(clip));
+    let mut decoders = Decoders::new(&input, options(), &Source::File(clip));
     let mut tracks = added::tracks(&fixture("tone.m4a"), TrackKind::Audio, None).unwrap();
     let index = decoders.streams.len();
     tracks[0].index = index;
@@ -175,7 +174,7 @@ pub(in crate::decoder) fn playing_as(
         panic!("a file");
     };
     let mut input = ffmpeg_safe::input_file(path).unwrap();
-    let mut decoders = Decoders::new(&input, OPTIONS, clip);
+    let mut decoders = Decoders::new(&input, options(), clip);
     let video = VideoDecoder::new(&decoders.streams[0], None, false).unwrap();
     let queue = decoders.video_queue(&video);
     decoders.video = Some(video);
@@ -236,7 +235,7 @@ fn a_stream_or_sound_alone_never_rests() {
     let input = ffmpeg_safe::input_file(&clip).unwrap();
     let stream = Source::Url(format!("file://{}", clip.display()));
     let (mut decoders, demuxer, _) = playing(&Source::File(clip));
-    let url = Decoders::new(&input, OPTIONS, &stream);
+    let url = Decoders::new(&input, options(), &stream);
     assert!(!url.may_rest(), "a stream may not read back");
 
     decoders.video = None;

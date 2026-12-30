@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use crate::picture::Look;
 use crate::player::{Player, PlayerOptions};
 use crate::source::Source;
 use crate::testing::made::media_folder;
@@ -71,15 +72,12 @@ fn shown_alike(
             },
             "{name}: {kept:?} isn't the video's peak, {peak:?}"
         );
-        still::shown(&picture, false).unwrap()
+        still::shown(&picture, crate::picture::Look::default(), false).unwrap()
     };
     let (gpu, software) = (shown(true), shown(false));
     let screenshot = still::grab(
-        &Source::File(path.to_path_buf()),
-        None,
-        index,
-        timestamp,
-        still::Filtering::default(),
+        &still::Shot::new(Source::File(path.to_path_buf()), index, timestamp),
+        crate::picture::Look::default(),
         false,
     )
     .unwrap();
@@ -228,7 +226,8 @@ fn dolby_vision_over_hdr10_or_hlg_shows_its_base_layer() {
 
 /// `frame` as a player shows it on an SDR screen, converted on the CPU.
 fn sdr_still(frame: &ffmpeg_next::frame::Video) -> crate::still::Still {
-    let (width, height, bgra) = crate::decoder::convert_pixels(&mut None, None, frame).unwrap();
+    let (width, height, bgra) =
+        crate::decoder::convert_pixels(&mut None, None, frame, Look::default()).unwrap();
     crate::still::Still {
         width,
         height,
@@ -318,7 +317,7 @@ fn dolby_vision_surfaces_of(path: &std::path::Path) {
         let Picture::Frame(uploaded) = &software else {
             panic!("software frames should go to the GPU too");
         };
-        let cpu = crate::still::shown(&software, false).unwrap();
+        let cpu = crate::still::shown(&software, crate::picture::Look::default(), false).unwrap();
 
         let gpu = dovi_surface_to_sdr(&surface);
         let from_software = dovi_surface_to_sdr(uploaded);
@@ -378,12 +377,10 @@ fn dolby_vision_surfaces_of(path: &std::path::Path) {
 fn dovi_surface_to_sdr(surface: &crate::picture::Frame) -> SurfaceRgb {
     use core_video::pixel_buffer::kCVPixelBufferLock_ReadOnly;
 
-    use ::hdr::{
-        GRADED_WHITE_NITS, REFERENCE_WHITE_NITS, ToneMapping, bt2020_to_bt709, srgb_encode,
-    };
+    use ::hdr::{GRADED_WHITE_NITS, REFERENCE_WHITE_NITS, bt2020_to_bt709, srgb_encode};
 
     let buffer = surface.buffer();
-    let (_, look) = surface.for_drawing(ToneMapping::default());
+    let (_, look) = surface.for_drawing(Look::default());
     let params = look.reshaping.expect("its frame's reshaping");
     let params = ::hdr::ShaderParams::from_bytes(&params[..]).expect("as the shader reads it");
     // Fitted to an SDR screen, its white Dolby's 100 nits, as the

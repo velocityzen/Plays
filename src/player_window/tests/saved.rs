@@ -179,7 +179,10 @@ fn a_window_is_saved_without_the_blocks_that_are_cast_to(cx: &mut TestAppContext
             Side::Below,
         ));
         player_window.bring_block(ids[2], cx);
-        player_window.blocks[1].update(cx, |block, _| block.set_received());
+        player_window.blocks[1].update(cx, |block, cx| {
+            let source = block.player().source().clone();
+            block.open_in_place(source, Default::default(), cx);
+        });
     });
     let was = saved(window, &mut visual).unwrap();
     assert_eq!(was.blocks.len(), 2);

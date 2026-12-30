@@ -56,8 +56,9 @@ use rayon::prelude::*;
 
 use super::dovi::{self, Reshaping};
 use super::hdr::{self, Transfer};
+use super::picture::Look;
 use super::raw::{self, ForGpu};
-use super::{picture, still};
+use super::still;
 use ffmpeg_safe::Colors;
 
 /// The name of the attachment that marks a pixel buffer as a ProRes RAW
@@ -199,23 +200,25 @@ impl Surface {
         self.reshaping.as_ref().map(|(reshaping, _)| &**reshaping)
     }
 
-    /// Returns the gamma that the surface is drawn with now.
-    pub fn gamma(&self) -> f32 {
-        picture::gamma(self.hdr)
+    /// Returns the gamma that `look` has for the surface.
+    pub fn gamma(&self, look: Look) -> f32 {
+        look.gamma_of(self.hdr)
     }
 
-    /// Returns the pixel buffer, and the settings to draw it with now.
+    /// Returns the pixel buffer, and the settings to draw it with as `look`
+    /// says.
     ///
-    /// The settings contain the current gamma, the Dolby Vision conversion and
-    /// the peak brightness of the video. If `tone` follows the curves in the
+    /// The settings contain the gamma, the Dolby Vision conversion and the peak
+    /// brightness of the video. If the tone mapping follows the curves in the
     /// video, they also contain the curve of the scene or the shot.
     ///
     /// Get the settings again for each drawing. A change then shows at once,
     /// also in a paused video.
-    pub fn for_drawing(&self, tone: hdr::ToneMapping) -> (CVPixelBuffer, gpui::SurfaceLook) {
+    pub fn for_drawing(&self, look: Look) -> (CVPixelBuffer, gpui::SurfaceLook) {
+        let tone = look.tone;
         let on = tone.own;
         let look = gpui::SurfaceLook {
-            gamma: self.gamma(),
+            gamma: self.gamma(look),
             reshaping: self.reshaping.as_ref().map(|(_, drawn)| Arc::clone(drawn)),
             peak_nits: self.peak_nits,
             scene_curve: self.scene_curve.filter(|_| on),
@@ -760,15 +763,6 @@ impl Converter {
             .flatten();
         // Dolby Vision's, reshaped or on HDR10, rather than HDR10+'s.
         let shot_curve = hdr::ShotCurve::of(frame);
-        picture::offer(if shot_curve.is_some() {
-            picture::Offered::DolbyVision
-        } else if scene_curve.is_some() {
-            picture::Offered::Hdr10Plus
-        } else if hdr {
-            picture::Offered::Hdr
-        } else {
-            picture::Offered::Sdr
-        });
         Ok(Surface {
             buffer: destination,
             id: next_id(),

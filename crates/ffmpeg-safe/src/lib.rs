@@ -8,7 +8,7 @@
 //! not have:
 //!
 //! - [`input_file`], [`input_stream`] and [`input_stream_serving`] open media
-//!   and limit what it can reach. [`Pinned`] sets the certificate of a server.
+//!   and limit what it can reach. [`Pinned`] keeps the certificate of a server.
 //! - [`tag()`], [`language`], [`frame_rate`], [`coded_size`] and similar
 //!   functions describe a stream.
 //! - [`Colors`], [`plane()`] and [`frame()`] read a video frame. [`coded`]
@@ -79,7 +79,7 @@ pub use input::{
 };
 pub use layout::Layout;
 pub use nal::{extradata, nal_units, with_extradata};
-pub use pinned::{Pinned, pin_connection};
+pub use pinned::Pinned;
 pub use plane::{alpha_depth, bottom_up, depth, has_alpha, is_420, plane, plane_mut, planes_mut};
 pub use resampler::Resampler;
 pub use serving::{Reader, Serve, Served, input_stream_serving};

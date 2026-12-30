@@ -335,6 +335,7 @@ fn a_speaker_that_lists_alone_gets_the_mix_in(format: airplay::Format) {
         &Sender::new("Plays"),
         None,
         &crate::speaker_encoders::encoder,
+        &|| None,
     )
     .expect("connected to the fake");
     assert_eq!(stream.format(), format);

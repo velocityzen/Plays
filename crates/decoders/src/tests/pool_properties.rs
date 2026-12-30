@@ -93,7 +93,7 @@ struct Kept {
 /// their time, and closed, its policy changing; and what it should have
 /// done.
 struct Keeping {
-    pool: &'static Pool,
+    pool: Arc<Pool>,
     keys: Vec<(codec::Parameters, Key)>,
     policy: Policy,
     /// Decoders at work, with their keys where they're on the GPU.
@@ -291,14 +291,14 @@ impl Keeping {
 /// it keeps no more than its policy says, and it counts what it did.
 #[hegel::test(test_cases = 300)]
 fn it_keeps_and_closes_decoders_as_its_policy_says(tc: TestCase) {
-    static POOL: LazyLock<Pool> = LazyLock::new(|| Pool::new(Policy::NONE));
-    let pool = &*POOL;
+    static POOL: LazyLock<Arc<Pool>> = LazyLock::new(|| Pool::new(Policy::NONE));
+    let pool = &POOL;
     let policy = tc.draw(keeping());
     pool.set_policy(policy);
     pool.drain();
     pool.reset_stats();
     let keeping = Keeping {
-        pool,
+        pool: Arc::clone(pool),
         keys: keys(),
         policy,
         held: Vec::new(),
@@ -345,7 +345,7 @@ fn adaptive(share: f64) -> usize {
 /// The pool's background packets, permits taken and let go of as playback
 /// comes and goes and time passes, and what room there should be.
 struct Admitting {
-    pool: &'static Pool,
+    pool: Arc<Pool>,
     admission: Admission,
     now: Instant,
     /// Permits held, each counting against the room, whatever the admission
@@ -493,7 +493,7 @@ impl Admitting {
 /// admission's most are decoding.
 #[hegel::test(test_cases = 1000)]
 fn a_background_packet_has_room_just_when_fewer_than_the_most_decode(tc: TestCase) {
-    let pool: &'static Pool = Box::leak(Box::new(Pool::new(Policy::NONE)));
+    let pool = Pool::new(Policy::NONE);
     let admission = tc.draw(admissions());
     pool.set_policy(Policy {
         admission,
@@ -515,10 +515,10 @@ fn a_background_packet_has_room_just_when_fewer_than_the_most_decode(tc: TestCas
 /// at least.
 #[hegel::test]
 fn whatever_playback_says_the_background_has_room_as_its_share_leaves(tc: TestCase) {
-    let pool: &'static Pool = Box::leak(Box::new(Pool::new(Policy {
+    let pool = Pool::new(Policy {
         admission: Admission::Adaptive,
         ..Policy::NONE
-    })));
+    });
     let now = Instant::now();
     // Any number, or one that takes the share to a bound or just past it.
     let bounds = vec![

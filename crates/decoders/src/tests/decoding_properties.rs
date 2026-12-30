@@ -10,7 +10,7 @@ use super::tests::settled;
 use super::*;
 use crate::keyframe::Keyframes;
 use crate::pool::{Policy, Pool};
-use crate::testing::{fixture, open_gop_clip, packets, pool, setup};
+use crate::testing::{fixture, open_gop_clip, packets, setup};
 
 /// A clip of H.264, with frames that show after others that follow them,
 /// and some that none refers to: its parameters, time base and packets,
@@ -275,7 +275,7 @@ impl Feeding {
 fn each_run_given_comes_out_in_order_but_for_frames_left_out_or_shown_before_its_keyframe(
     tc: TestCase,
 ) {
-    static POOL: LazyLock<&'static Pool> = LazyLock::new(|| pool(Policy::NONE));
+    static POOL: LazyLock<Arc<Pool>> = LazyLock::new(|| Pool::new(Policy::NONE));
     // As often a few, which the frames of a run fill, as any number.
     let max_ahead = tc.draw(hegel::one_of!(
         gs::integers::<usize>().max_value(8),
@@ -291,7 +291,7 @@ fn each_run_given_comes_out_in_order_but_for_frames_left_out_or_shown_before_its
     let (parameters, time_base) = with_clip(clip, |clip| (clip.parameters.clone(), clip.time_base));
     let open = move || {
         let setup = setup(&parameters, time_base);
-        Decoder::open(*POOL, &parameters, hardware, setup).ok()
+        Decoder::open(&POOL, &parameters, hardware, setup).ok()
     };
     let options = Options {
         max_ahead,

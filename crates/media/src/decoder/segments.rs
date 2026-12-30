@@ -28,6 +28,7 @@ use parking_lot::Mutex;
 use super::downloads::{Connect, Downloads};
 use super::fetch::{Connection, Fetched, fetch};
 use super::media_playlist::cut;
+use crate::certificates::Certificates;
 use crate::clock::Time;
 
 /// What a fetch gives up by: the player stopping, or a seek waiting.
@@ -59,9 +60,7 @@ pub(super) trait Network: Send + Sync {
 
     /// The playlist at `url`, read whole, and where it came from; `None` if
     /// it holds more than `limit` bytes. Reads give up once `stop` says so.
-    fn fetch(&self, url: &str, limit: usize, stop: Stop) -> anyhow::Result<Option<Fetched>> {
-        fetch(url, ffmpeg_safe::network_options(), limit, move || stop())
-    }
+    fn fetch(&self, url: &str, limit: usize, stop: Stop) -> anyhow::Result<Option<Fetched>>;
 }
 
 /// A connection a segment comes over.
@@ -93,8 +92,10 @@ impl Link for Capped {
     }
 }
 
-/// The network as FFmpeg reaches it.
-pub(super) struct Ffmpeg;
+/// The network as FFmpeg reaches it, each server that proves itself with one
+/// of these certificates.
+#[derive(Default)]
+pub(super) struct Ffmpeg(pub Certificates);
 
 impl Network for Ffmpeg {
     fn connect(
@@ -107,9 +108,15 @@ impl Network for Ffmpeg {
         for (key, value) in options {
             dictionary.set(key, value);
         }
-        let connection =
-            Connection::open(url.as_bytes(), dictionary, move || stop()).map_err(io_error)?;
+        let certificate = self.0.of(url);
+        let connection = Connection::open(url.as_bytes(), certificate, dictionary, move || stop())
+            .map_err(io_error)?;
         Ok(Box::new(connection))
+    }
+
+    fn fetch(&self, url: &str, limit: usize, stop: Stop) -> anyhow::Result<Option<Fetched>> {
+        let options = ffmpeg_safe::network_options();
+        fetch(url, self.0.of(url), options, limit, move || stop())
     }
 }
 
@@ -152,7 +159,7 @@ impl Network for Files {
             dictionary.set(key, value);
         }
         let connection =
-            Connection::open(&address, dictionary, move || stop()).map_err(io_error)?;
+            Connection::open(&address, None, dictionary, move || stop()).map_err(io_error)?;
         Ok(Box::new(connection))
     }
 

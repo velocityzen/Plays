@@ -18,7 +18,7 @@ use super::Pictures;
 use crate::decoder::hooks::{Count, Counting as _, Hooks as _, changed};
 use crate::decoder::{Session, Shared, VideoFrame, guarded};
 use crate::frame_cache::{Decoded, FrameCache, Keeper, Made};
-use crate::picture::{self, Look, Picture};
+use crate::picture::{Look, Picture, SharedTone};
 
 /// A frame to make a picture of, with what it shows by.
 pub(super) struct Job {
@@ -113,27 +113,25 @@ impl Slot {
 
 impl Converting {
     /// Make pictures for `shared`'s queue, the player `name`'s, no more
-    /// than `max_short_side` short, as the block whose decoder thread this
-    /// is says; `None` where no thread can be had.
+    /// than `max_short_side` short, saying in `tone` what kind they are;
+    /// `None` where no thread can be had.
     pub(super) fn spawn(
         shared: Arc<Shared>,
         name: &str,
         max_short_side: Option<u32>,
+        tone: SharedTone,
     ) -> Option<Self> {
         let control = Arc::new(Control::default());
-        let tone = picture::followed();
         let thread_control = control.clone();
         let own_name = name.to_owned();
         let spawned = thread::Builder::new()
             .name(::decoders::thread_name("convert", name))
             .spawn(move || {
-                if let Some(tone) = tone {
-                    tone.follow();
-                }
                 // Gone once why is said, if it panicked.
                 let _gone = Gone(&thread_control);
                 guarded(&shared, &own_name, || {
-                    run(&thread_control, &shared, &own_name, max_short_side);
+                    let pictures = Pictures::new(max_short_side, tone);
+                    run(&thread_control, &shared, &own_name, pictures);
                     Ok(())
                 });
             });
@@ -247,8 +245,7 @@ impl Drop for Gone<'_> {
     }
 }
 
-fn run(control: &Control, shared: &Arc<Shared>, name: &str, max_short_side: Option<u32>) {
-    let mut pictures = Pictures::new(max_short_side);
+fn run(control: &Control, shared: &Arc<Shared>, name: &str, mut pictures: Pictures) {
     while let Some(job) = control.next() {
         make(&mut pictures, job, shared, name);
         control.done();
@@ -264,9 +261,7 @@ fn make(pictures: &mut Pictures, job: Job, shared: &Arc<Shared>, name: &str) {
     shared.hooks().making_apart();
     let session = Session::apart(shared, name, job.serial);
     pictures.show.frames.set_kept(job.keep.is_some());
-    let made = picture::with_look(job.look, || {
-        pictures.picture(&job.frame, job.on_gpu, &session)
-    });
+    let made = pictures.picture(&job.frame, job.on_gpu, job.look, &session);
     let Some(picture) = made else {
         return;
     };

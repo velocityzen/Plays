@@ -41,7 +41,7 @@ fn a_picture_in_memory_is_kept_as_it_shows() {
     ];
     let buffer = image::RgbaImage::from_raw(2, 2, bgra.concat()).unwrap();
     let image = RenderImage::new(vec![image::Frame::new(buffer)]);
-    let still = shown(&Picture::Image(Arc::new(image)), true).unwrap();
+    let still = shown(&Picture::Image(Arc::new(image)), Look::default(), true).unwrap();
     assert_eq!((still.width, still.height, still.hdr), (2, 2, None));
     let expected: Vec<[u16; 3]> = bgra
         .iter()
@@ -83,7 +83,7 @@ fn planes_are_seen_in_the_colors_they_are_tagged_with() {
         };
         let frame = frame_of(format, size, &planes, colors).unwrap();
         assert_eq!(Colors::of_frame(&frame), colors, "{format:?} tagged");
-        let still = of_frame(&frame, true).unwrap();
+        let still = of_frame(&frame, Look::default(), true).unwrap();
         assert_eq!((still.width, still.height, still.hdr), (16, 16, None));
         let samples = (f64::from(y), f64::from(cb), f64::from(cr));
         let expected = rgb(samples, weights, range == color::Range::JPEG);
@@ -143,12 +143,12 @@ fn hdr_planes_are_kept_or_tone_mapped() {
     let planes = [(&luma[..], 32), (&chroma[..], 32)];
     let frame = frame_of(Pixel::P010LE, (16, 16), &planes, colors).unwrap();
 
-    let kept = of_frame(&frame, true).unwrap();
+    let kept = of_frame(&frame, Look::default(), true).unwrap();
     assert_eq!(kept.hdr, Some(Transfer::Pq));
     let signal = middle(&kept).map(|c| c / 255.0);
     assert!(signal.iter().all(|s| (s - 0.75).abs() < 0.01), "{signal:?}");
 
-    let mapped = of_frame(&frame, false).unwrap();
+    let mapped = of_frame(&frame, Look::default(), false).unwrap();
     assert_eq!(mapped.hdr, None, "tone mapped for an SDR screen");
 }
 
@@ -170,7 +170,7 @@ fn alpha_is_stretched_to_sixteen_bits() {
 fn hdr_with_alpha_keeps_it_kept_or_tone_mapped() {
     let frame = crate::tests::grey_hdr10_444(610, true);
     for keep_hdr in [true, false] {
-        let still = of_frame(&frame, keep_hdr).unwrap();
+        let still = of_frame(&frame, Look::default(), keep_hdr).unwrap();
         assert_eq!(still.hdr, keep_hdr.then_some(Transfer::Pq));
         let alpha = still.alpha.expect("alpha kept");
         assert_eq!(alpha.len(), 16 * 16);
@@ -188,8 +188,16 @@ fn hdr_with_alpha_keeps_it_kept_or_tone_mapped() {
     }
     let opaque = crate::tests::grey_hdr10_444(610, false);
     for keep_hdr in [true, false] {
-        assert_eq!(of_frame(&opaque, keep_hdr).unwrap().alpha, None);
-        assert_eq!(of_frame(&opaque_alpha, keep_hdr).unwrap().alpha, None);
+        assert_eq!(
+            of_frame(&opaque, Look::default(), keep_hdr).unwrap().alpha,
+            None
+        );
+        assert_eq!(
+            of_frame(&opaque_alpha, Look::default(), keep_hdr)
+                .unwrap()
+                .alpha,
+            None
+        );
     }
 }
 
@@ -216,7 +224,15 @@ fn a_screenshot_of_dolby_vision_profile_7_is_composed() {
         let timestamp = (0.5 / f64::from(time_base)).round() as i64;
         let grabbed = |filtering| {
             let source = Source::File(path.clone());
-            grab(&source, None, stream, timestamp, filtering, true).unwrap()
+            grab(
+                &Shot {
+                    filtering,
+                    ..Shot::new(source.clone(), stream, timestamp)
+                },
+                crate::picture::Look::default(),
+                true,
+            )
+            .unwrap()
         };
         let still = grabbed(Filtering::default());
         assert_eq!((still.width, still.height), (320, 180), "{layout:?}");
@@ -256,11 +272,8 @@ fn a_screenshot_is_the_shape_of_its_pixels() {
     );
     for (path, size) in [(wide, (212, 120)), (told, (240, 120))] {
         let still = grab(
-            &Source::File(path.clone()),
-            None,
-            0,
-            0,
-            Filtering::default(),
+            &Shot::new(Source::File(path.clone()), 0, 0),
+            crate::picture::Look::default(),
             false,
         )
         .unwrap();
@@ -332,8 +345,19 @@ fn shown_and_grabbed(path: &std::path::Path, filters: Filters, time: f64) -> (St
     };
     let stream = player.info().unwrap().video_track.unwrap();
     let timestamp = player.frame_timestamp().unwrap();
-    let grabbed = grab(&source, None, stream, timestamp, filtering, false).unwrap();
-    (shown(&player.frame().unwrap(), false).unwrap(), grabbed)
+    let grabbed = grab(
+        &Shot {
+            filtering,
+            ..Shot::new(source.clone(), stream, timestamp)
+        },
+        crate::picture::Look::default(),
+        false,
+    )
+    .unwrap();
+    (
+        shown(&player.frame().unwrap(), Look::default(), false).unwrap(),
+        grabbed,
+    )
 }
 
 /// The most a grey picture shown and its screenshot are apart, both rounded.

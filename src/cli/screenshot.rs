@@ -19,8 +19,8 @@ use crate::block::screenshot::{self, encoded, file_name};
 use crate::files::Folder;
 use crate::settings::{ScreenshotFormat, ScreenshotHdr, Settings};
 use media::Source;
-use media::picture::{self, Look};
-use media::still::{self, At, Filtering};
+use media::picture::Look;
+use media::still::{self, At, Filtering, Shot};
 
 /// The options of `plays screenshot`.
 pub struct Asked {
@@ -91,23 +91,19 @@ pub fn screenshot(out: &mut dyn Write, err: &mut dyn Write, json: bool, asked: A
         ScreenshotHdr::Sdr
     };
     info::ready();
-    let written = picture::with_look(look, || -> anyhow::Result<PathBuf> {
+    let write = || -> anyhow::Result<PathBuf> {
         let frame = still::locate(&source, asked.at.unwrap_or(At::Time(0.0)))?;
-        let still = still::grab(
-            &source,
-            None,
-            frame.stream,
-            frame.timestamp,
+        let shot = Shot {
             filtering,
-            keep_hdr,
-        )
-        .with_context(|| source.to_string())?;
+            ..Shot::new(source.clone(), frame.stream, frame.timestamp)
+        };
+        let still = still::grab(&shot, look, keep_hdr).with_context(|| source.to_string())?;
         // A file is in the format it's named for; one named in a folder is
         // a PNG for video with alpha, as the app saves it.
         if let Destination::Folder(_) = into {
             shots.format = shots.format_for(still.alpha.is_some());
         }
-        let bytes = encoded(still, frame.orientation, &shots)?;
+        let bytes = encoded(still, frame.orientation, &shots, look)?;
         match into {
             Destination::File(path) => {
                 std::fs::write(&path, &bytes)
@@ -119,8 +115,8 @@ pub fn screenshot(out: &mut dyn Write, err: &mut dyn Write, json: bool, asked: A
                 screenshot::save(&folder, &name, shots.format.extension(), &bytes)
             }
         }
-    });
-    let path = match written {
+    };
+    let path = match write() {
         Ok(path) => path,
         Err(why) => {
             writeln!(err, "plays: {why:#}")?;

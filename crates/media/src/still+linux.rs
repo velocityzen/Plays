@@ -3,7 +3,7 @@
 use anyhow::Result;
 
 use super::{Still, of_frame};
-use crate::picture::Frame;
+use crate::picture::{Frame, Look};
 
 /// Copies the picture that `frame` shows, as
 /// [`still::shown`](crate::still::shown) describes.
@@ -11,8 +11,8 @@ use crate::picture::Frame;
 /// # Errors
 ///
 /// Returns an error if the planes cannot be read or converted.
-pub fn shown(frame: &Frame, keep_hdr: bool) -> Result<Still> {
-    of_frame(&frame.read()?, keep_hdr)
+pub fn shown(frame: &Frame, look: Look, keep_hdr: bool) -> Result<Still> {
+    of_frame(&frame.read()?, look, keep_hdr)
 }
 
 /// Copies the samples of `frame` to main memory, as

@@ -7,7 +7,7 @@ use ffmpeg_next as ffmpeg;
 use super::{Still, dolby_vision, from_bgra, of_frame};
 use crate::dovi::Reshaping;
 use crate::hdr::{self, ToneMapper, Transfer, tone_mapped};
-use crate::picture::{self, Frame, gamma};
+use crate::picture::{Frame, Look};
 
 /// Copies the picture that `frame` shows, as
 /// [`still::shown`](crate::still::shown) describes.
@@ -16,12 +16,12 @@ use crate::picture::{self, Frame, gamma};
 ///
 /// Returns an error if the picture cannot be read back from the GPU or
 /// converted.
-pub fn shown(frame: &Frame, keep_hdr: bool) -> Result<Still> {
+pub fn shown(frame: &Frame, look: Look, keep_hdr: bool) -> Result<Still> {
     let read = frame.read()?;
     if let Some(reshaping) = frame.reshaping() {
-        return reshaped(&read, reshaping, keep_hdr);
+        return reshaped(&read, reshaping, look, keep_hdr);
     }
-    of_frame(&read, keep_hdr)
+    of_frame(&read, look, keep_hdr)
 }
 
 /// Copies the samples of `frame` to main memory, as
@@ -38,11 +38,12 @@ pub fn read_back(frame: &Frame) -> Result<Option<frame::Video>> {
 }
 
 /// Dolby Vision read back as decoded, its reshaping apart: kept, or tone
-/// mapped for an SDR screen as a player shows it, by its own curve for the
-/// shot where it's shown so.
+/// mapped for an SDR screen as `look` says, by its own curve for the shot
+/// where it's shown so.
 pub(super) fn reshaped(
     frame: &frame::Video,
     reshaping: &Reshaping,
+    look: Look,
     keep_hdr: bool,
 ) -> Result<Still> {
     let kept = dolby_vision(frame, reshaping)?;
@@ -50,10 +51,10 @@ pub(super) fn reshaped(
         return Ok(kept);
     }
     let mut mapper = ToneMapper::new(Transfer::Pq);
-    mapper.set_gamma(gamma(true));
+    mapper.set_gamma(look.gamma_of(true));
     mapper.set_peak(reshaping.peak_nits());
-    mapper.set_shot_curve(hdr::shot_curve(frame).as_ref());
-    mapper.set_tone_curve(picture::tone_mapping().curve);
+    mapper.set_shot_curve(hdr::shot_curve(frame, look.tone).as_ref());
+    mapper.set_tone_curve(look.tone.curve);
     let rgb48: Vec<u8> = kept
         .pixels
         .iter()

@@ -5,20 +5,20 @@ use super::*;
 use crate::open::open;
 use crate::pool::Policy;
 use crate::testing::{
-    av1_clip, clip, decoded, garbled, media, open_gop_clip, packets, pool, prores_clip, refused,
-    setup, without_its_gpu,
+    av1_clip, clip, decoded, garbled, media, open_gop_clip, packets, prores_clip, refused, setup,
+    without_its_gpu,
 };
 
 /// A decoder of the stream of `parameters` from `pool`, on the GPU where
 /// it can, its packets' times in `time_base`.
-fn decoder(pool: &'static Pool, parameters: &codec::Parameters, time_base: Rational) -> Decoder {
+fn decoder(pool: &Arc<Pool>, parameters: &codec::Parameters, time_base: Rational) -> Decoder {
     Decoder::open(pool, parameters, true, setup(parameters, time_base)).unwrap()
 }
 
 #[test]
 fn on_the_gpu_it_gives_each_frame_in_memory_as_software_does() {
     let (parameters, time_base, packets) = packets(&clip());
-    let mut decoder = decoder(pool(Policy::NONE), &parameters, time_base);
+    let mut decoder = decoder(&Pool::new(Policy::NONE), &parameters, time_base);
     if decoder.hardware().is_none() {
         test_skipped::skip(
             test_skipped::Need::Gpu,
@@ -34,7 +34,7 @@ fn on_the_gpu_it_gives_each_frame_in_memory_as_software_does() {
             .all(|frame| (frame.width(), frame.height()) == (160, 120))
     );
     let opening = Opening {
-        hardware: false,
+        devices: None,
         threads: &|_| 2,
         set_up: &|_| {},
     };
@@ -60,7 +60,7 @@ fn on_the_gpu_it_gives_each_frame_in_memory_as_software_does() {
 
 #[test]
 fn its_decoder_goes_back_to_the_pool_and_on_from_a_keyframe_that_starts_afresh() {
-    let pool = pool(Policy::POOLED);
+    let pool = &Pool::new(Policy::POOLED);
     let (parameters, time_base, packets) = packets(&clip());
     let mut first = decoder(pool, &parameters, time_base);
     if first.hardware().is_none() {
@@ -94,7 +94,7 @@ fn one_the_pool_kept_is_opened_anew_where_decoding_starts_at_a_keyframe_that_doe
     let keyframes = Keyframes::of(&parameters).unwrap();
     assert!(!keyframes.starts_afresh(packets[second].data().unwrap()));
     let from_second = &packets[second..];
-    let pooled = pool(Policy::POOLED);
+    let pooled = &Pool::new(Policy::POOLED);
     let mut first = decoder(pooled, &parameters, time_base);
     if first.hardware().is_none() {
         test_skipped::skip(
@@ -117,7 +117,7 @@ fn one_the_pool_kept_is_opened_anew_where_decoding_starts_at_a_keyframe_that_doe
     assert_eq!((stats.opened, stats.reused), (2, 1), "opened anew");
     assert!(again.hardware().is_some(), "on the GPU still");
     // As one fresh from the pool shows them.
-    let mut fresh = decoder(pool(Policy::NONE), &parameters, time_base);
+    let mut fresh = decoder(&Pool::new(Policy::NONE), &parameters, time_base);
     let want = decoded(&mut fresh, from_second, true).len();
     if refused(&fresh) {
         return;
@@ -132,7 +132,7 @@ fn on_the_gpu_from_an_open_gops_keyframe_it_decodes_the_frames_software_does_and
     let from = (1..packets.len() - 1)
         .find(|&at| packets[at].is_key() && packets[at + 1].pts() < packets[at].pts())
         .unwrap();
-    let mut on_gpu = decoder(pool(Policy::NONE), &parameters, time_base);
+    let mut on_gpu = decoder(&Pool::new(Policy::NONE), &parameters, time_base);
     if on_gpu.hardware().is_none() {
         test_skipped::skip(
             test_skipped::Need::Gpu,
@@ -146,7 +146,7 @@ fn on_the_gpu_from_an_open_gops_keyframe_it_decodes_the_frames_software_does_and
         return;
     }
     let setup = setup(&parameters, time_base);
-    let mut software = Decoder::open(pool(Policy::NONE), &parameters, false, setup).unwrap();
+    let mut software = Decoder::open(&Pool::new(Policy::NONE), &parameters, false, setup).unwrap();
     let want = times(decoded(&mut software, &packets[from..], true));
     assert_eq!(frames, want);
     assert!(
@@ -203,11 +203,11 @@ fn opened_again_or_in_software_it_decodes_on_the_threads_its_setup_gives() {
         // SAFETY: reading the count of the decoder held.
         unsafe { (*decoder.as_ptr()).thread_count }
     };
-    let mut software = Decoder::open(pool(Policy::NONE), &parameters, false, setup).unwrap();
+    let mut software = Decoder::open(&Pool::new(Policy::NONE), &parameters, false, setup).unwrap();
     assert_eq!(count(&software), 3);
     software.reopen();
     assert_eq!((software.hardware(), count(&software)), (None, 3));
-    let mut decoder = Decoder::open(pool(Policy::NONE), &parameters, true, setup).unwrap();
+    let mut decoder = Decoder::open(&Pool::new(Policy::NONE), &parameters, true, setup).unwrap();
     if decoder.hardware().is_none() {
         test_skipped::skip(
             test_skipped::Need::Gpu,
@@ -226,7 +226,7 @@ fn opened_again_or_in_software_it_decodes_on_the_threads_its_setup_gives() {
 
 #[test]
 fn one_that_only_decodes_on_the_gpu_is_given_up_at_its_first_error_for_software() {
-    let pool = pool(Policy::POOLED);
+    let pool = &Pool::new(Policy::POOLED);
     let (parameters, time_base, packets) = packets(&av1_clip());
     let mut decoder = decoder(pool, &parameters, time_base);
     if !decoder.hardware().is_some_and(|hardware| hardware.only) {
@@ -253,7 +253,7 @@ fn one_that_only_decodes_on_the_gpu_is_given_up_at_its_first_error_for_software(
 #[test]
 fn on_the_gpu_one_that_keeps_failing_goes_on_in_software_from_the_next_keyframe() {
     let (parameters, time_base, packets) = packets(&open_gop_clip());
-    let mut decoder = decoder(pool(Policy::NONE), &parameters, time_base);
+    let mut decoder = decoder(&Pool::new(Policy::NONE), &parameters, time_base);
     if decoder.hardware().is_none() {
         test_skipped::skip(
             test_skipped::Need::Gpu,
@@ -316,7 +316,7 @@ fn where_the_gpu_declines_a_stream_it_says_its_in_software_and_goes_on_there_on_
         },
         ..setup(&parameters, time_base)
     };
-    let mut decoder = Decoder::open(pool(Policy::POOLED), &parameters, true, setup).unwrap();
+    let mut decoder = Decoder::open(&Pool::new(Policy::POOLED), &parameters, true, setup).unwrap();
     if decoder.hardware().is_none() {
         test_skipped::skip(
             test_skipped::Need::Gpu,
@@ -364,7 +364,7 @@ fn opened_again_mid_gop_it_goes_on_from_the_next_keyframe_as_a_fresh_one_on_the_
     for hardware in [false, true] {
         let open = || {
             Decoder::open(
-                pool(Policy::NONE),
+                &Pool::new(Policy::NONE),
                 &parameters,
                 hardware,
                 setup(&parameters, time_base),
@@ -397,7 +397,7 @@ fn opened_again_mid_gop_it_goes_on_from_the_next_keyframe_as_a_fresh_one_on_the_
 #[test]
 fn given_packets_while_its_frames_wait_it_passes_them_over_and_stays_on_the_gpu() {
     let (parameters, time_base, packets) = packets(&clip());
-    let mut decoder = decoder(pool(Policy::NONE), &parameters, time_base);
+    let mut decoder = decoder(&Pool::new(Policy::NONE), &parameters, time_base);
     if decoder.hardware().is_none() {
         test_skipped::skip(
             test_skipped::Need::Gpu,
@@ -417,7 +417,7 @@ fn given_packets_while_its_frames_wait_it_passes_them_over_and_stays_on_the_gpu(
 #[test]
 fn one_the_pool_kept_of_a_codec_whose_frames_stand_alone_is_not_opened_anew() {
     let (parameters, time_base, packets) = packets(&prores_clip());
-    let pooled = pool(Policy::POOLED);
+    let pooled = &Pool::new(Policy::POOLED);
     let mut first = decoder(pooled, &parameters, time_base);
     if first.hardware().is_none() {
         test_skipped::skip(

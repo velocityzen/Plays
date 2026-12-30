@@ -152,8 +152,7 @@ fn a_gamut_that_fits_in_the_screens_squeezes_nothing() {
 
 #[test]
 fn a_squeeze_is_made_once_for_each_pair() {
-    // A list of its own: other tests' pairs go through the process's.
-    let mut kept = KeptSqueezes(Vec::new());
+    let mut kept = Squeezes::default();
     let first = kept.squeeze(numbered(0), Primaries::Bt709).unwrap();
     let again = kept.squeeze(numbered(0), Primaries::Bt709).unwrap();
     assert!(Arc::ptr_eq(&first, &again));
@@ -178,7 +177,7 @@ fn a_pair_past_the_most_kept_takes_the_oldests_place() {
     let mut pairs = (0..=8).flat_map(|index| {
         [Primaries::Bt709, Primaries::DisplayP3].map(|screen| (numbered(index), screen))
     });
-    let mut kept = KeptSqueezes(Vec::new());
+    let mut kept = Squeezes::default();
     let made: Vec<_> = (pairs.by_ref().take(KEPT_SQUEEZES))
         .map(|(from, screen)| ((from, screen), kept.squeeze(from, screen)))
         .collect();
@@ -195,14 +194,14 @@ fn a_pair_past_the_most_kept_takes_the_oldests_place() {
     assert!(!Arc::ptr_eq(&anew.unwrap(), oldest.as_ref().unwrap()));
 }
 
+/// Two renderers keep squeezes of their own, alike.
 #[test]
-fn a_squeeze_kept_for_the_process_is_as_one_made_anew() {
-    for (from, screen) in [(0, Primaries::Bt709), (1, Primaries::Bt709)] {
-        assert_eq!(
-            GamutSqueeze::of(numbered(from), screen).as_deref(),
-            GamutSqueeze::new(numbered(from), screen).as_ref()
-        );
-    }
+fn two_sets_of_squeezes_share_none() {
+    let [mut one, mut other] = [(); 2].map(|()| Squeezes::default());
+    let [first, second] =
+        [&mut one, &mut other].map(|kept| kept.squeeze(numbered(0), Primaries::Bt709).unwrap());
+    assert_eq!(first, second);
+    assert!(!Arc::ptr_eq(&first, &second));
 }
 
 #[test]

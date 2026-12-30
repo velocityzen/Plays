@@ -111,20 +111,11 @@ fn sample_curve() -> SceneCurve {
     SceneCurve::new(500.0, 5638.2, [40.0 / 4095.0, 76.0 / 4095.0], &anchors).unwrap()
 }
 
-/// As a block not following its video's own curves converts pictures.
-fn not_following<T>(convert: impl FnOnce() -> T) -> T {
-    let tone = ToneMapping {
-        own: false,
-        curve: ToneCurve::Reinhard,
-    };
-    picture::with_look(
-        picture::Look {
-            gamma: [1.0; 2],
-            tone,
-        },
-        convert,
-    )
-}
+/// The tone mapping of a block not following its video's own curves.
+const NOT_FOLLOWING: ToneMapping = ToneMapping {
+    own: false,
+    curve: ToneCurve::Reinhard,
+};
 
 #[test]
 fn a_scene_curve_attached_is_found_again_while_its_followed() {
@@ -132,10 +123,10 @@ fn a_scene_curve_attached_is_found_again_while_its_followed() {
     frame.set_color_transfer_characteristic(TransferCharacteristic::SMPTE2084);
     let curve = sample_curve();
     attach_scene_curve(&mut frame, &curve).unwrap();
-    let found = scene_curve(&frame);
+    let found = scene_curve(&frame, ToneMapping::default());
     assert_eq!(found.map(|found| found.count), Some(curve.count));
-    assert_eq!(not_following(|| scene_curve(&frame)), None, "off");
-    assert_eq!(offered(&frame, false), picture::Offered::Hdr10Plus);
+    assert_eq!(scene_curve(&frame, NOT_FOLLOWING), None, "off");
+    assert_eq!(offered(&frame), Offered::Hdr10Plus);
 }
 
 /// A curve as `ignore/Mystery Box Dolby Vision Profile 5.mp4`'s RPU gives
@@ -149,17 +140,27 @@ fn sample_shot() -> ShotCurve {
 fn a_shot_curve_attached_is_found_again_while_its_followed() {
     let mut frame = frame::Video::new(Pixel::YUV420P10LE, 2, 2);
     frame.set_color_transfer_characteristic(TransferCharacteristic::SMPTE2084);
-    assert_eq!(offered(&frame, false), picture::Offered::Hdr);
-    assert_eq!(offered(&frame, true), picture::Offered::Hdr);
+    assert_eq!(offered(&frame), Offered::Hdr);
     let curve = sample_shot();
     attach_shot_curve(&mut frame, &curve).unwrap();
-    assert_eq!(shot_curve(&frame), Some(curve));
-    assert_eq!(not_following(|| shot_curve(&frame)), None, "off");
-    assert_eq!(offered(&frame, false), picture::Offered::DolbyVision);
+    assert_eq!(shot_curve(&frame, ToneMapping::default()), Some(curve));
+    assert_eq!(shot_curve(&frame, NOT_FOLLOWING), None, "off");
+    assert_eq!(offered(&frame), Offered::DolbyVision);
+}
+
+/// Dolby Vision reshaped by its own metadata is HDR whatever its frame is
+/// tagged, without an HDR10+ curve, which it isn't shown by.
+#[test]
+fn reshaped_dolby_vision_offers_no_scene_curve() {
+    let mut frame = crate::dovi::tests::rpu_frame((16, 16), [512; 3], 3696);
+    assert!(dovi::reshaping(&frame).is_some());
+    assert_eq!(offered(&frame), Offered::Hdr);
+    attach_scene_curve(&mut frame, &sample_curve()).unwrap();
+    assert_eq!(offered(&frame), Offered::Hdr);
 }
 
 #[test]
 fn sdr_offers_nothing_to_tone_map() {
     let frame = frame::Video::new(Pixel::YUV420P, 2, 2);
-    assert_eq!(offered(&frame, false), picture::Offered::Sdr);
+    assert_eq!(offered(&frame), Offered::Sdr);
 }

@@ -12,7 +12,7 @@ use anyhow::Result;
 
 use super::framing::Framing;
 use super::hdr::{self, ToneMapper, Transfer};
-use super::picture::{self, rows};
+use super::picture::{Look, rows};
 use super::still::Still;
 
 /// The file format for a canvas.
@@ -24,9 +24,7 @@ pub enum Encoding {
     /// JPEG with a quality of up to 100. Transparent parts are drawn over
     /// black.
     ///
-    /// An HDR picture is converted to SDR, with the gamma and the tone mapping
-    /// of the thread (see [`with_look`](crate::picture::with_look)). Use PNG to
-    /// keep HDR.
+    /// An HDR picture is converted to SDR. Use PNG to keep HDR.
     Jpeg(u8),
 }
 
@@ -147,11 +145,14 @@ impl Canvas {
 
     /// Returns the canvas as the content of an image file.
     ///
+    /// `look` is the gamma and the tone mapping for an HDR picture in a JPEG
+    /// file, which is converted to SDR.
+    ///
     /// # Errors
     ///
     /// Returns an error if the format cannot store the picture, for example
     /// because it is too large.
-    pub fn encode(&self, encoding: Encoding) -> Result<Vec<u8>> {
+    pub fn encode(&self, encoding: Encoding, look: Look) -> Result<Vec<u8>> {
         let (width, height) = (self.width as u32, self.height as u32);
         let mut bytes = Vec::new();
         let color = if self.alpha.is_some() {
@@ -193,7 +194,7 @@ impl Canvas {
             }
             (Encoding::Jpeg(quality), _) => {
                 image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, quality).encode(
-                    &self.rgb8(),
+                    &self.rgb8(look),
                     width,
                     height,
                     image::ExtendedColorType::Rgb8,
@@ -212,10 +213,10 @@ impl Canvas {
     }
 
     /// 8-bit RGB, laid over black where the picture has alpha, an HDR signal
-    /// fitted to SDR.
-    fn rgb8(&self) -> Vec<u8> {
+    /// fitted to SDR as `look` says.
+    fn rgb8(&self, look: Look) -> Vec<u8> {
         if let Some(transfer) = self.hdr {
-            return self.fitted_rgb8(transfer);
+            return self.fitted_rgb8(transfer, look);
         }
         self.pixels
             .iter()
@@ -231,10 +232,10 @@ impl Canvas {
     }
 
     /// As `rgb8`, of a signal of `transfer`.
-    fn fitted_rgb8(&self, transfer: Transfer) -> Vec<u8> {
+    fn fitted_rgb8(&self, transfer: Transfer, look: Look) -> Vec<u8> {
         let mut mapper = ToneMapper::new(transfer);
-        mapper.set_gamma(picture::gamma(true));
-        mapper.set_tone_curve(picture::tone_mapping().curve);
+        mapper.set_gamma(look.gamma_of(true));
+        mapper.set_tone_curve(look.tone.curve);
         let rgb48: Vec<u8> = (self.pixels.iter().flatten())
             .flat_map(|sample| sample.to_le_bytes())
             .collect();

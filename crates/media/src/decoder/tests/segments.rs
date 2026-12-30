@@ -71,6 +71,10 @@ impl Network for Paced {
             stop,
         }))
     }
+
+    fn fetch(&self, url: &str, limit: usize, stop: Stop) -> anyhow::Result<Option<Fetched>> {
+        Ffmpeg::default().fetch(url, limit, stop)
+    }
 }
 
 /// What a connection of `Paced` brings.
@@ -818,7 +822,10 @@ fn encrypted_hls() -> PathBuf {
 #[test]
 fn an_encrypted_playlist_on_disk_plays_whatever_its_folder_is_called() {
     let packets = |list: PathBuf| {
-        let mut input = open_input(&Source::File(list), None, || false).unwrap();
+        let mut input = open_input(&Source::File(list), &Certificates::default(), None, || {
+            false
+        })
+        .unwrap();
         input.packets().count()
     };
     let all = packets(stream_media().join("hls/vod.m3u8"));
@@ -873,7 +880,9 @@ fn over_ffmpeg_it_fetches_a_file_and_its_size() {
     std::fs::write(dir.join("whole.ts"), bytes(0, 30_000)).unwrap();
     let address = http::serve(dir, None);
     let url = format!("http://{address}/whole.ts");
-    let mut link = Ffmpeg.connect(&url, &[], Arc::new(|| false)).unwrap();
+    let mut link = Ffmpeg::default()
+        .connect(&url, &[], Arc::new(|| false))
+        .unwrap();
     assert_eq!(link.size(), Some(30_000));
     assert!(read_all(link.as_mut()) == bytes(0, 30_000));
 }
@@ -886,7 +895,9 @@ fn over_ffmpeg_it_fetches_from_where_it_is_told() {
     let options = [("offset", "1000"), ("end_offset", "21000")]
         .map(|(key, value)| (key.to_owned(), value.to_owned()));
     let url = format!("http://{address}/whole.ts");
-    let mut link = Ffmpeg.connect(&url, &options, Arc::new(|| false)).unwrap();
+    let mut link = Ffmpeg::default()
+        .connect(&url, &options, Arc::new(|| false))
+        .unwrap();
     let read = read_all(link.as_mut());
     assert!(read[..20_000] == bytes(0, 30_000)[1000..21_000]);
 }
@@ -897,7 +908,11 @@ fn over_ffmpeg_told_to_stop_it_connects_to_nothing() {
     std::fs::write(dir.join("whole.ts"), bytes(0, 30_000)).unwrap();
     let address = http::serve(dir, None);
     let url = format!("http://{address}/whole.ts");
-    assert!(Ffmpeg.connect(&url, &[], Arc::new(|| true)).is_err());
+    assert!(
+        Ffmpeg::default()
+            .connect(&url, &[], Arc::new(|| true))
+            .is_err()
+    );
 }
 
 #[test]
@@ -905,5 +920,5 @@ fn over_ffmpeg_a_segment_that_is_not_there_fails_to_connect() {
     let address = http::serve(folder("missing"), None);
     let stop: Stop = Arc::new(|| false);
     let url = format!("http://{address}/gone.ts");
-    assert!(Ffmpeg.connect(&url, &[], stop).is_err());
+    assert!(Ffmpeg::default().connect(&url, &[], stop).is_err());
 }

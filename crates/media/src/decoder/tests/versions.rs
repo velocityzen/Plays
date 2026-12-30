@@ -9,7 +9,7 @@ use crate::decoder::segments::Ffmpeg;
 fn fetching() -> Fetching {
     ffmpeg::init().unwrap();
     Fetching {
-        network: Arc::new(Ffmpeg),
+        network: Arc::new(Ffmpeg::default()),
         time: Time::stepped(Instant::now()),
         ahead: Arc::new(|| 0.0),
         stop: Arc::new(|| false),

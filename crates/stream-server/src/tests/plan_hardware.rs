@@ -1264,6 +1264,7 @@ fn a_ladder_of_a_stream_has_what_nearly_every_device_plays_alone() {
         };
         let source = Source::Stream {
             url: "https://example.com/film.m3u8".into(),
+            certificate: None,
             live: false,
         };
         let (top, said) = laddered(&media, &CastRequest::new(source, profile));
@@ -1472,7 +1473,13 @@ type ClipVideo = (VideoCodec, (u32, u32), Option<Hdr>, u32);
 
 /// How the video of a clip of `media` is encoded, with `adjustments`.
 fn clip_video(media: &MediaInfo, adjustments: Option<Adjustments>) -> Option<ClipVideo> {
-    let plan = for_a_clip(media, 0, adjustments, Filters::default())?;
+    let plan = for_a_clip(
+        media,
+        0,
+        adjustments,
+        Filters::default(),
+        &Encoders::default(),
+    )?;
     match plan.video {
         Some(VideoPlan::Encode {
             to,
@@ -1528,7 +1535,13 @@ fn a_clip_is_encoded_as_its_video_is() {
 fn only_video_is_encoded_for_a_clip() {
     let media = with_pictures(VideoCodec::H264);
     for stream in [1, 2, 99] {
-        let plan = for_a_clip(&media, stream, None, Filters::default());
+        let plan = for_a_clip(
+            &media,
+            stream,
+            None,
+            Filters::default(),
+            &Encoders::default(),
+        );
         assert!(plan.is_none(), "stream {stream}");
     }
 }

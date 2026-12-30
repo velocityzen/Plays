@@ -63,21 +63,18 @@ fn a_surface_is_seen_in_the_colors_it_shows() {
         let surface = first_frame(&path, true);
         assert!(matches!(surface, Picture::Frame(_)), "{name}: on the GPU");
         let (width, height, bgra) = converted_first_frame(&path);
-        let shows = shown(&surface, false).unwrap();
+        let shows = shown(&surface, Look::default(), false).unwrap();
         assert_eq!(
             (shows.width as usize, shows.height as usize),
             (width, height),
             "{name}: sizes differ"
         );
         let software = |x: usize, y: usize, c: usize| f64::from(bgra[(y * width + x) * 4 + 2 - c]);
-        let kept = shown(&surface, true).unwrap();
+        let kept = shown(&surface, Look::default(), true).unwrap();
         assert_eq!(kept.hdr, transfer, "{name}: HDR kept as it is");
         let file = grab(
-            &Source::File(path.clone()),
-            None,
-            0,
-            0,
-            Filtering::default(),
+            &Shot::new(Source::File(path.clone()), 0, 0),
+            crate::picture::Look::default(),
             true,
         )
         .unwrap();
@@ -127,18 +124,25 @@ fn dolby_vision_read_back_is_reshaped_and_kept_or_tone_mapped() {
             .map(pq_to_nits),
     );
 
-    let kept = os::reshaped(&frame, &reshaping, true).unwrap();
+    let kept = os::reshaped(&frame, &reshaping, Look::default(), true).unwrap();
     assert_eq!(kept.hdr, Some(Transfer::Pq));
     for (c, nits) in light.iter().enumerate() {
         let got = f32::from(kept.pixels[0][c]) / 65535.0;
         assert!((got - nits_to_pq(*nits)).abs() < 1e-3, "{c}: {got}");
     }
 
-    let shows = os::reshaped(&frame, &reshaping, false).unwrap();
+    let look = Look {
+        gamma: [2.0, 1.25],
+        tone: hdr::ToneMapping {
+            own: false,
+            curve: hdr::ToneCurve::Reinhard,
+        },
+    };
+    let shows = os::reshaped(&frame, &reshaping, look, false).unwrap();
     assert_eq!(shows.hdr, None);
     let mut mapper = ToneMapper::new(Transfer::Pq);
-    mapper.set_gamma(crate::picture::gamma(true));
-    mapper.set_tone_curve(crate::picture::tone_mapping().curve);
+    mapper.set_gamma(1.25);
+    mapper.set_tone_curve(hdr::ToneCurve::Reinhard);
     // To the peak of the display it was mastered on.
     mapper.set_peak(reshaping.peak_nits());
     let [b, g, r, _] = mapper.output(light.map(|nits| nits / REFERENCE_WHITE_NITS));

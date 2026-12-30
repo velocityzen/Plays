@@ -6,6 +6,7 @@ use std::ptr;
 
 use anyhow::Result;
 use ffmpeg_next::{self as ffmpeg, Dictionary, ffi};
+use ffmpeg_safe::Pinned;
 
 /// A file that was read completely.
 pub struct Fetched {
@@ -16,7 +17,7 @@ pub struct Fetched {
 
 /// Reads the file at `url` completely, with the FFmpeg options `options`.
 ///
-/// Returns `None` if the file has more than `limit` bytes. The read ends early
+/// The `certificate` is that of [`Connection::open`]. Returns `None` if the file has more than `limit` bytes. The read ends early
 /// when `stop` returns `true`.
 ///
 /// # Errors
@@ -24,11 +25,12 @@ pub struct Fetched {
 /// Returns an error if the file cannot be read, or if `stop` ends the read.
 pub fn fetch(
     url: &str,
+    certificate: Option<&str>,
     options: Dictionary,
     limit: usize,
     stop: impl Fn() -> bool,
 ) -> Result<Option<Fetched>> {
-    let mut connection = Connection::open(url.as_bytes(), options, stop)?;
+    let mut connection = Connection::open(url.as_bytes(), certificate, options, stop)?;
     let Some(body) = connection.read_all(limit)? else {
         return Ok(None);
     };
@@ -57,6 +59,8 @@ pub struct Connection<S> {
     context: *mut ffi::AVIOContext,
     /// Whether its server said how long it is.
     sized: bool,
+    /// The certificate of its server, read again as FFmpeg connects again.
+    _pinned: Option<Pinned>,
     /// What its reads give up by: boxed, so that it stays where FFmpeg
     /// points to it.
     _stop: Box<S>,
@@ -69,21 +73,30 @@ unsafe impl<S: Send> Send for Connection<S> {}
 impl<S: Fn() -> bool> Connection<S> {
     /// Connects to `url` with the FFmpeg options `options`.
     ///
-    /// If a certificate is pinned to the address, the server must have it. The
-    /// address is given as bytes, because the path of a file is not always
-    /// valid UTF-8. Reads end early when `stop` returns `true`.
+    /// If there is a `certificate`, in PEM format, the server must prove its
+    /// identity with it. The address is given as bytes, because the path of a
+    /// file is not always valid UTF-8. Reads end early when `stop` returns
+    /// `true`.
     ///
     /// # Errors
     ///
-    /// Returns an error if the connection fails, or if `stop` ends the
-    /// attempt.
-    pub fn open(url: &[u8], mut options: Dictionary, stop: S) -> Result<Self, ffmpeg::Error> {
+    /// Returns an error if the connection fails, if the certificate cannot be
+    /// written, or if `stop` ends the attempt.
+    pub fn open(
+        url: &[u8],
+        certificate: Option<&str>,
+        mut options: Dictionary,
+        stop: S,
+    ) -> Result<Self, ffmpeg::Error> {
         if url.starts_with(b"crypto") {
             // What it decrypts goes on from what it read, not from the
             // start, and can't be told once it's open.
             options.set("reconnect_streamed", "0");
         }
-        ffmpeg_safe::pin_connection(url, &mut options)?;
+        let pinned = certificate.map(Pinned::new).transpose()?;
+        if let Some(pinned) = &pinned {
+            pinned.add_to(&mut options)?;
+        }
         let stop = Box::new(stop);
         let interrupt = ffi::AVIOInterruptCB {
             callback: Some(stopped::<S>),
@@ -113,6 +126,7 @@ impl<S: Fn() -> bool> Connection<S> {
         let mut connection = Self {
             context,
             sized: true,
+            _pinned: pinned,
             _stop: stop,
         };
         if connection.size().is_none() {

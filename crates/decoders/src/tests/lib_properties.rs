@@ -1,5 +1,5 @@
 use std::cell::OnceCell;
-use std::sync::Once;
+use std::sync::{LazyLock, Once};
 
 use hegel::TestCase;
 use hegel::generators as gs;
@@ -51,6 +51,9 @@ fn video_decoder(tc: &TestCase) -> Codec {
     ffmpeg::decoder::find_by_name(name).unwrap()
 }
 
+/// The devices these ask for, each opened once.
+static DEVICES: LazyLock<Devices> = LazyLock::new(Devices::default);
+
 /// Whichever video decoder it's given, it gives the context a device just
 /// where one of the kinds the decoder takes opens here, the first, by
 /// whose name it says.
@@ -58,8 +61,9 @@ fn video_decoder(tc: &TestCase) -> Codec {
 fn a_decoder_is_given_the_first_device_it_takes_that_opens_here(tc: TestCase) {
     let codec = video_decoder(&tc);
     let mut context = codec::context::Context::new_with_codec(codec);
-    let api = attach(&mut context, &codec);
-    let first = (KINDS.iter()).find(|&&kind| supports(&codec, kind) && device(kind).is_some());
+    let api = DEVICES.attach(&mut context, &codec);
+    let first =
+        (KINDS.iter()).find(|&&kind| supports(&codec, kind) && DEVICES.device(kind).is_some());
     assert_eq!(api, first.map(|&kind| api_name(kind)), "{}", codec.name());
     // SAFETY: reading a field of a valid context.
     let device = unsafe { (*context.as_ptr()).hw_device_ctx };
@@ -75,7 +79,7 @@ fn another_decoder_is_taken_just_where_the_pick_decodes_on_no_gpu_and_it_does(tc
     let on_gpu = |codec: &Codec| KINDS.iter().any(|&kind| supports(codec, kind));
     let here = |codec: &Codec| {
         (KINDS.iter()).any(|&kind| {
-            supports(codec, kind) && decodes(codec.id(), kind) && device(kind).is_some()
+            supports(codec, kind) && decodes(codec.id(), kind) && DEVICES.device(kind).is_some()
         })
     };
     let want = (!on_gpu(&default))
@@ -86,7 +90,7 @@ fn another_decoder_is_taken_just_where_the_pick_decodes_on_no_gpu_and_it_does(tc
                 .find(here)
         })
         .flatten();
-    let instead = hardware_alternative(&default);
+    let instead = DEVICES.hardware_alternative(&default);
     if instead.is_some() {
         tc.event("another taken");
     }
@@ -169,12 +173,12 @@ fn a_gpu_frame_copied_into_the_last_ones_memory_is_as_one_copied_into_new(tc: Te
 #[hegel::test]
 fn none_is_taken_instead_of_a_decoder_taken_instead(tc: TestCase) {
     let default = video_decoder(&tc);
-    let Some(instead) = hardware_alternative(&default) else {
+    let Some(instead) = DEVICES.hardware_alternative(&default) else {
         return;
     };
     tc.event("another taken");
     assert!(
-        hardware_alternative(&instead).is_none(),
+        DEVICES.hardware_alternative(&instead).is_none(),
         "for {}",
         instead.name()
     );
@@ -187,8 +191,8 @@ fn a_frame_in_memory_isnt_copied_from_the_gpu(tc: TestCase) {
     let path = tc.draw(gs::sampled_from(vec![clip(), bigger_clip()]));
     let (parameters, time_base, packets) = crate::testing::packets(&path);
     let setup = crate::testing::setup(&parameters, time_base);
-    let pool = crate::testing::pool(crate::pool::Policy::NONE);
-    let mut decoder = Decoder::open(pool, &parameters, false, setup).unwrap();
+    let pool = crate::pool::Pool::new(crate::pool::Policy::NONE);
+    let mut decoder = Decoder::open(&pool, &parameters, false, setup).unwrap();
     let mut frames = crate::testing::decoded(&mut decoder, &packets, true);
     frames.push(frame::Video::empty());
     let pick = gs::integers::<usize>().max_value(frames.len() - 1);

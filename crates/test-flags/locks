@@ -4,7 +4,7 @@
 # one that a thread of the crate shares with its caller or with another
 # thread.
 crates/airplay/src/audio.rs 1
-crates/airplay/src/ptp.rs 2
+crates/airplay/src/ptp.rs 1
 crates/airplay/src/receiver.rs 5
 crates/airplay/src/remote.rs 1
 crates/airplay/src/session.rs 1
@@ -12,14 +12,11 @@ crates/chromecast/src/channel.rs 5
 crates/chromecast/src/receiver.rs 6
 crates/chromecast/src/session.rs 2
 crates/decoders/src/decoding.rs 2
-crates/decoders/src/lib.rs 1
 crates/decoders/src/pool.rs 2
 crates/dlna/src/browser.rs 3
 crates/dlna/src/receiver.rs 4
 crates/dlna/src/session.rs 1
-crates/ffmpeg-safe/src/pinned.rs 2
 crates/ffmpeg-safe/src/serving.rs 3
-crates/hdr/src/gamut.rs 1
 crates/media/src/audio.rs 4
 crates/media/src/clock.rs 1
 crates/media/src/decoder/converting.rs 2
@@ -38,7 +35,6 @@ crates/network/src/events.rs 1
 crates/network/src/listening.rs 1
 crates/network/src/mdns.rs 1
 crates/network/src/sync.rs 4
-crates/peers/src/browser.rs 1
 crates/peers/src/receiver.rs 2
 crates/peers/src/sender.rs 1
 crates/roon/src/browser.rs 2

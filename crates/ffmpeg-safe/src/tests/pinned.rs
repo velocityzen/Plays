@@ -10,22 +10,26 @@ fn said(options: &Dictionary, key: &CStr) -> Option<String> {
     crate::tag(options, key)
 }
 
-/// What a connection to `url` is opened with.
-fn opened_with(url: &str) -> Dictionary<'static> {
+/// What a connection that takes the certificate of `pinned` is opened with.
+fn opened_with(pinned: &Pinned) -> Dictionary<'static> {
     let mut options = network_options();
-    pin_connection(url.as_bytes(), &mut options).unwrap();
+    pinned.add_to(&mut options).unwrap();
     options
 }
 
-/// A connection to the URL it's pinned to takes the certificate from a file
-/// that this user alone reaches, and may read files for it; the rest of
-/// what it's opened with stays.
+/// The file that the connections of `pinned` read the certificate from.
+fn file_of(pinned: &Pinned) -> PathBuf {
+    PathBuf::from(said(&opened_with(pinned), CERTIFICATE).unwrap())
+}
+
+/// A connection takes the certificate from a file that this user alone
+/// reaches, and may read files for it; the rest of what it's opened with
+/// stays. The file goes with the value.
 #[test]
-fn a_connection_to_its_url_takes_the_certificate() {
-    let url = "https://127.0.0.1:9/one/media.mkv";
-    let held = Pinned::new(url, CERTIFICATE_TEXT);
-    let options = opened_with(url);
-    let file = PathBuf::from(said(&options, CERTIFICATE).unwrap());
+fn a_connection_takes_the_certificate_from_a_file() {
+    let pinned = Pinned::new(CERTIFICATE_TEXT).unwrap();
+    let options = opened_with(&pinned);
+    let file = file_of(&pinned);
     assert_eq!(fs::read_to_string(&file).unwrap(), CERTIFICATE_TEXT);
     let folder = file.parent().unwrap();
     let mode = fs::metadata(folder).unwrap().permissions().mode();
@@ -38,68 +42,41 @@ fn a_connection_to_its_url_takes_the_certificate() {
         said(&options, c"rw_timeout"),
         said(&network_options(), c"rw_timeout")
     );
-
-    let again = opened_with(url);
-    assert_eq!(
-        said(&again, CERTIFICATE).unwrap(),
-        file.to_str().unwrap(),
-        "written once"
-    );
-    drop(held);
+    assert_eq!(file_of(&pinned), file, "written once");
+    drop(pinned);
     assert!(!folder.exists(), "gone with it");
-    assert_eq!(said(&opened_with(url), CERTIFICATE), None);
-}
-
-/// Any other URL is opened as ever, though it's at the same server.
-#[test]
-fn another_url_is_opened_as_ever() {
-    let _held = Pinned::new("https://127.0.0.1:9/two/media.mkv", CERTIFICATE_TEXT);
-    for url in [
-        "https://127.0.0.1:9/two/media.mk",
-        "https://127.0.0.1:9/two/media.mkv?a=b",
-        "https://127.0.0.1:9/two/",
-        "http://127.0.0.1:9/two/media.mkv",
-        "",
-    ] {
-        let options = opened_with(url);
-        assert_eq!(said(&options, CERTIFICATE), None, "{url}");
-        assert_eq!(
-            said(&options, WHITELIST).unwrap(),
-            NETWORK_PROTOCOLS,
-            "{url}"
-        );
-    }
 }
 
 /// A connection that reaches less than the network keeps to that, but for
 /// the certificate's file.
 #[test]
 fn a_connection_reaches_no_more_than_it_did_but_files() {
-    let url = "https://127.0.0.1:9/three/media.mkv";
-    let _held = Pinned::new(url, CERTIFICATE_TEXT);
+    let pinned = Pinned::new(CERTIFICATE_TEXT).unwrap();
     let mut options = Dictionary::new();
     options.set("protocol_whitelist", "https,tls,tcp");
-    pin_connection(url.as_bytes(), &mut options).unwrap();
+    pinned.add_to(&mut options).unwrap();
     assert_eq!(said(&options, WHITELIST).unwrap(), "https,tls,tcp,file");
 }
 
-/// Of two certificates pinned to one URL, the last counts, and once it's
-/// let go of, the one before it.
+/// Two connections at once, each told a certificate, take each its own, and
+/// one goes on as the other is done.
 #[test]
-fn the_last_certificate_pinned_to_a_url_counts() {
-    let url = "https://127.0.0.1:9/four/media.mkv";
-    let read = || {
-        let file = said(&opened_with(url), CERTIFICATE).unwrap();
-        fs::read_to_string(file).unwrap()
-    };
-    let first = Pinned::new(url, "first");
-    let second = Pinned::new(url, "second");
-    assert_eq!(read(), "second");
-    drop(second);
-    assert_eq!(read(), "first");
-    let third = Pinned::new(url, "third");
+fn each_connection_has_a_certificate_of_its_own() {
+    let [first, second] = ["first", "second"].map(|text| Pinned::new(text).unwrap());
+    let read = |pinned: &Pinned| fs::read_to_string(file_of(pinned)).unwrap();
+    assert_eq!([&first, &second].map(read), ["first", "second"]);
     drop(first);
-    assert_eq!(read(), "third");
-    drop(third);
-    assert!(pinned(url.as_bytes()).is_none());
+    assert_eq!(read(&second), "second");
+}
+
+/// Where the file can't be written, there's an error, not a connection
+/// without the certificate.
+#[test]
+fn a_certificate_that_cannot_be_written_is_an_error() {
+    let here = Pinned::new(CERTIFICATE_TEXT).unwrap();
+    let missing = here.folder.join("missing");
+    let refused = Pinned::within(&missing, CERTIFICATE_TEXT).map(|_| ());
+    assert_eq!(refused.unwrap_err().kind(), io::ErrorKind::NotFound);
+    let refused = Pinned::within(Path::new("a\0b"), CERTIFICATE_TEXT).map(|_| ());
+    assert_eq!(refused.unwrap_err().kind(), io::ErrorKind::InvalidInput);
 }

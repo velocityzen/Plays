@@ -4,17 +4,10 @@
 //! right after they are decoded and before they are scaled. The user can
 //! change the filters during playback, and the next frame uses the new choice.
 
-use std::cell::RefCell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use filters::{Deband, Deblock, Filters};
-
-thread_local! {
-    /// The filters of the block whose frames this thread decodes, a
-    /// player's decoder thread (`SharedFilters::follow`).
-    static PLAYER_FILTERS: RefCell<Option<SharedFilters>> = const { RefCell::new(None) };
-}
 
 /// The filters of a block, shared with the decoder threads of its players.
 #[derive(Clone, Default)]
@@ -64,24 +57,6 @@ impl SharedFilters {
         self.0
             .store(deinterlace | deblock | deband, Ordering::Relaxed);
     }
-
-    /// Applies these filters to all frames that the current thread decodes
-    /// from now on.
-    ///
-    /// The decoder thread of a player calls this once. Later calls of
-    /// [`set`](Self::set) also reach that thread.
-    pub fn follow(&self) {
-        PLAYER_FILTERS.set(Some(self.clone()));
-    }
-}
-
-/// Returns the filters for the frames that the current thread decodes.
-///
-/// These are the filters that the thread follows. A thread that follows none
-/// gets no filters.
-pub fn current_filters() -> Filters {
-    PLAYER_FILTERS
-        .with_borrow(|filters| filters.as_ref().map(SharedFilters::get).unwrap_or_default())
 }
 
 #[cfg(test)]

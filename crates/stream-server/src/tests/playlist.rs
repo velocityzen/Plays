@@ -254,29 +254,29 @@ fn a_live_playlists_target_holds_as_its_segments_slide() {
 /// once; one not found isn't kept, but looked for again.
 #[test]
 fn a_name_is_found_once_for_each_key() {
-    let names = Mutex::default();
+    let names = Names::default();
     let found = std::cell::Cell::new(0);
     let name = |named: Option<&str>| {
         found.set(found.get() + 1);
         named.map(String::from)
     };
     assert_eq!(
-        named(&names, 1, || name(Some("avc1"))).as_deref(),
+        names.named(1, || name(Some("avc1"))).as_deref(),
         Some("avc1")
     );
-    let again = named(&names, 1, || name(Some("other")));
+    let again = names.named(1, || name(Some("other")));
     assert_eq!(again.as_deref(), Some("avc1"), "kept");
     assert_eq!(found.get(), 1);
-    assert_eq!(named(&names, 2, || name(None)), None);
-    let again = named(&names, 2, || name(Some("hvc1")));
+    assert_eq!(names.named(2, || name(None)), None);
+    let again = names.named(2, || name(Some("hvc1")));
     assert_eq!(again.as_deref(), Some("hvc1"), "looked for again");
     assert_eq!(found.get(), 3);
     for key in 3..MAX_NAMED as u32 + 3 {
-        named(&names, key, || name(Some("x")));
-        assert!(lock(&names).len() <= MAX_NAMED);
+        names.named(key, || name(Some("x")));
+        assert!(lock(&names.0).len() <= MAX_NAMED);
     }
     let last = MAX_NAMED as u32 + 2;
-    assert_eq!(named(&names, last, || name(None)).as_deref(), Some("x"));
+    assert_eq!(names.named(last, || name(None)).as_deref(), Some("x"));
 }
 
 /// An encoded video's codec is named as it was named before for what it's
@@ -284,6 +284,7 @@ fn a_name_is_found_once_for_each_key() {
 /// named, nor kept; copied video isn't named.
 #[test]
 fn an_encoded_videos_codec_is_named_once_for_what_its_encoded_as() {
+    let encoders = Encoders::default();
     let plan = |bit_rate| VideoPlan::Encode {
         stream: 0,
         from: VideoCodec::H264,
@@ -309,27 +310,30 @@ fn an_encoded_videos_codec_is_named_once_for_what_its_encoded_as() {
             rate,
         )
     };
-    assert_eq!(encoded_video(&plan(1_234_567), Some(25.0)), None);
+    assert_eq!(encoded_video(&plan(1_234_567), Some(25.0), &encoders), None);
     assert!(
-        !lock(named_codecs()).contains_key(&key(1_234_567)),
+        !lock(&encoders.names.0).contains_key(&key(1_234_567)),
         "not kept"
     );
 
-    lock(named_codecs()).insert(key(7_654_321), "avc1.kept".into());
-    let named = encoded_video(&plan(7_654_321), Some(25.0));
+    lock(&encoders.names.0).insert(key(7_654_321), "avc1.kept".into());
+    let named = encoded_video(&plan(7_654_321), Some(25.0), &encoders);
     assert_eq!(named.as_deref(), Some("avc1.kept"), "no encoder opened");
     assert_eq!(
-        encoded_video(&plan(7_654_321), Some(30.0)),
+        encoded_video(&plan(7_654_321), Some(30.0), &encoders),
         None,
         "another rate"
     );
-    assert_eq!(encoded_video(&plan(7_654_322), Some(25.0)), None);
+    assert_eq!(encoded_video(&plan(7_654_322), Some(25.0), &encoders), None);
     let copied = VideoPlan::Copy {
         stream: 0,
         codec: VideoCodec::H264,
         dolby_vision: false,
     };
-    assert_eq!(encoded_video(&copied, Some(25.0)), None);
+    assert_eq!(encoded_video(&copied, Some(25.0), &encoders), None);
+    // Another set has none of its names.
+    let others = Encoders::default();
+    assert_eq!(encoded_video(&plan(7_654_321), Some(25.0), &others), None);
 }
 
 /// The clip, opened, and what it holds.
@@ -406,11 +410,12 @@ fn re_encoded_medias_variant_says_what_it_is_encoded_as() {
         3_333_333,
         rate.map(|rate| ((rate * 1000.0).round() as i32, 1000)),
     );
-    lock(named_codecs()).insert(key, "avc1.named".into());
+    let encoders = Encoders::default();
+    lock(&encoders.names.0).insert(key, "avc1.named".into());
     let video = encoded("a named encoder", 3_333_333, Some(Hdr::Hdr10));
 
     let aac = sent(video.clone(), Some(sound_encoded(AudioCodec::Aac, 128_000)));
-    let said = variant(&input, &info, &aac);
+    let said = variant(&input, &info, &aac, &encoders);
     assert_eq!(said.bandwidth, (3_333_333 * 2 + 128_000) * 11 / 10);
     assert_eq!(said.codecs.as_deref(), Some("avc1.named,mp4a.40.2"));
     assert_eq!(said.resolution, Some((64, 48)));
@@ -422,13 +427,19 @@ fn re_encoded_medias_variant_says_what_it_is_encoded_as() {
             &input,
             &info,
             &sent(video.clone(), Some(sound_encoded(to, 1))),
+            &encoders,
         );
         assert_eq!(said.codecs, Some(format!("avc1.named,{named}")));
     }
 
     let unnamed = encoded("an encoder there's none of", 3_333_333, None);
     let sound = sound_encoded(AudioCodec::Aac, 128_000);
-    let said = variant(&input, &info, &sent(unnamed, Some(sound)));
+    let said = variant(
+        &input,
+        &info,
+        &sent(unnamed, Some(sound)),
+        &Encoders::default(),
+    );
     assert_eq!(
         said.codecs, None,
         "none, as the sound's alone would mislead"
@@ -451,7 +462,12 @@ fn copied_medias_variant_says_what_the_file_has() {
         stream: 1,
         codec: AudioCodec::Aac,
     };
-    let said = variant(&input, &info, &sent(copied, Some(audio)));
+    let said = variant(
+        &input,
+        &info,
+        &sent(copied, Some(audio)),
+        &Encoders::default(),
+    );
     let file = info.bit_rate.unwrap_or(8_000_000);
     assert_eq!(said.bandwidth, file * 11 / 10);
     let codecs = said.codecs.expect("both named");
@@ -525,12 +541,22 @@ fn re_encoded_video_goes_with_its_copied_sounds_own_bit_rate() {
     };
     let sound = info.audio(1).and_then(|audio| audio.bit_rate);
     let sound = sound.expect("the clip's sound says its bit rate");
-    let said = variant(&input, &info, &sent(video.clone(), Some(copied.clone())));
+    let said = variant(
+        &input,
+        &info,
+        &sent(video.clone(), Some(copied.clone())),
+        &Encoders::default(),
+    );
     assert_eq!(said.bandwidth, (3_333_333 * 2 + sound) * 11 / 10);
     if let crate::media::StreamKind::Audio(audio) = &mut info.streams[1].kind {
         audio.bit_rate = None;
     }
-    let said = variant(&input, &info, &sent(video, Some(copied)));
+    let said = variant(
+        &input,
+        &info,
+        &sent(video, Some(copied)),
+        &Encoders::default(),
+    );
     assert_eq!(said.bandwidth, (3_333_333 * 2 + 640_000) * 11 / 10);
 }
 

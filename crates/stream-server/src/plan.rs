@@ -25,7 +25,7 @@ use filters::{Deband, Deblock, Filters};
 
 use crate::Error;
 use crate::adjust::Adjustments;
-use crate::encode;
+use crate::encode::Encoders;
 use crate::media::{MediaInfo, Source, StreamKind, Track, VideoInfo};
 use crate::mux::Format;
 use crate::profile::{AudioCodec, Container, Hdr, Profile, Segments, VideoCodec};
@@ -591,6 +591,7 @@ fn planned(media: &MediaInfo, request: &CastRequest, asked: Asked) -> Result<Pla
                 adjustments: adjustments.as_ref(),
                 filters: request.filters,
                 halved: 0,
+                encoders: &request.encoders,
             };
             match media.video(stream) {
                 Some(info) if asked.draw => encoded_video(info, profile, encoding),
@@ -1063,6 +1064,8 @@ struct Encoding<'a> {
     filters: Filters,
     /// Times its frame rate is halved beyond those that bring it to 60.
     halved: u32,
+    /// What it can be encoded with.
+    encoders: &'a Encoders,
 }
 
 fn plan_video(
@@ -1137,6 +1140,7 @@ pub(crate) fn re_encode_video(
         adjustments: adjustments.as_ref(),
         filters: request.filters,
         halved: 0,
+        encoders: &request.encoders,
     };
     plan.video = Some(encoded_video(info, &request.profile, encoding)?);
     plan.subtitles = drawn(media, plan.video.as_ref(), request);
@@ -1154,6 +1158,7 @@ pub(crate) fn for_a_clip(
     stream: usize,
     adjustments: Option<Adjustments>,
     filters: Filters,
+    encoders: &Encoders,
 ) -> Option<Plan> {
     let info = media.video(stream)?;
     let profile = Profile {
@@ -1170,6 +1175,7 @@ pub(crate) fn for_a_clip(
         adjustments: adjustments.as_ref(),
         filters,
         halved: 0,
+        encoders,
     };
     let mut video = encoded_video(info, &profile, encoding).ok()?;
     if let VideoPlan::Encode {
@@ -1284,6 +1290,7 @@ pub(crate) fn ladder(media: &MediaInfo, request: &CastRequest, top: &Plan) -> Ve
             adjustments: adjustments.as_ref(),
             filters: request.filters,
             halved,
+            encoders: &request.encoders,
         };
         let video = Some(encoded_video(info, &profile, encoding).ok()?);
         Some(Plan {
@@ -1355,6 +1362,7 @@ fn encoded_video(
         adjustments,
         filters,
         halved,
+        encoders,
     } = encoding;
     let rate = info.frame_rate.map(|rate| {
         if by_field(info, filters) {
@@ -1401,7 +1409,7 @@ fn encoded_video(
             .base_hdr
             .or(info.ipt.then_some(Hdr::Hdr10))
             .filter(|hdr| ten_bit && profile.hdr.contains(hdr));
-        if let Some(encoder) = encode::video_encoder(to, width, height, ten_bit) {
+        if let Some(encoder) = encoders.video(to, width, height, ten_bit) {
             return Ok(VideoPlan::Encode {
                 stream,
                 from: info.codec,

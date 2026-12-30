@@ -5,8 +5,8 @@ use ffmpeg::{Rational, codec};
 
 use super::*;
 use crate::is_hardware_frame;
-use crate::pool::Policy;
-use crate::testing::{av1_clip, clip, fixture, mjpeg_clip, packets, pool, setup, without_its_gpu};
+use crate::pool::{Policy, Pool};
+use crate::testing::{av1_clip, clip, fixture, mjpeg_clip, packets, setup, without_its_gpu};
 
 /// How many frames the threads of tests decode ahead of those taken.
 const AHEAD: usize = 6;
@@ -38,7 +38,7 @@ fn spawned(
     let parameters = parameters.clone();
     let open = move || {
         let setup = setup(&parameters, time_base);
-        Decoder::open(pool(Policy::NONE), &parameters, hardware, setup).ok()
+        Decoder::open(&Pool::new(Policy::NONE), &parameters, hardware, setup).ok()
     };
     Decoding::spawn("test", open, options, watch).unwrap()
 }
@@ -258,12 +258,12 @@ fn on_the_gpu_its_frames_stay_there_or_come_to_memory_and_count_as_playback_as_a
             playing,
             ..options(packets.len())
         };
-        let pooled = pool(Policy::NONE);
+        let pooled = Pool::new(Policy::NONE);
         let open = {
-            let parameters = parameters.clone();
+            let (parameters, pooled) = (parameters.clone(), Arc::clone(&pooled));
             move || {
                 let setup = setup(&parameters, time_base);
-                Decoder::open(pooled, &parameters, true, setup).ok()
+                Decoder::open(&pooled, &parameters, true, setup).ok()
             }
         };
         // Its packets count as playback from when it's started on: it's

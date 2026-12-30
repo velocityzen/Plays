@@ -10,15 +10,15 @@ use hegel::generators::{self as gs, Generator, PrintableGenerator};
 use super::*;
 use crate::pool::Policy;
 use crate::testing::{
-    av1_clip, bigger_clip, clip, decoded, garbled, open_gop_clip, packets, pool, prores_clip,
-    refused, setup, vp9_clip, without_its_gpu,
+    av1_clip, bigger_clip, clip, decoded, garbled, open_gop_clip, packets, prores_clip, refused,
+    setup, vp9_clip, without_its_gpu,
 };
 
 /// A pool that keeps decoders let go of, for others to take again.
-static POOLED: LazyLock<&'static Pool> = LazyLock::new(|| pool(Policy::POOLED));
+static POOLED: LazyLock<Arc<Pool>> = LazyLock::new(|| Pool::new(Policy::POOLED));
 
 /// A pool that keeps none.
-static FRESH: LazyLock<&'static Pool> = LazyLock::new(|| pool(Policy::NONE));
+static FRESH: LazyLock<Arc<Pool>> = LazyLock::new(|| Pool::new(Policy::NONE));
 
 /// A clip's video stream: its parameters, time base and packets.
 type Stream = (codec::Parameters, Rational, Vec<Packet>);
@@ -71,7 +71,7 @@ fn threads() -> impl PrintableGenerator<usize> {
 
 /// A decoder of the clip at `path`, on the GPU where `hardware` asks, on
 /// `in_software` threads in software.
-fn decoder(pool: &'static Pool, path: &Path, hardware: bool, in_software: usize) -> Decoder {
+fn decoder(pool: &Arc<Pool>, path: &Path, hardware: bool, in_software: usize) -> Decoder {
     let (parameters, time_base, _) = stream(path);
     let setup = Setup {
         threads: Threads::of(&parameters, in_software),
@@ -103,7 +103,7 @@ fn seeked(tc: &TestCase, hardware: bool) -> Option<(PathBuf, usize, Vec<Seek>)> 
     let keyframes: Vec<_> = (0..packets.len())
         .filter(|&at| packets[at].is_key())
         .collect();
-    let mut decoder = decoder(*POOLED, &path, hardware, in_software);
+    let mut decoder = decoder(&POOLED, &path, hardware, in_software);
     let seeks = tc.draw(
         gs::vecs(hegel::tuples!(
             gs::sampled_from(keyframes),
@@ -121,7 +121,7 @@ fn seeked(tc: &TestCase, hardware: bool) -> Option<(PathBuf, usize, Vec<Seek>)> 
         if again {
             // Let go of for the pool to keep, and taken again.
             drop(decoder);
-            decoder = self::decoder(*POOLED, &path, hardware, in_software);
+            decoder = self::decoder(&POOLED, &path, hardware, in_software);
         }
         decoder.reset();
         let to = (from + count).min(packets.len());
@@ -163,7 +163,7 @@ fn after_a_seek_to_any_keyframe_it_decodes_as_a_fresh_decoder_does(tc: TestCase)
     let (_, _, packets) = stream(&path);
     for seek in seeks {
         let (from, to) = (seek.from, seek.to);
-        let mut fresh = decoder(*FRESH, &path, hardware, in_software);
+        let mut fresh = decoder(&FRESH, &path, hardware, in_software);
         let want: Vec<_> = (decoded(&mut fresh, &packets[from..to], seek.end).iter())
             .map(said)
             .collect();
@@ -193,7 +193,7 @@ fn after_a_seek_to_any_keyframe_on_the_gpu_its_frames_are_those_software_gives(t
         } else {
             in_software
         };
-        let mut software = decoder(*FRESH, &path, false, on);
+        let mut software = decoder(&FRESH, &path, false, on);
         let want: Vec<_> = (decoded(&mut software, &packets[from..to], seek.end).iter())
             .map(|frame| frame.pts())
             .collect();
@@ -327,7 +327,7 @@ fn on_the_gpu_one_whose_frames_stand_alone_goes_on_in_software_at_its_first_erro
     let path = prores_clip();
     let (_, _, packets) = stream(&path);
     let in_software = tc.draw(threads());
-    let mut decoder = decoder(*FRESH, &path, true, in_software);
+    let mut decoder = decoder(&FRESH, &path, true, in_software);
     if decoder.hardware().is_none() {
         static SAID: Once = Once::new();
         SAID.call_once(|| {
@@ -393,7 +393,7 @@ fn on_a_gpu_it_lacks_once_given_up_it_gives_what_software_does_from_a_keyframe(t
     };
     let want = from.map_or_else(Vec::new, |from| {
         let setup = setup(&parameters, time_base);
-        let mut software = Decoder::open(*FRESH, &parameters, false, setup).unwrap();
+        let mut software = Decoder::open(&FRESH, &parameters, false, setup).unwrap();
         let frames = decoded(&mut software, &packets[from..], true);
         frames.iter().map(|frame| frame.pts()).collect()
     });
@@ -422,7 +422,7 @@ fn in_memory_it_gives_each_frame_it_decodes_copied_from_the_gpu(tc: TestCase) {
     );
     let (hardware, into_the_last) = tc.draw(hegel::tuples!(gs::booleans(), gs::booleans()));
     let in_software = tc.draw(threads());
-    let open = || decoder(*FRESH, &path, hardware, in_software);
+    let open = || decoder(&FRESH, &path, hardware, in_software);
     let mut in_memory = open();
     let mut as_decoded = open();
     if as_decoded.hardware().is_some() {

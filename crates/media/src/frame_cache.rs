@@ -1186,14 +1186,6 @@ struct FilesState {
     pressure: Pressure,
 }
 
-/// The app's.
-static FILES: std::sync::LazyLock<Files> = std::sync::LazyLock::new(|| Files::new(Sharing::SHARED));
-
-/// The app's files: in a test, its thread's (`Hooks::files`).
-fn files() -> &'static Files {
-    Hooked::files()
-}
-
 /// The hooks the frame caches call: none, but in a test.
 #[cfg(not(any(test, feature = "testing")))]
 type Hooked = Unhooked;
@@ -1204,11 +1196,6 @@ impl Hooks for Unhooked {}
 
 /// What the frame caches tell a test, and ask of it.
 trait Hooks {
-    /// The files caches are joined from: the app's.
-    fn files() -> &'static Files {
-        &FILES
-    }
-
     /// How many bytes of frames all caches keep together: what the
     /// machine has room for (`budget_of`).
     fn budget() -> usize {
@@ -1276,12 +1263,6 @@ impl Pressure {
     }
 }
 
-/// Limits the caches of the app according to the memory pressure of the
-/// system.
-pub fn pressure(pressure: Pressure) {
-    files().set_pressure(pressure);
-}
-
 /// How much memory a cache wants, and what decides its priority.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Want {
@@ -1339,7 +1320,7 @@ pub struct Joined {
     pub taker: u64,
     /// The files whose budget it keeps within, if it does, and the file
     /// it's the cache of, if it's shared.
-    files: Option<&'static Files>,
+    files: Option<Arc<Files>>,
     file: Option<String>,
 }
 
@@ -1377,8 +1358,9 @@ pub fn file_key(source: &Source, limit: Option<u32>) -> Option<String> {
 /// joins the cache later, because [`file_key`] reads from the disk, which can
 /// block. When the place is dropped, the player leaves the cache.
 pub struct Place {
-    /// The files whose caches it joins: those of the thread it was made on.
-    files: &'static Files,
+    /// The files whose caches it joins: none, where it's in a cache of its
+    /// own from the first.
+    files: Option<Arc<Files>>,
     taker: u64,
     seat: parking_lot::Mutex<Seat>,
     /// Whether its cache let go of its frames since its player last
@@ -1395,10 +1377,10 @@ enum Seat {
 }
 
 impl Place {
-    /// Creates a place that has not joined a cache yet.
-    pub fn waiting() -> Self {
+    /// Creates a place that has not joined a cache of `files` yet.
+    pub fn waiting(files: Arc<Files>) -> Self {
         Self {
-            files: files(),
+            files: Some(files),
             taker: TAKERS.fetch_add(1, Atomic::Relaxed),
             seat: parking_lot::Mutex::new(Seat::Waiting(None)),
             closed: AtomicBool::new(false),
@@ -1413,7 +1395,7 @@ impl Place {
     /// One in `cache` as `taker`, of no file.
     fn in_cache(cache: Arc<FrameCache>, taker: u64) -> Self {
         Self {
-            files: files(),
+            files: None,
             taker,
             seat: parking_lot::Mutex::new(Seat::Joined(Joined {
                 cache,
@@ -1431,10 +1413,13 @@ impl Place {
     /// function is called only if the place has not joined a cache and was not
     /// left. Otherwise this does nothing.
     pub fn join(&self, file: impl FnOnce() -> Option<String>) {
+        let Some(files) = &self.files else {
+            return;
+        };
         if !matches!(*self.seat.lock(), Seat::Waiting(_)) {
             return;
         }
-        let joined = self.files.join_as(file(), self.taker);
+        let joined = files.join_as(file(), self.taker);
         let mut seat = self.seat.lock();
         if let Seat::Waiting(takes) = *seat {
             if let Some(made) = takes {
@@ -1443,7 +1428,7 @@ impl Place {
             *seat = Seat::Joined(joined);
             drop(seat);
             if takes.is_some() {
-                self.files.balance();
+                files.balance();
             }
             changed();
             return;
@@ -1482,7 +1467,9 @@ impl Place {
     /// Call this when the player becomes more or less important, for example
     /// when it starts to play.
     pub fn balance(&self) {
-        self.files.balance();
+        if let Some(files) = &self.files {
+            files.balance();
+        }
     }
 
     /// Removes the frames of the player from the cache, and stops taking new
@@ -1562,14 +1549,14 @@ impl Files {
     }
 
     /// As `join`, as `taker`.
-    fn join_as(&'static self, file: Option<String>, taker: u64) -> Joined {
+    fn join_as(self: &Arc<Self>, file: Option<String>, taker: u64) -> Joined {
         let joined = self.seat(file, taker);
         self.balance();
         joined
     }
 
     /// As `join_as`, its bound as yet as it was made.
-    fn seat(&'static self, file: Option<String>, taker: u64) -> Joined {
+    fn seat(self: &Arc<Self>, file: Option<String>, taker: u64) -> Joined {
         let mut state = self.state.lock();
         let sharing = state.sharing;
         let Some(file) = file.filter(|_| sharing.shared) else {
@@ -1578,7 +1565,7 @@ impl Files {
             return Joined {
                 cache,
                 taker,
-                files: Some(self),
+                files: Some(Arc::clone(self)),
                 file: None,
             };
         };
@@ -1596,7 +1583,7 @@ impl Files {
         Joined {
             cache,
             taker,
-            files: Some(self),
+            files: Some(Arc::clone(self)),
             file: Some(file),
         }
     }
@@ -1605,7 +1592,7 @@ impl Files {
 impl Drop for Joined {
     fn drop(&mut self) {
         self.cache.close_for(self.taker);
-        let Some(files) = self.files else {
+        let Some(files) = self.files.take() else {
             return;
         };
         if let Some(file) = self.file.take() {

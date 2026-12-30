@@ -35,7 +35,7 @@ use crate::crypto;
 use crate::device::{Device, Features, Leaves, Redundancy, Shows};
 use crate::error::{Error, Result};
 use crate::now_playing::{self, NowPlaying};
-use crate::ptp::{self, Following, Ptp};
+use crate::ptp::{Following, Ptp};
 use crate::rsa::PublicKey;
 use crate::rtp::{self, CHANNELS};
 use crate::session::{Control, Event, Sender, unsigned};
@@ -286,16 +286,19 @@ fn info_of(control: &Control) -> Option<Dictionary> {
         .ok()
 }
 
-/// What follows a speaker's PTP clock, where there's one to: for a sender
-/// known by `sender`, the app's.
-type Follower<'a> = &'a dyn Fn() -> Option<Arc<Ptp>>;
+/// Returns the follower of the clock of a speaker, or `None` if there is none.
+///
+/// It is called only for a speaker that takes buffered sound, so the caller can
+/// start the follower then.
+pub type Follower<'a> = &'a dyn Fn() -> Option<Arc<Ptp>>;
 
 impl AudioStream {
     /// Connects to `device`, and sets up a stream in the best format that it
     /// accepts and that this crate can encode.
     ///
     /// The returned channel gets the events of the session. The speaker is
-    /// silent until you call [`write`](Self::write).
+    /// silent until you call [`write`](Self::write). The stream is never
+    /// buffered.
     ///
     /// # Errors
     ///
@@ -306,7 +309,7 @@ impl AudioStream {
         credentials: Option<&Credentials>,
         sender: &Sender,
     ) -> Result<(Self, Receiver<Event>)> {
-        Self::connect_from(device, credentials, sender, None, &|_| None)
+        Self::connect_from(device, credentials, sender, None, &|_| None, &|| None)
     }
 
     /// Connects in the same way as [`connect`](Self::connect), with control
@@ -316,8 +319,8 @@ impl AudioStream {
     /// last time. `None` starts with the best format that the speaker accepts.
     /// `encoders` adds formats that this crate cannot encode itself.
     ///
-    /// The stream is buffered if the speaker supports it and the PTP ports 319
-    /// and 320 of this computer are free.
+    /// The stream is buffered if the speaker supports it and `follower` gives
+    /// a follower of its clock.
     ///
     /// # Errors
     ///
@@ -328,8 +331,8 @@ impl AudioStream {
         sender: &Sender,
         start: Option<Sound>,
         encoders: Encoders<'_>,
+        follower: Follower<'_>,
     ) -> Result<(Self, Receiver<Event>)> {
-        let follower = || ptp::clock_id(&sender.id).and_then(Ptp::shared);
         Self::timed_by(
             device,
             credentials,
@@ -337,7 +340,7 @@ impl AudioStream {
             start,
             encoders,
             Clock::system(),
-            &follower,
+            follower,
         )
     }
 

@@ -503,6 +503,7 @@ fn a_player_is_sent_the_file_as_it_is_whatever_is_asked() {
     let stream = CastRequest {
         source: Source::Stream {
             url: "https://example.com/live.m3u8".into(),
+            certificate: None,
             live: true,
         },
         ..asked
@@ -754,6 +755,7 @@ fn a_device_sent_all_as_it_is_fetches_a_stream_that_is_one_file_itself() {
     let delivery = |url: &str, container| {
         let source = Source::Stream {
             url: url.into(),
+            certificate: None,
             live: false,
         };
         let media = MediaInfo {
@@ -839,6 +841,7 @@ fn a_file_tagged_with_its_parameter_sets_in_its_pictures_goes_as_it_is_where_the
     let stream = CastRequest::new(
         Source::Stream {
             url: "https://example.com/film.mp4".into(),
+            certificate: None,
             live: false,
         },
         apple,

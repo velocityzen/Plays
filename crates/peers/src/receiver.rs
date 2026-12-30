@@ -30,7 +30,6 @@ use pairing::{Accessory, Controller, Identity, Outcome, Verifying};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::browser::{disown, own};
 use crate::error::{Error, Result};
 use crate::message::{Command, Event, MAX_NAME, Opening, Said, Status, shown};
 use crate::wire::{self, Kind, Lines, line, read_frame, write_frame};
@@ -339,17 +338,7 @@ struct Shared {
 pub struct Receiver {
     shared: Arc<Shared>,
     listening: Listening<Verified>,
-    // Dropped after `listening`, once it takes no one.
-    id: Own,
-}
-
-/// The id of this computer's own receiver, no device to cast to meanwhile.
-struct Own(String);
-
-impl Drop for Own {
-    fn drop(&mut self) {
-        disown(&self.0);
-    }
+    id: String,
 }
 
 impl Receiver {
@@ -403,18 +392,17 @@ impl Receiver {
                 serving.release(taken.number());
             },
         )?;
-        own(&id);
         let receiver = Self {
             shared,
             listening,
-            id: Own(id),
+            id,
         };
         Ok((receiver, heard))
     }
 
     /// Returns the id of the receiver.
     pub fn id(&self) -> &str {
-        &self.id.0
+        &self.id
     }
 
     /// Returns the port of the receiver.

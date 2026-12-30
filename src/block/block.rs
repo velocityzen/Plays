@@ -16,6 +16,7 @@ use gpui::{App, Context, EventEmitter, RenderImage, SharedString, Task};
 
 use self::ab_loop::AbLoop;
 use self::playback::Playback;
+use self::received::Received;
 use self::saved::{HELD, Trust};
 use self::sync::Delays;
 use super::around::{Around, Folders, Step};
@@ -35,6 +36,7 @@ use crate::hooks::Unhooked;
 use crate::id::Id;
 use crate::progress::{self, Kept, Note};
 use crate::recents;
+use crate::resources::Resources;
 use crate::settings::{AudioDevice, OverVideo, Settings, Upscaling, VideoFit};
 use crate::time::Seconds;
 use media::added::Added;
@@ -48,7 +50,7 @@ use media::nudge::Nudge;
 use media::picking::{Carried, Picked, Wanted};
 use media::picture::SharedTone;
 use media::player::Tick;
-use media::{Effects, Mixer, Picture, PlayerOptions, Source, Tags};
+use media::{Certificates, Effects, Mixer, Picture, PlayerOptions, Source, Tags};
 
 // The model's own files, which alone reach its fields besides this one:
 // what draws it goes through its methods.
@@ -207,8 +209,8 @@ pub struct Block {
     /// How loud a track is, as another Plays casting here says, till the file
     /// is open and the player can be told (`follow_loudness`).
     sent_loudness: Option<Measured>,
-    /// What another Plays last cast here (`set_received`).
-    received: Option<Source>,
+    /// What another Plays last cast here.
+    received: Option<Received>,
     title: SharedString,
     /// Its title without its extension, where it has one.
     stem: Option<SharedString>,
@@ -452,7 +454,24 @@ impl Block {
         cx: &App,
     ) -> Self {
         let around = Around::new(playlist);
-        Self::with(source, around, autoplay, Trust::New, mixer, cx)
+        Self::with(source, around, autoplay, Trust::New, None, mixer, cx)
+    }
+
+    /// Creates a block and opens `source` in it, which another Plays casts
+    /// here. The `certificates` are those of its servers.
+    pub fn receiving(
+        source: Source,
+        certificates: Certificates,
+        autoplay: bool,
+        mixer: Option<Arc<Mixer>>,
+        cx: &App,
+    ) -> Self {
+        let received = Received {
+            source: source.clone(),
+            certificates,
+        };
+        let (around, trust) = (Around::new(Vec::new()), Trust::New);
+        Self::with(source, around, autoplay, trust, Some(received), mixer, cx)
     }
 
     /// A block of `source`, which plays `around` it, opened unless it's
@@ -462,6 +481,7 @@ impl Block {
         around: Around,
         autoplay: bool,
         trust: Trust,
+        received: Option<Received>,
         mixer: Option<Arc<Mixer>>,
         cx: &App,
     ) -> Self {
@@ -472,7 +492,7 @@ impl Block {
         let wanted = wanted(kept, cx);
         let (picked, added) = (wanted.picked, wanted.added.clone());
         // As Settings start blocks; B and Shift+B change it from there.
-        let tone = SharedTone::default();
+        let tone = SharedTone::with_gamma(Resources::of(cx).gamma.clone());
         tone.set(settings.tone_mapping);
         let filters = SharedFilters::default();
         filters.set(settings.filters());
@@ -491,6 +511,10 @@ impl Block {
             previews: settings.seek_preview,
             time: Time::of(cx.background_executor()),
             nudge: Nudge::of(cx),
+            certificates: (received.as_ref())
+                .map(|received| received.certificates.clone())
+                .unwrap_or_default(),
+            resources: Resources::of(cx).media.clone(),
         };
         let mut playback = match trust {
             Trust::Held => Playback::refuse(source, mixer, options, HELD.to_owned()),
@@ -505,7 +529,7 @@ impl Block {
             held_cover: None,
             sent_tags: Tags::default(),
             sent_loudness: None,
-            received: None,
+            received,
             title,
             stem,
             around,
@@ -754,9 +778,17 @@ impl Block {
     /// This is for another Plays that casts here. It says how to play the file
     /// after the file is open (`crate::receiving`). The source is not added to
     /// the recent files.
-    pub fn open_in_place(&mut self, source: Source, cx: &mut Context<Self>) {
+    pub fn open_in_place(
+        &mut self,
+        source: Source,
+        certificates: Certificates,
+        cx: &mut Context<Self>,
+    ) {
         self.around.end_playlist();
-        self.received = Some(source.clone());
+        self.received = Some(Received {
+            source: source.clone(),
+            certificates,
+        });
         self.reopen_as(source, Opening::Paused, self.progress(cx), cx);
     }
 
@@ -769,7 +801,7 @@ impl Block {
         progress: Option<Note>,
         cx: &mut Context<Self>,
     ) {
-        if self.received.as_ref() != Some(&source) {
+        if !self.was_received(&source) {
             recents::note_source(&source, cx);
         }
         log::info!("opening {source}");
@@ -792,7 +824,8 @@ impl Block {
         self.picked = wanted.picked;
         self.added.clone_from(&wanted.added);
         let wanted = wanted.carrying(&self.carried);
-        let options = self.options(wanted, effects, autoplay && casting.is_none(), cx);
+        let autoplays = autoplay && casting.is_none();
+        let options = self.options(&source, wanted, effects, autoplays, cx);
         let muted = player.is_muted();
         // What showed as its cover shows on till the new file's is known.
         let (known, failed) = (player.cover_known(), player.error().is_some());
@@ -841,10 +874,17 @@ impl Block {
         cx.notify();
     }
 
-    /// How a file opens in place of this one: with `wanted`'s tracks and
+    /// How `source` opens in place of this one: with `wanted`'s tracks and
     /// `effects`, playing from the moment it opens if `autoplay`, as loud and
     /// looping as this one, as Settings say.
-    fn options(&self, wanted: Wanted, effects: Effects, autoplay: bool, cx: &App) -> PlayerOptions {
+    fn options(
+        &self,
+        source: &Source,
+        wanted: Wanted,
+        effects: Effects,
+        autoplay: bool,
+        cx: &App,
+    ) -> PlayerOptions {
         let settings = cx.global::<Settings>();
         let player = self.playback.local();
         PlayerOptions {
@@ -862,6 +902,8 @@ impl Block {
             previews: settings.seek_preview,
             time: Time::of(cx.background_executor()),
             nudge: Nudge::of(cx),
+            certificates: self.certificates_of(source),
+            resources: Resources::of(cx).media.clone(),
         }
     }
 
@@ -931,7 +973,8 @@ impl Block {
                 .map_or(&[][..], |info| info.tracks.as_slice());
             let carried = self.carried.clone().updated_by(self.picked, tracks);
             let wanted = wanted(self.kept_of(&next, cx), cx).carrying(&carried);
-            let options = self.options(wanted, self.effects_for(&next, cx), false, cx);
+            let effects = self.effects_for(&next, cx);
+            let options = self.options(&next, wanted, effects, false, cx);
             self.playback.open_next(&next, options);
             if casting {
                 let before = Delays::of(self.playback.local());

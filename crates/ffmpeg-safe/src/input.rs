@@ -16,8 +16,7 @@ use ffmpeg_next::util::error::{EINVAL, ENOMEM};
 use ffmpeg_next::util::interrupt::{self, Interrupt};
 use ffmpeg_next::{Dictionary, Error, ffi};
 
-use crate::pinned::pinned;
-use crate::serving::input_stream_serving;
+use crate::serving::input_pinned;
 
 /// The protocols that a file on disk can use: other files, encrypted HLS
 /// segments, and `data:` URIs.
@@ -159,16 +158,18 @@ pub fn network_options() -> Dictionary<'static> {
 /// `true` at the start, the function does not connect at all. The input keeps
 /// `interrupt` until it is dropped.
 ///
-/// If a [`Pinned`](crate::Pinned) certificate exists for `url`, the server
-/// must prove its identity with that certificate.
+/// If there is a `certificate`, in PEM format, the server at `url` must prove
+/// its identity with it. It has no effect on the other addresses that the
+/// stream refers to. It is kept in a file until the input is dropped.
 ///
 /// # Errors
 ///
 /// Returns [`Error::Exit`] if `interrupt` returns `true` at the start. Returns
-/// another error if `url` contains a zero byte, or if FFmpeg cannot open the
-/// stream or find its content.
+/// another error if `url` contains a zero byte, if the certificate cannot be
+/// written, or if FFmpeg cannot open the stream or find its content.
 pub fn input_stream<P: AsRef<Path> + ?Sized>(
     url: &P,
+    certificate: Option<&str>,
     mut interrupt: impl FnMut() -> bool + Send + 'static,
 ) -> Result<Input, Error> {
     if interrupt() {
@@ -176,12 +177,11 @@ pub fn input_stream<P: AsRef<Path> + ?Sized>(
     }
     let invalid = Error::Other { errno: EINVAL };
     let address = url.as_ref().as_os_str().as_bytes();
-    if pinned(address).is_some() {
-        // Through opens that take the certificate for this URL alone.
-        let address = str::from_utf8(address).map_err(|_| invalid)?;
-        return input_stream_serving(address, interrupt, network_options(), Box::new(|_, _| None));
-    }
     let address = CString::new(address).map_err(|_| invalid)?;
+    if let Some(certificate) = certificate {
+        // Through opens that take the certificate for this URL alone.
+        return input_pinned(&address, certificate, interrupt);
+    }
     open(&address, network_options(), interrupt)
 }
 

@@ -2,6 +2,7 @@
 
 use std::collections::VecDeque;
 use std::ops::Deref;
+use std::sync::Arc;
 
 use ffmpeg::util::error::EAGAIN;
 use ffmpeg::{Discard, Packet, Rational, codec, frame};
@@ -81,7 +82,7 @@ impl Threads {
 ///
 /// The settings of the current FFmpeg decoder are available through [`Deref`].
 pub struct Decoder {
-    pool: &'static Pool,
+    pool: Arc<Pool>,
     parameters: codec::Parameters,
     setup: Setup,
     decoder: Pooled,
@@ -141,7 +142,7 @@ impl Decoder {
     /// Returns an error if FFmpeg has no decoder for the codec, or cannot open
     /// it in software either.
     pub fn open(
-        pool: &'static Pool,
+        pool: &Arc<Pool>,
         parameters: &codec::Parameters,
         hardware: bool,
         setup: Setup,
@@ -151,7 +152,7 @@ impl Decoder {
         Ok(Self {
             stale: decoder.reused() && hardware.is_some() && KEEPS_REFERENCES,
             keyframes: Keyframes::of(&parameters),
-            pool,
+            pool: Arc::clone(pool),
             parameters,
             setup,
             decoder,
@@ -169,6 +170,11 @@ impl Decoder {
             #[cfg(any(test, feature = "testing"))]
             refused: false,
         })
+    }
+
+    /// Returns the pool that the decoder returns to.
+    pub fn pool(&self) -> &Arc<Pool> {
+        &self.pool
     }
 
     /// Returns the hardware that the decoder uses now, or `None` if it works
@@ -360,7 +366,7 @@ impl Decoder {
     /// it did.
     fn reopened(&mut self) -> bool {
         let hardware = self.hardware.is_some();
-        match opened(self.pool, &self.parameters, self.setup, hardware, false) {
+        match opened(&self.pool, &self.parameters, self.setup, hardware, false) {
             Ok((decoder, hardware, base)) => {
                 self.decoder = decoder;
                 self.decoder.skip_frame(self.discard);
@@ -414,7 +420,7 @@ impl Decoder {
         }
         // The one that failed isn't kept for reuse.
         self.decoder.spoil();
-        match opened(self.pool, &self.parameters, self.setup, false, false) {
+        match opened(&self.pool, &self.parameters, self.setup, false, false) {
             Ok((decoder, _, _)) => {
                 self.decoder = decoder;
                 self.decoder.skip_frame(self.discard);
@@ -553,7 +559,7 @@ fn every_keyframe_afresh(id: codec::Id) -> bool {
 /// on the GPU where `hardware` asks and it can; one the pool keeps where
 /// `reuse`.
 fn opened(
-    pool: &'static Pool,
+    pool: &Arc<Pool>,
     parameters: &codec::Parameters,
     setup: Setup,
     hardware: bool,
@@ -573,7 +579,7 @@ fn opened(
         (setup.set_up)(context);
     };
     let opening = Opening {
-        hardware,
+        devices: hardware.then(|| pool.devices()),
         threads: &threads,
         set_up: &set_up,
     };

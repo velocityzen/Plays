@@ -575,7 +575,14 @@ fn an_hls_stream_has_the_bit_rate_its_master_playlist_says() {
 fn hung() -> (TcpListener, Source) {
     let host = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/recording.ts", host.local_addr().unwrap());
-    (host, Source::Stream { url, live: false })
+    (
+        host,
+        Source::Stream {
+            url,
+            certificate: None,
+            live: false,
+        },
+    )
 }
 
 /// A stream waiting on a host that never answers, its flag set once it's

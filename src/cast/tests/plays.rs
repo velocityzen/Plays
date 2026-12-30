@@ -11,6 +11,7 @@ use crate::cast::spawner::Spawner;
 use crate::cast::target::Shows;
 use crate::cast::tests::get_proven;
 use crate::files::Folder;
+use crate::resources::Resources;
 use crate::testing::{fixture, wait_until};
 use media::Orientation;
 use media::Tags;
@@ -348,6 +349,7 @@ fn request(source: Source) -> Request {
         picture_here: false,
         changes: Changes::default(),
         cast_id: "a block".into(),
+        resources: Resources::default(),
     }
 }
 
@@ -453,6 +455,7 @@ fn a_stream_goes_to_another_plays_by_its_own_url(cx: &mut TestAppContext) {
     let url = format!("http://{at}/clip.mp4");
     let stream = Source::Stream {
         url: url.clone(),
+        certificate: None,
         live: false,
     };
     let (_link, server) = casting(cx, &fake, able(&[Codec::H264], &[]), request(stream));
@@ -472,6 +475,7 @@ fn a_stream_at_another_scheme_goes_to_another_plays_by_its_own_url(cx: &mut Test
     let url = format!("tcp://{at}");
     let stream = Source::Stream {
         url: url.clone(),
+        certificate: None,
         live: false,
     };
     let (_link, server) = casting(cx, &fake, able(&[Codec::H264], &[]), request(stream));

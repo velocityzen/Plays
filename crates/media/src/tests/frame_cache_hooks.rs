@@ -1,5 +1,5 @@
 //! What the frame caches tell a test, and what a test asks of them: a
-//! thread's own files and budget, how often it locks a cache, files whose
+//! test's budget, how often it locks a cache, files whose
 //! keys are held being read, and what a test reads and does to a cache.
 
 use std::cell::Cell;
@@ -18,9 +18,6 @@ use crate::testing::Gate;
 pub const TEST_BUDGET: usize = 64 * CACHE_BYTES;
 
 thread_local! {
-    /// The files this thread's players join, so that tests running at once
-    /// don't share a cache.
-    static FILES: &'static Files = Box::leak(Box::new(Files::new(Sharing::SHARED)));
     /// How many times this thread took a cache's lock.
     static LOCKS: Cell<usize> = const { Cell::new(0) };
 }
@@ -29,10 +26,6 @@ thread_local! {
 pub struct Hooked;
 
 impl Hooks for Hooked {
-    fn files() -> &'static Files {
-        FILES.with(|files| *files)
-    }
-
     fn budget() -> usize {
         TEST_BUDGET
     }
@@ -59,6 +52,11 @@ impl Hooks for Hooked {
 /// How many times this thread took a cache's lock so far.
 pub fn locks_here() -> usize {
     LOCKS.with(Cell::get)
+}
+
+/// The files the players this thread opens join.
+fn files() -> Arc<Files> {
+    crate::testing::resources().files
 }
 
 /// Have the caches this thread's players join keep `budget` bytes of
@@ -227,7 +225,7 @@ impl Files {
     /// Join the cache of the file `file` names, made for the first to
     /// join: one of its own where none's named, or caches aren't shared.
     /// Its bound grows with the players joined, as its sharing says.
-    pub fn join(&'static self, file: Option<String>) -> Joined {
+    pub fn join(self: &Arc<Self>, file: Option<String>) -> Joined {
         self.join_as(file, TAKERS.fetch_add(1, Atomic::Relaxed))
     }
 

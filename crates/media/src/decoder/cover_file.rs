@@ -23,7 +23,8 @@ use super::cover_tag;
 use super::hooks::Hooks as _;
 use super::shared::Found;
 use super::video::VideoDecoder;
-use super::{Shared, Source, StreamInfo, open_input};
+use super::{DecodeOptions, Shared, Source, StreamInfo, open_input};
+use crate::clock::Time;
 use crate::source::is_file;
 
 /// What a cover file can be called, before its extension, the one picked
@@ -34,10 +35,10 @@ const NAMES: &[&str] = &["cover", "folder"];
 const EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "tif", "tiff"];
 
 /// Look for the cover of `source`, a file, and show it as `shared`'s,
-/// scaled down to `max_short_side`: in its tags, where it's an MP4
-/// (`mp4`), else beside it. `shared` knows its cover once it has looked,
-/// found or not.
-pub(super) fn show(source: &Source, shared: &Arc<Shared>, max_short_side: Option<u32>, mp4: bool) {
+/// scaled down as `options` say: in its tags, where it's an MP4 (`mp4`),
+/// else beside it. `shared` knows its cover once it has looked, found or
+/// not.
+pub(super) fn show(source: &Source, shared: &Arc<Shared>, options: DecodeOptions, mp4: bool) {
     shared.hooks().looking_for_cover();
     let Source::File(file) = source else {
         shared.found_cover(None);
@@ -49,7 +50,7 @@ pub(super) fn show(source: &Source, shared: &Arc<Shared>, max_short_side: Option
         .name("cover file".into())
         .spawn(move || {
             let tagged = mp4
-                .then(|| cover_tag::open(&beside, max_short_side))
+                .then(|| cover_tag::open(&beside, options.max_short_side, options.tone.look()))
                 .flatten()
                 .and_then(|opened| {
                     opened
@@ -64,7 +65,7 @@ pub(super) fn show(source: &Source, shared: &Arc<Shared>, max_short_side: Option
             let cover = tagged.or_else(|| {
                 let path = find(&beside)?;
                 looking.hooks().opening_cover(&path);
-                open(&Source::File(path.clone()), max_short_side, || false)
+                open(&Source::File(path.clone()), &options, || false)
                     .inspect_err(|err| {
                         log::warn!("{}: not showing it as the cover: {err:#}", path.display())
                     })
@@ -78,10 +79,10 @@ pub(super) fn show(source: &Source, shared: &Arc<Shared>, max_short_side: Option
     }
 }
 
-/// Show the picture at `url` as `shared`'s cover, scaled down to
-/// `max_short_side`, where its file turns out to have none of its own nor
+/// Show the picture at `url` as `shared`'s cover, scaled down as `options`
+/// say, where its file turns out to have none of its own nor
 /// one beside it. Given up on once nothing plays it any more.
-pub(crate) fn show_sent(url: String, shared: &Arc<Shared>, max_short_side: Option<u32>) {
+pub(crate) fn show_sent(url: String, shared: &Arc<Shared>, options: DecodeOptions) {
     shared.expect_sent_cover();
     let playing = Arc::downgrade(shared);
     let spawned = thread::Builder::new()
@@ -91,7 +92,7 @@ pub(crate) fn show_sent(url: String, shared: &Arc<Shared>, max_short_side: Optio
                 let playing = playing.clone();
                 move || playing.strong_count() == 0
             };
-            let cover = open(&Source::Url(url.clone()), max_short_side, gone)
+            let cover = open(&Source::Url(url.clone()), &options, gone)
                 .inspect_err(|err| log::warn!("{url}: not showing it as the cover: {err:#}"))
                 .ok();
             if let Some(shared) = playing.upgrade() {
@@ -131,16 +132,20 @@ pub(super) fn find(file: &Path) -> Option<PathBuf> {
 /// tags is, and as the file holds it; given up on once `stop` says so.
 fn open(
     source: &Source,
-    max_short_side: Option<u32>,
+    options: &DecodeOptions,
     stop: impl Fn() -> bool + Clone + Send + Sync + 'static,
 ) -> Result<Found> {
-    let mut input = open_input(source, None, stop)?;
+    let options = DecodeOptions {
+        hardware: false,
+        ..options.clone()
+    };
+    let mut input = open_input(source, &options.certificates, None, stop)?;
     let info = input
         .streams()
         .best(media::Type::Video)
         .map(|stream| StreamInfo::of(&stream))
         .ok_or_else(|| anyhow!("it isn't a picture"))?;
-    let mut decoder = VideoDecoder::new(&info, max_short_side, false)?;
+    let mut decoder = VideoDecoder::timed(&info, &options, &Time::System)?;
     let mut packet = Packet::empty();
     loop {
         packet.read(&mut input).context("reading it")?;

@@ -172,7 +172,12 @@ fn plays_profile_20_as_ipt() {
     assert_eq!(configuration.map(|c| c.profile), Some(20));
     drop(input);
     for hardware in [true, false] {
-        let shown = still::shown(&first_frame(&path, hardware), false).unwrap();
+        let shown = still::shown(
+            &first_frame(&path, hardware),
+            crate::picture::Look::default(),
+            false,
+        )
+        .unwrap();
         let (width, height) = (shown.width as usize, shown.height as usize);
         for (x, want) in [(width / 4, [148u8, 123, 107]), (width * 3 / 4, [4, 136, 1])] {
             let got = shown.pixels[height / 2 * width + x].map(|c| (c / 257) as u8);
