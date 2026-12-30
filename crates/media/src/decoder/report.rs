@@ -3,6 +3,7 @@
 use subtitles::Cue;
 
 use super::{MediaInfo, Partway};
+use crate::cover::Shown;
 use crate::tracks::{Track, TrackKind};
 
 /// What a decoder thread found out, for the player to take in as it ticks
@@ -35,4 +36,9 @@ pub(crate) enum Report {
     Cues { cues: Vec<Cue>, pick: u64 },
     /// Other subtitles play from now on, or none: the cues before this go.
     CuesOver,
+    /// The media was looked through for its own cover: it has this one, or
+    /// none.
+    Cover(Option<Shown>),
+    /// The cover sent for it is here, or can't be had.
+    SentCover(Option<Shown>),
 }

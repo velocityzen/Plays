@@ -1020,6 +1020,12 @@ impl Playback {
         self.player.take_pictures()
     }
 
+    /// Shows the picture at `url` as the cover, if the file has no cover of
+    /// its own.
+    pub fn show_sent_cover(&mut self, url: String) {
+        self.player.show_sent_cover(url);
+    }
+
     /// Takes the cover art that the local player shows, if there is any.
     pub fn take_cover(&mut self) -> Option<Arc<RenderImage>> {
         self.player.take_cover()

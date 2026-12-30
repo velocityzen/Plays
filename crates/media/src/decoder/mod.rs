@@ -89,7 +89,6 @@ pub use prefetch::{Around, Prefetch};
 pub use preview::{Preview, Previewed, Previewing, Thumbnail};
 pub(crate) use report::Report;
 pub(crate) use shared::FIRST_SERIAL;
-use shared::Found;
 #[cfg(any(test, feature = "testing"))]
 pub use shared::hooks::{HELD_COVERS, HELD_KNOWN, HELD_MEDIA};
 pub use shared::{Shared, VideoFrame};
@@ -98,6 +97,7 @@ pub(super) use video::{Threading, open_video, thread_count};
 use self::hooks::Hooks as _;
 use super::certificates::Certificates;
 use super::chapters::Chapters;
+use super::cover::Found;
 use super::details::{AudioDetails, ContainerDetails, VideoDetails};
 use super::filtering::SharedFilters;
 use super::frame_cache::{self, Follow, Followed, Made};

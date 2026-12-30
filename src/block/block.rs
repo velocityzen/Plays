@@ -702,8 +702,8 @@ impl Block {
     /// its own.
     ///
     /// The URL comes from another Plays that casts this file here.
-    pub fn show_sent_cover(&self, url: String) {
-        self.playback.local().show_sent_cover(url);
+    pub fn show_sent_cover(&mut self, url: String) {
+        self.playback.show_sent_cover(url);
     }
 
     /// Returns the cover art to show for a sound file.

@@ -1,4 +1,5 @@
-//! What a player knows of its media, and the subtitles around its playhead.
+//! What a player knows of its media: what the file holds, its cover, and the
+//! subtitles around the playhead.
 //!
 //! The decoder threads send a [`Report`] of each thing that they find out, and
 //! the player takes it in on the UI thread (`Contents::hear`).
@@ -10,11 +11,14 @@
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
+use gpui::RenderImage;
+use subtitles::{CueQueue, CueTiming, Showing};
+
 use super::audio::AudioSource;
+use super::cover::{Cover, Shown};
 use super::decoder::{MediaInfo, Partway, Report};
 use super::loudness::Measured;
 use super::tracks::{Track, TrackKind};
-use subtitles::{CueQueue, CueTiming, Showing};
 
 /// What is known once the media is open.
 struct Known {
@@ -43,6 +47,8 @@ pub(crate) struct Contents {
     cues_from: u64,
     /// What they show, as of the last look (`show`).
     showing: Showing,
+    /// Its cover art, of its tags or a file beside it, or sent.
+    cover: Cover,
 }
 
 impl Contents {
@@ -58,6 +64,7 @@ impl Contents {
             cues: CueQueue::default(),
             cues_from: 0,
             showing: Showing::default(),
+            cover: Cover::default(),
         }
     }
 
@@ -107,6 +114,8 @@ impl Contents {
                 }
             }
             Report::CuesOver => self.cues.clear(),
+            Report::Cover(own) => self.cover.found(own),
+            Report::SentCover(sent) => self.cover.came(sent),
         }
     }
 
@@ -248,6 +257,28 @@ impl Contents {
     /// The subtitles that show, as of the last look (`show`).
     pub(crate) fn showing(&self) -> Showing {
         self.showing.clone()
+    }
+
+    /// Its cover art, if there is some.
+    pub(crate) fn cover(&self) -> Option<&Shown> {
+        self.cover.shown()
+    }
+
+    /// Whether it's done looking for its cover art: till then, some can come.
+    /// What the file holds is known first.
+    pub(crate) fn cover_known(&self) -> bool {
+        self.cover.is_known()
+    }
+
+    /// One is sent for where it has no cover art: whether that shows isn't
+    /// known before it's here.
+    pub(crate) fn expect_sent_cover(&mut self) {
+        self.cover.sent();
+    }
+
+    /// Its cover art, taken, to let go of: it shows none any more.
+    pub(crate) fn take_cover(&mut self) -> Option<Arc<RenderImage>> {
+        Some(self.cover.take()?.image)
     }
 
     /// Add `tracks`, numbered, to those it has, in the order of their numbers:

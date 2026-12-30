@@ -21,10 +21,10 @@ use ffmpeg_next as ffmpeg;
 
 use super::cover_tag;
 use super::hooks::Hooks as _;
-use super::shared::Found;
 use super::video::VideoDecoder;
 use super::{DecodeOptions, Shared, Source, StreamInfo, open_input};
 use crate::clock::Time;
+use crate::cover::Found;
 use crate::source::is_file;
 
 /// What a cover file can be called, before its extension, the one picked
@@ -81,9 +81,9 @@ pub(super) fn show(source: &Source, shared: &Arc<Shared>, options: DecodeOptions
 
 /// Show the picture at `url` as `shared`'s cover, scaled down as `options`
 /// say, where its file turns out to have none of its own nor
-/// one beside it. Given up on once nothing plays it any more.
+/// one beside it: its player waits for it from now on (`Cover::sent`).
+/// Given up on once nothing plays it any more.
 pub(crate) fn show_sent(url: String, shared: &Arc<Shared>, options: DecodeOptions) {
-    shared.expect_sent_cover();
     let playing = Arc::downgrade(shared);
     let spawned = thread::Builder::new()
         .name("cover sent".into())

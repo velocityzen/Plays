@@ -4,6 +4,7 @@ use subtitles::captions::Kind;
 use subtitles::{Cue, CueContent, ass};
 
 use super::*;
+use crate::cover::Found;
 use crate::decoder::Shared;
 use crate::nudge::Nudge;
 
@@ -395,4 +396,43 @@ fn cues_nudge_the_windows_while_nothing_plays() {
     shared.queue_cues(Vec::new(), 0);
     assert!(nudged.now_or_never().is_none());
     assert!(!contents.hear(0.0));
+}
+
+/// A cover found, a pixel wide and `height` high.
+fn cover(height: u32) -> Found {
+    let image = RenderImage::new(vec![image::Frame::new(image::RgbaImage::new(1, height))]);
+    Found {
+        image: Arc::new(image),
+        coded: Arc::from(&b"\x89PNG\r\n\x1a\n"[..]),
+    }
+}
+
+/// Whether its cover is known, and how high the one it shows is, with all
+/// that's found out till now.
+fn cover_now(contents: &mut Contents) -> (bool, Option<i32>) {
+    contents.hear(0.0);
+    let height = (contents.cover()).map(|cover| cover.image.size(0).height.0);
+    (contents.cover_known(), height)
+}
+
+/// A cover found, or none, nudges the windows, which show it as they take it
+/// in. One sent before that's heard of shows where there's none, and not in
+/// place of the file's own.
+#[test]
+fn a_cover_shows_once_it_is_taken_in_and_one_sent_meanwhile_where_there_is_none() {
+    for found in [true, false] {
+        let nudge = Nudge::default();
+        let (shared, mut contents) = Contents::of(Shared::new(None, 1.0).nudging(nudge.clone()));
+        let nudged = nudge.listen();
+        shared.found_cover(found.then(|| cover(1)));
+        assert!(nudged.now_or_never().is_some());
+        assert!(!contents.cover_known(), "not taken in yet");
+        contents.expect_sent_cover();
+        let own = found.then_some(1);
+        assert_eq!(cover_now(&mut contents), (found, own));
+        shared.sent_cover_came(Some(cover(2)));
+        assert_eq!(cover_now(&mut contents), (true, own.or(Some(2))));
+        assert!(contents.take_cover().is_some());
+        assert_eq!(cover_now(&mut contents), (true, None));
+    }
 }

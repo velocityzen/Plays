@@ -20,7 +20,7 @@ use gpui::RenderImage;
 use subtitles::mp4::{each_box, read_span};
 
 use super::convert::convert;
-use super::shared::Found;
+use crate::cover::Found;
 use crate::picture::Look;
 
 /// The most of a picture read; a cover is a few megabytes at most.

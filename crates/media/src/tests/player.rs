@@ -2417,6 +2417,7 @@ fn a_sound_files_cover_waits_for_its_sound_to_be_queued() {
     // Played twice as fast, all of its second is decoded ahead.
     let hold = Shared::hold_sound_queued;
     let (mut player, held) = held_where(&path, Some(&mixer), 2.0, hold);
+    player.hear();
     let (queued, known) = (player.shared.queued_audio(), player.cover_known());
     held.open();
     assert!(queued > 0.9, "{queued} s queued");
@@ -3244,7 +3245,10 @@ fn a_file_is_known_before_its_cover_is_looked_for() {
         gate.open();
         assert!(known, "{test}");
         assert_eq!(looked, (0, false), "{test}: as the file is known");
-        crate::testing::until(|| player.cover_known());
+        crate::testing::until(|| {
+            player.hear();
+            player.cover_known()
+        });
         assert_eq!(player.cover().is_some(), !files.is_empty(), "{test}");
     }
 }

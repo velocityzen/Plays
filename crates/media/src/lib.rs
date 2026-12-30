@@ -84,6 +84,7 @@ mod certificates;
 pub mod chapters;
 pub mod clock;
 mod contents;
+mod cover;
 pub mod decoder;
 pub mod details;
 pub mod dovi;

@@ -10,7 +10,6 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
-use gpui::RenderImage;
 use parking_lot::{Condvar, MappedMutexGuard, Mutex, MutexGuard};
 use subtitles::Cue;
 
@@ -19,6 +18,7 @@ use super::report::Report;
 use super::{MediaInfo, Partway};
 use crate::audio::{AudioSource, Rung};
 use crate::clock::{Clock, Time, Wake};
+use crate::cover::Found;
 use crate::frame_cache::{self, CACHE_BYTES, FrameCache, Place};
 use crate::nudge::Nudge;
 use crate::picture::Picture;
@@ -161,159 +161,6 @@ impl Doorbell {
     }
 }
 
-/// A cover found: as it shows, and as its file holds it.
-pub(super) struct Found {
-    pub image: Arc<RenderImage>,
-    pub coded: Arc<[u8]>,
-}
-
-impl Found {
-    /// As it shows, for a speaker too. That may take a while, so no lock is
-    /// held for it.
-    fn shown(self) -> Shown {
-        Shown {
-            for_speakers: for_speakers(&self.image, self.coded),
-            image: self.image,
-        }
-    }
-}
-
-/// A cover that shows, and the file of it for a speaker, where one could be
-/// made.
-struct Shown {
-    image: Arc<RenderImage>,
-    for_speakers: Option<Arc<[u8]>>,
-}
-
-/// What is known of a file's cover: its own, or the one sent for where it
-/// has none (`cover_file::show_sent`).
-enum Cover {
-    /// Its file is still looked through; and where the one sent is.
-    Looking(Sent),
-    /// Its file has none, and the one sent is on its way: that shows once
-    /// it's here.
-    Waiting,
-    /// There is none, or it was taken.
-    None,
-    Shown(Shown),
-}
-
-/// Where the cover sent is while its file is looked through.
-#[derive(Default)]
-enum Sent {
-    /// None was sent, or it can't be had.
-    #[default]
-    None,
-    Coming,
-    Came(Shown),
-}
-
-impl Default for Cover {
-    fn default() -> Self {
-        Self::Looking(Sent::None)
-    }
-}
-
-impl Cover {
-    /// Its file is looked through, and has the cover `own`, if any: that
-    /// shows, unless one does already; else the one sent, once it's here.
-    fn found(self, own: Option<Shown>) -> Self {
-        match (self, own) {
-            (Self::Shown(shown), _) | (_, Some(shown)) => Self::Shown(shown),
-            (Self::Looking(Sent::Came(sent)), None) => Self::Shown(sent),
-            (Self::Looking(Sent::Coming) | Self::Waiting, None) => Self::Waiting,
-            (Self::Looking(Sent::None) | Self::None, None) => Self::None,
-        }
-    }
-
-    /// One is sent for where it has none: whether that shows isn't known
-    /// before it's here.
-    fn sent(self) -> Self {
-        match self {
-            Self::Looking(_) => Self::Looking(Sent::Coming),
-            Self::Waiting | Self::None => Self::Waiting,
-            Self::Shown(shown) => Self::Shown(shown),
-        }
-    }
-
-    /// The one sent is here, or can't be had: it shows if it's waited for,
-    /// else is kept till its file is looked through.
-    fn came(self, sent: Option<Shown>) -> Self {
-        match self {
-            Self::Looking(Sent::Coming) => Self::Looking(sent.map_or(Sent::None, Sent::Came)),
-            Self::Waiting => sent.map_or(Self::None, Self::Shown),
-            other => other,
-        }
-    }
-
-    /// Whether what shows, if anything, is there: no other is to come.
-    fn is_known(&self) -> bool {
-        matches!(self, Self::None | Self::Shown(_))
-    }
-
-    /// The one that shows.
-    fn shown(&self) -> Option<&Shown> {
-        match self {
-            Self::Shown(shown) => Some(shown),
-            Self::Looking(_) | Self::Waiting | Self::None => None,
-        }
-    }
-
-    /// The one that shows, taken: none is left.
-    fn take(&mut self) -> Option<Shown> {
-        match std::mem::take(self) {
-            Self::Shown(shown) => {
-                *self = Self::None;
-                Some(shown)
-            }
-            other => {
-                *self = other;
-                None
-            }
-        }
-    }
-}
-
-/// The most of a cover a speaker is sent as its file holds it, in bytes:
-/// sending one holds the sound up, and Apple's senders send a JPEG of 600
-/// pixels a side, of about 200 kB.
-const MAX_SPEAKER: usize = 512 * 1024;
-
-/// The longest side of a cover made smaller for a speaker, in pixels.
-const SPEAKER_SIDE: u32 = 600;
-
-/// A cover for a speaker: `coded`, as its file holds it, if that's a JPEG
-/// or a PNG of at most `MAX_SPEAKER` bytes; else `image`, as it shows, as
-/// a JPEG of at most `SPEAKER_SIDE` pixels a side.
-fn for_speakers(image: &RenderImage, coded: Arc<[u8]>) -> Option<Arc<[u8]>> {
-    let shown = coded.starts_with(&[0xff, 0xd8, 0xff]) || coded.starts_with(b"\x89PNG\r\n\x1a\n");
-    if shown && coded.len() <= MAX_SPEAKER {
-        return Some(coded);
-    }
-    let size = image.size(0);
-    let width = u32::try_from(size.width.0).ok()?;
-    let height = u32::try_from(size.height.0).ok()?;
-    // gpui's images are BGRA.
-    let rgb = (image.as_bytes(0)?.as_chunks::<4>().0.iter())
-        .flat_map(|[blue, green, red, _]| [*red, *green, *blue])
-        .collect();
-    let rgb = image::RgbImage::from_raw(width, height, rgb)?;
-    let scale = (f64::from(SPEAKER_SIDE) / f64::from(width.max(height))).min(1.0);
-    let side = |pixels: u32| ((f64::from(pixels) * scale).round() as u32).max(1);
-    let small = image::imageops::thumbnail(&rgb, side(width), side(height));
-    let mut jpeg = Vec::new();
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 85)
-        .encode(
-            &small,
-            small.width(),
-            small.height(),
-            image::ExtendedColorType::Rgb8,
-        )
-        .inspect_err(|err| log::warn!("cover art for a speaker: {err}"))
-        .ok()?;
-    Some(jpeg.into())
-}
-
 /// The state that the UI thread and the decoder threads of one player share.
 pub struct Shared {
     clock: Arc<Clock>,
@@ -326,8 +173,6 @@ pub struct Shared {
     error: OnceLock<String>,
     video: Mutex<VideoQueue>,
     audio: Option<Arc<AudioSource>>,
-    /// Its cover art, of its tags or a file beside it, or sent.
-    cover: Mutex<Cover>,
     /// Subtitle cues decoded ahead of the playhead.
     /// Set to the current serial once every frame and sample for it has been queued.
     eof_serial: AtomicU64,
@@ -442,7 +287,6 @@ impl Shared {
             error: OnceLock::new(),
             video: Mutex::new(VideoQueue::default()),
             audio,
-            cover: Mutex::default(),
             eof_serial: AtomicU64::new(0),
             video_ended: AtomicU64::new(0),
             audio_ended: AtomicU64::new(0),
@@ -684,6 +528,17 @@ impl Shared {
         self.report(Report::Found(tracks));
     }
 
+    /// Say it's done looking for the cover art of its file: `cover` is the one
+    /// found, if any.
+    pub(crate) fn found_cover(&self, cover: Option<Found>) {
+        self.report(Report::Cover(cover.map(Found::shown)));
+    }
+
+    /// Say the cover sent for it is here, or, with none, that it can't be had.
+    pub(crate) fn sent_cover_came(&self, cover: Option<Found>) {
+        self.report(Report::SentCover(cover.map(Found::shown)));
+    }
+
     /// Say the subtitles it opens with are picked.
     pub(crate) fn settle_subtitles(&self) {
         self.report(Report::SubtitlesSettled);
@@ -843,62 +698,6 @@ impl Shared {
                 0.0
             }
         })
-    }
-
-    /// Returns the cover art, if there is one.
-    pub fn cover(&self) -> Option<Arc<RenderImage>> {
-        let cover = self.cover.lock();
-        cover.shown().map(|shown| shown.image.clone())
-    }
-
-    /// Returns `true` if the search for cover art is finished. Until then, a
-    /// cover can still appear. The search starts after [`info`](Self::info) is
-    /// known, so the information is always there when this is `true`.
-    pub fn cover_known(&self) -> bool {
-        self.cover.lock().is_known()
-    }
-
-    /// Returns the cover art as a small JPEG or PNG file, for a speaker or a
-    /// cast device.
-    pub fn speaker_cover(&self) -> Option<Arc<[u8]>> {
-        self.cover.lock().shown()?.for_speakers.clone()
-    }
-
-    /// Done looking for its cover art: show `cover`, the one found, if
-    /// any, unless some shows already; else the one sent for it, once
-    /// that's here.
-    pub(super) fn found_cover(&self, cover: Option<Found>) {
-        let own = cover.filter(|_| self.cover().is_none()).map(Found::shown);
-        self.turn_cover(|cover| cover.found(own));
-    }
-
-    /// One is sent for where it has no cover art: whether that shows isn't
-    /// known before it's here.
-    pub(super) fn expect_sent_cover(&self) {
-        self.turn_cover(Cover::sent);
-    }
-
-    /// The one sent is here, or can't be had: it shows if it's waited for,
-    /// else is kept till its file has been looked through.
-    pub(super) fn sent_cover_came(&self, cover: Option<Found>) {
-        let sent = cover.filter(|_| self.cover().is_none()).map(Found::shown);
-        self.turn_cover(|cover| cover.came(sent));
-    }
-
-    /// Have what's known of its cover be what `turn` makes of it.
-    fn turn_cover(&self, turn: impl FnOnce(Cover) -> Cover) {
-        let mut cover = self.cover.lock();
-        *cover = turn(std::mem::take(&mut *cover));
-        let known = cover.is_known();
-        drop(cover);
-        if known {
-            changed();
-        }
-    }
-
-    /// Removes the cover art and returns it, so that the caller can free it.
-    pub fn take_cover(&self) -> Option<Arc<RenderImage>> {
-        self.cover.lock().take().map(|shown| shown.image)
     }
 
     /// Returns `true` if all frames and all sound for the current seek are

@@ -656,7 +656,7 @@ impl Player {
     /// Returns the cover art, or `None` if there is none or it was not found
     /// yet.
     pub fn cover(&self) -> Option<Arc<RenderImage>> {
-        self.shared.cover()
+        self.contents.cover().map(|cover| cover.image.clone())
     }
 
     /// Returns the cover art as a JPEG or PNG file, for a speaker or a cast
@@ -665,13 +665,14 @@ impl Player {
     /// This is the file from the media if it is a JPEG or PNG of at most 512
     /// KiB. Otherwise it is a JPEG with sides of at most 600 pixels.
     pub fn speaker_cover(&self) -> Option<Arc<[u8]>> {
-        self.shared.speaker_cover()
+        self.contents.cover()?.for_speakers.clone()
     }
 
     /// Downloads the picture at `url` in the background, and shows it as the
     /// cover. The player ignores it if the file has cover art of its own, or a
     /// cover file next to it.
-    pub fn show_sent_cover(&self, url: String) {
+    pub fn show_sent_cover(&mut self, url: String) {
+        self.contents.expect_sent_cover();
         decoder::cover_file::show_sent(url, &self.shared, self.decoding.clone());
     }
 
@@ -680,7 +681,7 @@ impl Player {
     /// [`info`](Self::info) is known, so the information is always there when
     /// this is `true`.
     pub fn cover_known(&self) -> bool {
-        self.shared.cover_known()
+        self.contents.cover_known()
     }
 
     /// Returns `true` if the player is set to play and has not failed. It can
@@ -1822,7 +1823,7 @@ impl Player {
     /// Removes the cover art from the player and returns it, so that you can
     /// release it.
     pub fn take_cover(&mut self) -> Option<Arc<RenderImage>> {
-        self.shared.take_cover()
+        self.contents.take_cover()
     }
 
     /// Removes every picture that was possibly drawn, the cover art too, and
@@ -1834,7 +1835,7 @@ impl Player {
             .chain(on_screen.retired.take())
             .collect();
         drop(on_screen);
-        pictures.extend(self.shared.take_cover().map(Picture::Image));
+        pictures.extend(self.contents.take_cover().map(Picture::Image));
         pictures
     }
 }
