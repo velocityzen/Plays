@@ -19,7 +19,6 @@ use subtitles::Showing;
 
 use crate::badge::badge;
 use crate::menus::{Item, Menu, Pick};
-use crate::reload::Stop;
 
 /// How long Quick Look shows its own spinner at most. The preview then shows,
 /// and continues to open the file.
@@ -64,6 +63,16 @@ pub struct Shown {
     pub tone: ToneMapping,
     pub framing: Framing,
     pub feed: Arc<PlayerFeed>,
+}
+
+/// Where a preview was when it closed.
+#[derive(Debug)]
+pub struct Stop {
+    /// The position in seconds.
+    pub position: f64,
+    pub is_playing: bool,
+    /// The tracks and the speed.
+    pub picks: Vec<Pick>,
 }
 
 /// A file that plays in a preview.
@@ -180,17 +189,10 @@ impl Preview {
         }
     }
 
-    /// The present choices in all menus.
-    fn picks(&self) -> Vec<Pick> {
-        let items = Menu::ALL.into_iter().flat_map(|menu| self.items(menu));
-        items
-            .filter(|item| item.is_picked)
-            .map(|item| item.pick)
-            .collect()
-    }
-
     /// Returns where the preview is now, and what the user picked.
     pub fn stop(&self) -> Stop {
+        let items = Menu::ALL.into_iter().flat_map(|menu| self.items(menu));
+        let picked = items.filter(|item| item.is_picked);
         Stop {
             // After its end, it starts again.
             position: match self.player.has_played_out() {
@@ -198,18 +200,15 @@ impl Preview {
                 false => self.position(),
             },
             is_playing: self.is_playing(),
-            picks: self.picks(),
+            picks: picked.map(|item| item.pick).collect(),
         }
     }
 
     /// Continues where another preview of the file was at `stop`. It does not
-    /// play yet. The choices that the file does not have any more are left out.
+    /// play yet.
     pub fn continue_from(&mut self, stop: &Stop) {
         for &pick in &stop.picks {
-            let mut items = Menu::ALL.into_iter().flat_map(|menu| self.items(menu));
-            if items.any(|item| item.pick == pick && !item.is_picked) {
-                self.pick(pick);
-            }
+            self.pick(pick);
         }
         self.seek(stop.position);
     }

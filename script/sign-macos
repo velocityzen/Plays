@@ -56,15 +56,10 @@ if [ "${target##*.}" = app ]; then
         codesign --force --options runtime --timestamp --sign "$identity" \
             --entitlements "$work/entitlements.plist" ${keychain[@]+"${keychain[@]}"} "$preview"
     done
-    importer=$target/Contents/Library/Spotlight/Plays.mdimporter
-    if [ -d "$importer" ]; then
+    for code in "$target"/Contents/{Library/Spotlight/*.mdimporter,Frameworks/*.dylib}; do
+        [ -e "$code" ] || continue
         codesign --force --options runtime --timestamp --sign "$identity" \
-            ${keychain[@]+"${keychain[@]}"} "$importer"
-    fi
-    for library in "$target"/Contents/Frameworks/*.dylib; do
-        [ -f "$library" ] || continue
-        codesign --force --options runtime --timestamp --sign "$identity" \
-            ${keychain[@]+"${keychain[@]}"} "$library"
+            ${keychain[@]+"${keychain[@]}"} "$code"
     done
     codesign --force --options runtime --timestamp --sign "$identity" \
         ${keychain[@]+"${keychain[@]}"} "$target"

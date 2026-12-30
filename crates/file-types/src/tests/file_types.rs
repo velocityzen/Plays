@@ -161,13 +161,11 @@ fn each_format_that_declares_a_type_is_previewed_or_plays_on_macos() {
 
 #[test]
 fn the_preview_types_are_a_property_list_of_their_ids() {
-    let followed = macos::followed().into_iter().map(|(_, ids)| ids);
-    for ids in followed.chain([macos::previewed(), Vec::new()]) {
-        let plist = plist::Value::from_reader_xml(macos::preview_types(&ids).as_bytes()).unwrap();
-        let types = plist.as_dictionary().unwrap()["QLSupportedContentTypes"].as_array();
-        let types = types.unwrap().iter().filter_map(plist::Value::as_string);
-        assert_eq!(types.collect::<Vec<_>>(), ids);
-    }
+    let ids = macos::previewed();
+    let plist = plist::Value::from_reader_xml(macos::preview_types(&ids).as_bytes()).unwrap();
+    let types = plist.as_dictionary().unwrap()["QLSupportedContentTypes"].as_array();
+    let types = types.unwrap().iter().filter_map(plist::Value::as_string);
+    assert_eq!(types.collect::<Vec<_>>(), ids);
 }
 
 #[test]

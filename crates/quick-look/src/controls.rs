@@ -57,11 +57,6 @@ pub enum Move {
 }
 
 impl Place {
-    /// Returns `true` if the user can see the preview.
-    pub fn is_shown(self) -> bool {
-        matches!(self, Self::Shown | Self::Panel)
-    }
-
     /// Returns the place of a preview whose window has the level `level` now,
     /// and how it moved there.
     pub fn at_level(self, level: isize) -> (Self, Option<Move>) {

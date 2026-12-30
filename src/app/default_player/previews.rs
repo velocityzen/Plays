@@ -21,13 +21,6 @@ use crate::files;
 /// The file with the state that Plays gave each extension last.
 pub const FILE: &str = "previews.json";
 
-/// The identifier of the extension for each format, without the file extension
-/// of the format. `script/bundle-macos` has it too, and the name of its folder.
-const ID: &str = "com.2dubs.plays.preview";
-
-/// Whether each extension is on, by the file extension of its format.
-type Switched = BTreeMap<String, bool>;
-
 /// The tool `pluginkit`, which macOS has for extensions.
 pub struct PluginKit {
     pub program: PathBuf,
@@ -43,11 +36,9 @@ impl PluginKit {
     /// Returns the reason if the extension is not as `on` says afterwards.
     pub fn switch(&self, format: &Format, on: bool) -> Result<(), String> {
         let extension = format.extension();
+        // As script/bundle-macos names them.
         let path = (self.extensions).join(format!("PlaysPreview-{extension}.appex"));
-        if !path.is_dir() {
-            return Err("the app does not have it".to_owned());
-        }
-        let id = format!("{ID}.{extension}");
+        let id = format!("com.2dubs.plays.preview.{extension}");
         // macOS ignores a switch of an extension that it does not know yet, as
         // after an update of Plays.
         self.run(&["-a".as_ref(), path.as_os_str()])?;
@@ -90,7 +81,8 @@ pub fn follow(
     /// Settings can ask for it while the start of the app still does.
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
     let _one = ONE_AT_A_TIME.lock();
-    let mut switched: Switched = files::read_json(path);
+    // By the file extension of the format.
+    let mut switched: BTreeMap<String, bool> = files::read_json(path);
     let before = switched.clone();
     for (format, _) in macos::followed() {
         let (extension, on) = (format.extension(), plays(format));

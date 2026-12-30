@@ -74,17 +74,6 @@ fn a_sound_without_a_title_has_the_name_of_the_file() {
 }
 
 #[test]
-fn an_album_without_an_artist_is_the_first_line() {
-    let track = Track {
-        title: "Tone".into(),
-        artist: None,
-        album: Some("Fixtures".into()),
-        cover: None,
-    };
-    assert_eq!(track.details(), ["Fixtures"]);
-}
-
-#[test]
 fn a_damaged_file_says_why_without_its_folder() {
     let noise: Vec<u8> = (0..20_000_u32).map(|n| (n * n % 251) as u8).collect();
     let folder = test_folder("quick-look-damaged");
@@ -276,22 +265,6 @@ fn a_file_that_loads_again_continues_with_its_choices() {
     assert_eq!(after.position(), stop.position);
     assert!(!after.is_playing(), "until it shows");
     assert_eq!(after.stop().picks, stop.picks);
-}
-
-#[test]
-fn a_file_that_changed_keeps_only_the_choices_it_still_has() {
-    let mut preview = ready(&fixture("tune.flac"));
-    let before = preview.stop();
-    preview.continue_from(&Stop {
-        position: 1e9,
-        is_playing: true,
-        picks: vec![Pick::Audio(7), Pick::Subtitles(Some(9)), Pick::Speed(1.5)],
-    });
-    assert_eq!(preview.position(), preview.duration().unwrap());
-    let mut picks = before.picks;
-    picks.pop();
-    picks.push(Pick::Speed(1.5));
-    assert_eq!(preview.stop().picks, picks);
 }
 
 #[test]

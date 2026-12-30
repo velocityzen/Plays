@@ -4,8 +4,14 @@
 //! `preparePreviewOfFileAtURL:completionHandler:`. It shows a spinner until
 //! the controller calls the completion handler.
 //!
-//! If Quick Look loads a file again, it creates another controller for it. That
-//! one takes over from the one before it, see `reload`.
+//! Finder loads a preview again when the file changes, also if only an attribute
+//! of it does, as just after the user opened it. Quick Look then prepares a
+//! second controller for the file while the first one still shows. It closes the
+//! first one, and shows the second one, which continues where the first one
+//! stopped.
+//!
+//! If the user closes the panel and opens it again, Quick Look closes the first
+//! controller before it prepares the second one. The file then starts again.
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -30,8 +36,7 @@ use crate::controls::{Move, Place, plays_by_itself};
 use crate::layout::wanted_size;
 use crate::menus::{Menu, Pick};
 use crate::popup;
-use crate::preview::{Content, Preview};
-use crate::reload::Start;
+use crate::preview::{Content, Preview, Stop};
 use crate::sound::Sound;
 use crate::view::{Actions, PreviewView};
 use crate::volume;
@@ -92,8 +97,9 @@ pub struct Ivars {
     preview: RefCell<Option<Playing>>,
     timer: RefCell<Option<Retained<NSTimer>>>,
     place: Cell<Place>,
-    /// How it starts when it shows.
-    start: RefCell<Start>,
+    /// Where the controller before it stopped, if Quick Look loaded the file
+    /// again.
+    stop: RefCell<Option<Stop>>,
     /// The controller that Quick Look prepared for the same file since.
     next: RefCell<Weak<PreviewController>>,
     /// The open menu, and what each of its items changes.
@@ -278,19 +284,16 @@ impl PreviewController {
         };
         if ptr::eq(&*before, self)
             || before.ivars().file != self.ivars().file
-            || !before.ivars().place.get().is_shown()
+            || !matches!(before.ivars().place.get(), Place::Shown | Place::Panel)
         {
             return;
         }
-        let position = (before.ivars().preview.borrow().as_ref())
-            .map(|playing| playing.preview.stop().position);
-        let Some(position) = position else {
-            return;
-        };
         before.ivars().next.replace(Weak::from(self));
         // Its first picture is near the last one of the other.
-        if let Some(playing) = self.ivars().preview.borrow_mut().as_mut() {
-            playing.preview.seek(position);
+        if let Some(before) = before.ivars().preview.borrow().as_ref()
+            && let Some(playing) = self.ivars().preview.borrow_mut().as_mut()
+        {
+            playing.preview.seek(before.preview.stop().position);
         }
     }
 
@@ -303,21 +306,20 @@ impl PreviewController {
         if let Some(playing) = self.ivars().preview.borrow().as_ref()
             && next.ivars().place.get() == Place::Away
         {
-            let stop = playing.preview.stop();
-            next.ivars().start.replace(Start::From(stop));
+            next.ivars().stop.replace(Some(playing.preview.stop()));
         }
     }
 
-    /// Starts the preview at the place where it shows now. `by_itself` says
-    /// whether a new preview plays there.
-    fn begin(&self, by_itself: bool) {
-        let start = self.ivars().start.take();
-        if let Start::From(stop) = &start
+    /// Starts the preview at the place where it shows now, as the controller
+    /// before it stopped, if there is one.
+    fn begin(&self) {
+        let stop = self.ivars().stop.take();
+        if let Some(stop) = &stop
             && let Some(playing) = self.ivars().preview.borrow_mut().as_mut()
         {
             playing.preview.continue_from(stop);
         }
-        if start.plays(by_itself) {
+        if stop.map_or_else(|| self.plays_by_itself(), |stop| stop.is_playing) {
             self.play();
         }
     }
@@ -351,7 +353,7 @@ impl PreviewController {
         }
         self.start_ticking();
         if !self.plays_by_itself() {
-            self.begin(false);
+            self.begin();
         }
     }
 
@@ -362,7 +364,7 @@ impl PreviewController {
         let (place, moved) = self.ivars().place.get().at_level(level);
         self.ivars().place.set(place);
         match moved {
-            Some(Move::In) if self.plays_by_itself() => self.begin(true),
+            Some(Move::In) if self.plays_by_itself() => self.begin(),
             Some(Move::Out) => {
                 self.close_menu();
                 // It can leave the panel just before it closes.

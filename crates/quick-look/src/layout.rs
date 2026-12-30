@@ -105,10 +105,7 @@ impl Places {
             return Self {
                 cover: CGRect::ZERO,
                 title: row(top, TITLE_HEIGHT),
-                lines: [
-                    row(top + TITLE_HEIGHT, REASON_HEIGHT),
-                    row(top + height, 0.0),
-                ],
+                lines: [row(top + TITLE_HEIGHT, REASON_HEIGHT), CGRect::ZERO],
                 controls,
             };
         }

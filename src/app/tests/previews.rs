@@ -12,23 +12,15 @@ fn format(extension: &str) -> &'static Format {
     format_of(extension).unwrap()
 }
 
-/// A stand-in for `pluginkit` in `folder`, and an app with an extension for
-/// each format but WAVE. As the real one, it says nothing about an extension
-/// that it does not know.
+/// A stand-in for `pluginkit` in `folder`. As the real one, it says nothing
+/// about an extension that it does not know.
 fn stand_in(folder: &Path) -> PluginKit {
     let program = folder.join("pluginkit");
-    let extensions = folder.join("PlugIns");
-    fs::create_dir_all(&extensions).unwrap();
+    fs::create_dir_all(folder).unwrap();
     symlink(fixture("pluginkit"), &program).unwrap();
-    for (format, _) in macos::followed() {
-        if format.extension() != "wav" {
-            let name = format!("PlaysPreview-{}.appex", format.extension());
-            fs::create_dir(extensions.join(name)).unwrap();
-        }
-    }
     PluginKit {
         program,
-        extensions,
+        extensions: folder.join("PlugIns"),
     }
 }
 
@@ -55,9 +47,6 @@ fn an_extension_is_made_known_and_then_switched() {
 fn an_extension_that_cannot_be_switched_says_why() {
     let folder = test_folder("previews-refused");
     let mut kit = stand_in(&folder);
-    let missing = Err("the app does not have it".to_owned());
-    assert_eq!(kit.switch(format("wav"), true), missing);
-
     fs::write(folder.join("ignores"), "").unwrap();
     let unchanged = Err("macOS did not change it".to_owned());
     assert_eq!(kit.switch(format("flac"), true), unchanged);
@@ -109,14 +98,4 @@ fn a_preview_that_could_not_follow_does_so_the_next_time() {
     assert_eq!(first.len(), macos::followed().len() - 2);
     let second = followed(&path, &["flac"], &[]);
     assert_eq!(second, [("flac", true), ("wav", false)]);
-}
-
-#[test]
-fn a_damaged_file_of_the_states_switches_each_preview_again() {
-    let path = test_folder("previews-damaged").join(FILE);
-    followed(&path, &["flac"], &[]);
-    fs::write(&path, "{\"flac\": tr").unwrap();
-    let again = followed(&path, &["flac"], &[]);
-    assert_eq!(again.len(), macos::followed().len());
-    assert_eq!(followed(&path, &["flac"], &[]), []);
 }

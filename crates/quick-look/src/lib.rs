@@ -12,34 +12,22 @@
 //! macOS runs an extension in a sandbox. It can only read the previewed file,
 //! and it has no access to the settings and the data of Plays.
 
-#[cfg(target_os = "macos")]
+#![cfg(target_os = "macos")]
+
 mod badge;
-#[cfg(target_os = "macos")]
 #[path = "controller+macos.rs"]
 mod controller;
-#[cfg(target_os = "macos")]
 mod controls;
-#[cfg(target_os = "macos")]
 mod layout;
-#[cfg(target_os = "macos")]
 mod menus;
-#[cfg(target_os = "macos")]
 #[path = "overlay+macos.rs"]
 mod overlay;
-#[cfg(target_os = "macos")]
 #[path = "panel+macos.rs"]
 mod panel;
-#[cfg(target_os = "macos")]
 #[path = "popup+macos.rs"]
 mod popup;
-#[cfg(target_os = "macos")]
 mod preview;
-#[cfg(target_os = "macos")]
-mod reload;
-#[cfg(target_os = "macos")]
 mod sound;
-#[cfg(target_os = "macos")]
 #[path = "view+macos.rs"]
 mod view;
-#[cfg(target_os = "macos")]
 mod volume;
