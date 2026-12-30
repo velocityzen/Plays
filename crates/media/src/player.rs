@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use gpui::RenderImage;
 use parking_lot::Mutex;
-use subtitles::Showing;
+use subtitles::{CueTiming, Showing};
 
 use super::audio::Mixer;
 use super::certificates::Certificates;
@@ -516,7 +516,12 @@ impl Player {
     /// [`tick`](Self::tick) does this too, but does not say whether there was
     /// something. The decoder threads send a [`Nudge`] each time.
     pub fn hear(&mut self) -> bool {
-        self.contents.hear()
+        self.contents.hear(self.shared.clock().now())
+    }
+
+    /// Look which subtitles show now.
+    fn show_cues(&mut self) {
+        self.contents.show(self.shared.clock().now());
     }
 
     /// Returns what the source contains, or `None` if it is not known yet.
@@ -1085,9 +1090,12 @@ impl Player {
         } else {
             self.start_buffering(false);
         }
+        // Those decoded till now, of the time before it, too.
+        self.hear();
         let from = self.shared.clock().now();
-        self.shared.subtitles().seeked(from, time);
+        self.contents.seeked(from, time);
         self.shared.clock().set(time);
+        self.show_cues();
         let sent = match kept {
             Some((_, found)) => {
                 let now = self.shared.time().now();
@@ -1178,7 +1186,9 @@ impl Player {
         };
         let serial = self.shared.new_serial();
         self.start_buffering(false);
-        self.shared.subtitles().clear();
+        self.hear();
+        self.contents.clear_cues();
+        self.show_cues();
         let time = self.position();
         self.send(Command::Seek {
             time,
@@ -1230,7 +1240,7 @@ impl Player {
         };
         self.send(Command::Select { kind, index, pick });
         if index.is_none() {
-            self.shared.subtitles().clear();
+            self.show_cues();
         } else if kind != TrackKind::Subtitle && !self.is_live() {
             // Subtitles start with the packets kept of them, so the picture
             // plays on; the others start at the playhead. Live streams can't
@@ -1272,10 +1282,7 @@ impl Player {
             return false;
         };
         self.send(Command::Forced { alone, pick });
-        // Those showing may not be forced; forced ones still show whole.
-        if alone {
-            self.shared.subtitles().clear();
-        }
+        self.show_cues();
         true
     }
 
@@ -1324,10 +1331,10 @@ impl Player {
             .then(|| audio.previous_serial.load(Ordering::Relaxed))
     }
 
-    /// Returns the subtitles to show now.
+    /// Returns the subtitles to show since the last [`tick`](Self::tick), or
+    /// since a later change, such as a seek or another delay.
     pub fn subtitles(&self) -> Showing {
-        let now = self.shared.clock().now();
-        self.shared.subtitles().showing(now)
+        self.contents.showing()
     }
 
     /// Skips forward by a number of seconds, or back if it is negative.
@@ -1422,14 +1429,23 @@ impl Player {
     /// Returns the delay of the subtitles in seconds. A negative value means
     /// that they show earlier.
     pub fn subtitle_delay(&self) -> f64 {
-        self.shared.subtitles().delay
+        self.contents.timing().delay
     }
 
     /// Sets the delay of the subtitles. With a negative delay, they show
     /// earlier. The delay is limited to [`MAX_SUBTITLE_DELAY`] in both
     /// directions.
     pub fn set_subtitle_delay(&mut self, Seconds(delay): Seconds) {
-        self.shared.subtitles().delay = delay.clamp(-MAX_SUBTITLE_DELAY, MAX_SUBTITLE_DELAY);
+        let mut timing = self.contents.timing();
+        timing.delay = delay.clamp(-MAX_SUBTITLE_DELAY, MAX_SUBTITLE_DELAY);
+        self.time_subtitles(timing);
+    }
+
+    /// Have the subtitles show at the times `timing` says.
+    fn time_subtitles(&mut self, timing: CueTiming) {
+        self.contents.set_timing(timing);
+        self.show_cues();
+        self.send(Command::Timing(timing));
     }
 
     /// Returns the factor for the times of the subtitles.
@@ -1442,7 +1458,9 @@ impl Player {
     pub fn set_subtitle_speed(&mut self, speed: Speed) {
         let whole = |speed: Speed| speed != Speed::AsTimed;
         let was = std::mem::replace(&mut self.subtitle_speed, speed);
-        self.shared.subtitles().set_speed(speed.ratio());
+        let mut timing = self.contents.timing();
+        timing.set_speed(speed.ratio());
+        self.time_subtitles(timing);
         if whole(was) != whole(speed) {
             let pick = self.contents.select_whole();
             self.send(Command::Whole {
@@ -1583,6 +1601,13 @@ impl Player {
     /// waited, and stops or loops at the end.
     pub fn tick(&mut self) -> Tick {
         self.hear();
+        let tick = self.go_on();
+        self.show_cues();
+        tick
+    }
+
+    /// Go on to now, with all its decoder threads found out taken in (`tick`).
+    fn go_on(&mut self) -> Tick {
         let mut tick = Tick::default();
         let Some(info) = self.info() else {
             // Still opening, unless it failed.

@@ -73,7 +73,7 @@ use ::decoders::pool::Pool;
 use anyhow::{Result, bail};
 use ffmpeg::{Rational, codec, media};
 use ffmpeg_next as ffmpeg;
-use subtitles::Cue;
+use subtitles::CueTiming;
 use subtitles::captions::Cea708;
 
 pub use convert::output_size;
@@ -187,6 +187,11 @@ pub enum Command {
         /// the next number.
         pick: u64,
     },
+    /// Show the subtitles at other times.
+    ///
+    /// The thread decodes the cues of a separate file shortly before they show,
+    /// so it must know the delay and the speed.
+    Timing(CueTiming),
     /// Open the video decoder again after it was closed during a long pause.
     ///
     /// The player sends this before it plays or steps, so that playback
@@ -774,11 +779,13 @@ fn decode_until_stopped(
         let Some(Received {
             seek,
             selects,
+            timing,
             wake,
         }) = receive(commands)
         else {
             return;
         };
+        decoders.timing = timing.unwrap_or(decoders.timing);
         let told = seek.is_some() || !selects.is_empty() || wake;
         // Resting, it's woken by a seek, which decodes from where it goes;
         // else to play on from the frames queued.
@@ -985,6 +992,8 @@ struct Received {
     seek: Option<(f64, u64, SeekMode)>,
     /// Each pick, in turn.
     selects: Vec<Select>,
+    /// When the subtitles show from now on (`Command::Timing`).
+    timing: Option<CueTiming>,
     /// Whether to wake where it rests (`Command::Wake`).
     wake: bool,
 }
@@ -1004,6 +1013,7 @@ enum Select {
 fn receive(commands: &Receiver<Command>) -> Option<Received> {
     let mut seek = None;
     let mut selects = Vec::new();
+    let mut timing = None;
     let mut wake = false;
     let first = match commands.try_recv() {
         Ok(command) => Some(command),
@@ -1021,6 +1031,7 @@ fn receive(commands: &Receiver<Command>) -> Option<Received> {
                 Command::Forced { alone, pick } => selects.push(Select::Forced(alone, pick)),
                 Command::Whole { whole, pick } => selects.push(Select::Whole(whole, pick)),
                 Command::Add { tracks } => selects.push(Select::Add(tracks)),
+                Command::Timing(times) => timing = Some(times),
                 Command::Wake => wake = true,
             }
             command = match commands.try_recv() {
@@ -1033,6 +1044,7 @@ fn receive(commands: &Receiver<Command>) -> Option<Received> {
     Some(Received {
         seek,
         selects,
+        timing,
         wake,
     })
 }
@@ -1075,8 +1087,7 @@ fn seek_to(
             serial,
             mode,
         });
-        let cue_time = shared.subtitles().cue_time(time);
-        decoders.reset(cue_time);
+        decoders.reset(time);
         session.settled = false;
     }
     if let Some(sound) = &decoders.sound_file
@@ -1142,9 +1153,7 @@ fn settle(session: &mut Session, decoders: &mut Decoders, demuxer: &Demuxer) {
             log::debug!("{name}: skipped to the keyframe at {time:.2}s");
             session.seek_target = Some(time);
             shared.set_landed(session.serial, time);
-            if let Some(file) = &mut decoders.subtitle_file {
-                file.seek(shared.subtitles().cue_time(time));
-            }
+            decoders.seek_subtitles(time);
             // A sound file's sound goes from there too.
             if let Some(sound) = &decoders.sound_file {
                 sound.seek(time, session.serial, SeekMode::Exact);
@@ -1212,7 +1221,7 @@ fn decode_video(session: &mut Session, decoders: &mut Decoders, demuxer: &Demuxe
                     let decoder = decoders.subtitle.as_mut();
                     let mut decoded = Vec::new();
                     captions.finish(decoder, session.start_offset(), |cue| decoded.push(cue));
-                    queue_cues(decoded, session);
+                    shared.queue_cues(decoded, decoders.subtitle_pick);
                 }
                 progressed = true;
             }
@@ -1341,7 +1350,7 @@ fn read_captions(packet: &ffmpeg::Packet, decoders: &mut Decoders, session: &Ses
     captions.read(packet, decoder, session.start_offset(), |cue| {
         decoded.push(cue)
     });
-    queue_cues(decoded, session);
+    (session.shared).queue_cues(decoded, decoders.subtitle_pick);
     if !session.captions_wait {
         list_captions(decoders, session);
     }
@@ -1421,7 +1430,7 @@ fn decode_subtitles(session: &Session, decoders: &mut Decoders, demuxer: &Demuxe
         match &mut decoders.subtitle_file {
             Some(file) => {
                 let now = shared.clock().now();
-                let until = shared.subtitles().cue_time(now) + SUBTITLE_FILE_AHEAD;
+                let until = decoders.timing.cue_time(now) + SUBTITLE_FILE_AHEAD;
                 // A file's times start with the video's; the video's own,
                 // read whole, where the media starts in it.
                 let start = file.start();
@@ -1437,18 +1446,10 @@ fn decode_subtitles(session: &Session, decoders: &mut Decoders, demuxer: &Demuxe
                 }
             }
         }
-        queue_cues(decoded, session);
+        // Those over before a seek's target are kept too, for going back.
+        shared.queue_cues(decoded, decoders.subtitle_pick);
     }
     progressed
-}
-
-/// Add cues decoded at once to those around the playhead. Those over
-/// before a seek's target are kept too, for going back.
-fn queue_cues(cues: Vec<Cue>, session: &Session) {
-    if !cues.is_empty() {
-        let now = session.shared.clock().now();
-        session.shared.subtitles().queue(now, cues);
-    }
 }
 
 fn rational(r: Rational) -> Option<f64> {

@@ -16,7 +16,7 @@ impl Contents {
 
     /// What its file holds, with all the decoder threads found out till now.
     pub(crate) fn info_now(&mut self) -> Arc<MediaInfo> {
-        self.hear();
+        self.hear(0.0);
         self.info().expect("its file is open").clone()
     }
 }

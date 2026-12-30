@@ -2977,6 +2977,32 @@ fn delays_subtitles_against_the_picture() {
     assert_eq!(subtitles_at(&mut player, 1.5, &[]), none);
 }
 
+/// Paused, with a subtitle file's cues decoded only up to a little ahead: a
+/// delay that has one further ahead show now shows it, with no seek.
+#[test]
+fn a_delay_shows_cues_further_ahead_while_paused() {
+    let clip = crate::testing::fixture("clip.mp4");
+    let srt = "1\n00:01:00,000 --> 00:01:01,000\nA minute on\n";
+    let path = in_own_folder(&clip, "delay-ahead", &[("clip.srt", srt)]);
+    let mut player = Player::open(Source::File(path), None, options(false, false));
+    until(|| {
+        player.tick();
+        player.frame_pts().is_some() && player.subtitles_settled()
+    });
+    assert_eq!(subtitles_at(&mut player, 0.5, &[]), Vec::<String>::new());
+    let serial = player.serial();
+    player.set_subtitle_delay(Seconds(-60.0));
+    until(|| {
+        player.tick();
+        !player.subtitles().is_empty()
+    });
+    assert_eq!(player.subtitles()[0].texts[0].text, "A minute on");
+    // Moved on again, it goes at once.
+    player.set_subtitle_delay(Seconds(0.0));
+    assert!(player.subtitles().is_empty());
+    assert_eq!(player.serial(), serial, "no seek");
+}
+
 /// Subtitles timed for a video of another frame rate show at their speed,
 /// the video's own read whole, as they show sooner or later than their
 /// packets come; then at their delay; and as they're timed again.

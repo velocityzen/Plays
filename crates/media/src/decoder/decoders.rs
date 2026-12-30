@@ -10,9 +10,9 @@ use std::time::Duration;
 
 use anyhow::{Result, anyhow};
 use ffmpeg_next as ffmpeg;
-use subtitles::Fonts;
 use subtitles::bitmap::vobsub;
 use subtitles::captions::Kind;
+use subtitles::{CueTiming, Fonts};
 
 use super::AV_TIME_BASE;
 use super::audio::AudioDecoder;
@@ -73,7 +73,9 @@ pub(super) struct Decoders {
     /// until it is.
     reading: Option<Reading>,
     /// The number of the last pick of subtitles done.
-    subtitle_pick: u64,
+    pub(super) subtitle_pick: u64,
+    /// When the subtitles show, as the player has them.
+    pub(super) timing: CueTiming,
     /// Whether the subtitles playing show their forced events alone.
     pub(super) forced_alone: bool,
     /// The CEA-608 captions the video's packets may carry.
@@ -115,6 +117,7 @@ impl Decoders {
             subtitle_file: None,
             reading: None,
             subtitle_pick: 0,
+            timing: CueTiming::default(),
             forced_alone: false,
             captions: None,
             whole: false,
@@ -354,11 +357,9 @@ impl Decoders {
         self.reading = None;
         match read {
             Ok((decoder, mut file)) => {
-                let mut cues = shared.subtitles();
-                file.seek(cues.cue_time(shared.clock().now()));
+                file.seek(self.timing.cue_time(shared.clock().now()));
                 // The other track's cues go.
-                cues.clear();
-                drop(cues);
+                shared.clear_cues();
                 // A file's subtitles don't come from the demuxer.
                 self.play_subtitles(decoder, Some(file), None, demuxer);
             }
@@ -499,7 +500,7 @@ impl Decoders {
                 self.subtitle = None;
                 self.subtitle_file = None;
                 self.reading = None;
-                shared.subtitles().clear();
+                shared.clear_cues();
             }
             return Ok(());
         };
@@ -515,7 +516,7 @@ impl Decoders {
             let decoder = self.open_subtitles(index)?;
             // The other track's cues go; this one's come from the packets
             // kept of it, without a seek.
-            shared.subtitles().clear();
+            shared.clear_cues();
             let queue = PacketQueue::new(index, f64::from(self.stream(index)?.time_base));
             self.play_subtitles(decoder, None, Some(queue), demuxer);
             return Ok(());
@@ -617,7 +618,7 @@ impl Decoders {
             Kind::Cea608 => decoder,
             Kind::Cea708 => decoder.cea708(video.wide()),
         };
-        shared.subtitles().clear();
+        shared.clear_cues();
         // They come with the video's packets.
         self.play_subtitles(decoder, None, None, demuxer);
         Ok(true)
@@ -650,9 +651,16 @@ impl Decoders {
         })
     }
 
-    /// After a seek to `cue_time`, as the subtitles' own timeline has it
-    /// (they may be delayed).
-    pub(super) fn reset(&mut self, cue_time: f64) {
+    /// Go on with the subtitles of a file from `time` on the player's clock,
+    /// which may be another time on their own (`timing`).
+    pub(super) fn seek_subtitles(&mut self, time: f64) {
+        if let Some(file) = &mut self.subtitle_file {
+            file.seek(self.timing.cue_time(time));
+        }
+    }
+
+    /// After a seek to `time`.
+    pub(super) fn reset(&mut self, time: f64) {
         if let Some(v) = &mut self.video {
             v.reset();
         }
@@ -662,9 +670,7 @@ impl Decoders {
         if let Some(s) = &mut self.subtitle {
             s.reset();
         }
-        if let Some(file) = &mut self.subtitle_file {
-            file.seek(cue_time);
-        }
+        self.seek_subtitles(time);
         if let Some(captions) = &mut self.captions {
             captions.reset();
         }

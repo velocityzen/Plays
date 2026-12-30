@@ -336,17 +336,17 @@ fn the_cues_showing_are_those_whose_time_it_is(tc: TestCase) {
                 model.seek(from, to);
             }
             Step::Delay(delay) => {
-                queue.delay = delay;
+                queue.timing.delay = delay;
                 model.delay = delay;
             }
             Step::Speed(speed) => {
-                queue.set_speed(speed);
+                queue.timing.set_speed(speed);
                 model.speed = if speed > 0.0 && speed.is_finite() {
                     speed
                 } else {
                     1.0
                 };
-                assert_eq!(queue.speed, model.speed);
+                assert_eq!(queue.timing.speed, model.speed);
             }
             Step::Show(time) => {
                 let shown: String = queue

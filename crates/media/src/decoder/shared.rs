@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use gpui::RenderImage;
 use parking_lot::{Condvar, MappedMutexGuard, Mutex, MutexGuard};
-use subtitles::CueQueue;
+use subtitles::Cue;
 
 use super::hooks::{Hooked, Hooks, changed};
 use super::report::Report;
@@ -329,7 +329,6 @@ pub struct Shared {
     /// Its cover art, of its tags or a file beside it, or sent.
     cover: Mutex<Cover>,
     /// Subtitle cues decoded ahead of the playhead.
-    subtitles: Mutex<CueQueue>,
     /// Set to the current serial once every frame and sample for it has been queued.
     eof_serial: AtomicU64,
     /// Each set to the serial its stream has nothing more for: all of it
@@ -444,7 +443,6 @@ impl Shared {
             video: Mutex::new(VideoQueue::default()),
             audio,
             cover: Mutex::default(),
-            subtitles: Mutex::new(CueQueue::default()),
             eof_serial: AtomicU64::new(0),
             video_ended: AtomicU64::new(0),
             audio_ended: AtomicU64::new(0),
@@ -691,6 +689,28 @@ impl Shared {
         self.report(Report::SubtitlesSettled);
     }
 
+    /// Say `cues` were decoded, of the subtitles that play once the decode
+    /// thread has done pick number `pick`.
+    pub(crate) fn queue_cues(&self, cues: Vec<Cue>, pick: u64) {
+        if cues.is_empty() {
+            return;
+        }
+        // Nobody plays it, as a preview's.
+        let _ = self.reports.send(Report::Cues { cues, pick });
+        // Playing, it ticks by itself, and they come ahead of the playhead;
+        // paused meanwhile, that nudges.
+        if !self.clock.is_running() {
+            self.nudge.nudge();
+        }
+        changed();
+    }
+
+    /// Say the cues so far are over: other subtitles play from now on, or
+    /// none.
+    pub(crate) fn clear_cues(&self) {
+        self.report(Report::CuesOver);
+    }
+
     /// Say track `index` plays for `kind`, as the decode thread finds once
     /// it has done pick number `pick`.
     pub(crate) fn played(&self, kind: TrackKind, index: Option<usize>, pick: u64) {
@@ -879,13 +899,6 @@ impl Shared {
     /// Removes the cover art and returns it, so that the caller can free it.
     pub fn take_cover(&self) -> Option<Arc<RenderImage>> {
         self.cover.lock().take().map(|shown| shown.image)
-    }
-
-    /// Locks and returns the subtitle cues around the playhead.
-    ///
-    /// A seek does not remove them, so they have no serial.
-    pub fn subtitles(&self) -> MutexGuard<'_, CueQueue> {
-        self.subtitles.lock()
     }
 
     /// Returns `true` if all frames and all sound for the current seek are

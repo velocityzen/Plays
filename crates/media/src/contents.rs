@@ -1,4 +1,4 @@
-//! What a player knows of its media.
+//! What a player knows of its media, and the subtitles around its playhead.
 //!
 //! The decoder threads send a [`Report`] of each thing that they find out, and
 //! the player takes it in on the UI thread (`Contents::hear`).
@@ -14,6 +14,7 @@ use super::audio::AudioSource;
 use super::decoder::{MediaInfo, Partway, Report};
 use super::loudness::Measured;
 use super::tracks::{Track, TrackKind};
+use subtitles::{CueQueue, CueTiming, Showing};
 
 /// What is known once the media is open.
 struct Known {
@@ -36,6 +37,12 @@ pub(crate) struct Contents {
     picks: [u64; 3],
     /// The subtitles it opens with are picked.
     subtitles_settled: bool,
+    cues: CueQueue,
+    /// The number of the first pick of subtitles whose cues show: those
+    /// decoded for the picks before it are over, however late they come.
+    cues_from: u64,
+    /// What they show, as of the last look (`show`).
+    showing: Showing,
 }
 
 impl Contents {
@@ -48,21 +55,24 @@ impl Contents {
             known: None,
             picks: [0; 3],
             subtitles_settled: false,
+            cues: CueQueue::default(),
+            cues_from: 0,
+            showing: Showing::default(),
         }
     }
 
-    /// Take in what the decoder threads found out since: whether that was
-    /// anything.
-    pub(crate) fn hear(&mut self) -> bool {
+    /// Take in what the decoder threads found out since, with the playhead at
+    /// `now`: whether that was anything.
+    pub(crate) fn hear(&mut self, now: f64) -> bool {
         let mut heard = false;
         while let Ok(report) = self.reports.try_recv() {
-            self.take(report);
+            self.take(report, now);
             heard = true;
         }
         heard
     }
 
-    fn take(&mut self, report: Report) {
+    fn take(&mut self, report: Report, now: f64) {
         match report {
             Report::Opened(info, partway) => {
                 self.tell_loudness(&info);
@@ -91,6 +101,12 @@ impl Contents {
                 }
             }
             Report::SubtitlesSettled => self.subtitles_settled = true,
+            Report::Cues { cues, pick } => {
+                if pick >= self.cues_from {
+                    self.cues.queue(now, cues);
+                }
+            }
+            Report::CuesOver => self.cues.clear(),
         }
     }
 
@@ -167,7 +183,19 @@ impl Contents {
             return None;
         }
         self.change(|info| info.select(kind, index));
-        Some(self.pick(kind))
+        let pick = self.pick(kind);
+        // Others show once they're decoded, in place of these.
+        if kind == TrackKind::Subtitle && index.is_none() {
+            self.show_from(pick);
+        }
+        Some(pick)
+    }
+
+    /// Show none of the cues there are, and only those of pick number `pick`
+    /// and later ones.
+    fn show_from(&mut self, pick: u64) {
+        self.cues.clear();
+        self.cues_from = pick;
     }
 
     /// Have the subtitles playing show their forced events `alone`, or all of
@@ -175,14 +203,51 @@ impl Contents {
     /// None if that changes nothing, or no subtitles play.
     pub(crate) fn select_forced(&mut self, alone: bool) -> Option<u64> {
         self.info()?.subtitle_track?;
-        let changed = self.change(|info| info.forced_subtitles = alone);
-        changed.then(|| self.pick(TrackKind::Subtitle))
+        if !self.change(|info| info.forced_subtitles = alone) {
+            return None;
+        }
+        let pick = self.pick(TrackKind::Subtitle);
+        // Those showing may not be forced; forced ones still show whole.
+        if alone {
+            self.show_from(pick);
+        }
+        Some(pick)
     }
 
     /// The number of a new pick of how the subtitles playing are read, for the
     /// decode thread (`Command::Whole`).
     pub(crate) fn select_whole(&mut self) -> u64 {
         self.pick(TrackKind::Subtitle)
+    }
+
+    /// When the subtitles show.
+    pub(crate) fn timing(&self) -> CueTiming {
+        self.cues.timing
+    }
+
+    /// Have the subtitles show at the times `timing` says.
+    pub(crate) fn set_timing(&mut self, timing: CueTiming) {
+        self.cues.timing = timing;
+    }
+
+    /// The playhead goes from `from` to `to`.
+    pub(crate) fn seeked(&mut self, from: f64, to: f64) {
+        self.cues.seeked(from, to);
+    }
+
+    /// Show none of the cues there are.
+    pub(crate) fn clear_cues(&mut self) {
+        self.cues.clear();
+    }
+
+    /// Look which subtitles show with the playhead at `now`.
+    pub(crate) fn show(&mut self, now: f64) {
+        self.showing = self.cues.showing(now);
+    }
+
+    /// The subtitles that show, as of the last look (`show`).
+    pub(crate) fn showing(&self) -> Showing {
+        self.showing.clone()
     }
 
     /// Add `tracks`, numbered, to those it has, in the order of their numbers:

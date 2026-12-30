@@ -1,5 +1,7 @@
 //! What the decoder threads of a player find out about its media.
 
+use subtitles::Cue;
+
 use super::{MediaInfo, Partway};
 use crate::tracks::{Track, TrackKind};
 
@@ -28,4 +30,9 @@ pub(crate) enum Report {
     },
     /// The subtitles it opens with are picked.
     SubtitlesSettled,
+    /// Cues were decoded, of the subtitles that play as of pick number
+    /// `pick`.
+    Cues { cues: Vec<Cue>, pick: u64 },
+    /// Other subtitles play from now on, or none: the cues before this go.
+    CuesOver,
 }

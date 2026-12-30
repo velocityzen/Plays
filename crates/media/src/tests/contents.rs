@@ -1,6 +1,7 @@
 use futures::FutureExt;
 
 use subtitles::captions::Kind;
+use subtitles::{Cue, CueContent, ass};
 
 use super::*;
 use crate::decoder::Shared;
@@ -10,7 +11,7 @@ use crate::nudge::Nudge;
 fn open() -> (Shared, Contents) {
     let (shared, mut contents) = Contents::of(Shared::new(None, 1.0));
     shared.opened(MediaInfo::default(), None);
-    contents.hear();
+    contents.hear(0.0);
     (shared, contents)
 }
 
@@ -37,7 +38,7 @@ fn what_the_decoder_threads_find_out_nudges_the_windows_to_take_it_in() {
     shared.settle_subtitles();
     assert!(nudged.now_or_never().is_some(), "the subtitles are picked");
     assert!(!contents.subtitles_settled());
-    contents.hear();
+    contents.hear(0.0);
     assert!(contents.subtitles_settled());
 }
 
@@ -50,7 +51,7 @@ fn what_the_decode_thread_says_of_an_earlier_pick_doesnt_hide_a_later_one() {
     let (shared, mut contents) = open();
     // The subtitles it opens with picked.
     shared.settle_subtitles();
-    contents.hear();
+    contents.hear(0.0);
     let kind = TrackKind::Subtitle;
     let picked = contents.select_track(kind, Some(2)).expect("a change");
     let none = contents.select_track(kind, None).expect("a change");
@@ -171,7 +172,7 @@ fn forced_events_alone_are_picked_in_turn_with_the_subtitles() {
     let kind = TrackKind::Subtitle;
     assert_eq!(contents.select_forced(true), None, "not known yet");
     shared.opened(MediaInfo::default(), None);
-    contents.hear();
+    contents.hear(0.0);
     let shown = |contents: &mut Contents| {
         let info = contents.info_now();
         (info.selected(kind), info.forced_subtitles)
@@ -235,7 +236,7 @@ fn nothing_is_picked_or_changed_before_its_file_is_open_or_once_its_player_is_go
     assert_eq!(contents.pick_number(TrackKind::Subtitle), 0);
     contents.add_tracks(&tracks(0));
     shared.update_info(|info| info.alpha = true);
-    contents.hear();
+    contents.hear(0.0);
     assert!(contents.info().is_none());
     shared.opened(MediaInfo::default(), None);
     assert!(!contents.info_now().alpha);
@@ -252,7 +253,7 @@ fn media_that_asks_to_start_partway_is_known_once_the_player_goes_there() {
     assert!(!contents.is_known());
     assert!(contents.take_partway().is_none(), "not open yet");
     shared.opened(MediaInfo::default(), Some(Partway::At(3.0)));
-    contents.hear();
+    contents.hear(0.0);
     assert!(contents.info().is_some());
     assert!(!contents.is_known());
     assert!(matches!(contents.take_partway(), Some(Partway::At(3.0))));
@@ -273,7 +274,7 @@ fn the_sound_is_told_how_loud_the_track_playing_is() {
     shared.opened(info, None);
     let told = || shared.audio().unwrap().loudness();
     assert_eq!(told(), None);
-    contents.hear();
+    contents.hear(0.0);
     assert_eq!(told(), Some(-30.0));
     contents.select_track(TrackKind::Audio, Some(8)).unwrap();
     assert_eq!(told(), None, "not known");
@@ -282,4 +283,116 @@ fn the_sound_is_told_how_loud_the_track_playing_is() {
     assert_eq!(told(), Some(-9.0));
     assert!(!contents.set_measured(measured(8, -20.0)), "known");
     assert_eq!(told(), Some(-9.0));
+}
+
+/// A cue that shows `text` in the first second.
+fn cue(text: &str) -> Cue {
+    let content = CueContent {
+        texts: vec![ass::parse_ass(text).unwrap()],
+        ..CueContent::default()
+    };
+    Cue::new(0.0, Some(1.0), Some(Arc::new(content)))
+}
+
+/// The words that show half a second on, with all that's found out till now.
+fn words(contents: &mut Contents) -> Vec<String> {
+    contents.hear(0.5);
+    contents.show(0.5);
+    (contents.showing().iter())
+        .flat_map(|cue| cue.texts.iter().map(|text| text.text.clone()))
+        .collect()
+}
+
+/// Subtitles turned off, or their forced events alone asked for: the cues of
+/// those before go at once, and none of them comes back, however late the
+/// decode thread, behind, says it decoded more. What it decodes for the pick
+/// made then, or a later one, shows.
+#[test]
+fn cues_decoded_for_an_earlier_pick_dont_show_after_a_later_one() {
+    let none = Vec::<String>::new();
+    for off in [true, false] {
+        let (shared, mut contents) = open();
+        let kind = TrackKind::Subtitle;
+        let first = contents.select_track(kind, Some(2)).unwrap();
+        shared.clear_cues();
+        shared.queue_cues(vec![cue("before")], first);
+        assert_eq!(words(&mut contents), ["before"]);
+        // Decoded before, and not taken in yet.
+        shared.queue_cues(vec![cue("on its way")], first);
+        let second = match off {
+            true => contents.select_track(kind, None),
+            false => contents.select_forced(true),
+        };
+        assert_eq!(words(&mut contents), none, "off: {off}");
+        shared.queue_cues(vec![cue("late")], first);
+        assert_eq!(words(&mut contents), none, "off: {off}");
+        shared.clear_cues();
+        shared.queue_cues(vec![cue("forced")], second.unwrap());
+        assert_eq!(words(&mut contents), ["forced"]);
+        let third = contents.select_track(kind, Some(3)).unwrap();
+        shared.queue_cues(vec![cue("other")], third);
+        assert_eq!(words(&mut contents), ["forced", "other"]);
+    }
+}
+
+/// Another track picked, the cues of the one before show till the decode
+/// thread says those are over: it takes a while to read the other's file.
+/// Forced events no longer alone, those showing stay.
+#[test]
+fn cues_stay_till_the_decode_thread_plays_other_subtitles() {
+    let (shared, mut contents) = open();
+    let kind = TrackKind::Subtitle;
+    let first = contents.select_track(kind, Some(2)).unwrap();
+    shared.queue_cues(vec![cue("one")], first);
+    let second = contents.select_track(kind, Some(3)).unwrap();
+    shared.queue_cues(vec![cue("two")], first);
+    assert_eq!(words(&mut contents), ["one", "two"]);
+    shared.clear_cues();
+    shared.queue_cues(vec![cue("three")], second);
+    assert_eq!(words(&mut contents), ["three"]);
+    let alone = contents.select_forced(true).unwrap();
+    shared.queue_cues(vec![cue("four")], alone);
+    contents.select_forced(false).unwrap();
+    assert_eq!(words(&mut contents), ["four"]);
+    contents.clear_cues();
+    assert!(words(&mut contents).is_empty());
+}
+
+/// Cues are kept by where the playhead is as they're taken in, not where it
+/// was as they were decoded: those of where it went to stay.
+#[test]
+fn cues_are_kept_around_where_the_playhead_is_as_they_are_taken_in() {
+    let (shared, mut contents) = open();
+    let far = Cue::new(600.0, Some(601.0), cue("far").content);
+    shared.queue_cues(vec![cue("near")], 0);
+    contents.hear(0.0);
+    shared.queue_cues(vec![far], 0);
+    contents.seeked(0.0, 600.5);
+    contents.hear(600.5);
+    contents.show(600.5);
+    assert_eq!(contents.showing().len(), 1);
+    assert_eq!(words(&mut contents), Vec::<String>::new(), "gone");
+}
+
+/// Cues nudge the windows only while the player's clock stands still:
+/// playing, it ticks by itself, and they come ahead. None decoded, nothing
+/// is said.
+#[test]
+fn cues_nudge_the_windows_while_nothing_plays() {
+    let nudge = Nudge::default();
+    let (shared, mut contents) = Contents::of(Shared::new(None, 1.0).nudging(nudge.clone()));
+    for (plays, nudges) in [(false, true), (true, false)] {
+        if plays {
+            shared.clock().start();
+        }
+        let nudged = nudge.listen();
+        shared.queue_cues(vec![cue("one")], 0);
+        assert_eq!(nudged.now_or_never().is_some(), nudges, "plays: {plays}");
+        assert_eq!(words(&mut contents), ["one"], "plays: {plays}");
+    }
+    shared.clock().pause();
+    let nudged = nudge.listen();
+    shared.queue_cues(Vec::new(), 0);
+    assert!(nudged.now_or_never().is_none());
+    assert!(!contents.hear(0.0));
 }

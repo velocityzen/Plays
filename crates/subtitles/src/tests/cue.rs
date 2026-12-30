@@ -78,19 +78,19 @@ fn cues_a_long_way_ahead_are_forgotten_until_read_again() {
 fn shows_cues_later_or_earlier_by_the_delay() {
     let mut queue = CueQueue::default();
     queue.push(cue(1.0, Some(3.0)));
-    queue.delay = 1.5;
+    queue.timing.delay = 1.5;
     assert_eq!(queue.showing(2.0).len(), 0);
     assert_eq!(queue.showing(2.5).len(), 1);
     assert_eq!(queue.showing(4.4).len(), 1);
     assert_eq!(queue.showing(4.5).len(), 0);
     // Back earlier, it shows again: ended cues are kept a while.
-    queue.delay = -0.5;
+    queue.timing.delay = -0.5;
     assert_eq!(queue.showing(0.4).len(), 0);
     assert_eq!(queue.showing(0.5).len(), 1);
     assert_eq!(queue.showing(2.5).len(), 0);
     // Clearing for another track keeps the delay.
     queue.clear();
-    assert_eq!(queue.delay, -0.5);
+    assert_eq!(queue.timing.delay, -0.5);
 }
 
 #[test]
@@ -98,23 +98,26 @@ fn shows_cues_timed_for_another_frame_rate_at_its_speed_then_the_delay() {
     let mut queue = CueQueue::default();
     queue.push(cue(100.0, Some(102.0)));
     // Timed for 25 frames a second, played at 23.976: later, and longer.
-    queue.set_speed(25.0 / (24000.0 / 1001.0));
+    queue.timing.set_speed(25.0 / (24000.0 / 1001.0));
     assert_eq!(queue.showing(104.0).len(), 0);
     assert_eq!(queue.showing(104.4).len(), 1);
     assert_eq!(queue.showing(106.3).len(), 1);
     assert_eq!(queue.showing(106.4).len(), 0);
-    queue.delay = -4.0;
+    queue.timing.delay = -4.0;
     assert_eq!(queue.showing(100.2).len(), 0);
     assert_eq!(queue.showing(100.3).len(), 1);
     // As timed again, and none or less, or no number, taken as that.
     for speed in [1.0, 0.0, -1.0, f64::NAN, f64::INFINITY] {
-        queue.set_speed(speed);
-        assert_eq!(queue.speed, 1.0, "{speed}");
+        queue.timing.set_speed(speed);
+        assert_eq!(queue.timing.speed, 1.0, "{speed}");
     }
     queue.clear();
-    queue.set_speed(0.5);
+    queue.timing.set_speed(0.5);
     queue.clear();
-    assert_eq!(queue.speed, 0.5, "clearing for another track keeps it");
+    assert_eq!(
+        queue.timing.speed, 0.5,
+        "clearing for another track keeps it"
+    );
 }
 
 #[test]
@@ -382,7 +385,7 @@ fn karaoke_is_sung_as_its_cue_plays() {
         "as it shows, it's sung or not"
     );
     // Later by the delay too.
-    queue.delay = 1.0;
+    queue.timing.delay = 1.0;
     assert_eq!(colors(&mut queue, 2.2), [(white, black), (cyan, 0)]);
 }
 

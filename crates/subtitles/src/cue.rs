@@ -1144,6 +1144,49 @@ fn forget(orders: &mut HashMap<i32, usize>, cue: &Cue) {
     }
 }
 
+/// How the times of the cues of a track relate to the time of the playhead.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct CueTiming {
+    /// Delay of the subtitles, in seconds.
+    ///
+    /// A negative value shows them earlier. The delay applies after the speed.
+    pub delay: f64,
+    /// What cues' times are multiplied by to show: other than 1 for those
+    /// timed for a video of another frame rate. More than 0.
+    speed: f64,
+}
+
+impl Default for CueTiming {
+    fn default() -> Self {
+        Self {
+            delay: 0.0,
+            speed: 1.0,
+        }
+    }
+}
+
+impl CueTiming {
+    /// Sets the factor that the times of the cues are multiplied by.
+    ///
+    /// Use it for subtitles that were timed for a video with another frame
+    /// rate. If `speed` is not a finite number above 0, the factor becomes 1.
+    pub fn set_speed(&mut self, speed: f64) {
+        self.speed = if speed > 0.0 && speed.is_finite() {
+            speed
+        } else {
+            1.0
+        };
+    }
+
+    /// Converts a time of the playhead to a time on the timeline of the cues,
+    /// in seconds.
+    ///
+    /// It takes the delay and the speed into account.
+    pub fn cue_time(&self, time: f64) -> f64 {
+        (time - self.delay) / self.speed
+    }
+}
+
 /// The cues of one subtitle track around the playhead.
 ///
 /// Add cues with [`CueQueue::queue`] or [`CueQueue::push`] while the media is
@@ -1153,13 +1196,8 @@ fn forget(orders: &mut HashMap<i32, usize>, cue: &Cue) {
 /// and at most 20,000 cues. A seek does not remove them, because the decoder
 /// does not always read them again.
 pub struct CueQueue {
-    /// Delay of the subtitles, in seconds.
-    ///
-    /// A negative value shows them earlier. The delay applies after the speed.
-    pub delay: f64,
-    /// What cues' times are multiplied by to show: other than 1 for those
-    /// timed for a video of another frame rate. More than 0.
-    speed: f64,
+    /// When the cues show, for the time of the playhead.
+    pub timing: CueTiming,
     /// In start order.
     cues: Vec<Cue>,
     /// How many of them wait for an end, none starting before `open_from`:
@@ -1179,8 +1217,7 @@ pub struct CueQueue {
 impl Default for CueQueue {
     fn default() -> Self {
         Self {
-            delay: 0.0,
-            speed: 1.0,
+            timing: CueTiming::default(),
             cues: Vec::new(),
             open: 0,
             open_from: 0.0,
@@ -1192,18 +1229,6 @@ impl Default for CueQueue {
 }
 
 impl CueQueue {
-    /// Sets the factor that the times of the cues are multiplied by.
-    ///
-    /// Use it for subtitles that were timed for a video with another frame
-    /// rate. If `speed` is not a finite number above 0, the factor becomes 1.
-    pub fn set_speed(&mut self, speed: f64) {
-        self.speed = if speed > 0.0 && speed.is_finite() {
-            speed
-        } else {
-            1.0
-        };
-    }
-
     /// Removes all cues, for example when another track is selected.
     pub fn clear(&mut self) {
         self.cues.clear();
@@ -1218,7 +1243,7 @@ impl CueQueue {
     /// stops. Such a cue then ends at `from`, or at its own start if that is
     /// later.
     pub fn seeked(&mut self, from: f64, to: f64) {
-        let (from, to) = (self.cue_time(from), self.cue_time(to));
+        let (from, to) = (self.timing.cue_time(from), self.timing.cue_time(to));
         for cue in &mut self.cues {
             let known = cue.start.max(from);
             if cue.end.is_none() && to > known {
@@ -1286,7 +1311,7 @@ impl CueQueue {
         for cue in cues {
             self.push(cue);
         }
-        self.keep_most(self.cue_time(time));
+        self.keep_most(self.timing.cue_time(time));
     }
 
     /// Adds one cue.
@@ -1331,14 +1356,6 @@ impl CueQueue {
         }
     }
 
-    /// Converts a time of the playhead to a time on the timeline of the cues,
-    /// in seconds.
-    ///
-    /// It takes the delay and the speed into account.
-    pub fn cue_time(&self, time: f64) -> f64 {
-        (time - self.delay) / self.speed
-    }
-
     /// Removes the cues that are too far from the playhead at `time`, in
     /// seconds.
     ///
@@ -1346,7 +1363,7 @@ impl CueQueue {
     /// start more than 60 seconds ahead. If more than 20,000 cues are left, it
     /// removes the ones that ended first, and then the ones that start last.
     pub fn prune(&mut self, time: f64) {
-        let time = self.cue_time(time);
+        let time = self.timing.cue_time(time);
         let orders = &mut self.orders;
         let (mut open, mut open_from) = (0, f64::INFINITY);
         self.cues.retain(|cue| {
@@ -1411,7 +1428,7 @@ impl CueQueue {
     /// that are too far from the playhead.
     pub fn showing(&mut self, time: f64) -> Showing {
         self.prune(time);
-        let time = self.cue_time(time);
+        let time = self.timing.cue_time(time);
         let mut showing = self
             .cues
             .iter_mut()
