@@ -713,6 +713,26 @@ fn in_segments(state: &CastState, kind: Segments) -> Arc<Media> {
     })
 }
 
+/// The media of `state`, its subtitles at `speed`, then `delay` seconds
+/// late.
+fn subtitles_timed(state: &CastState, delay: f64, speed: f64) -> Arc<Media> {
+    let media = &state.media;
+    Arc::new(Media {
+        source: media.source.clone(),
+        opener: Default::default(),
+        info: media.info.clone(),
+        plan: media.plan.clone(),
+        kind: media.kind,
+        segment: media.segment,
+        subtitle_delay: delay,
+        subtitle_speed: speed,
+        hvcc: None,
+        text: None,
+        subtitle_style: SubtitleStyle::default(),
+        decoders: decoders::pool::keeping_none(),
+    })
+}
+
 /// The cast `state` is, of `media`, made into `output`.
 fn cast_as(state: &CastState, media: Arc<Media>, output: Output) -> CastState {
     CastState {
@@ -994,21 +1014,11 @@ fn subtitles_served_delayed_are_delayed_once_while_the_same_are_read() {
         gathered.take(said(0.2, 0.8, "One"));
         Ok(gathered.cues())
     });
-    let media = Arc::new(Media {
-        source: state.media.source.clone(),
-        opener: Default::default(),
-        info: state.media.info.clone(),
-        plan: state.media.plan.clone(),
-        kind: state.media.kind,
-        segment: state.media.segment,
-        subtitle_delay: 0.5,
-        subtitle_speed: 1.0,
-        hvcc: None,
-        text: None,
-        subtitle_style: SubtitleStyle::default(),
-        decoders: decoders::pool::keeping_none(),
-    });
-    let delayed = cast_as(&state, media, Output::File(PathBuf::new()));
+    let delayed = cast_as(
+        &state,
+        subtitles_timed(&state, 0.5, 1.0),
+        Output::File(PathBuf::new()),
+    );
     let subtitles = lock(&state.subtitles).clone();
     lock(&delayed.subtitles).clone_from(&subtitles);
     let first = served_text(&delayed, "subs.vtt");
@@ -1062,6 +1072,103 @@ fn serves_a_segments_subtitles_once_theyre_read_past_its_end() {
     assert!(served_text(&state, "s2.vtt").contains("Three"));
     assert!(served_text(&state, "subs.vtt").contains("One"));
     state.close();
+}
+
+/// Subtitles' delay and speed, and how far into them the end of the first
+/// segment, a second long, is by those.
+const SEGMENT_ENDS: [((f64, f64), f64); 7] = [
+    ((0.0, 0.5), 2.0),
+    ((0.25, 0.5), 1.5),
+    ((0.0, 2.0), 0.5),
+    ((-1.0, 2.0), 1.0),
+    ((0.0, 1.0), 1.0),
+    ((0.5, 1.0), 0.5),
+    ((-0.5, 1.0), 1.5),
+];
+
+/// A cast whose first segment ends at 1, its subtitles read by `read` and
+/// shown by `timed`, their delay and speed.
+fn read_and_timed(
+    cast: &Cast,
+    (delay, speed): (f64, f64),
+    read: impl FnOnce(&Reading) -> Result<Vec<Cue>, Error> + Send + 'static,
+) -> (CastState, Arc<Reading>) {
+    let state = reading_as(cast, (vec![0.0, 1.0], 2.0), read);
+    let media = subtitles_timed(&state, delay, speed);
+    let found = segments::Timeline {
+        starts: vec![0.0, 1.0],
+        end: 2.0,
+        keyframes: None,
+        forced: Vec::new(),
+    };
+    let cuts = segments::Cuts::scanned_as(found.clone(), 1.0);
+    cuts.found_as(found, true);
+    let output = Output::Vod(vec![Vod::new(Arc::clone(&media), cuts)]);
+    let timed = cast_as(&state, media, output);
+    let subtitles = lock(&state.subtitles).clone().unwrap();
+    let reading = Arc::clone(&subtitles.reading);
+    *lock(&timed.subtitles) = Some(subtitles);
+    (timed, reading)
+}
+
+/// A segment waits for all the cues that show in it by their speed and
+/// delay, though those read so far are past its own end.
+#[test]
+fn a_segment_waits_for_the_cues_their_speed_and_delay_put_in_it() {
+    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let cast = streamed(&server);
+    for (timed, end) in SEGMENT_ENDS {
+        let (go_on, waits) = std::sync::mpsc::channel();
+        let (state, reading) = read_and_timed(&cast, timed, move |reading| {
+            let mut gathered = subtitles::Gathered::handing_on(Some(reading));
+            gathered.take(said(end - 0.4, end - 0.3, "First"));
+            // The rest is read once the segment waits for it.
+            reading.waited(waits.recv().unwrap());
+            gathered.take(said(end - 0.2, end - 0.1, "Last"));
+            gathered.take(said(end + 0.1, end + 0.2, "Next"));
+            Ok(gathered.cues())
+        });
+        reading.read_past(end - 0.4).unwrap();
+        go_on.send(reading.waits() + 1).unwrap();
+        let first = served_text(&state, "s0.vtt");
+        assert!(
+            first.contains("First") && first.contains("Last"),
+            "{timed:?}: {first}"
+        );
+        assert!(!first.contains("Next"), "{timed:?}: {first}");
+        assert!(served_text(&state, "s1.vtt").contains("Next"), "{timed:?}");
+        state.close();
+    }
+}
+
+/// A segment waits for no cue past those that show in it by their speed
+/// and delay, though its own end isn't read yet.
+#[test]
+fn a_segment_waits_for_no_cue_their_speed_and_delay_put_past_it() {
+    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let cast = streamed(&server);
+    for (timed, end) in SEGMENT_ENDS {
+        let (go_on, waits) = std::sync::mpsc::channel();
+        let (state, reading) = read_and_timed(&cast, timed, move |reading| {
+            let mut gathered = subtitles::Gathered::handing_on(Some(reading));
+            gathered.take(said(end - 0.2, end - 0.1, "Last"));
+            gathered.take(said(end + 0.1, end + 0.2, "Next"));
+            // What waits for more fails.
+            reading.waited(waits.recv().unwrap());
+            Err(Error::Source("waited for more".into()))
+        });
+        reading.read_past(end).unwrap();
+        go_on.send(reading.waits() + 1).unwrap();
+        let status = state.respond_subtitles("s0.vtt").unwrap().status;
+        assert_eq!(status, 200, "{timed:?}");
+        let first = served_text(&state, "s0.vtt");
+        assert!(
+            first.contains("Last") && !first.contains("Next"),
+            "{timed:?}: {first}"
+        );
+        assert!(reading.cues().is_err(), "{timed:?}");
+        state.close();
+    }
 }
 
 /// Subtitles that stop being read partway aren't served, read or not.

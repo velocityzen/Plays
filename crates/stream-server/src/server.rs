@@ -1269,8 +1269,9 @@ impl CastState {
                     let start = self.media.info.start;
                     let range = (from - start, to - start);
                     let mpegts = ((OFFSET + start) * 90_000.0).round() as u64;
-                    // Once read past its end.
-                    let read = subtitles.reading.read_past(range.1 - delay);
+                    // Once read past its end, by their times as they're read:
+                    // before their speed and delay.
+                    let read = subtitles.reading.read_past((range.1 - delay) / speed);
                     delayed(read.map(|read| read.cues)).map(|cues| {
                         Response::text(VTT, subtitles::webvtt(&cues, Some(range), Some(mpegts)))
                     })
