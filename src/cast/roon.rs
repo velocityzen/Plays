@@ -31,7 +31,7 @@ use stream_server::{AudioCodec, Container, Profile};
 use super::listed::Bell;
 use super::loudness::Loudness;
 use super::roon_servers::RoonServers;
-use super::session::{Core, Remote};
+use super::session::{Core, Remote, Told};
 use super::spawner::Spawner;
 use super::target::{
     Device, Error, Load, Protocol, Session, Shows, State, Status, Subtitles, Target,
@@ -281,12 +281,12 @@ impl Target for RoonTarget {
         let Some(client) = clients.find(|client| client.zone(&device.id).is_some()) else {
             return Err(self.ask_to_enable(&device.id));
         };
-        let (session, events) = client.start_session(&device.id).map_err(|err| match err {
+        let session = client.start_session(&device.id).map_err(|err| match err {
             ::roon::Error::Unreachable => Error::Gone,
             err => Error::Failed(err.to_string()),
         })?;
         Ok(Box::new(RoonSession {
-            core: Core::new(session, events),
+            core: Core::new(Told::new(session)),
             song: None,
             given: Given::Yet { from: 0.0 },
             next: None,
@@ -298,8 +298,7 @@ impl Target for RoonTarget {
     }
 }
 
-impl Remote for ::roon::Session {
-    type Event = Event;
+impl Remote for Told<::roon::Session, Event> {
     type Error = ::roon::Error;
 
     fn ended(event: &Event) -> Option<Error> {
@@ -318,7 +317,7 @@ impl Remote for ::roon::Session {
     }
 
     fn end(self) {
-        self.stop();
+        self.into_session().stop();
     }
 }
 
@@ -368,7 +367,7 @@ struct Next {
 }
 
 struct RoonSession {
-    core: Core<::roon::Session>,
+    core: Core<Told<::roon::Session, Event>>,
     song: Option<Song>,
     given: Given,
     next: Option<Next>,

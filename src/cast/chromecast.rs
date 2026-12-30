@@ -123,14 +123,14 @@ impl Target for ChromecastTarget {
         let device = self.found.get(&device.id).ok_or(Error::Gone)?;
         let profile = profile(&device.model, device.shows_video());
         let known = self.certificates.known(&device.id);
-        let (session, events) = match ::chromecast::Session::connect(&device, known) {
+        let session = match ::chromecast::Session::connect(&device, known) {
             Ok(connected) => connected,
             Err(::chromecast::Error::CertificateChanged) => return Err(Error::Changed),
             Err(err) => return Err(Error::Failed(err.to_string())),
         };
         (self.certificates).keep(&device.id, &device.name, session.identity());
         Ok(Box::new(ChromecastSession {
-            core: Core::new(session, events),
+            core: Core::new(session),
             profile,
             media: None,
             subtitles: None,
@@ -303,7 +303,6 @@ fn track(subtitles: &Subtitles, given: u32) -> TextTrack {
 }
 
 impl Remote for ::chromecast::Session {
-    type Event = Event;
     type Error = ::chromecast::Error;
 
     fn ended(event: &Event) -> Option<Error> {

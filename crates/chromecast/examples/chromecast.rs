@@ -72,7 +72,7 @@ fn find(name: &str) -> Result<Device> {
 }
 
 fn play(name: &str, url: &str, content_type: &str) -> Result<()> {
-    let (session, mut events) = Session::connect(&find(name)?, None)?;
+    let mut session = Session::connect(&find(name)?, None)?;
     let media = Media {
         url: url.to_owned(),
         content_type: content_type.to_owned(),
@@ -88,7 +88,7 @@ fn play(name: &str, url: &str, content_type: &str) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(120);
     'casting: while Instant::now() < deadline {
         thread::sleep(Duration::from_secs(1));
-        while let Ok(event) = events.try_recv() {
+        while let Some(event) = session.hear() {
             println!("{event:?}");
             match event {
                 Event::Ended(_) => break 'casting,

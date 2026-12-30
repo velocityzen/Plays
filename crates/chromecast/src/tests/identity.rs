@@ -2,6 +2,7 @@ use std::net::{Ipv4Addr, SocketAddr, TcpListener};
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
+use network::clock::Clock;
 use rustls::ServerConnection;
 use serde_json::json;
 
@@ -94,7 +95,7 @@ fn a_device_without_an_identity_says_so() {
 /// A device that shows a certificate and does what `after` says once it
 /// has the challenge, till the test lets go of its end.
 fn device(
-    after: impl FnOnce(&Channel, &CastMessage, &Certificate) + Send + 'static,
+    after: impl FnOnce(&Outgoing, &CastMessage, &Certificate) + Send + 'static,
 ) -> (SocketAddr, JoinHandle<()>) {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port");
     let address = listener.local_addr().expect("its address");
@@ -102,12 +103,15 @@ fn device(
         let certificate = Certificate::new().expect("a certificate");
         let (tcp, _) = listener.accept().expect("the sender");
         let tls = ServerConnection::new(certificate.config().unwrap()).expect("TLS");
-        let (channel, mut incoming) =
+        let (outgoing, mut channel) =
             Channel::start(tcp, tls.into(), &Clock::system()).expect("the handshake");
-        let asked = incoming.next().expect("the challenge").expect("one");
+        let Came::Message(asked) = channel.next(None).expect("the challenge") else {
+            panic!("no challenge");
+        };
         assert_eq!(asked.namespace, DEVICE_AUTH);
         assert_eq!((asked.payload_type, asked.payload_utf8.as_ref()), (1, None));
-        after(&channel, &asked, &certificate);
+        after(&outgoing, &asked, &certificate);
+        channel.close();
     });
     (address, device)
 }
@@ -119,10 +123,10 @@ fn known_by(
     known: impl Fn(Fingerprint) -> Option<Fingerprint>,
     clock: &Clock,
 ) -> (Result<Fingerprint>, Fingerprint) {
-    let (channel, mut incoming, certificate) =
+    let (outgoing, mut channel, certificate) =
         Channel::connect_with_clock(&[address], clock).expect("a connection");
     let shown = Fingerprint::of(&certificate);
-    let identity = of(&channel, &mut incoming, &certificate, known(shown), clock);
+    let identity = of(&outgoing, &mut channel, &certificate, known(shown));
     (identity, shown)
 }
 
@@ -130,12 +134,12 @@ fn known_by(
 /// then on, whatever it says before that.
 #[test]
 fn a_device_known_by_its_certificate_is_known_by_its_key_once_proven() {
-    let (address, device) = device(|channel, asked, certificate| {
+    let (address, device) = device(|outgoing, asked, certificate| {
         let identity = Identity::new(KEY).unwrap();
         let answer = answer(asked, Some(&identity), certificate.der()).unwrap();
         // A length, then no message.
-        channel.send_frame(&[0, 0, 0, 1, 0xff]).unwrap();
-        channel.send(&answer).unwrap();
+        outgoing.send_frame(vec![0, 0, 0, 1, 0xff]).unwrap();
+        outgoing.send(&answer).unwrap();
     });
     let (identity, shown) = known_by(address, Some, &Clock::system());
     let (_, key) = genuine(&[], &[]);
@@ -150,12 +154,11 @@ fn a_device_known_by_its_certificate_is_known_by_its_key_once_proven() {
 fn a_device_that_doesnt_say_which_it_is_in_time_is_known_by_its_certificate() {
     let clock = Clock::stepped(Instant::now());
     let late = clock.clone();
-    let (address, device) = device(move |channel, _, _| {
-        // After the handshake's.
-        late.until_deadlines(2);
+    let (address, device) = device(move |outgoing, _, _| {
+        late.until_waiting(1);
         late.step(PROOF_TIMEOUT);
         let ping = CastMessage::json(PLATFORM, SENDER, HEARTBEAT, &json!({"type": "PING"}));
-        channel.send(&ping).unwrap();
+        outgoing.send(&ping).unwrap();
     });
     let (identity, shown) = known_by(address, |_| None, &clock);
     assert_eq!(identity.unwrap(), shown);
@@ -166,7 +169,7 @@ fn a_device_that_doesnt_say_which_it_is_in_time_is_known_by_its_certificate() {
 /// another than the one it was.
 #[test]
 fn a_device_gone_before_it_says_which_it_is_isnt_taken_for_another() {
-    let (address, device) = device(|channel, _, _| channel.close());
+    let (address, device) = device(|outgoing, _, _| outgoing.close());
     let (identity, _) = known_by(address, |_| Some(Fingerprint([7; 32])), &Clock::system());
     assert!(matches!(identity, Err(Error::Io(_))), "{identity:?}");
     device.join().unwrap();

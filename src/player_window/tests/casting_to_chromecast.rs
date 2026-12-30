@@ -632,7 +632,7 @@ fn a_tv_showing_another_certificate_is_cast_to_only_once_trusted(cx: &mut TestAp
 fn a_tv_that_makes_another_certificate_is_still_the_same(cx: &mut TestAppContext) {
     let before = FakeDevice::proven(Kind::Tv);
     let id = before.device().id;
-    let (session, _events) = chromecast::Session::connect(&before.device(), None).unwrap();
+    let session = chromecast::Session::connect(&before.device(), None).unwrap();
     let known = session.identity();
     drop((session, before));
     let certificates = Arc::new(Certificates::load(&Folder::default()));

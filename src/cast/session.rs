@@ -1,24 +1,28 @@
 //! The parts that the sessions of all protocols have in common.
 //!
 //! `Core` keeps the session of the protocol crate until it is stopped, and
-//! collects its events. It remembers how the session ended. `Playback` is for
-//! a device that must get the media again to play it after its end. It
-//! remembers the state of the playback, and where to start again.
+//! collects its events. It remembers how the session ended. Where a crate
+//! gives the events apart from the session, `Told` puts both together.
+//! `Playback` is for a device that must get the media again to play it after
+//! its end. It remembers the state of the playback, and where to start again.
 
 use std::collections::VecDeque;
+use std::ops::{Deref, DerefMut};
+use std::pin::Pin;
+use std::task::{Context, Poll};
 
+use futures::{Stream, StreamExt as _};
 use network::events::Receiver;
 
 use super::target::{Error, State};
 
-/// A protocol's session with a device, as its crate has it.
-pub(super) trait Remote {
-    /// What it says as it goes.
-    type Event;
+/// A protocol's session with a device, as its crate has it: a stream of
+/// what it says as it goes.
+pub(super) trait Remote: Stream + Unpin {
     type Error;
 
     /// How the session ended, where `event` says it did.
-    fn ended(event: &Self::Event) -> Option<Error>;
+    fn ended(event: &Self::Item) -> Option<Error>;
 
     /// What went wrong, as the block is told: `None` where it's that the
     /// session ended, which its events say how.
@@ -28,22 +32,59 @@ pub(super) trait Remote {
     fn end(self);
 }
 
+/// A session with what it says, which its crate gives apart from it.
+pub(super) struct Told<S, E> {
+    session: S,
+    events: Receiver<E>,
+}
+
+impl<S, E> Told<S, E> {
+    pub(super) fn new((session, events): (S, Receiver<E>)) -> Self {
+        Self { session, events }
+    }
+
+    /// The session, what it says heard no more.
+    pub(super) fn into_session(self) -> S {
+        self.session
+    }
+}
+
+impl<S, E> Deref for Told<S, E> {
+    type Target = S;
+
+    fn deref(&self) -> &S {
+        &self.session
+    }
+}
+
+impl<S, E> DerefMut for Told<S, E> {
+    fn deref_mut(&mut self) -> &mut S {
+        &mut self.session
+    }
+}
+
+impl<S: Unpin, E> Stream for Told<S, E> {
+    type Item = E;
+
+    fn poll_next(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Option<E>> {
+        self.events.poll_next_unpin(context)
+    }
+}
+
 /// A device's session, as each protocol's adapter keeps it.
 pub(super) struct Core<R: Remote> {
     /// Until stopped.
     remote: Option<R>,
-    events: Receiver<R::Event>,
     /// What it said, but how it ended, not yet taken in.
-    said: VecDeque<R::Event>,
+    said: VecDeque<R::Item>,
     /// How it ended there, once it said.
     ended: Option<Error>,
 }
 
 impl<R: Remote> Core<R> {
-    pub(super) fn new(remote: R, events: Receiver<R::Event>) -> Self {
+    pub(super) fn new(remote: R) -> Self {
         Self {
             remote: Some(remote),
-            events,
             said: VecDeque::new(),
             ended: None,
         }
@@ -72,7 +113,7 @@ impl<R: Remote> Core<R> {
     }
 
     /// What it said next since last asked, but how it ended, which is kept.
-    pub(super) fn heard(&mut self) -> Option<R::Event> {
+    pub(super) fn heard(&mut self) -> Option<R::Item> {
         self.hear();
         self.said.pop_front()
     }
@@ -87,32 +128,9 @@ impl<R: Remote> Core<R> {
     }
 
     /// What it said next, if anything yet.
-    #[cfg(not(test))]
-    fn next_said(&mut self) -> Option<R::Event> {
-        self.events.try_recv().ok()
-    }
-
-    /// What it said next, if anything yet. Once all it said is heard, more
-    /// said is a change, which a test waiting for what the device says
-    /// looks again at.
-    #[cfg(test)]
-    fn next_said(&mut self) -> Option<R::Event> {
-        use std::sync::Arc;
-        use std::task::{Context, Poll, Wake, Waker};
-
-        use futures::StreamExt as _;
-
-        struct Changed;
-        impl Wake for Changed {
-            fn wake(self: Arc<Self>) {
-                crate::testing::changed();
-            }
-        }
-        let waker = Waker::from(Arc::new(Changed));
-        match self
-            .events
-            .poll_next_unpin(&mut Context::from_waker(&waker))
-        {
+    fn next_said(&mut self) -> Option<R::Item> {
+        let mut context = Context::from_waker(waker());
+        match self.remote.as_mut()?.poll_next_unpin(&mut context) {
             Poll::Ready(event) => event,
             Poll::Pending => None,
         }
@@ -132,6 +150,7 @@ impl<R: Remote> Core<R> {
 
     /// Stop it, which ends the session.
     pub(super) fn stop(&mut self) {
+        self.hear();
         if let Some(remote) = self.remote.take() {
             remote.end();
         }
@@ -141,6 +160,30 @@ impl<R: Remote> Core<R> {
     pub(super) fn let_go(&mut self) {
         self.remote = None;
     }
+}
+
+/// Woken as a session says more: nothing is, as each is asked every so
+/// often.
+#[cfg(not(test))]
+fn waker() -> &'static std::task::Waker {
+    std::task::Waker::noop()
+}
+
+/// Woken as a session says more once all it said is heard: that's a change,
+/// which a test waiting for what the device says looks again at.
+#[cfg(test)]
+fn waker() -> &'static std::task::Waker {
+    use std::sync::{Arc, LazyLock};
+    use std::task::{Wake, Waker};
+
+    struct Changed;
+    impl Wake for Changed {
+        fn wake(self: Arc<Self>) {
+            crate::testing::changed();
+        }
+    }
+    static CHANGED: LazyLock<Waker> = LazyLock::new(|| Waker::from(Arc::new(Changed)));
+    &CHANGED
 }
 
 /// Where a device is with what it was given, as told and as heard: once it

@@ -29,7 +29,7 @@ use super::computer;
 use super::link::Changes;
 use super::listed::{Bell, Listed};
 use super::plays_pairings::{AppPlaysPairings, PlaysPairings};
-use super::session::{Core, Remote};
+use super::session::{Core, Remote, Told};
 use super::target::{
     Device, Error, Load, Pairing, Played, PlayedSubtitles, Protocol, Session, Shows, State, Status,
     Subtitles, Target,
@@ -307,8 +307,7 @@ impl Pairing for PlaysPairing {
     }
 }
 
-impl Remote for Sender {
-    type Event = Event;
+impl Remote for Told<Sender, Event> {
     type Error = peers::Error;
 
     fn ended(event: &Event) -> Option<Error> {
@@ -334,12 +333,12 @@ impl Remote for Sender {
     }
 
     fn end(self) {
-        self.stop();
+        self.into_session().stop();
     }
 }
 
 struct PlaysSession {
-    core: Core<Sender>,
+    core: Core<Told<Sender, Event>>,
     profile: Profile,
     /// How it was last told to play the media.
     played: Option<Played>,
@@ -348,7 +347,7 @@ struct PlaysSession {
 impl PlaysSession {
     fn new(sender: Sender, events: Receiver<Event>, profile: Profile) -> Self {
         Self {
-            core: Core::new(sender, events),
+            core: Core::new(Told::new((sender, events))),
             profile,
             played: None,
         }

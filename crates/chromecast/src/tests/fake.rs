@@ -15,7 +15,7 @@ use crate::{Ended, Event, IdleReason, Session};
 /// It counts each connection it had once it's ended, and not before.
 #[test]
 fn it_counts_each_connection_it_had_once_its_ended() {
-    let (fake, session, _events) = casting();
+    let (fake, session) = casting();
     assert_eq!(fake.state().ended, 0, "not while it's up");
     drop(session);
     assert!(fake.wait_for(|state| state.ended == 1));
@@ -52,7 +52,7 @@ fn a_wait_on_its_state_ends_once_another_thread_changes_it_so() {
 /// comes between them waits for the word, and undoes it only after.
 #[test]
 fn a_pause_that_comes_as_it_finishes_waits_till_that_is_told() {
-    let (fake, session, mut events) = casting();
+    let (fake, mut session) = casting();
     thread::scope(|scope| {
         fake.receiver.change_and_tell(|| {
             fake.state().finish();
@@ -62,7 +62,7 @@ fn a_pause_that_comes_as_it_finishes_waits_till_that_is_told() {
     });
     let mut states = Vec::new();
     while states.last() != Some(&PlayerState::Paused) {
-        if let Some(Event::Media(status)) = wait(&mut events) {
+        if let Some(Event::Media(status)) = wait(&mut session) {
             states.push(status.state);
         }
     }
@@ -76,13 +76,13 @@ fn a_pause_that_comes_as_it_finishes_waits_till_that_is_told() {
 #[test]
 fn going_away_closes_its_listener_and_its_connections() {
     let fake = FakeDevice::start(Kind::Tv);
-    let (session, mut events) = Session::connect(&fake.device(), None).unwrap();
+    let mut session = Session::connect(&fake.device(), None).unwrap();
     fake.go_away();
     assert!(
         TcpStream::connect(fake.receiver.address()).is_err(),
         "its listener closed"
     );
-    assert_eq!(ended(&mut events), Some(Ended::Gone));
+    assert_eq!(ended(&mut session), Some(Ended::Gone));
     drop(session);
     // Gone, it goes no further.
     fake.go_away();

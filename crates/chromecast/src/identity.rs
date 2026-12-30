@@ -12,13 +12,12 @@
 use std::io;
 use std::time::Duration;
 
-use network::clock::Clock;
 use prost::Message as _;
 use rustls::pki_types::CertificateDer;
 use webpki::EndEntityCert;
 use webpki::ring::RSA_PKCS1_2048_8192_SHA256;
 
-use crate::channel::{Channel, Fingerprint, Incoming, provider};
+use crate::channel::{Came, Channel, Fingerprint, Outgoing, provider};
 use crate::error::{Error, Result};
 use crate::proto::{CastMessage, DEVICE_AUTH, PLATFORM, SENDER};
 
@@ -72,17 +71,16 @@ pub(crate) struct Failure {
 
 /// What the device over `channel` is known by, which shows `certificate`:
 /// the key it proves it has, or that certificate, where it proves none in
-/// time, by `clock`. The device `known` is that one or shows what that one
-/// showed, or it's `CertificateChanged`.
+/// time. The device `known` is that one or shows what that one showed, or
+/// it's `CertificateChanged`.
 pub(crate) fn of(
-    channel: &Channel,
-    incoming: &mut Incoming,
+    outgoing: &Outgoing,
+    channel: &mut Channel,
     certificate: &CertificateDer<'_>,
     known: Option<Fingerprint>,
-    clock: &Clock,
 ) -> Result<Fingerprint> {
     let shown = Fingerprint::of(certificate);
-    let proven = prove(channel, incoming, certificate, clock)?;
+    let proven = prove(outgoing, channel, certificate)?;
     match known {
         Some(known) if known != shown && Some(known) != proven => Err(Error::CertificateChanged),
         _ => Ok(proven.unwrap_or(shown)),
@@ -91,10 +89,9 @@ pub(crate) fn of(
 
 /// Have the device prove the key it has, if it can.
 fn prove(
-    channel: &Channel,
-    incoming: &mut Incoming,
+    outgoing: &Outgoing,
+    channel: &mut Channel,
     certificate: &CertificateDer<'_>,
-    clock: &Clock,
 ) -> io::Result<Option<Fingerprint>> {
     let mut nonce = [0; NONCE];
     (provider().secure_random.fill(&mut nonce)).map_err(|_| io::Error::other("nothing random"))?;
@@ -105,15 +102,14 @@ fn prove(
         }),
         ..DeviceAuth::default()
     };
-    channel.send(&message(SENDER, PLATFORM, &challenge))?;
-    let answer = match incoming.within(PROOF_TIMEOUT, clock, |it| it.namespace == DEVICE_AUTH) {
-        Ok(Some(answer)) => answer,
-        Ok(None) => return Err(io::ErrorKind::UnexpectedEof.into()),
-        Err(err) if is_late(&err) => {
+    outgoing.send(&message(SENDER, PLATFORM, &challenge))?;
+    let answer = match channel.within(PROOF_TIMEOUT, |it| it.namespace == DEVICE_AUTH)? {
+        Came::Message(answer) => answer,
+        Came::Closed => return Err(io::ErrorKind::UnexpectedEof.into()),
+        Came::Late => {
             log::info!("chromecast: the device didn't say which it is in time");
             return Ok(None);
         }
-        Err(err) => return Err(err),
     };
     let proven = read(&answer)
         .response
@@ -122,13 +118,6 @@ fn prove(
     Ok(proven
         .inspect_err(|err| log::info!("chromecast: the device didn't prove which it is: {err}"))
         .ok())
-}
-
-fn is_late(err: &io::Error) -> bool {
-    matches!(
-        err.kind(),
-        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
-    )
 }
 
 /// The key `response` proves the device has that was sent `nonce` and shows

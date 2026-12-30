@@ -9,7 +9,7 @@
 //!    able to reach the address.
 //!
 //! All calls block. They run on the thread of the caller, or on threads that
-//! the crate starts. Sessions report what happens through a channel.
+//! the crate starts. A session is a stream of the events that it reports.
 //!
 //! # Device identity
 //!
@@ -25,7 +25,7 @@
 //!
 //! /// Plays a video on a device that a `Browser` found.
 //! fn play(device: &Device) -> chromecast::Result<()> {
-//!     let (session, _events) = Session::connect(device, None)?;
+//!     let mut session = Session::connect(device, None)?;
 //!     let media = Media {
 //!         url: "http://192.168.1.20:8000/movie.mp4".into(),
 //!         content_type: "video/mp4".into(),

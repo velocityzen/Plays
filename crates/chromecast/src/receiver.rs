@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 
 use crate::browser::SERVICE;
 pub use crate::certificate::Certificate;
-use crate::channel::{Channel, Incoming};
+use crate::channel::{Came, Channel, Outgoing};
 use crate::device::Capabilities;
 use crate::identity;
 pub use crate::identity::Identity;
@@ -316,7 +316,7 @@ struct Playing {
 /// A sender's connection.
 struct Sender {
     id: u64,
-    channel: Channel,
+    outgoing: Outgoing,
     /// Who on its end is connected to what on ours: the platform, or the
     /// app.
     links: Mutex<Vec<(String, String)>>,
@@ -332,7 +332,7 @@ impl Sender {
     }
 
     fn say(&self, from: &str, to: &str, namespace: &str, payload: &Value) {
-        let sent = (self.channel).send(&CastMessage::json(from, to, namespace, payload));
+        let sent = (self.outgoing).send(&CastMessage::json(from, to, namespace, payload));
         if let Err(err) = sent {
             log::debug!("chromecast receiver: to sender {}: {err}", self.id);
         }
@@ -521,7 +521,7 @@ impl Shared {
         let started = ServerConnection::new(Arc::clone(&self.tls))
             .map_err(io::Error::other)
             .and_then(|tls| Channel::start(tcp, tls.into(), &Clock::system()));
-        let (channel, incoming) = match started {
+        let (outgoing, channel) = match started {
             Ok(started) => started,
             Err(err) => {
                 log::debug!("chromecast receiver: from {at}: {err}");
@@ -530,7 +530,7 @@ impl Shared {
         };
         let sender = Arc::new(Sender {
             id: self.connected.fetch_add(1, Ordering::Relaxed),
-            channel,
+            outgoing,
             links: Mutex::default(),
             heard: Mutex::new(self.config.clock.now()),
             told: Mutex::default(),
@@ -542,23 +542,22 @@ impl Shared {
         });
         // Closed as it stops, which ends the reading.
         if self.stopping() {
-            sender.channel.close();
+            sender.outgoing.close();
         }
-        self.read(&sender, incoming);
-        sender.channel.close();
+        self.read(&sender, channel);
         lock(&self.senders).retain(|it| it.id != sender.id);
         self.owner.heard(Heard::Gone { id: sender.id });
     }
 
     /// Take what `sender` says till it's gone.
-    fn read(&self, sender: &Sender, mut incoming: Incoming) {
+    fn read(&self, sender: &Sender, mut channel: Channel) {
         loop {
-            match incoming.next() {
-                Ok(Some(message)) => {
+            match channel.next(None) {
+                Ok(Came::Message(message)) => {
                     *lock(&sender.heard) = self.config.clock.now();
                     self.take(sender, &message);
                 }
-                Ok(None) => return,
+                Ok(Came::Late | Came::Closed) => return,
                 Err(err) if err.kind() == io::ErrorKind::InvalidData => {
                     log::info!("chromecast receiver: not a message: {err}");
                 }
@@ -659,7 +658,7 @@ impl Shared {
         } = &self.config;
         if self.owner.answers()
             && let Some(answer) = identity::answer(asked, identity.as_ref(), certificate.der())
-            && let Err(err) = sender.channel.send(&answer)
+            && let Err(err) = sender.outgoing.send(&answer)
         {
             log::debug!("chromecast receiver: to sender {}: {err}", sender.id);
         }
@@ -993,7 +992,7 @@ impl Shared {
                     "chromecast receiver: sender {} stopped answering",
                     sender.id
                 );
-                sender.channel.close();
+                sender.outgoing.close();
             } else {
                 sender.say(PLATFORM, EVERYONE, HEARTBEAT, &json!({"type": "PING"}));
             }
@@ -1207,7 +1206,7 @@ impl Receiver {
         }
         let senders = lock(&self.shared.senders).clone();
         for sender in senders {
-            sender.channel.close();
+            sender.outgoing.close();
         }
         // Each of its threads waits for what comes next: a connection, and
         // what to tell.

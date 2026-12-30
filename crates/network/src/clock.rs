@@ -11,9 +11,10 @@
 //! Without the `testing` feature, a clock adds no cost. It reads
 //! [`Instant::now`], and its waits are the normal waits of the system.
 
-#[cfg(any(test, feature = "testing"))]
-use std::sync::Arc;
+use std::io;
 use std::sync::mpsc::{self, RecvTimeoutError, SendError, TryIter, TryRecvError, TrySendError};
+#[cfg(any(test, feature = "testing"))]
+use std::sync::{Arc, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -43,6 +44,9 @@ struct Stepped {
     ended: usize,
     /// How many deadlines have been started on it.
     deadlines: usize,
+    /// Woken as it's stepped or woken, where a thread waits on it and on
+    /// more besides (`Clock::sleep`).
+    wakers: Vec<Weak<mio::Waker>>,
 }
 
 impl Clock {
@@ -93,6 +97,46 @@ impl Clock {
         }
     }
 
+    /// Wait with `sleep`, which waits for as long as it's given, or less if
+    /// something else happens, till the clock reaches `until` at the latest.
+    /// It may be back before either.
+    ///
+    /// On a clock a test steps, `sleep` waits for something else alone: for
+    /// one of the clock's wakers (`wakes`) too, so it's back as the clock is
+    /// stepped.
+    #[inline]
+    pub(crate) fn sleep(
+        &self,
+        until: Option<Instant>,
+        sleep: impl FnOnce(Option<Duration>) -> io::Result<()>,
+    ) -> io::Result<()> {
+        #[cfg(any(test, feature = "testing"))]
+        if let Some(stepped) = &self.stepped {
+            let Some(until) = until else {
+                return sleep(None);
+            };
+            let woken = {
+                let mut state = stepped.lock();
+                if state.at >= until {
+                    return Ok(());
+                }
+                state.waiting += 1;
+                state.looked += 1;
+                state.woken
+            };
+            let slept = sleep(None);
+            let mut state = stepped.lock();
+            state.waiting -= 1;
+            state.ended += 1;
+            // Something else ended it: it waits on the clock no more.
+            if state.woken == woken {
+                state.looked -= 1;
+            }
+            return slept;
+        }
+        sleep(until.map(|until| until.saturating_duration_since(Instant::now())))
+    }
+
     /// Wakes the threads that wait on this clock, so that they look at their
     /// other conditions again.
     ///
@@ -113,6 +157,10 @@ impl Stepped {
     fn stir(&mut self) {
         self.woken += 1;
         self.looked = 0;
+        self.wakers.retain(|waker| match waker.upgrade() {
+            Some(waker) => waker.wake().is_ok(),
+            None => false,
+        });
     }
 }
 
@@ -128,6 +176,7 @@ impl Clock {
             woken: 0,
             ended: 0,
             deadlines: 0,
+            wakers: Vec::new(),
         };
         Self {
             stepped: Some(Arc::new(Watched::new(stepped))),
@@ -162,6 +211,14 @@ impl Clock {
     pub fn until_waiting(&self, count: usize) {
         if let Some(stepped) = &self.stepped {
             drop(stepped.wait_until(|state| state.looked >= count));
+        }
+    }
+
+    /// Have `waker` woken each time that the clock is stepped or woken, for
+    /// as long as there is one.
+    pub(crate) fn wakes(&self, waker: &Arc<mio::Waker>) {
+        if let Some(stepped) = &self.stepped {
+            stepped.lock().wakers.push(Arc::downgrade(waker));
         }
     }
 

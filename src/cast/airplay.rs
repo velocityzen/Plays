@@ -37,7 +37,7 @@ use stream_server::{AudioCodec, Container, FULL_HD, Hdr, Profile, Segments, UHD,
 use super::hls_only::HlsOnly;
 use super::listed::{Bell, Listed};
 use super::pairings::{Pairings, Said};
-use super::session::{Core, Playback, Remote};
+use super::session::{Core, Playback, Remote, Told};
 use super::target::{
     Asks, Device, Error, Load, Pairing, Protocol, Session, Shows, State, Status, Subtitles, Target,
 };
@@ -349,8 +349,7 @@ impl Pairing for AirPlayPairing {
     }
 }
 
-impl Remote for VideoSession {
-    type Event = Event;
+impl Remote for Told<VideoSession, Event> {
     type Error = ::airplay::Error;
 
     fn ended(event: &Event) -> Option<Error> {
@@ -366,12 +365,12 @@ impl Remote for VideoSession {
     }
 
     fn end(self) {
-        self.stop();
+        self.into_session().stop();
     }
 }
 
 struct AirPlaySession {
-    core: Core<VideoSession>,
+    core: Core<Told<VideoSession, Event>>,
     profile: Profile,
     /// The receiver's id, and the TVs given HLS alone, which it joins once
     /// it can't play a file as it is.
@@ -404,7 +403,7 @@ impl AirPlaySession {
     ) -> Self {
         let clock = Hooked::clock_of(&session);
         Self {
-            core: Core::new(session, events),
+            core: Core::new(Told::new((session, events))),
             profile,
             id,
             hls_only,

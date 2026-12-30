@@ -26,8 +26,7 @@ struct Fake {
     ended: Rc<Cell<u32>>,
 }
 
-impl Remote for Fake {
-    type Event = Said;
+impl Remote for Told<Fake, Said> {
     type Error = Refusal;
 
     fn ended(event: &Said) -> Option<Error> {
@@ -49,15 +48,18 @@ impl Remote for Fake {
     }
 }
 
+/// A fake, as an adapter keeps it.
+type Fakes = Core<Told<Fake, Said>>;
+
 /// A session with a fake: what has it say something, and how many times
 /// it was ended.
-fn connected() -> (Core<Fake>, Events<Said>, Rc<Cell<u32>>) {
+fn connected() -> (Fakes, Events<Said>, Rc<Cell<u32>>) {
     let (says, events) = events();
     let ended = Rc::new(Cell::new(0));
     let fake = Fake {
         ended: Rc::clone(&ended),
     };
-    (Core::new(fake, events), says, ended)
+    (Core::new(Told::new((fake, events))), says, ended)
 }
 
 #[test]
@@ -162,6 +164,20 @@ fn stopped_it_ends_the_session_once_and_is_gone() {
     assert_eq!(core.tell(|_| Ok::<_, Refusal>(())), Err(Error::Gone));
     core.stop();
     assert_eq!(ended.get(), 1, "once");
+}
+
+/// What it said before it was stopped is heard after, and nothing it says
+/// from then on.
+#[test]
+fn what_it_said_before_it_was_stopped_is_heard_after() {
+    let (mut core, says, _) = connected();
+    assert!(says.send(Said::Playing(1)));
+    assert!(says.send(Said::Ended(Error::Replaced)));
+    core.stop();
+    assert!(!says.send(Said::Playing(2)), "nothing hears it");
+    assert_eq!(core.heard(), Some(Said::Playing(1)));
+    assert_eq!(core.heard(), None);
+    assert_eq!(core.over(), Some(Error::Replaced));
 }
 
 #[test]

@@ -2,6 +2,7 @@
 //!
 //! - [`connect_first`] connects to a device that has several addresses.
 //! - [`listening`] accepts connections, with limits on how many are open.
+//! - [`duplex`] lets one thread read, write and time a connection.
 //! - [`http`] reads HTTP and RTSP messages, with limits on their size and
 //!   time.
 //! - [`events`] sends events between threads, with a limit on how many wait.
@@ -15,6 +16,7 @@
 #![forbid(unsafe_code)]
 
 pub mod clock;
+pub mod duplex;
 pub mod events;
 mod found;
 pub mod http;

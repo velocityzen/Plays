@@ -13,17 +13,18 @@
 use std::collections::VecDeque;
 use std::future::poll_fn;
 use std::pin::Pin;
-use std::sync::mpsc::TryRecvError;
+use std::sync::mpsc::{RecvTimeoutError, TryRecvError};
 use std::sync::{Arc, Mutex, MutexGuard};
-#[cfg(any(test, feature = "testing"))]
-use std::task::Wake;
-use std::task::{Context, Poll, Waker};
+use std::task::{Context, Poll, Wake, Waker};
 #[cfg(any(test, feature = "testing"))]
 use std::thread::{self, Thread};
+use std::time::Instant;
 
 use futures_core::Stream;
 
+use crate::clock::Clock;
 use crate::lock;
+use crate::sync::Stop;
 
 /// The number of events that can wait, after which [`Events::send`] discards
 /// new ones.
@@ -148,6 +149,15 @@ impl<T> Events<T> {
         })
     }
 
+    /// Returns `true` if [`MAX_WAITING`] events wait, so that
+    /// [`send`](Self::send) discards the next one.
+    ///
+    /// A source that must not lose an event, and is the only sender, can wait
+    /// until this returns `false`.
+    pub fn is_full(&self) -> bool {
+        (self.0.0).lock().events.len() >= MAX_WAITING
+    }
+
     /// Sends `news`, no matter how many events wait.
     ///
     /// If older news about the same thing still waits, both become one event,
@@ -241,6 +251,35 @@ impl<T> Receiver<T> {
         poll_fn(|context| self.poll(context)).await
     }
 
+    /// Waits on this thread for the next event, until `clock` shows `until`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RecvTimeoutError::Timeout`] if no event comes in time, and
+    /// [`RecvTimeoutError::Disconnected`] if no more events come.
+    pub fn recv_until(&mut self, until: Instant, clock: &Clock) -> Result<T, RecvTimeoutError> {
+        // Whoever waits for the next event otherwise is told to look again
+        // after, as this waits in its place.
+        let before = self.0.lock().reader.take();
+        let next = loop {
+            let come = Arc::new(Come {
+                stop: Stop::default(),
+                clock: clock.clone(),
+            });
+            let waker = Waker::from(Arc::clone(&come));
+            match self.poll(&Context::from_waker(&waker)) {
+                Poll::Ready(Some(event)) => break Ok(event),
+                Poll::Ready(None) => break Err(RecvTimeoutError::Disconnected),
+                Poll::Pending if clock.now() >= until => break Err(RecvTimeoutError::Timeout),
+                Poll::Pending => {
+                    clock.wait_until(until, &come.stop);
+                }
+            }
+        };
+        wake(before);
+        next
+    }
+
     fn poll(&mut self, context: &Context<'_>) -> Poll<Option<T>> {
         let mut waiting = self.0.lock();
         match waiting.events.pop_front() {
@@ -276,6 +315,19 @@ impl<T> Drop for Receiver<T> {
     }
 }
 
+/// Ends a wait on a clock as an event comes.
+struct Come {
+    stop: Stop,
+    clock: Clock,
+}
+
+impl Wake for Come {
+    fn wake(self: Arc<Self>) {
+        self.stop.stop();
+        self.clock.wake();
+    }
+}
+
 /// Wakes the thread waiting for an event.
 #[cfg(any(test, feature = "testing"))]
 struct Unpark(Thread);
@@ -291,15 +343,16 @@ impl Wake for Unpark {
     }
 }
 
-/// Waits for the next event on this thread, without a time limit.
+/// Waits for the next event of `events` on this thread, without a time limit.
 ///
+/// `events` is a [`Receiver`], or anything else that is a stream of events.
 /// Returns `None` after the last event, or when all senders are gone.
 #[cfg(any(test, feature = "testing"))]
-pub fn wait<T>(receiver: &mut Receiver<T>) -> Option<T> {
+pub fn wait<S: Stream + Unpin>(events: &mut S) -> Option<S::Item> {
     let waker = Waker::from(Arc::new(Unpark(thread::current())));
-    let context = Context::from_waker(&waker);
+    let mut context = Context::from_waker(&waker);
     loop {
-        match receiver.poll(&context) {
+        match Pin::new(&mut *events).poll_next(&mut context) {
             Poll::Ready(event) => return event,
             // Woken as one comes, or for nothing, it looks again.
             Poll::Pending => thread::park(),
@@ -307,13 +360,16 @@ pub fn wait<T>(receiver: &mut Receiver<T>) -> Option<T> {
     }
 }
 
-/// Waits for the first event that `wanted` accepts, and discards the events
-/// before it.
+/// Waits for the first event of `events` that `wanted` accepts, and discards
+/// the events before it.
 ///
 /// There is no time limit. Returns `None` if the events end first.
 #[cfg(any(test, feature = "testing"))]
-pub fn wait_for<T>(receiver: &mut Receiver<T>, mut wanted: impl FnMut(&T) -> bool) -> Option<T> {
-    while let Some(event) = wait(receiver) {
+pub fn wait_for<S: Stream + Unpin>(
+    events: &mut S,
+    mut wanted: impl FnMut(&S::Item) -> bool,
+) -> Option<S::Item> {
+    while let Some(event) = wait(events) {
         if wanted(&event) {
             return Some(event);
         }

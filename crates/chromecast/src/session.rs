@@ -1,27 +1,26 @@
 //! A cast to a device.
 //!
 //! A session starts the Default Media Receiver on the device, then loads and
-//! controls media. Each request waits for its answer. One thread reads the
-//! messages of the device and reports events through a channel. Another thread
-//! sends a regular heartbeat, so that both sides know that the connection
-//! works.
+//! controls media. Each request waits for its answer. One thread has the
+//! connection. It passes on what the device says, and sends a regular
+//! heartbeat, so that both sides know that the connection works. The session
+//! itself takes in what the device said, when its owner asks for the changes
+//! or makes a request.
 
-use std::collections::{HashMap, VecDeque};
-use std::io;
+use std::collections::VecDeque;
 use std::mem;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::pin::Pin;
+use std::sync::mpsc::RecvTimeoutError;
+use std::task::{Context, Poll, Waker, ready};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use futures_core::Stream;
 use network::clock::Clock;
-use network::events::{Events, Receiver};
-use network::lock;
-use network::sync::Stop;
+use network::events::{Events, MAX_WAITING, Receiver};
 use serde_json::{Value, json};
 
-use crate::channel::{Channel, Fingerprint, Incoming};
+use crate::channel::{Came, Channel, Fingerprint, Outgoing};
 use crate::device::Device;
 use crate::error::{Error, Result};
 use crate::identity;
@@ -128,21 +127,19 @@ struct State {
     volume: Option<Volume>,
     /// What's playing, as it was last told.
     told: Option<MediaStatus>,
-    /// Requests waiting for their answers: none once nothing reads them.
-    waiting: HashMap<u32, mpsc::Sender<Value>>,
+    /// What's news of all that, till it's told.
+    news: VecDeque<Event>,
     stage: Stage,
 }
 
 /// How far a cast is.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 enum Stage {
-    /// A thread reads what the device says: requests wait for their
-    /// answers.
     #[default]
     On,
     /// As `On`, but we are ending it, so it ending isn't news.
     Ending,
-    /// Nothing reads it any more: said by the thread's end alone.
+    /// Nothing the device says counts any more, and nothing is asked of it.
     Over,
 }
 
@@ -190,148 +187,45 @@ impl State {
             .and_then(|item| item["itemId"].as_u64());
     }
 
-    /// Have request `id` wait for its `answer`: whether it does, as nothing
-    /// may read answers any more.
-    fn waits(&mut self, id: u32, answer: mpsc::Sender<Value>) -> bool {
-        let read = self.stage != Stage::Over;
-        if read {
-            self.waiting.insert(id, answer);
-        }
-        read
-    }
-
-    /// We are ending the cast: whether it was still on.
-    fn end(&mut self) -> bool {
-        let on = self.stage != Stage::Over;
-        if on {
-            self.stage = Stage::Ending;
-        }
-        on
-    }
-}
-
-struct Inner {
-    channel: Channel,
-    next_request: AtomicU32,
-    state: Mutex<State>,
-    events: Events<Event>,
-    /// What the launch, the heartbeat and the silence go by.
-    clock: Clock,
-    /// When the device last said anything, by the clock: for the thread
-    /// that keeps the heartbeat.
-    heard: Mutex<Instant>,
-    /// Told once the cast is over, which ends the heartbeat's thread.
-    over: Stop,
-}
-
-impl Inner {
-    fn state(&self) -> MutexGuard<'_, State> {
-        lock(&self.state)
-    }
-
-    fn send(&self, namespace: &str, destination: &str, payload: &Value) -> io::Result<()> {
-        self.channel
-            .send(&CastMessage::json(SENDER, destination, namespace, payload))
-    }
-
-    fn next_id(&self) -> u32 {
-        self.next_request.fetch_add(1, Ordering::Relaxed)
-    }
-
-    /// Send `payload` as request `id` and wait up to `timeout` for the
-    /// answer, which isn't to be a refusal.
-    fn request_as(
-        &self,
-        id: u32,
-        namespace: &str,
-        destination: &str,
-        mut payload: Value,
-        timeout: Duration,
-    ) -> Result<Value> {
-        let what = kind(&payload).to_owned();
-        payload["requestId"] = id.into();
-        let (answer, answered) = mpsc::channel();
-        if !self.state().waits(id, answer) {
-            return Err(Error::Ended);
-        }
-        if let Err(err) = self.send(namespace, destination, &payload) {
-            self.state().waiting.remove(&id);
-            return Err(err.into());
-        }
-        let reply = match answered.recv_timeout(timeout) {
-            Ok(reply) => reply,
-            Err(RecvTimeoutError::Timeout) => {
-                self.state().waiting.remove(&id);
-                return Err(Error::Timeout(what));
-            }
-            Err(RecvTimeoutError::Disconnected) => return Err(Error::Ended),
-        };
-        match kind(&reply) {
-            "LOAD_FAILED"
-            | "LOAD_CANCELLED"
-            | "INVALID_REQUEST"
-            | "INVALID_PLAYER_STATE"
-            | "LAUNCH_ERROR"
-            | "ERROR" => Err(Error::Refused {
-                request: what,
-                reason: reply["reason"]
-                    .as_str()
-                    .or(reply["detailedErrorCode"].as_str())
-                    .unwrap_or(kind(&reply))
-                    .to_owned(),
-            }),
-            _ => Ok(reply),
+    /// Keep `event` till it's told, unless many wait already.
+    fn tell(&mut self, event: Event) {
+        if self.news.len() < MAX_WAITING {
+            self.news.push_back(event);
         }
     }
 
-    fn request(
-        &self,
-        namespace: &str,
-        destination: &str,
-        payload: Value,
-        timeout: Duration,
-    ) -> Result<Value> {
-        self.request_as(self.next_id(), namespace, destination, payload, timeout)
+    /// The cast is over, which is news unless we ended it: told however
+    /// much else waits to be.
+    fn end(&mut self, why: Ended) {
+        if mem::replace(&mut self.stage, Stage::Over) == Stage::On {
+            log::info!("chromecast: the cast ended: {why:?}");
+            self.news.push_back(Event::Ended(why));
+        }
     }
 
     /// Take what the device said; says if the cast is over.
-    fn handle(&self, message: &CastMessage) -> Option<Ended> {
-        let payload = message.payload();
+    fn take(&mut self, message: &CastMessage, payload: &Value) -> Option<Ended> {
         let source = message.source_id.as_str();
-        let ended = match (message.namespace.as_str(), kind(&payload)) {
-            (HEARTBEAT, "PING") => {
-                let _ = self.send(HEARTBEAT, source, &json!({"type": "PONG"}));
-                None
-            }
+        match (message.namespace.as_str(), kind(payload)) {
             (CONNECTION, "CLOSE") if source == PLATFORM => Some(Ended::Gone),
             (CONNECTION, "CLOSE") => {
-                (self.state().transport.as_deref() == Some(source)).then_some(Ended::Stopped)
+                (self.transport.as_deref() == Some(source)).then_some(Ended::Stopped)
             }
-            (RECEIVER, "RECEIVER_STATUS") => self.receiver_status(&payload),
-            (MEDIA, "MEDIA_STATUS") => self.media_status(&payload),
+            (RECEIVER, "RECEIVER_STATUS") => self.receiver_status(payload),
+            (MEDIA, "MEDIA_STATUS") => self.media_status(payload),
             _ => None,
-        };
-        // The answer to a request goes to it even when it ends the cast,
-        // as the answer to STOP does.
-        let id = payload["requestId"]
-            .as_u64()
-            .and_then(|id| u32::try_from(id).ok());
-        if let Some(answer) = id.and_then(|id| self.state().waiting.remove(&id)) {
-            let _ = answer.send(payload);
         }
-        ended
     }
 
-    fn receiver_status(&self, payload: &Value) -> Option<Ended> {
+    fn receiver_status(&mut self, payload: &Value) -> Option<Ended> {
         let status = &payload["status"];
-        let mut state = self.state();
         if let Some(volume) = Volume::read(&status["volume"])
-            && state.volume != Some(volume)
+            && self.volume != Some(volume)
         {
-            state.volume = Some(volume);
-            self.events.send(Event::Volume(volume));
+            self.volume = Some(volume);
+            self.tell(Event::Volume(volume));
         }
-        let ours = state.app_session.as_deref()?;
+        let ours = self.app_session.as_deref()?;
         let running = status["applications"]
             .as_array()
             .into_iter()
@@ -342,28 +236,27 @@ impl Inner {
 
     /// Take in a MEDIA_STATUS, and tell what's playing as its last status
     /// says, if that's news: a message can hold any number of them.
-    fn media_status(&self, payload: &Value) -> Option<Ended> {
+    fn media_status(&mut self, payload: &Value) -> Option<Ended> {
         let request = payload["requestId"].as_u64();
-        let mut state = self.state();
         let mut last = None;
         for said in payload["status"].as_array().into_iter().flatten() {
             let Some(mut status) = MediaStatus::read(said) else {
                 continue;
             };
-            state.learn_next(said);
-            state.go_on(&mut status);
-            state.identify(&mut status);
-            if state.loading.is_some() {
+            self.learn_next(said);
+            self.go_on(&mut status);
+            self.identify(&mut status);
+            if self.loading.is_some() {
                 // Ours once the LOAD's answer says so; until then, whatever
                 // it says is about what was before.
-                if state.loading.map(u64::from) == request {
-                    state.number(status.media_session);
+                if self.loading.map(u64::from) == request {
+                    self.number(status.media_session);
                 }
             } else {
-                if state.before.contains(&status.media_session) {
+                if self.before.contains(&status.media_session) {
                     continue;
                 }
-                if let Some(ours) = state.media_session {
+                if let Some(ours) = self.media_session {
                     let replaced = status.media_session != ours
                         || status.state == PlayerState::Idle(Some(IdleReason::Interrupted));
                     if replaced {
@@ -374,109 +267,113 @@ impl Inner {
             last = Some(status);
         }
         if let Some(status) = last
-            && state.told.as_ref() != Some(&status)
+            && self.told.as_ref() != Some(&status)
         {
-            state.told = Some(status.clone());
-            self.events.send(Event::Media(status));
+            self.told = Some(status.clone());
+            self.tell(Event::Media(status));
         }
         None
     }
-
-    /// Read what the device says over `incoming` on a thread of its own,
-    /// till the cast is over.
-    fn start_reading(self: &Arc<Self>, incoming: Incoming) -> io::Result<JoinHandle<()>> {
-        let (inner, over) = (Arc::clone(self), Arc::clone(self));
-        threads::start(
-            "chromecast session".into(),
-            move || read(&inner, incoming),
-            move |ended| over.ended(ended),
-        )
-    }
-
-    /// Nothing reads what the device says any more, so the cast is over.
-    /// Why is told, unless we ended it, in the same step as the waiting
-    /// requests are let go of and no other may wait: whoever is told that
-    /// it's over finds out why. Then the heartbeat ends, and the
-    /// connection.
-    fn ended(&self, ended: threads::Ended<Ended>) {
-        let mut state = self.state();
-        let news = mem::replace(&mut state.stage, Stage::Over) == Stage::On;
-        let why = ended.how().unwrap_or_else(|said| {
-            log::error!("chromecast: reading what the device says stopped: {said}");
-            Ended::Gone
-        });
-        if news {
-            log::info!("chromecast: the cast ended: {why:?}");
-            // However much it said that isn't read yet.
-            self.events.last(Event::Ended(why));
-        }
-        state.waiting.clear();
-        drop(state);
-        self.over.stop();
-        self.clock.wake();
-        self.channel.close();
-    }
-
-    /// The device said something, now.
-    fn heard(&self) {
-        let now = self.clock.now();
-        let mut heard = lock(&self.heard);
-        *heard = (*heard).max(now);
-    }
 }
 
-/// Read what the device says until the cast is over, each read waiting as
-/// long as it takes: a thread of its own keeps the heartbeat
-/// (`keep_heartbeat`). Why it's over.
-fn read(inner: &Inner, mut incoming: Incoming) -> Ended {
+/// Read what the device says over `channel`, passed on as `heard`, and ping
+/// it every `HEARTBEAT_EVERY` from `connected`, by the channel's clock, till
+/// the connection ends. It's ended here once the device has said nothing
+/// for `SILENCE`.
+fn read(
+    mut channel: Channel,
+    outgoing: &Outgoing,
+    heard: &Events<CastMessage>,
+    connected: Instant,
+) {
+    let clock = channel.clock().clone();
+    let say = |to: &str, payload: &Value| {
+        // Gone, the next read says so.
+        let _ = outgoing.send(&CastMessage::json(SENDER, to, HEARTBEAT, payload));
+    };
+    let mut ping = connected + HEARTBEAT_EVERY;
+    let mut silent = connected + SILENCE;
     loop {
-        match incoming.next() {
-            Ok(Some(message)) => {
-                inner.heard();
-                if let Some(ended) = inner.handle(&message) {
-                    return ended;
-                }
-            }
-            Ok(None) => return Ended::Gone,
-            Err(err) => {
-                log::debug!("chromecast: {err}");
-                return Ended::Gone;
-            }
+        let now = clock.now();
+        // Nothing more is read till there's room for it: whether the device
+        // is silent isn't known meanwhile.
+        let full = heard.is_full();
+        if full {
+            silent = now + SILENCE;
         }
-    }
-}
-
-/// Ping the device every `HEARTBEAT_EVERY` from `pinged`, by the clock,
-/// till the cast is over; once it has said nothing for `SILENCE`, close
-/// the connection, which ends the cast as gone.
-fn keep_heartbeat(inner: &Inner, pinged: Instant) {
-    let mut ping = pinged + HEARTBEAT_EVERY;
-    loop {
-        let silent = *lock(&inner.heard) + SILENCE;
-        if inner.clock.wait_until(ping.min(silent), &inner.over) {
-            return;
-        }
-        let now = inner.clock.now();
-        if now >= *lock(&inner.heard) + SILENCE {
+        if now >= silent {
             log::info!("chromecast: the device stopped answering");
-            inner.channel.close();
             return;
         }
         if now >= ping {
             ping = now + HEARTBEAT_EVERY;
-            let _ = inner.send(HEARTBEAT, PLATFORM, &json!({"type": "PING"}));
+            say(PLATFORM, &json!({"type": "PING"}));
+        }
+        let until = ping.min(silent);
+        let came = if full {
+            channel.pause(until).map(|open| match open {
+                true => Came::Late,
+                false => Came::Closed,
+            })
+        } else {
+            channel.next(Some(until))
+        };
+        match came {
+            Ok(Came::Message(message)) => {
+                silent = clock.now() + SILENCE;
+                if message.namespace != HEARTBEAT {
+                    heard.send(message);
+                } else if kind(&message.payload()) == "PING" {
+                    say(&message.source_id, &json!({"type": "PONG"}));
+                }
+            }
+            Ok(Came::Late) => {}
+            Ok(Came::Closed) => return,
+            Err(err) => {
+                log::debug!("chromecast: {err}");
+                return;
+            }
         }
     }
 }
 
 /// A cast to one device.
+///
+/// A session is a [`Stream`] of its [events](Event). It takes in what the
+/// device said only when you ask for an event or make a request, so ask for
+/// events regularly.
 pub struct Session {
-    inner: Arc<Inner>,
+    /// What the device says, but for its heartbeat, in order.
+    heard: Receiver<CastMessage>,
+    outgoing: Outgoing,
+    next_request: u32,
+    state: State,
+    /// What the launch goes by.
+    clock: Clock,
+    /// The thread that has the connection.
     reader: Option<JoinHandle<()>>,
     /// What the device is known by.
     identity: Fingerprint,
-    /// The thread that keeps the heartbeat.
-    heartbeat: Option<JoinHandle<()>>,
+}
+
+/// What `payload`, an answer to the request `what`, comes to: not a refusal.
+fn answered(what: String, payload: Value) -> Result<Value> {
+    match kind(&payload) {
+        "LOAD_FAILED"
+        | "LOAD_CANCELLED"
+        | "INVALID_REQUEST"
+        | "INVALID_PLAYER_STATE"
+        | "LAUNCH_ERROR"
+        | "ERROR" => Err(Error::Refused {
+            request: what,
+            reason: payload["reason"]
+                .as_str()
+                .or(payload["detailedErrorCode"].as_str())
+                .unwrap_or(kind(&payload))
+                .to_owned(),
+        }),
+        _ => Ok(payload),
+    }
 }
 
 impl Session {
@@ -490,16 +387,16 @@ impl Session {
     /// Returns [`Error::CertificateChanged`] if the device does not match
     /// `known`. No command was sent in that case. Returns another error if the
     /// device cannot be reached, refuses, or does not answer in time.
-    pub fn connect(device: &Device, known: Option<Fingerprint>) -> Result<(Self, Receiver<Event>)> {
+    pub fn connect(device: &Device, known: Option<Fingerprint>) -> Result<Self> {
         Self::timed_by(device, known, Clock::system())
     }
 
     /// Connects in the same way as [`connect`](Self::connect), but measures
     /// time with `clock`.
     ///
-    /// The clock controls the heartbeat, the time after which a silent device
-    /// counts as gone, and the wait for the application. The connection itself
-    /// and the answers to requests always use the clock of the system.
+    /// The clock controls the connection, the heartbeat, the time after which a
+    /// silent device counts as gone, and the wait for the application. The
+    /// answers to requests always use the clock of the system.
     ///
     /// # Errors
     ///
@@ -509,66 +406,157 @@ impl Session {
         device: &Device,
         known: Option<Fingerprint>,
         clock: Clock,
-    ) -> Result<(Self, Receiver<Event>)> {
+    ) -> Result<Self> {
         Self::timed_by(device, known, clock)
     }
 
-    fn timed_by(
-        device: &Device,
-        known: Option<Fingerprint>,
-        clock: Clock,
-    ) -> Result<(Self, Receiver<Event>)> {
-        let system = Clock::system();
-        let (channel, mut incoming, certificate) =
-            Channel::connect_with_clock(&device.addresses, &system)?;
-        let identity = identity::of(&channel, &mut incoming, &certificate, known, &system)
-            .inspect_err(|_| channel.close())?;
-        let (events, receiver) = network::events::events();
-        let inner = Arc::new(Inner {
-            channel,
-            next_request: AtomicU32::new(1),
-            state: Mutex::default(),
-            events,
-            heard: Mutex::new(clock.now()),
-            clock,
-            over: Stop::default(),
-        });
-        inner.send(CONNECTION, PLATFORM, &json!({"type": "CONNECT"}))?;
-        let reader = inner.start_reading(incoming)?;
+    fn timed_by(device: &Device, known: Option<Fingerprint>, clock: Clock) -> Result<Self> {
+        let (outgoing, mut channel, certificate) =
+            Channel::connect_with_clock(&device.addresses, &clock)?;
+        let identity = match identity::of(&outgoing, &mut channel, &certificate, known) {
+            Ok(identity) => identity,
+            Err(err) => {
+                channel.close();
+                return Err(err);
+            }
+        };
+        let (passing, heard) = network::events::events();
+        // While the app starts too.
+        let connected = clock.now();
+        let sending = outgoing.clone();
+        let reader = thread::Builder::new()
+            .name("chromecast session".into())
+            .spawn(move || read(channel, &sending, &passing, connected))?;
         let mut session = Self {
-            inner,
+            heard,
+            outgoing,
+            next_request: 1,
+            state: State::default(),
+            clock,
             reader: Some(reader),
             identity,
-            heartbeat: None,
         };
-        session.keep_heartbeat()?;
+        session.send(CONNECTION, PLATFORM, &json!({"type": "CONNECT"}));
         session.launch()?;
-        Ok((session, receiver))
+        Ok(session)
     }
 
-    /// Keep the heartbeat on a thread of its own, from now, by the clock:
-    /// while the app starts too.
-    fn keep_heartbeat(&mut self) -> Result<()> {
-        let connected = self.inner.clock.now();
-        let beating = Arc::clone(&self.inner);
-        self.heartbeat = Some(
-            thread::Builder::new()
-                .name("chromecast heartbeat".into())
-                .spawn(move || keep_heartbeat(&beating, connected))?,
-        );
-        Ok(())
+    /// Returns the next event, or `None` if there is none now. This does not
+    /// wait for one.
+    ///
+    /// The session as a [`Stream`] gives the same events, and wakes a task when
+    /// there is another.
+    pub fn hear(&mut self) -> Option<Event> {
+        match self.poll_event(&mut Context::from_waker(Waker::noop())) {
+            Poll::Ready(event) => event,
+            Poll::Pending => None,
+        }
+    }
+
+    fn poll_event(&mut self, context: &mut Context<'_>) -> Poll<Option<Event>> {
+        loop {
+            if let Some(event) = self.state.news.pop_front() {
+                return Poll::Ready(Some(event));
+            }
+            if self.state.stage == Stage::Over {
+                return Poll::Ready(None);
+            }
+            match ready!(Pin::new(&mut self.heard).poll_next(context)) {
+                Some(message) => drop(self.take(&message)),
+                None => self.over(Ended::Gone),
+            }
+        }
+    }
+
+    /// Take in `message`, which the device said, and give back what it says.
+    fn take(&mut self, message: &CastMessage) -> Value {
+        // There's room for another.
+        self.outgoing.ring();
+        let payload = message.payload();
+        if let Some(why) = self.state.take(message, &payload) {
+            self.over(why);
+        }
+        payload
+    }
+
+    /// The cast is over, and with it the connection.
+    fn over(&mut self, why: Ended) {
+        self.state.end(why);
+        self.outgoing.close();
+    }
+
+    /// Tell the device: where it's gone, that's heard as what it says ends.
+    fn send(&self, namespace: &str, destination: &str, payload: &Value) {
+        let message = CastMessage::json(SENDER, destination, namespace, payload);
+        let _ = self.outgoing.send(&message);
+    }
+
+    fn next_id(&mut self) -> u32 {
+        let id = self.next_request;
+        self.next_request = id.wrapping_add(1);
+        id
+    }
+
+    /// Send `payload` as request `id` and wait up to `timeout` for the
+    /// answer, which isn't to be a refusal. What else the device says
+    /// meanwhile is taken in, be it a late answer to one before.
+    fn request_as(
+        &mut self,
+        id: u32,
+        namespace: &str,
+        destination: &str,
+        mut payload: Value,
+        timeout: Duration,
+    ) -> Result<Value> {
+        if self.state.stage == Stage::Over {
+            return Err(Error::Ended);
+        }
+        let what = kind(&payload).to_owned();
+        payload["requestId"] = id.into();
+        let clock = Clock::system();
+        let until = clock.now() + timeout;
+        self.send(namespace, destination, &payload);
+        while self.state.stage != Stage::Over {
+            match self.heard.recv_until(until, &clock) {
+                Ok(message) => {
+                    // The answer to a request goes to it even when it ends
+                    // the cast, as the answer to STOP does.
+                    let payload = self.take(&message);
+                    if payload["requestId"].as_u64() == Some(id.into()) {
+                        return answered(what, payload);
+                    }
+                    // However much else it says.
+                    if clock.now() >= until {
+                        return Err(Error::Timeout(what));
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) => return Err(Error::Timeout(what)),
+                Err(RecvTimeoutError::Disconnected) => self.over(Ended::Gone),
+            }
+        }
+        Err(Error::Ended)
+    }
+
+    fn request(
+        &mut self,
+        namespace: &str,
+        destination: &str,
+        payload: Value,
+        timeout: Duration,
+    ) -> Result<Value> {
+        let id = self.next_id();
+        self.request_as(id, namespace, destination, payload, timeout)
     }
 
     /// Launch the app, or join it if it's running, and connect to it.
-    fn launch(&self) -> Result<()> {
-        let clock = &self.inner.clock;
+    fn launch(&mut self) -> Result<()> {
         // Read before it's asked, so when it's asked again is fixed once
         // the device has it.
-        let asked = clock.now();
+        let asked = self.clock.now();
         let deadline = asked + LAUNCH;
         let mut again = asked;
         let launch = json!({"type": "LAUNCH", "appId": DEFAULT_MEDIA_RECEIVER});
-        let mut status = self.inner.request(RECEIVER, PLATFORM, launch, LAUNCH)?;
+        let mut status = self.request(RECEIVER, PLATFORM, launch, LAUNCH)?;
         // It may answer before the app is up; it's there once it says so.
         // Till then it's asked again every `ASK_AGAIN` from when it was
         // asked to launch it, at once for a time already past, till the
@@ -589,32 +577,25 @@ impl Session {
             if again > deadline {
                 return Err(Error::Timeout("LAUNCH".into()));
             }
-            clock.sleep_until(again);
+            self.clock.sleep_until(again);
             let get = json!({"type": "GET_STATUS"});
-            status = self.inner.request(RECEIVER, PLATFORM, get, ANSWER)?;
+            status = self.request(RECEIVER, PLATFORM, get, ANSWER)?;
         };
         let transport = app["transportId"].as_str().unwrap_or_default().to_owned();
-        {
-            let mut state = self.inner.state();
-            state.app_session = app["sessionId"].as_str().map(str::to_owned);
-            state.transport = Some(transport.clone());
-            state.volume = Volume::read(&status["status"]["volume"]);
-        }
-        self.inner
-            .send(CONNECTION, &transport, &json!({"type": "CONNECT"}))?;
+        self.send(CONNECTION, &transport, &json!({"type": "CONNECT"}));
+        self.state.app_session = app["sessionId"].as_str().map(str::to_owned);
+        self.state.transport = Some(transport);
+        self.state.volume = Volume::read(&status["status"]["volume"]);
         Ok(())
     }
 
     fn transport(&self) -> Result<String> {
-        self.inner.state().transport.clone().ok_or(Error::Ended)
+        self.state.transport.clone().ok_or(Error::Ended)
     }
 
     /// What's loaded, as the device numbers it.
     fn media_session(&self) -> Result<u64> {
-        self.inner
-            .state()
-            .media_session
-            .ok_or_else(|| Error::protocol("nothing loaded"))
+        (self.state.media_session).ok_or_else(|| Error::protocol("nothing loaded"))
     }
 
     /// The first status in a MEDIA_STATUS answer.
@@ -624,7 +605,7 @@ impl Session {
             .and_then(|status| status.first())
             .and_then(MediaStatus::read)
             .ok_or_else(|| Error::protocol("a media answer without the media"))?;
-        self.inner.state().identify(&mut status);
+        self.state.identify(&mut status);
         Ok(status)
     }
 
@@ -634,7 +615,7 @@ impl Session {
     ///
     /// Returns an error if the device refuses, does not answer in time, or is
     /// gone.
-    pub fn load(&self, media: &Media, load: &Load) -> Result<MediaStatus> {
+    pub fn load(&mut self, media: &Media, load: &Load) -> Result<MediaStatus> {
         let transport = self.transport()?;
         let payload = json!({
             "type": "LOAD",
@@ -643,23 +624,20 @@ impl Session {
             "currentTime": load.start,
             "activeTrackIds": load.active_tracks,
         });
-        let id = self.inner.next_id();
-        {
-            let mut state = self.inner.state();
-            state.loading = Some(id);
-            // Its queue goes with what it played.
-            state.next = None;
-        }
-        let answer = self.inner.request_as(id, MEDIA, &transport, payload, LOAD);
-        self.inner.state().loading = None;
+        let id = self.next_id();
+        self.state.loading = Some(id);
+        // Its queue goes with what it played.
+        self.state.next = None;
+        let answer = self.request_as(id, MEDIA, &transport, payload, LOAD);
+        self.state.loading = None;
         self.media_answer(&answer?)
     }
 
     /// A media command for what's loaded.
-    fn command(&self, mut payload: Value) -> Result<MediaStatus> {
+    fn command(&mut self, mut payload: Value) -> Result<MediaStatus> {
         let transport = self.transport()?;
         payload["mediaSessionId"] = self.media_session()?.into();
-        let answer = self.inner.request(MEDIA, &transport, payload, ANSWER)?;
+        let answer = self.request(MEDIA, &transport, payload, ANSWER)?;
         self.media_answer(&answer)
     }
 
@@ -673,7 +651,7 @@ impl Session {
     ///
     /// Returns an error if the device refuses, does not answer in time, or is
     /// gone.
-    pub fn queue_next(&self, media: &Media, load: &Load) -> Result<()> {
+    pub fn queue_next(&mut self, media: &Media, load: &Load) -> Result<()> {
         let insert = json!({
             "type": "QUEUE_INSERT",
             "items": [{
@@ -684,7 +662,7 @@ impl Session {
                 "activeTrackIds": load.active_tracks,
             }],
         });
-        self.inner.state().next = Some(Next {
+        self.state.next = Some(Next {
             url: media.url.clone(),
             item: None,
         });
@@ -697,8 +675,8 @@ impl Session {
     ///
     /// Returns an error if the device refuses, does not answer in time, or is
     /// gone.
-    pub fn take_back_next(&self) -> Result<()> {
-        let Some(next) = self.inner.state().next.take() else {
+    pub fn take_back_next(&mut self) -> Result<()> {
+        let Some(next) = self.state.next.take() else {
             return Ok(());
         };
         let item = (next.item).ok_or_else(|| Error::protocol("a queue without its items"))?;
@@ -712,7 +690,7 @@ impl Session {
     ///
     /// Returns an error if the device refuses, does not answer in time, or is
     /// gone.
-    pub fn play(&self) -> Result<MediaStatus> {
+    pub fn play(&mut self) -> Result<MediaStatus> {
         self.command(json!({"type": "PLAY"}))
     }
 
@@ -722,7 +700,7 @@ impl Session {
     ///
     /// Returns an error if the device refuses, does not answer in time, or is
     /// gone.
-    pub fn pause(&self) -> Result<MediaStatus> {
+    pub fn pause(&mut self) -> Result<MediaStatus> {
         self.command(json!({"type": "PAUSE"}))
     }
 
@@ -733,7 +711,7 @@ impl Session {
     ///
     /// Returns an error if the device refuses, does not answer in time, or is
     /// gone.
-    pub fn seek(&self, position: f64) -> Result<MediaStatus> {
+    pub fn seek(&mut self, position: f64) -> Result<MediaStatus> {
         self.command(json!({"type": "SEEK", "currentTime": position}))
     }
 
@@ -747,7 +725,7 @@ impl Session {
     /// Returns an error if the device refuses, does not answer in time, or is
     /// gone.
     pub fn set_tracks(
-        &self,
+        &mut self,
         active: &[u32],
         style: Option<&TextTrackStyle>,
     ) -> Result<MediaStatus> {
@@ -770,10 +748,10 @@ impl Session {
     ///
     /// Returns an error if the device refuses, does not answer in time, or is
     /// gone.
-    pub fn status(&self) -> Result<Option<MediaStatus>> {
+    pub fn status(&mut self) -> Result<Option<MediaStatus>> {
         let transport = self.transport()?;
         let payload = json!({"type": "GET_STATUS"});
-        let answer = self.inner.request(MEDIA, &transport, payload, ANSWER)?;
+        let answer = self.request(MEDIA, &transport, payload, ANSWER)?;
         Ok(self.media_answer(&answer).ok())
     }
 
@@ -784,24 +762,25 @@ impl Session {
     ///
     /// Returns an error if the device refuses, does not answer in time, or is
     /// gone.
-    pub fn set_stream_volume(&self, level: f32, muted: bool) -> Result<MediaStatus> {
+    pub fn set_stream_volume(&mut self, level: f32, muted: bool) -> Result<MediaStatus> {
         self.command(json!({
             "type": "SET_VOLUME",
             "volume": {"level": level.clamp(0.0, 1.0), "muted": muted},
         }))
     }
 
-    /// Returns the last volume that the device reported.
+    /// Returns the last volume that the device reported, as of the last event
+    /// or request.
     pub fn volume(&self) -> Option<Volume> {
-        self.inner.state().volume
+        self.state.volume
     }
 
-    fn set_device_volume(&self, volume: Value) -> Result<Volume> {
+    fn set_device_volume(&mut self, volume: Value) -> Result<Volume> {
         let payload = json!({"type": "SET_VOLUME", "volume": volume});
-        let answer = self.inner.request(RECEIVER, PLATFORM, payload, ANSWER)?;
+        let answer = self.request(RECEIVER, PLATFORM, payload, ANSWER)?;
         let volume = Volume::read(&answer["status"]["volume"])
             .ok_or_else(|| Error::protocol("a volume answer without the volume"))?;
-        self.inner.state().volume = Some(volume);
+        self.state.volume = Some(volume);
         Ok(volume)
     }
 
@@ -811,7 +790,7 @@ impl Session {
     ///
     /// Returns an error if the device refuses, does not answer in time, or is
     /// gone.
-    pub fn set_volume(&self, level: f32) -> Result<Volume> {
+    pub fn set_volume(&mut self, level: f32) -> Result<Volume> {
         self.set_device_volume(json!({"level": level.clamp(0.0, 1.0)}))
     }
 
@@ -821,47 +800,56 @@ impl Session {
     ///
     /// Returns an error if the device refuses, does not answer in time, or is
     /// gone.
-    pub fn set_muted(&self, muted: bool) -> Result<Volume> {
+    pub fn set_muted(&mut self, muted: bool) -> Result<Volume> {
         self.set_device_volume(json!({"muted": muted}))
     }
 
     /// Closes the application on the device and ends the cast.
-    pub fn stop(self) {
-        let app = {
-            let mut state = self.inner.state();
-            let on = state.end();
-            state.app_session.clone().filter(|_| on)
-        };
-        if let Some(app) = app {
+    pub fn stop(mut self) {
+        self.close_app();
+        // Dropped: the connection closed, and its thread joined.
+    }
+
+    /// Close the app, unless the cast is over: that ends the cast, which is
+    /// no news.
+    fn close_app(&mut self) {
+        while let Ok(message) = self.heard.try_recv() {
+            self.take(&message);
+        }
+        if self.state.stage == Stage::Over {
+            return;
+        }
+        self.state.stage = Stage::Ending;
+        if let Some(app) = self.state.app_session.clone() {
             let stop = json!({"type": "STOP", "sessionId": app});
-            if let Err(err) = self.inner.request(RECEIVER, PLATFORM, stop, ANSWER) {
+            if let Err(err) = self.request(RECEIVER, PLATFORM, stop, ANSWER) {
                 log::debug!("chromecast: stop: {err}");
             }
         }
-        // Dropped: the connection closed, and the threads joined.
+    }
+}
+
+impl Stream for Session {
+    type Item = Event;
+
+    fn poll_next(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Option<Event>> {
+        self.get_mut().poll_event(context)
     }
 }
 
 impl Drop for Session {
     /// Leave the device as it is, and close the connection.
     fn drop(&mut self) {
-        let transport = {
-            let mut state = self.inner.state();
-            state.end();
-            state.transport.clone()
-        };
         let close = json!({"type": "CLOSE"});
-        if let Some(transport) = transport {
-            let _ = self.inner.send(CONNECTION, &transport, &close);
+        if let Some(transport) = &self.state.transport {
+            self.send(CONNECTION, transport, &close);
         }
-        let _ = self.inner.send(CONNECTION, PLATFORM, &close);
-        self.inner.channel.close();
-        if let Some(reader) = self.reader.take() {
-            let _ = reader.join();
-        }
-        // The reader ends the heartbeat's thread as it ends.
-        if let Some(heartbeat) = self.heartbeat.take() {
-            let _ = heartbeat.join();
+        self.send(CONNECTION, PLATFORM, &close);
+        self.outgoing.close();
+        if let Some(reader) = self.reader.take()
+            && reader.join().is_err()
+        {
+            log::error!("chromecast: the thread of a connection panicked");
         }
     }
 }

@@ -49,7 +49,7 @@ use stream_server::{AudioCodec, Container, FULL_HD, Hdr, Profile, UHD, VideoCode
 
 use super::listed::Bell;
 use super::loudness::Loudness;
-use super::session::{Core, Remote};
+use super::session::{Core, Remote, Told};
 use super::target::{
     Device, Error, FOLLOW_POLL, Load, Protocol, Session, Shows, State, Status, Subtitles, Target,
 };
@@ -315,10 +315,10 @@ impl DlnaTarget {
             .filter(|_| names_no_codecs(capabilities.as_deref()))
             .zip(renderer.address())
             .and_then(|(port, at)| Screen::ask_at(&[SocketAddr::new(at.ip(), port)]));
-        let (session, events) =
+        let session =
             ::dlna::Session::connect(&renderer).map_err(|err| Error::Failed(err.to_string()))?;
         Ok(DlnaSession {
-            core: Core::new(session, events),
+            core: Core::new(Told::new(session)),
             capabilities,
             screen,
             media: None,
@@ -583,8 +583,7 @@ fn srt(subtitles: &Subtitles) -> ::dlna::Subtitles {
     }
 }
 
-impl Remote for ::dlna::Session {
-    type Event = Event;
+impl Remote for Told<::dlna::Session, Event> {
     type Error = ::dlna::Error;
 
     fn ended(event: &Event) -> Option<Error> {
@@ -603,7 +602,7 @@ impl Remote for ::dlna::Session {
     }
 
     fn end(self) {
-        self.stop();
+        self.into_session().stop();
     }
 }
 
@@ -617,7 +616,7 @@ struct Next {
 }
 
 struct DlnaSession {
-    core: Core<::dlna::Session>,
+    core: Core<Told<::dlna::Session, Event>>,
     capabilities: Option<Vec<Capability>>,
     /// What its TV's screen shows, as AirPlay there says, where it names no
     /// codecs.

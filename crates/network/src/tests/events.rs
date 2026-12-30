@@ -1,7 +1,8 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::task::Waker;
 use std::thread;
+use std::time::Duration;
 
 use super::*;
 
@@ -197,4 +198,80 @@ fn events_ended_without_a_last_one_are_heard_to_the_end() {
         events.end();
         assert_eq!(waits.join().unwrap(), None);
     });
+}
+
+/// A source that sends alone and looks before it does loses nothing.
+#[test]
+fn a_source_can_tell_whether_there_is_room() {
+    let (events, mut receiver) = events();
+    assert!(!events.is_full());
+    for n in 0..MAX_WAITING {
+        assert!(!events.is_full());
+        assert!(events.send(n));
+    }
+    assert!(events.is_full());
+    assert_eq!(receiver.try_recv(), Ok(0));
+    assert!(!events.is_full(), "room for one");
+}
+
+/// Waited for till a time, an event is there as it's sent, and not once the
+/// clock is there first; the events ending is told apart from that.
+#[test]
+fn an_event_is_waited_for_till_its_time_is_up() {
+    let start = Instant::now();
+    let clock = Clock::stepped(start);
+    let until = start + Duration::from_secs(5);
+    let (events, mut receiver) = events();
+    assert!(events.send(1));
+    assert_eq!(receiver.recv_until(start, &clock), Ok(1), "one is there");
+    assert_eq!(
+        receiver.recv_until(start, &clock),
+        Err(RecvTimeoutError::Timeout),
+        "no time at all"
+    );
+    let wait = |mut receiver: Receiver<u32>| {
+        let clock = clock.clone();
+        thread::spawn(move || (receiver.recv_until(until, &clock), receiver))
+    };
+    let waiting = wait(receiver);
+    clock.until_waiting(1);
+    assert!(events.send(2));
+    let (came, receiver) = waiting.join().unwrap();
+    assert_eq!(came, Ok(2));
+
+    let waiting = wait(receiver);
+    clock.until_waiting(1);
+    clock.step(Duration::from_secs(4));
+    clock.until_waiting(1);
+    clock.step(Duration::from_secs(1));
+    let (came, mut receiver) = waiting.join().unwrap();
+    assert_eq!(came, Err(RecvTimeoutError::Timeout));
+
+    drop(events);
+    let over = receiver.recv_until(until + Duration::from_secs(5), &clock);
+    assert_eq!(over, Err(RecvTimeoutError::Disconnected));
+}
+
+/// A task that waits to be woken for the next event is woken once another
+/// wait on the same events is over, as that took its place, though it took
+/// the event too.
+#[test]
+fn a_wait_till_a_time_wakes_who_waited_before_it() {
+    struct Count(AtomicUsize);
+    impl Wake for Count {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    let woken = Arc::new(Count(AtomicUsize::new(0)));
+    let waker = Waker::from(Arc::clone(&woken));
+    let (events, mut receiver) = events::<u32>();
+    let poll = |receiver: &mut Receiver<u32>| receiver.poll(&Context::from_waker(&waker));
+    assert!(poll(&mut receiver).is_pending());
+    let none = receiver.recv_until(Instant::now(), &Clock::system());
+    assert_eq!(none, Err(RecvTimeoutError::Timeout));
+    assert_eq!(woken.0.load(Ordering::Relaxed), 1, "to look again");
+    assert!(poll(&mut receiver).is_pending());
+    assert!(events.send(1));
+    assert_eq!(woken.0.load(Ordering::Relaxed), 2);
 }

@@ -17,6 +17,8 @@ fake = ["receiver", "network/testing"]
 receiver = ["dep:rcgen"]
 
 [dependencies]
+# A session is a stream of its events.
+futures-core = { workspace = true }
 log = { workspace = true }
 network = { workspace = true, features = ["mdns"] }
 prost = "0.14"
@@ -24,8 +26,6 @@ rcgen = { version = "0.14", optional = true, default-features = false, features 
 rustls = { version = "0.23", default-features = false, features = ["logging", "ring", "std", "tls12"] }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
-# How a session's reading thread says that it ended.
-threads = { workspace = true }
 # What a device signs to prove which it is.
 webpki = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["ring", "std"] }
 

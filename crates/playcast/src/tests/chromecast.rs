@@ -9,7 +9,7 @@ use chromecast::{
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
 use futures::executor::block_on;
-use network::events::{Receiver as Events, wait_for};
+use network::events::wait_for;
 
 use super::*;
 use crate::device::Device;
@@ -60,8 +60,8 @@ impl Casting {
         found(&self.chromecast.receiver.service("Den"))
     }
 
-    /// A sender connected to it, and what it's told.
-    fn sender(&self) -> (Sender, Events<Event>) {
+    /// A sender connected to it.
+    fn sender(&self) -> Sender {
         Sender::connect(&self.found(), None).unwrap()
     }
 
@@ -104,9 +104,9 @@ fn film(url: &Url) -> Media {
 }
 
 /// Waits till the sender is told it's in `state`: where it is then.
-fn told(events: &mut Events<Event>, state: PlayerState) -> f64 {
+fn told(sender: &mut Sender, state: PlayerState) -> f64 {
     let heard = wait_for(
-        events,
+        sender,
         |event| matches!(event, Event::Media(status) if status.state == state),
     );
     match heard {
@@ -161,7 +161,7 @@ fn what_it_loads_plays_to_its_end() {
     let served = stream(2);
     let clock = Clock::stepped(Instant::now());
     let mut casting = started(Device::GoogleTvStreamer, clock.clone()).unwrap();
-    let (sender, mut events) = casting.sender();
+    let mut sender = casting.sender();
     assert_eq!(sender.status().unwrap(), None, "nothing loaded");
     let media = Media {
         duration: Some(5.0),
@@ -177,12 +177,12 @@ fn what_it_loads_plays_to_its_end() {
         let shown = casting.until(loaded);
         assert_eq!(shown.playing().unwrap().url, media.url, "{time}");
         assert_eq!(shown.rate, 1.0);
-        told(&mut events, PlayerState::Playing);
+        told(&mut sender, PlayerState::Playing);
         clock.step(Duration::from_secs(1));
         let status = sender.status().unwrap().unwrap();
         assert_eq!((status.position, status.duration), (2.0, Some(4.0)));
         clock.step(Duration::from_secs(2));
-        assert_eq!(told(&mut events, FINISHED), 4.0, "{time}");
+        assert_eq!(told(&mut sender, FINISHED), 4.0, "{time}");
         assert!(matches!(sender.play(), Err(Error::Refused { .. })), "over");
     }
 }
@@ -194,12 +194,12 @@ fn it_goes_on_to_what_is_queued() {
     let (first, second) = (stream(1), stream(2));
     let clock = Clock::stepped(Instant::now());
     let mut casting = started(Device::GoogleTvStreamer, clock.clone()).unwrap();
-    let (sender, mut events) = casting.sender();
+    let mut sender = casting.sender();
     sender
         .load(&film(&first.url("video.m3u8")), &Load::default())
         .unwrap();
     casting.until(loaded);
-    told(&mut events, PlayerState::Playing);
+    told(&mut sender, PlayerState::Playing);
     let next = Media {
         title: Some("Next".into()),
         ..film(&second.url("video.m3u8"))
@@ -216,7 +216,7 @@ fn it_goes_on_to_what_is_queued() {
         loaded(session) && session.playing().is_some_and(|item| item.url == next.url)
     });
     assert_eq!(shown.given.unwrap().title.as_deref(), Some("Next"));
-    let on = wait_for(&mut events, |event| match event {
+    let on = wait_for(&mut sender, |event| match event {
         Event::Media(status) => {
             assert_ne!(status.state, FINISHED, "between them");
             let on = status.url.as_ref() == Some(&next.url);
@@ -234,7 +234,7 @@ fn it_goes_on_to_what_is_queued() {
     sender.play().unwrap();
     casting.until(rated(1.0));
     clock.step(Duration::from_secs(2));
-    assert_eq!(told(&mut events, FINISHED), 4.0);
+    assert_eq!(told(&mut sender, FINISHED), 4.0);
 }
 
 /// It ends with what plays where what was queued was taken back, or went
@@ -244,7 +244,7 @@ fn it_goes_on_to_nothing_it_is_not_to() {
     let (first, second) = (stream(1), stream(1));
     let clock = Clock::stepped(Instant::now());
     let mut casting = started(Device::GoogleTvStreamer, clock.clone()).unwrap();
-    let (sender, mut events) = casting.sender();
+    let mut sender = casting.sender();
     let load = Load::default();
     let (now, next) = (
         film(&first.url("video.m3u8")),
@@ -258,16 +258,16 @@ fn it_goes_on_to_nothing_it_is_not_to() {
             _ => drop(sender.load(&now, &load).unwrap()),
         }
         casting.until(loaded);
-        told(&mut events, PlayerState::Playing);
+        told(&mut sender, PlayerState::Playing);
         clock.step(Duration::from_secs(2));
-        assert_eq!(told(&mut events, FINISHED), 2.0, "{how}");
+        assert_eq!(told(&mut sender, FINISHED), 2.0, "{how}");
         assert_eq!(casting.shown.get().playing().unwrap().url, now.url);
     }
 
     sender.load(&film(&first.url("none.m3u8")), &load).unwrap();
     // Refused where it failed by then.
     let _ = sender.queue_next(&next, &load);
-    told(&mut events, PlayerState::Idle(Some(IdleReason::Error)));
+    told(&mut sender, PlayerState::Idle(Some(IdleReason::Error)));
     assert!(second.asked().is_empty());
 }
 
@@ -277,7 +277,7 @@ fn a_file_lasts_as_long_as_its_sender_said() {
     let served = Served::start();
     served.answer("film.mp4", Answer::media(1_000));
     let mut casting = Casting::tv();
-    let (sender, _events) = casting.sender();
+    let mut sender = casting.sender();
     let media = Media {
         duration: Some(12.0),
         ..film(&served.url("film.mp4"))
@@ -294,7 +294,7 @@ fn pause_play_and_seek_go_to_what_plays() {
     let served = stream(3);
     let clock = Clock::stepped(Instant::now());
     let mut casting = started(Device::GoogleTvStreamer, clock.clone()).unwrap();
-    let (sender, _events) = casting.sender();
+    let mut sender = casting.sender();
     let load = Load {
         autoplay: false,
         ..Load::default()
@@ -331,7 +331,7 @@ fn pause_play_and_seek_go_to_what_plays() {
 fn what_is_not_fetched_over_http_is_not_loaded() {
     let served = stream(2);
     let mut casting = Casting::tv();
-    let (sender, _events) = casting.sender();
+    let mut sender = casting.sender();
     let media = film(&served.url("video.m3u8"));
     sender.load(&media, &Load::default()).unwrap();
     casting.until(loaded);
@@ -354,10 +354,10 @@ fn what_is_not_there_goes_idle_with_an_error() {
     let served = Served::start();
     served.answer("video.m3u8", Answer::status(404));
     let mut casting = Casting::tv();
-    let (sender, mut events) = casting.sender();
+    let mut sender = casting.sender();
     let media = film(&served.url("video.m3u8"));
     sender.load(&media, &Load::default()).unwrap();
-    told(&mut events, PlayerState::Idle(Some(IdleReason::Error)));
+    told(&mut sender, PlayerState::Idle(Some(IdleReason::Error)));
     let shown = casting.until(|session| session.playback.is_some());
     assert!(shown.playback.unwrap().failed.is_some());
     assert!(sender.pause().is_err());
@@ -369,7 +369,7 @@ fn what_is_not_there_goes_idle_with_an_error() {
 fn what_its_sender_says_of_the_media_is_shown() {
     let served = stream(1);
     let casting = Casting::tv();
-    let (sender, _events) = casting.sender();
+    let mut sender = casting.sender();
     sender.set_volume(0.25).unwrap();
     let track = TextTrack {
         id: 1,
@@ -426,8 +426,8 @@ fn what_its_sender_says_of_the_media_is_shown() {
 fn a_sender_is_shown_while_it_is_connected() {
     let served = stream(2);
     let mut casting = Casting::tv();
-    let (sender, _events) = casting.sender();
-    let (another, _others) = casting.sender();
+    let mut sender = casting.sender();
+    let another = casting.sender();
     let shown = casting.until(|session| session.connections == 2);
     assert_eq!(shown.sender.as_deref(), Some("127.0.0.1"));
     drop(another);
@@ -464,20 +464,20 @@ fn the_last_sender_to_come_is_shown() {
 fn stopped_nothing_plays() {
     let served = stream(2);
     let casting = Casting::tv();
-    let (sender, _events) = casting.sender();
+    let mut sender = casting.sender();
     let media = film(&served.url("video.m3u8"));
     sender.load(&media, &Load::default()).unwrap();
     sender.stop();
     let shown = casting.shown.get();
     assert_eq!((shown.playing(), &shown.given), (None, &None));
 
-    let (sender, mut events) = casting.sender();
+    let mut sender = casting.sender();
     assert_eq!(sender.status().unwrap(), None);
     casting.chromecast.owner.stop();
     assert!(sender.load(&media, &Load::default()).is_err());
     let found = casting.found();
     drop(casting);
-    let ended = wait_for(&mut events, |event| matches!(event, Event::Ended(_)));
+    let ended = wait_for(&mut sender, |event| matches!(event, Event::Ended(_)));
     assert_eq!(ended, Some(Event::Ended(Ended::Gone)));
     assert!(Sender::connect(&found, None).is_err());
 }
@@ -488,7 +488,7 @@ fn stopped_nothing_plays() {
 fn let_go_of_as_it_plays_it_plays_nothing() {
     let served = stream(2);
     let casting = Casting::tv();
-    let (sender, _events) = casting.sender();
+    let mut sender = casting.sender();
     let media = film(&served.url("video.m3u8"));
     sender.load(&media, &Load::default()).unwrap();
     let Casting {

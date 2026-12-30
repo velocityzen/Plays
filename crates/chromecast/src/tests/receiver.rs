@@ -107,8 +107,8 @@ fn device(receiver: &Receiver, name: &str) -> Device {
 
 /// A sender, by what goes over its connection.
 struct Remote {
+    outgoing: Outgoing,
     channel: Channel,
-    incoming: Incoming,
     requests: u64,
 }
 
@@ -116,11 +116,11 @@ impl Remote {
     /// One connected to the platform.
     fn connect(receiver: &Receiver) -> Self {
         let clock = Clock::stepped(Instant::now());
-        let (channel, incoming, _) =
+        let (outgoing, channel, _) =
             Channel::connect_with_clock(&[receiver.address()], &clock).unwrap();
         let mut remote = Self {
+            outgoing,
             channel,
-            incoming,
             requests: 0,
         };
         remote.link(PLATFORM);
@@ -128,18 +128,27 @@ impl Remote {
         remote
     }
 
-    fn say(&self, to: &str, namespace: &str, payload: &Value) {
-        let message = CastMessage::json("sender-7", to, namespace, payload);
-        self.channel.send(&message).unwrap();
+    fn say(&mut self, to: &str, namespace: &str, payload: &Value) {
+        self.send(CastMessage::json("sender-7", to, namespace, payload).frame());
     }
 
-    fn link(&self, to: &str) {
+    /// Send `frame`, for no time at all: it's taken at once.
+    fn send(&mut self, frame: Vec<u8>) {
+        self.outgoing.send_frame(frame).unwrap();
+        let now = self.channel.clock().now();
+        assert!(self.channel.pause(now).unwrap());
+    }
+
+    fn link(&mut self, to: &str) {
         self.say(to, CONNECTION, &json!({"type": "CONNECT"}));
     }
 
     /// What it's told next; none once it's closed.
     fn next(&mut self) -> Option<Value> {
-        Some(self.incoming.next().ok()??.payload())
+        match self.channel.next(None) {
+            Ok(Came::Message(message)) => Some(message.payload()),
+            _ => None,
+        }
     }
 
     /// What it's told next of this type.
@@ -211,7 +220,7 @@ fn until_gone(doer: &Doer, id: u64) {
 #[test]
 fn a_session_connects_launches_and_loads() {
     let (receiver, doer) = start();
-    let (session, _events) = Session::connect(&device(&receiver, "TV"), None).unwrap();
+    let mut session = Session::connect(&device(&receiver, "TV"), None).unwrap();
     let style = TextTrackStyle::default();
     let load = Load {
         start: 12.5,
@@ -254,7 +263,7 @@ fn a_session_connects_launches_and_loads() {
 #[test]
 fn what_a_sender_asks_its_owner_is_told_and_does() {
     let (receiver, doer) = start();
-    let (session, _events) = Session::connect(&device(&receiver, "TV"), None).unwrap();
+    let mut session = Session::connect(&device(&receiver, "TV"), None).unwrap();
     session.load(&film(), &Load::default()).unwrap();
     told(&doer);
     assert_eq!(session.play().unwrap().state, PlayerState::Playing);
@@ -504,14 +513,11 @@ fn the_app_one_sender_closes_is_gone_for_the_others() {
 fn what_is_no_message_isnt_answered_and_it_serves_on() {
     let (receiver, doer) = start();
     let mut remote = Remote::connect(&receiver);
-    remote
-        .channel
-        .send_frame(&[0, 0, 0, 3, 0xFF, 0xFF, 0xFF])
-        .unwrap();
+    remote.send(vec![0, 0, 0, 3, 0xFF, 0xFF, 0xFF]);
     assert_eq!(remote.rest(), Vec::<Value>::new());
     let mut unread = CastMessage::json("sender-7", PLATFORM, RECEIVER, &Value::Null);
     unread.payload_utf8 = Some("{not json".into());
-    remote.channel.send(&unread).unwrap();
+    remote.send(unread.frame());
     remote.say(PLATFORM, RECEIVER, &json!({"type": "WHAT", "requestId": 1}));
     remote.say(PLATFORM, "urn:x-cast:another", &json!({"type": "PLAY"}));
     let app = remote.launch();
@@ -528,7 +534,7 @@ fn a_message_past_the_most_closes_the_connection_alone() {
     let (receiver, doer) = start();
     let mut remote = Remote::connect(&receiver);
     let mut another = Remote::connect(&receiver);
-    remote.channel.send_frame(&[0xFF; 8]).unwrap();
+    remote.send(vec![0xFF; 8]);
     assert_eq!(remote.next(), None);
     another.launch();
     until_gone(&doer, 1);
@@ -725,7 +731,7 @@ fn a_stopped_queue_is_gone() {
 #[test]
 fn a_refused_load_is_a_session_s_error() {
     let (receiver, doer) = start();
-    let (session, _events) = Session::connect(&device(&receiver, "TV"), None).unwrap();
+    let mut session = Session::connect(&device(&receiver, "TV"), None).unwrap();
     doer.0.lock().refuses = true;
     assert!(matches!(
         session.load(&film(), &Load::default()),
@@ -784,11 +790,11 @@ fn a_silent_sender_is_let_go_of_and_one_that_answers_is_kept() {
 #[test]
 fn stopped_it_is_off_the_network() {
     let (receiver, doer) = start();
-    let (session, mut events) = Session::connect(&device(&receiver, "TV"), None).unwrap();
+    let mut session = Session::connect(&device(&receiver, "TV"), None).unwrap();
     let address = receiver.address();
     receiver.stop();
     receiver.stop();
-    let ended = network::events::wait_for(&mut events, |event| matches!(event, Event::Ended(_)));
+    let ended = network::events::wait_for(&mut session, |event| matches!(event, Event::Ended(_)));
     assert!(ended.is_some());
     assert!(TcpStream::connect(address).is_err());
     drop(session);

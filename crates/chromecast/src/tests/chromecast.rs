@@ -4,7 +4,7 @@
 use std::time::Instant;
 
 use network::clock::Clock;
-use network::events::{Receiver, wait, wait_for};
+use network::events::{wait, wait_for};
 use serde_json::{Value, json};
 
 use crate::fake::{FakeDevice, Kind, State};
@@ -14,20 +14,16 @@ use crate::*;
 
 /// How the cast ended, waited for as long as it takes: `None` if its
 /// events end without saying, as when it's stopped or let go of here.
-pub(crate) fn ended(events: &mut Receiver<Event>) -> Option<Ended> {
-    match wait_for(events, |event| matches!(event, Event::Ended(_))) {
+pub(crate) fn ended(session: &mut Session) -> Option<Ended> {
+    match wait_for(session, |event| matches!(event, Event::Ended(_))) {
         Some(Event::Ended(why)) => Some(why),
         _ => None,
     }
 }
 
 /// The events waiting, read, none waited for.
-fn waiting(events: &mut Receiver<Event>) -> Vec<Event> {
-    let mut read = Vec::new();
-    while let Ok(event) = events.try_recv() {
-        read.push(event);
-    }
-    read
+fn waiting(session: &mut Session) -> Vec<Event> {
+    std::iter::from_fn(|| session.hear()).collect()
 }
 
 pub(crate) fn film() -> Media {
@@ -51,8 +47,8 @@ pub(crate) fn film() -> Media {
 }
 
 /// Whether the cast has ended, by the events waiting, none waited for.
-fn has_ended(events: &mut Receiver<Event>) -> bool {
-    waiting(events)
+fn has_ended(session: &mut Session) -> bool {
+    waiting(session)
         .iter()
         .any(|event| matches!(event, Event::Ended(_)))
 }
@@ -69,16 +65,16 @@ fn beats_to_silence() -> usize {
 
 /// A session to a fake TV with the film loaded, its heartbeat timed by
 /// `clock`.
-pub(crate) fn casting_by(clock: Clock) -> (FakeDevice, Session, Receiver<Event>) {
+pub(crate) fn casting_by(clock: Clock) -> (FakeDevice, Session) {
     let fake = FakeDevice::start(Kind::Tv);
-    let (session, events) = Session::connect_with_clock(&fake.device(), None, clock).unwrap();
+    let mut session = Session::connect_with_clock(&fake.device(), None, clock).unwrap();
     session.load(&film(), &Load::default()).unwrap();
-    (fake, session, events)
+    (fake, session)
 }
 
 /// A session to a fake TV with the film loaded, on a clock that isn't
 /// stepped: no heartbeat, nor silence, however long the test takes.
-pub(crate) fn casting() -> (FakeDevice, Session, Receiver<Event>) {
+pub(crate) fn casting() -> (FakeDevice, Session) {
     casting_by(Clock::stepped(Instant::now()))
 }
 
@@ -89,8 +85,7 @@ pub(crate) fn casting() -> (FakeDevice, Session, Receiver<Event>) {
 fn connecting_launches_the_default_media_receiver_and_keeps_the_heartbeat() {
     let fake = FakeDevice::start(Kind::Tv);
     let clock = Clock::stepped(Instant::now());
-    let (session, mut events) =
-        Session::connect_with_clock(&fake.device(), None, clock.clone()).unwrap();
+    let mut session = Session::connect_with_clock(&fake.device(), None, clock.clone()).unwrap();
     // CONNECT has no answer to wait for.
     assert!(fake.wait_for(|state| state.received(CONNECTION, "CONNECT").len() == 2));
     {
@@ -115,7 +110,7 @@ fn connecting_launches_the_default_media_receiver_and_keeps_the_heartbeat() {
         // error once the cast has ended.
         assert_eq!(session.status().unwrap(), None, "nothing loaded yet");
     }
-    assert!(!has_ended(&mut events));
+    assert!(!has_ended(&mut session));
     assert_eq!(
         session.volume(),
         Some(Volume {
@@ -128,7 +123,7 @@ fn connecting_launches_the_default_media_receiver_and_keeps_the_heartbeat() {
 #[test]
 fn load_carries_the_url_where_to_start_and_the_styled_subtitles() {
     let fake = FakeDevice::start(Kind::Tv);
-    let (session, mut events) = Session::connect(&fake.device(), None).unwrap();
+    let mut session = Session::connect(&fake.device(), None).unwrap();
     let style = TextTrackStyle {
         font_scale: 1.5,
         background: Color([0, 0, 0, 0x80]),
@@ -169,7 +164,7 @@ fn load_carries_the_url_where_to_start_and_the_styled_subtitles() {
     assert_eq!(style["edgeType"], "DROP_SHADOW");
     drop(state);
     assert!(
-        wait_for(&mut events, |event| {
+        wait_for(&mut session, |event| {
             matches!(event, Event::Media(status) if status.position == 42.5)
         })
         .is_some(),
@@ -179,7 +174,7 @@ fn load_carries_the_url_where_to_start_and_the_styled_subtitles() {
 
 #[test]
 fn play_pause_seek_subtitles_and_volume_reach_it() {
-    let (fake, session, _events) = casting();
+    let (fake, mut session) = casting();
     assert_eq!(session.pause().unwrap().state, PlayerState::Paused);
     assert_eq!(session.play().unwrap().state, PlayerState::Playing);
     assert_eq!(session.seek(1234.0).unwrap().position, 1234.0);
@@ -238,10 +233,10 @@ fn play_pause_seek_subtitles_and_volume_reach_it() {
 
 #[test]
 fn what_the_device_says_comes_as_events() {
-    let (fake, session, mut events) = casting();
+    let (fake, mut session) = casting();
     fake.finish();
     let finished = wait_for(
-        &mut events,
+        &mut session,
         |event| matches!(event, Event::Media(status) if status.state == PlayerState::Idle(Some(IdleReason::Finished))),
     );
     let Some(Event::Media(status)) = finished else {
@@ -250,7 +245,7 @@ fn what_the_device_says_comes_as_events() {
     assert_eq!(status.position, 5400.0);
     session.set_volume(0.75).unwrap();
     assert!(
-        wait_for(&mut events, |event| {
+        wait_for(&mut session, |event| {
             *event
                 == Event::Volume(Volume {
                     level: 0.75,
@@ -263,7 +258,7 @@ fn what_the_device_says_comes_as_events() {
 
 #[test]
 fn what_a_message_says_is_one_event_of_its_last_status_once() {
-    let (fake, _session, mut events) = casting();
+    let (fake, mut session) = casting();
     let ours = fake.state().playing.as_ref().unwrap().media_session;
     let status = |at: usize, state: &str| json!({"mediaSessionId": ours, "playerState": state, "currentTime": at});
     let message =
@@ -276,7 +271,7 @@ fn what_a_message_says_is_one_event_of_its_last_status_once() {
     }
     fake.say(MEDIA, &message(vec![status(901, "PAUSED")]));
     let mut heard = Vec::new();
-    let paused = wait_for(&mut events, |event| {
+    let paused = wait_for(&mut session, |event| {
         let Event::Media(status) = event else {
             return false;
         };
@@ -304,10 +299,10 @@ fn next_film() -> Media {
 }
 
 /// The next status that is of what's at `url`.
-fn playing(events: &mut Receiver<Event>, url: &str) -> MediaStatus {
+fn playing(session: &mut Session, url: &str) -> MediaStatus {
     let of =
         |event: &Event| matches!(event, Event::Media(status) if status.url.as_deref() == Some(url));
-    match wait_for(events, of) {
+    match wait_for(session, of) {
         Some(Event::Media(status)) => status,
         _ => panic!("nothing of {url}"),
     }
@@ -317,8 +312,8 @@ fn playing(events: &mut Receiver<Event>, url: &str) -> MediaStatus {
 /// what it's told from then on is of that.
 #[test]
 fn a_device_goes_on_to_what_it_was_given_next() {
-    let (fake, session, mut events) = casting();
-    let first = playing(&mut events, &film().url);
+    let (fake, mut session) = casting();
+    let first = playing(&mut session, &film().url);
     let load = Load {
         start: 3.0,
         active_tracks: vec![1],
@@ -346,7 +341,7 @@ fn a_device_goes_on_to_what_it_was_given_next() {
         );
     }
     fake.go_on();
-    let next = playing(&mut events, &next_film().url);
+    let next = playing(&mut session, &next_film().url);
     assert_eq!(next.state, PlayerState::Playing);
     assert_eq!((next.position, next.duration), (3.0, Some(600.0)));
     assert_eq!(next.active_tracks, [1]);
@@ -355,15 +350,15 @@ fn a_device_goes_on_to_what_it_was_given_next() {
     // It's what plays now: what's next is another.
     session.take_back_next().unwrap();
     assert!(fake.state().received(MEDIA, "QUEUE_REMOVE").is_empty());
-    assert!(!has_ended(&mut events));
+    assert!(!has_ended(&mut session));
 }
 
 /// A device may number what it goes on to anew, say the film ended as it
 /// gets the next, and say no more of that than which of its queue it is.
 #[test]
 fn a_device_goes_on_however_it_says_so() {
-    let (fake, session, mut events) = casting();
-    let first = playing(&mut events, &film().url);
+    let (fake, mut session) = casting();
+    let first = playing(&mut session, &film().url);
     session.queue_next(&next_film(), &Load::default()).unwrap();
     let next_item = first.item.unwrap() + 1;
     let say = |status: Value| {
@@ -379,7 +374,7 @@ fn a_device_goes_on_however_it_says_so() {
         "currentItemId": first.item,
         "loadingItemId": next_item,
     }));
-    let between = playing(&mut events, &film().url);
+    let between = playing(&mut session, &film().url);
     assert_eq!(between.state, PlayerState::Buffering, "not over");
     let renumbered = first.media_session + 7;
     say(json!({
@@ -388,7 +383,7 @@ fn a_device_goes_on_however_it_says_so() {
         "currentTime": 0.0,
         "currentItemId": next_item,
     }));
-    let next = playing(&mut events, &next_film().url);
+    let next = playing(&mut session, &next_film().url);
     assert_eq!(next.media_session, renumbered);
     // What's said late of the film is of no matter.
     say(json!({
@@ -402,7 +397,7 @@ fn a_device_goes_on_however_it_says_so() {
         "currentTime": 1.0,
         "currentItemId": next_item,
     }));
-    let heard = wait(&mut events);
+    let heard = wait(&mut session);
     let Some(Event::Media(playing)) = heard else {
         panic!("{heard:?}")
     };
@@ -414,8 +409,8 @@ fn a_device_goes_on_however_it_says_so() {
 /// another refuses to say anything of the one before.
 #[test]
 fn a_device_that_goes_on_in_another_media_session_is_asked_there() {
-    let (fake, session, mut events) = casting();
-    let first = playing(&mut events, &film().url);
+    let (fake, mut session) = casting();
+    let first = playing(&mut session, &film().url);
     session.queue_next(&next_film(), &Load::default()).unwrap();
     fake.go_on_anew();
     let there = session.status().unwrap().expect("it plays");
@@ -433,8 +428,8 @@ fn a_device_that_goes_on_in_another_media_session_is_asked_there() {
 /// or replaced with all that's loaded, there's nothing to take back.
 #[test]
 fn what_is_next_is_taken_back() {
-    let (fake, session, mut events) = casting();
-    let first = playing(&mut events, &film().url);
+    let (fake, mut session) = casting();
+    let first = playing(&mut session, &film().url);
     session.take_back_next().unwrap();
     session.queue_next(&next_film(), &Load::default()).unwrap();
     session.take_back_next().unwrap();
@@ -447,7 +442,7 @@ fn what_is_next_is_taken_back() {
         assert_eq!(removed[0].payload["itemIds"], json!([next_item]));
     }
     fake.finish();
-    let over = playing(&mut events, &film().url);
+    let over = playing(&mut session, &film().url);
     assert_eq!(over.state, PlayerState::Idle(Some(IdleReason::Finished)));
 
     session.queue_next(&next_film(), &Load::default()).unwrap();
@@ -459,7 +454,7 @@ fn what_is_next_is_taken_back() {
 /// One that takes no queue says so, and plays on what it plays.
 #[test]
 fn a_device_that_takes_nothing_next_refuses_it() {
-    let (fake, session, _events) = casting();
+    let (fake, mut session) = casting();
     fake.state().refuse_queue = true;
     let refused = session.queue_next(&next_film(), &Load::default());
     assert!(matches!(refused, Err(Error::Refused { .. })), "{refused:?}");
@@ -470,7 +465,7 @@ fn a_device_that_takes_nothing_next_refuses_it() {
 fn a_refused_load_says_so() {
     let fake = FakeDevice::start(Kind::Tv);
     fake.state().refuse_load = true;
-    let (session, _events) = Session::connect(&fake.device(), None).unwrap();
+    let mut session = Session::connect(&fake.device(), None).unwrap();
     assert!(matches!(
         session.load(&film(), &Load::default()),
         Err(Error::Refused { request, .. }) if request == "LOAD"
@@ -483,9 +478,9 @@ fn a_refused_load_says_so() {
 
 #[test]
 fn the_cast_ends_when_the_device_goes_away() {
-    let (fake, session, mut events) = casting();
+    let (fake, mut session) = casting();
     fake.go_away();
-    assert_eq!(ended(&mut events), Some(Ended::Gone));
+    assert_eq!(ended(&mut session), Some(Ended::Gone));
     assert!(matches!(session.play(), Err(Error::Ended)));
 }
 
@@ -495,7 +490,7 @@ fn the_cast_ends_when_the_device_goes_away() {
 #[test]
 fn the_cast_ends_when_the_device_stops_answering() {
     let clock = Clock::stepped(Instant::now());
-    let (fake, _session, mut events) = casting_by(clock.clone());
+    let (fake, mut session) = casting_by(clock.clone());
     fake.state().silent = true;
     let short = beats_to_silence() - 1;
     for beat in 1..=short {
@@ -504,48 +499,46 @@ fn the_cast_ends_when_the_device_stops_answering() {
         assert_eq!(pings(&fake.state()), beat, "pinged, not given up on yet");
     }
     // It has pinged the last, so it wasn't over then.
-    assert!(!has_ended(&mut events), "not yet");
+    assert!(!has_ended(&mut session), "not yet");
     clock.step(HEARTBEAT_EVERY);
-    assert_eq!(ended(&mut events), Some(Ended::Gone));
+    assert_eq!(ended(&mut session), Some(Ended::Gone));
     assert_eq!(pings(&fake.state()), short, "not pinged once given up on");
 }
 
 #[test]
 fn the_cast_ends_when_the_app_closes() {
-    let (fake, _session, mut events) = casting();
+    let (fake, mut session) = casting();
     fake.close_app();
-    assert_eq!(ended(&mut events), Some(Ended::Stopped));
+    assert_eq!(ended(&mut session), Some(Ended::Stopped));
 }
 
 #[test]
 fn the_cast_ends_when_another_app_launches() {
-    let (fake, _session, mut events) = casting();
+    let (fake, mut session) = casting();
     fake.launch_another_app();
-    assert_eq!(ended(&mut events), Some(Ended::Stopped));
+    assert_eq!(ended(&mut session), Some(Ended::Stopped));
 }
 
 #[test]
 fn the_cast_ends_when_another_sender_plays_something_else() {
-    let (fake, _session, mut events) = casting();
+    let (fake, mut session) = casting();
     fake.replace();
-    assert_eq!(ended(&mut events), Some(Ended::Replaced));
+    assert_eq!(ended(&mut session), Some(Ended::Replaced));
 }
 
 /// Loading again isn't taken for another sender: what was loaded before
-/// going idle, said before the next answer, doesn't end it, nor anything
-/// said before it's let go of.
+/// going idle, said before the next answer, doesn't end it.
 #[test]
 fn loading_again_isnt_taken_for_another_sender() {
-    let (_fake, session, mut events) = casting();
+    let (_fake, mut session) = casting();
     let again = session.load(&film(), &Load::default()).unwrap();
     assert_eq!(session.pause().unwrap().media_session, again.media_session);
-    drop(session);
-    assert_eq!(ended(&mut events), None);
+    assert!(!has_ended(&mut session));
 }
 
 #[test]
-fn stopping_closes_the_app_without_news() {
-    let (fake, session, mut events) = casting();
+fn stopping_closes_the_app() {
+    let (fake, session) = casting();
     let app = fake.state().app.clone().unwrap();
     session.stop();
     let state = fake.state();
@@ -554,9 +547,6 @@ fn stopping_closes_the_app_without_news() {
         state.received(RECEIVER, "STOP")[0].payload["sessionId"],
         app.session
     );
-    drop(state);
-    // Its events end with it, saying nothing of it.
-    assert_eq!(ended(&mut events), None);
 }
 
 #[test]
@@ -564,7 +554,7 @@ fn a_speaker_takes_a_cast_too() {
     let fake = FakeDevice::start(Kind::Speaker);
     let device = fake.device();
     assert!(!device.shows_video());
-    let (session, _events) = Session::connect(&device, None).unwrap();
+    let mut session = Session::connect(&device, None).unwrap();
     let song = Media {
         url: "http://192.0.2.1:8080/cast/song.flac".into(),
         content_type: "audio/flac".into(),
@@ -586,7 +576,7 @@ fn a_speaker_takes_a_cast_too() {
 /// most, and how the cast ended still comes, last.
 #[test]
 fn how_a_cast_ended_comes_last_however_much_waits_unread() {
-    let (fake, session, mut events) = casting();
+    let (fake, mut session) = casting();
     let ours = fake.state().app.as_ref().unwrap().session.clone();
     let at = |level: f64| {
         json!({
@@ -611,7 +601,7 @@ fn how_a_cast_ended_comes_last_however_much_waits_unread() {
     fake.close_app();
     // Nothing more is said but how it ended, so they're read as it ends.
     let mut heard = Vec::new();
-    while let Some(event) = wait(&mut events) {
+    while let Some(event) = wait(&mut session) {
         heard.push(event);
     }
     assert_eq!(heard.last(), Some(&Event::Ended(Ended::Stopped)));
