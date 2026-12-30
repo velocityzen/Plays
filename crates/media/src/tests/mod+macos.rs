@@ -2,10 +2,9 @@ use super::*;
 use crate::hdr::ToneMapping;
 
 /// Hardware-decoded frames stay on the GPU, and SDR 4:2:0 ones decoded in
-/// software are uploaded to it, both drawn by gpui's surface shader, which
-/// always converts with the BT.601 matrix from full-range NV12. Whatever
-/// the video's own matrix and range, they must come out in the same colors
-/// as the same frame converted to BGRA in software.
+/// software are uploaded to it, both drawn by gpui's surface shader.
+/// Whatever the video's own matrix and range, they must come out in the
+/// same colors as the same frame converted to BGRA in software.
 #[test]
 fn surfaces_match_software_colors() {
     use crate::picture::Picture;
@@ -46,16 +45,16 @@ fn surfaces_match_software_colors() {
         let software = |x: usize, y: usize, c: usize| f64::from(bgra[(y * width + x) * 4 + 2 - c]);
 
         for (how, surface) in [("decoded on", hardware), ("uploaded to", uploaded)] {
-            let surface = surface_to_rgb(surface.buffer());
+            let surface = surface_to_rgb(&surface);
             assert_eq!(
                 (surface.width, surface.height),
                 (width, height),
                 "{name}: sizes differ"
             );
             // Compare 8x8 block averages away from sharp color edges (the
-            // timecode, the thin rainbow line), where VideoToolbox
-            // resamples chroma differently from swscale. Done right, 90% of
-            // blocks are within about a level; a wrong matrix puts that at
+            // timecode, the thin rainbow line), where gpui resamples chroma
+            // differently from swscale. Done right, 90% of blocks are
+            // within about a level; a wrong matrix puts that at
             // 24 levels, a wrong range at 19.
             let shown = |x: usize, y: usize, c: usize| surface.get(x, y, c);
             let (mean, p90) = block_differences(width, height, shown, software);
@@ -241,7 +240,7 @@ pub(crate) fn lean(
     sums.map(|sum| sum / (width * height) as f64)
 }
 
-/// RGB (0-255) of a surface as gpui's Metal shader computes it.
+/// RGB (0-255) of a surface as gpui draws it.
 pub(crate) struct SurfaceRgb {
     pub width: usize,
     pub height: usize,
@@ -254,47 +253,18 @@ impl SurfaceRgb {
     }
 }
 
-fn surface_to_rgb(buffer: &core_video::pixel_buffer::CVPixelBuffer) -> SurfaceRgb {
-    use core_video::pixel_buffer::{
-        kCVPixelBufferLock_ReadOnly, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
-    };
-
-    assert_eq!(
-        buffer.get_pixel_format(),
-        kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
-    );
-    let (width, height) = (buffer.get_width(), buffer.get_height());
-    assert_eq!(buffer.lock_base_address(kCVPixelBufferLock_ReadOnly), 0);
-    let plane = |index: usize| {
-        let rows = buffer.get_height_of_plane(index);
-        let stride = buffer.get_bytes_per_row_of_plane(index);
-        // SAFETY: the buffer is locked, and a plane is `rows * stride` bytes.
-        unsafe {
-            std::slice::from_raw_parts(
-                buffer.get_base_address_of_plane(index) as *const u8,
-                rows * stride,
-            )
-        }
-    };
-    let (luma, chroma) = (plane(0), plane(1));
-    let luma_stride = buffer.get_bytes_per_row_of_plane(0);
-    let chroma_stride = buffer.get_bytes_per_row_of_plane(1);
-    let mut rgb = Vec::with_capacity(width * height * 3);
-    for y in 0..height {
-        for x in 0..width {
-            let l = f64::from(luma[y * luma_stride + x]) / 255.0;
-            let i = (y / 2) * chroma_stride + (x / 2) * 2;
-            let cb = f64::from(chroma[i]) / 255.0;
-            let cr = f64::from(chroma[i + 1]) / 255.0;
-            // gpui's `surface_fragment` matrix.
-            let r = l + 1.402 * cr - 0.701;
-            let g = l - 0.3441 * cb - 0.7141 * cr + 0.5291;
-            let b = l + 1.772 * cb - 0.886;
-            rgb.extend([r, g, b].map(|v| v.clamp(0.0, 1.0) * 255.0));
-        }
+/// `surface` drawn by gpui at its own size.
+fn surface_to_rgb(surface: &crate::picture::Frame) -> SurfaceRgb {
+    let (width, height) = surface.size();
+    let rgb = crate::videotoolbox::tests::shown(surface, (width, height))
+        .into_iter()
+        .flat_map(|rgb| rgb.map(|channel| f64::from(channel) * 255.0))
+        .collect();
+    SurfaceRgb {
+        width: width as usize,
+        height: height as usize,
+        rgb,
     }
-    buffer.unlock_base_address(kCVPixelBufferLock_ReadOnly);
-    SurfaceRgb { width, height, rgb }
 }
 
 /// HDR video becomes 10-bit BT.2020 surfaces tagged with their transfer

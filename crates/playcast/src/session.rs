@@ -261,6 +261,9 @@ fn changed(changes: &Changes) -> String {
     if !changes.deblock.is_empty() {
         said.push(format!("deblocked {}", changes.deblock));
     }
+    if !changes.deband.is_empty() {
+        said.push(format!("debanded {}", changes.deband));
+    }
     let effects = changes.effects;
     for (on, name) in [
         (effects.night_mode, "night mode"),

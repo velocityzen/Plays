@@ -33,6 +33,7 @@ use super::target::{
     Device, Error, Load, Pairing, Played, PlayedSubtitles, Protocol, Session, Shows, State, Status,
     Subtitles, Target,
 };
+use crate::settings::{Debanding, Deblocking};
 use crate::time::Seconds;
 
 /// The version of Plays this is, as others are told.
@@ -554,12 +555,8 @@ pub(crate) fn changes(changes: &Changes) -> peers::Changes {
         own_curves: changes.tone.own,
         tone_curve: changes.tone.curve.key().to_owned(),
         deinterlace: changes.filters.deinterlace,
-        deblock: match changes.filters.deblock {
-            filters::Deblock::Off => "off",
-            filters::Deblock::Light => "light",
-            filters::Deblock::Strong => "strong",
-        }
-        .to_owned(),
+        deblock: Deblocking::of(changes.filters.deblock).key().to_owned(),
+        deband: Debanding::of(changes.filters.deband).key().to_owned(),
         effects: changes.effects,
         loudness: changes.loudness.and_then(|measured| {
             Some(peers::Loudness {

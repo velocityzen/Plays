@@ -253,7 +253,7 @@ pub struct Block {
     /// How HDR is tone mapped, from one file to the next, shared with the
     /// players that convert its pictures.
     tone: SharedTone,
-    /// How its frames are deinterlaced and deblocked as they're decoded,
+    /// How its frames are deinterlaced, deblocked and debanded as they're decoded,
     /// from one file to the next, shared with its players' decoder
     /// threads.
     filters: SharedFilters,

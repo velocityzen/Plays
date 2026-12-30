@@ -103,6 +103,20 @@ fn the_deblocking_reel_lists_off_then_light_then_strong() {
     assert_eq!((reel.at, reel.roll), (0, Roll::Back));
 }
 
+/// The reel the debanding shortcuts roll lists each way, at the one
+/// picked, rolling the way it went.
+#[test]
+fn the_debanding_reel_lists_off_then_light_then_strong() {
+    let reel = debanding_reel(Debanding::Strong, Roll::Forward);
+    assert_eq!(
+        labels(&reel),
+        ["Debanding off", "Debanding light", "Debanding strong"]
+    );
+    assert_eq!((reel.at, reel.roll, reel.ends), (2, Roll::Forward, false));
+    let reel = debanding_reel(Debanding::Off, Roll::Back);
+    assert_eq!((reel.at, reel.roll), (0, Roll::Back));
+}
+
 /// The blocks of a window with `files` open in it, in order, once each
 /// has opened.
 fn opened(
@@ -391,8 +405,8 @@ fn a_block_deinterlaces_and_deblocks_as_picked_saying_so_if_it_shows_video(
     assert_eq!(
         asked,
         filters::Filters {
-            deinterlace: false,
             deblock: filters::Deblock::Strong,
+            ..filters::Filters::default()
         },
         "as its decoder is asked"
     );
@@ -404,6 +418,68 @@ fn a_block_deinterlaces_and_deblocks_as_picked_saying_so_if_it_shows_video(
     assert_eq!(filtering(sound, &cx), ((false, Off), shown("No video")));
     sound.update(&mut cx, |view, cx| view.next_deblocking(cx));
     assert_eq!(filtering(sound, &cx), ((false, Off), shown("No video")));
+}
+
+/// Debanding rolls its reel, and leaves the other filters alone. A block
+/// that shows no video says so.
+#[gpui::test]
+fn a_block_debands_as_picked_saying_so_if_it_shows_video(cx: &mut gpui::TestAppContext) {
+    use crate::block::osd::Osd;
+    use Debanding::{Light, Off, Strong};
+
+    let (blocks, mut cx) = opened(&["clip.mp4", "tone.m4a"], cx);
+    let [video, sound] = &blocks[..] else {
+        panic!("two blocks");
+    };
+    let shown = |block: &gpui::Entity<Block>, cx: &gpui::VisualTestContext| {
+        block.read_with(cx, |view, _| {
+            let (said, roll) = match view.osd() {
+                Some((Osd::Reel(reel), _)) => {
+                    (reel.rows[reel.at].label.to_string(), Some(reel.roll))
+                }
+                Some((Osd::Text(text), _)) => (text.to_string(), None),
+                None => (String::new(), None),
+            };
+            (view.debanding(), said, roll)
+        })
+    };
+    let said = |label: &str| label.to_owned();
+    video.update(&mut cx, |view, cx| {
+        view.set_deblocking(Deblocking::Light, cx);
+        view.turn_deinterlace(|_| true, cx);
+        view.set_debanding(Strong, cx);
+    });
+    assert_eq!(
+        shown(video, &cx),
+        (Strong, said("Debanding strong"), Some(Roll::Still))
+    );
+    video.update(&mut cx, |view, cx| view.next_debanding(cx));
+    assert_eq!(
+        shown(video, &cx),
+        (Off, said("Debanding off"), Some(Roll::Forward)),
+        "round"
+    );
+    video.update(&mut cx, |view, cx| view.previous_debanding(cx));
+    assert_eq!(
+        shown(video, &cx),
+        (Strong, said("Debanding strong"), Some(Roll::Back)),
+        "back round"
+    );
+    assert_eq!(
+        video.read_with(&cx, |view, _| view.filters()),
+        filters::Filters {
+            deinterlace: true,
+            deblock: filters::Deblock::Light,
+            deband: filters::Deband::Strong,
+        },
+        "as its decoder is asked"
+    );
+
+    // Nothing to filter.
+    sound.update(&mut cx, |view, cx| view.set_debanding(Light, cx));
+    assert_eq!(shown(sound, &cx), (Off, said("No video"), None));
+    sound.update(&mut cx, |view, cx| view.next_debanding(cx));
+    assert_eq!(shown(sound, &cx), (Off, said("No video"), None));
 }
 
 /// Its frames filtered otherwise, a paused block decodes the frame on
@@ -456,6 +532,14 @@ fn a_paused_block_decodes_its_picture_again_once_its_filtered_otherwise(
     assert_eq!(seeks(&cx), before + 1, "deblocked");
     video.update(&mut cx, |view, cx| view.set_deinterlace_quietly(true, cx));
     assert_eq!(seeks(&cx), before + 2, "deinterlaced");
+    video.update(&mut cx, |view, cx| {
+        view.set_debanding_quietly(Debanding::Off, cx)
+    });
+    assert_eq!(seeks(&cx), before + 2, "as before");
+    video.update(&mut cx, |view, cx| {
+        view.set_debanding_quietly(Debanding::Light, cx)
+    });
+    assert_eq!(seeks(&cx), before + 3, "debanded");
 }
 
 /// Deinterlaced video shows each of its fields as a frame, so a screen must

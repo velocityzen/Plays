@@ -18,6 +18,23 @@ fn does_nothing_till_asked() {
         };
         assert!(filters.any(), "{deblock:?}");
     }
+    for deband in [Deband::Light, Deband::Strong] {
+        let filters = Filters {
+            deband,
+            ..Filters::default()
+        };
+        assert!(filters.any(), "{deband:?}");
+    }
+}
+
+#[test]
+fn smooths_bands_within_limits_scaled_to_their_bits() {
+    assert_eq!(Bands::of(Deband::Off, 8), None);
+    let limits = |deband, bits| Bands::of(deband, bits).unwrap().limits;
+    assert_eq!(limits(Deband::Light, 8), [6, 5, 4, 0]);
+    assert_eq!(limits(Deband::Strong, 8), [12, 9, 7, 6]);
+    assert_eq!(limits(Deband::Light, 10), [24, 20, 16, 0]);
+    assert_eq!(limits(Deband::Strong, 16), [12, 9, 7, 6].map(|l| l << 8));
 }
 
 #[test]

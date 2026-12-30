@@ -274,6 +274,7 @@ fn strongly(deinterlace: bool) -> Filtering {
         filters: Filters {
             deinterlace,
             deblock: filters::Deblock::Strong,
+            ..Filters::default()
         },
         second_field: false,
     }
@@ -363,8 +364,8 @@ fn a_screenshot_is_deblocked_as_the_picture_shown_is() {
     );
     let [off, light, strong] = [Deblock::Off, Deblock::Light, Deblock::Strong].map(|deblock| {
         let filters = Filters {
-            deinterlace: false,
             deblock,
+            ..Filters::default()
         };
         let (shown, grabbed) = shown_and_grabbed(&path, filters, 0.48);
         let far = apart(&shown, &grabbed);
@@ -374,6 +375,44 @@ fn a_screenshot_is_deblocked_as_the_picture_shown_is() {
     for (one, other) in [(&off, &light), (&light, &strong), (&off, &strong)] {
         assert!(apart(one, other) > 5.0 * ROUNDED);
     }
+}
+
+/// A screenshot is debanded as the player's picture is, and not where that
+/// isn't.
+#[test]
+fn a_screenshot_is_debanded_as_the_picture_shown_is() {
+    use filters::Deband;
+
+    if !crate::testing::gpu_draws() {
+        return;
+    }
+    // Flat patches: 1 of 219 apart across, which both strengths smooth, and 3
+    // down, which only the strong one does.
+    let path = crate::testing::made::media(
+        "still-patches.mkv",
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "color=gray:size=320x240:rate=25:duration=1,format=yuv420p,\
+             geq=lum=100+gte(X\\,160)+3*gte(Y\\,120):cb=128:cr=128",
+            "-c:v",
+            "ffv1",
+        ],
+    );
+    let [off, light, strong] = [Deband::Off, Deband::Light, Deband::Strong].map(|deband| {
+        let filters = Filters {
+            deband,
+            ..Filters::default()
+        };
+        let (shown, grabbed) = shown_and_grabbed(&path, filters, 0.48);
+        let far = apart(&shown, &grabbed);
+        assert!(far <= ROUNDED, "{deband:?}: {far}");
+        grabbed
+    });
+    // Two screenshots are rounded alike.
+    assert!(apart(&off, &light) > 0.0, "the step across");
+    assert!(apart(&light, &strong) > ROUNDED, "the step down");
 }
 
 /// A screenshot of a deinterlaced picture is of the field shown, the first

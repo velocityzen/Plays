@@ -416,9 +416,10 @@ fn a_file_goes_to_another_plays_as_it_is_with_how_to_play_it(cx: &mut TestAppCon
     assert_eq!(
         (
             loaded.changes.tone_curve.as_str(),
-            loaded.changes.deblock.as_str()
+            loaded.changes.deblock.as_str(),
+            loaded.changes.deband.as_str()
         ),
-        ("bt2390", "off"),
+        ("bt2390", "off", "off"),
         "the block's own"
     );
     assert!(matches!(link.phase(), Phase::On { serves, .. } if serves == "as is"));
@@ -676,6 +677,7 @@ fn what_the_block_does_is_what_another_plays_is_told_but_its_gamma() {
         filters: filters::Filters {
             deinterlace: true,
             deblock: filters::Deblock::Strong,
+            deband: filters::Deband::Light,
         },
         effects,
         loudness: Some(media::loudness::Measured {
@@ -698,6 +700,7 @@ fn what_the_block_does_is_what_another_plays_is_told_but_its_gamma() {
             tone_curve: "dolby-static-203".into(),
             deinterlace: true,
             deblock: "strong".into(),
+            deband: "light".into(),
             effects,
             loudness: Some(peers::Loudness {
                 stream: 3,

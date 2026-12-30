@@ -95,6 +95,12 @@ fn picture_rows(s: &Settings, cx: &App) -> Vec<Row> {
                 .on_select(|&v, _, cx| set(&setting::DEBLOCKING, v, cx)),
         ),
         row_for(
+            &setting::DEBANDING,
+            Some("Smooths the bands and patches in flat areas, such as skies".into()),
+            Segmented::new("debanding", &fields::DEBANDINGS, s.debanding)
+                .on_select(|&v, _, cx| set(&setting::DEBANDING, v, cx)),
+        ),
+        row_for(
             &setting::TRANSPARENCY,
             Some("What shows where video is see-through".into()),
             Segmented::new("transparency", &fields::TRANSPARENCIES, s.transparency)

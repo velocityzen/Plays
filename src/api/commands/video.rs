@@ -3,7 +3,7 @@
 //!
 //! They select a video track, take a screenshot, and rotate, flip, crop and
 //! fit the picture. They also set its aspect ratio, upscaling, deinterlacing,
-//! deblocking and tone mapping.
+//! deblocking, debanding and tone mapping.
 
 use gpui::{App, AppContext as _, Context, Window};
 use serde::Deserialize;
@@ -17,7 +17,7 @@ use crate::api::target;
 use crate::api::{self, Error, Run};
 use crate::block::Block;
 use crate::player_window::all::Blocks;
-use crate::settings::{Deblocking, Upscaling, VideoFit};
+use crate::settings::{Debanding, Deblocking, Upscaling, VideoFit};
 use media::framing::{ASPECT_RATIOS, CROPS, Ratio};
 use media::picture::Tone;
 use media::source::address;
@@ -399,6 +399,40 @@ pub const COMMANDS: &[Spec] = &[
          or not at all.",
         set_deblocking_of_each,
     ),
+    Spec::block(
+        "block.video.next_debanding",
+        "Next Debanding",
+        "Smooth the bands in flat areas of the video the next way: off, light, then strong, then off again.",
+        |block, _, cx| block.next_debanding(cx),
+    )
+    .keywords(DEBANDING)
+    .in_window("Smooth the bands in the video of every file in {window} the next way."),
+    Spec::block(
+        "block.video.previous_debanding",
+        "Previous Debanding",
+        "Smooth the bands in flat areas of the video the previous way: strong, light, then off, then strong again.",
+        |block, _, cx| block.previous_debanding(cx),
+    )
+    .keywords(DEBANDING)
+    .in_window("Smooth the bands in the video of every file in {window} the previous way."),
+    Spec::block_with(
+        "block.video.set_debanding",
+        "Debanding",
+        "Smooth the bands and patches that show in flat areas of the video, such as a sky: lightly, strongly, or not at all.",
+        DEBAND,
+        |args, block, _, cx| {
+            block.set_debanding(debanding(args)?, cx);
+            done()
+        },
+    )
+    .keywords(DEBANDING)
+    .state(|target, cx| {
+        target::read_block(target, cx, |block, _| json!(block.debanding().key()))
+    })
+    .in_window_with(
+        "Smooth the bands in the video of every file in {window}: lightly, strongly, or not at all.",
+        set_debanding_of_each,
+    ),
 ];
 
 /// The events for the picture of a block.
@@ -433,6 +467,19 @@ const DEBLOCKING: &[&str] = &[
     "artifacts",
     "compression",
     "macroblocks",
+    "smoothing",
+    "filter",
+];
+
+const DEBANDING: &[&str] = &[
+    "bands",
+    "banding",
+    "patches",
+    "gradient",
+    "sky",
+    "posterization",
+    "artifacts",
+    "compression",
     "smoothing",
     "filter",
 ];
@@ -548,6 +595,13 @@ const DEBLOCK: &[Arg] = &[Arg::required(
     "`off` shows the edges of the blocks as they are. `light` moves the samples on each side of an edge a little closer together. `strong` averages three samples on each side, where both sides are flat.",
 )];
 
+/// How to deband.
+const DEBAND: &[Arg] = &[Arg::required(
+    "debanding",
+    Kind::Choice(|| Debanding::ALL.map(Debanding::key).to_vec()),
+    "`off` shows the bands as they are. `light` smooths the smallest steps, which most bands have. `strong` also smooths steps twice as large, and can smooth faint texture with them.",
+)];
+
 /// How to tone map HDR.
 const TONE: &[Arg] = &[Arg::required(
     "curve",
@@ -583,6 +637,11 @@ struct UpscalingArgs {
 #[derive(Deserialize)]
 struct DeblockingArgs {
     deblocking: String,
+}
+
+#[derive(Deserialize)]
+struct DebandingArgs {
+    debanding: String,
 }
 
 /// The aspect ratio `args` name; none for the file's own.
@@ -663,6 +722,19 @@ fn set_deblocking_of_each(args: Args, blocks: &Blocks, cx: &mut App) -> Outcome 
     done()
 }
 
+/// How `args` say to deband, checked already to be a way.
+fn debanding(args: Args) -> Result<Debanding, Error> {
+    let DebandingArgs { debanding } = args.read()?;
+    Ok(Debanding::from_key(&debanding).unwrap_or(Debanding::Off))
+}
+
+/// Deband each as `args` say.
+fn set_debanding_of_each(args: Args, blocks: &Blocks, cx: &mut App) -> Outcome {
+    let debanding = debanding(args)?;
+    blocks.each(cx, |block, cx| block.set_debanding(debanding, cx));
+    done()
+}
+
 /// How `args` say to tone map, checked already to be a way.
 fn tone(args: Args) -> Result<Tone, Error> {
     let ToneArgs { curve } = args.read()?;
@@ -725,6 +797,15 @@ pub fn set_deblocking(deblocking: Deblocking) -> Run {
     Run::with(
         "block.video.set_deblocking",
         json!({"deblocking": deblocking.key()}),
+    )
+}
+
+/// Returns the action that sets the debanding of the active block, which
+/// smooths the bands that compression leaves in flat areas.
+pub fn set_debanding(debanding: Debanding) -> Run {
+    Run::with(
+        "block.video.set_debanding",
+        json!({"debanding": debanding.key()}),
     )
 }
 

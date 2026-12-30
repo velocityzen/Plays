@@ -190,7 +190,7 @@ fn url_at(tc: &TestCase, scheme: &str) -> String {
     format!("{scheme}://{rest}")
 }
 
-/// A name a receiver takes for a tone curve or deblocking.
+/// A name a receiver takes for a tone curve, deblocking or debanding.
 fn name(tc: &TestCase) -> String {
     tc.draw(gs::from_regex(r"[A-Za-z0-9_\-]{0,32}").fullmatch(true))
 }
@@ -234,6 +234,7 @@ fn taken(tc: &TestCase) -> Command {
     let changes = |tc: &TestCase| Changes {
         tone_curve: name(tc),
         deblock: name(tc),
+        deband: name(tc),
         ..changes(tc, false)
     };
     match tc.draw(gs::integers::<u8>().max_value(5)) {
@@ -308,6 +309,7 @@ fn changes(tc: &TestCase, any: bool) -> Changes {
         tone_curve: word(tc),
         deinterlace: tc.draw(gs::booleans()),
         deblock: word(tc),
+        deband: word(tc),
         effects: Effects {
             night_mode: tc.draw(gs::booleans()),
             dialogue_boost: tc.draw(gs::booleans()),
@@ -493,6 +495,7 @@ fn a_command_checked_is_one_a_receiver_can_act_on(tc: TestCase) {
             && changes.turns <= 3
             && named(&changes.tone_curve)
             && named(&changes.deblock)
+            && named(&changes.deband)
     };
     let on = |video: Pick, audio: Pick| video != Pick::Off && audio != Pick::Off;
     let a_speed = |speed: f64| (0.25..=4.0).contains(&speed);

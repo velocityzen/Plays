@@ -357,6 +357,7 @@ fn block_inspect_says_how_a_block_plays(cx: &mut TestAppContext) {
         ("block.video.set_upscaling", json!({"upscaling": "nearest"})),
         ("block.video.deinterlace.on", Value::Null),
         ("block.video.set_deblocking", json!({"deblocking": "light"})),
+        ("block.video.set_debanding", json!({"debanding": "strong"})),
         ("block.video.set_tone_mapping", json!({"curve": "reinhard"})),
     ] {
         on_block(&mut cx, command, args, &subs);
@@ -409,16 +410,16 @@ fn block_inspect_says_how_a_block_plays(cx: &mut TestAppContext) {
         "forced_subtitles": false,
         "delays": {"audio": 0.05, "subtitles": -0.1},
         "subtitle_speed": null,
-        "picture": {
-            "turns": 1, "mirrored": true, "aspect_ratio": "4:3", "crop": "16:9", "fit": "fill",
-            "upscaling": "nearest", "deinterlace": true, "deblocking": "light",
-            "tone_mapping": "reinhard",
-        },
         "chapter": null, "chapters": [], "skip": null, "stays": false,
         "casting": null, "output": null,
         "visible": ["controls", "top_bar", "track_switcher", "notes"],
     });
     expected["saving_clip"] = Value::Null;
+    expected["picture"] = json!({
+        "turns": 1, "mirrored": true, "aspect_ratio": "4:3", "crop": "16:9", "fit": "fill",
+        "upscaling": "nearest", "deinterlace": true, "deblocking": "light",
+        "debanding": "strong", "tone_mapping": "reinhard",
+    });
     expected["effects"] = night_mode_alone();
     assert_eq!(
         on_block(&mut cx, "block.inspect", Value::Null, "Subs"),

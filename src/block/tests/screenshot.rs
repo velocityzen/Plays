@@ -249,6 +249,37 @@ fn a_blocks_screenshot_is_deblocked_as_the_block_is(cx: &mut TestAppContext) {
     let _ = fs::remove_dir_all(&folder);
 }
 
+/// A block's screenshot is debanded as the block is, and no longer once
+/// that's off again.
+#[gpui::test]
+fn a_blocks_screenshot_is_debanded_as_the_block_is(cx: &mut TestAppContext) {
+    use crate::settings::Debanding;
+
+    if !media::testing::gpu_draws() {
+        return;
+    }
+    let (block, mut cx) = showing(testing::fixture("clip.mp4"), cx);
+    let folder = test_folder("debanded-screenshots");
+    let _ = fs::remove_dir_all(&folder);
+    cx.update(|_, cx| {
+        Settings::update(cx, Save::Later, |s| {
+            s.screenshots.folder = Some(folder.clone())
+        })
+    });
+    let [off, strong, off_again] = [Debanding::Off, Debanding::Strong, Debanding::Off].map(|to| {
+        let told = block.update_in(&mut cx, |view, window, cx| {
+            view.set_debanding_quietly(to, cx);
+            view.take_screenshot(window, cx)
+        });
+        image::open(when_told(told, &mut cx).unwrap())
+            .unwrap()
+            .into_rgb8()
+    });
+    assert!(off != strong, "debanded");
+    assert!(off == off_again, "as it was");
+    let _ = fs::remove_dir_all(&folder);
+}
+
 /// A block that shows a frame of `file`.
 fn showing(file: PathBuf, cx: &mut TestAppContext) -> (Entity<Block>, VisualTestContext) {
     let (block, mut cx) = playing(file, cx);

@@ -32,9 +32,15 @@ files in their place; `build.rs` writes the WGSL so put together to
   Alpha is blended over what's drawn, where gpui added it: half floats
   don't clamp it to 1, and a window that isn't opaque takes away what's
   behind it where alpha is past 1.
-- `surface()` also takes 10-bit biplanar YCbCr pixel buffers
-  (`kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange` and `...FullRange`).
-  Those are drawn by a new `surface_hdr_fragment` shader, which reads the
+- `surface()` takes biplanar 4:2:0 YCbCr pixel buffers of 8 or 10 bits in
+  either range (`kCVPixelFormatType_420YpCbCr8BiPlanarFullRange`, gpui's
+  own, `...8BiPlanarVideoRange`, `...10BiPlanarVideoRange` and
+  `...10BiPlanarFullRange`). `ycbcr.rs` (in
+  `src/platform/mac/metal_renderer/`) makes the matrix that turns their
+  samples into R'G'B', by the format and the buffer's YCbCr matrix tag, so a
+  decoder's own buffers are drawn as they are. `surface_fragment` draws SDR
+  by it, where gpui's had one for BT.601 in full range.
+- 10-bit ones tagged with PQ or HLG are HDR. Those are drawn by a new `surface_hdr_fragment` shader, which reads the
   buffer's color tags (YCbCr matrix, primaries, transfer function), decodes
   PQ or HLG to light, converts BT.2020 or P3 to sRGB primaries, and tone maps
   it under the screen's current EDR headroom (`NSScreen
@@ -42,8 +48,7 @@ files in their place; `build.rs` writes the WGSL so put together to
   HDR reference white (203 nits) lands on SDR white. The light, the
   curves and Dolby Vision's reshaping are Plays' `crates/hdr`'s, a
   dependency without its FFmpeg (`frames`): its prelude for Metal, which `build.rs` compiles `shaders.metal` after, and
-  for WGSL, which `blade_renderer.rs` compiles `shaders.wgsl` after. 8-bit
-  surfaces are drawn as before. The Metal renderer's side of it, the
+  for WGSL, which `blade_renderer.rs` compiles `shaders.wgsl` after. The Metal renderer's side of it, the
   screen's headroom and what each surface is drawn by, is in
   `src/platform/mac/metal_renderer/hdr_video.rs`, and its shaders, with
   Dolby Vision's, in `src/platform/mac/shaders/hdr_video.metal`.
@@ -663,7 +668,9 @@ and `src/platform/blade/shaders/yuv.wgsl`):
   screen's peak at SDR white (`YuvParams::tone_curve`), and encodes it as
   sRGB, by the prelude of Plays' `crates/hdr`. Last comes the gamma,
   `signal^(1/gamma)`. The swapchain isn't sRGB, so the encoded values are
-  written as they are.
+  written as they are, but in its 8 bits most of video's fall between two
+  values: `yuv_dithered` spreads them over both, by an 8 by 8 ordered
+  dither. Half floats, off screen, get none (`YuvParams::step`).
 - `YuvFrame::mosaic` (`YuvLayout::Mosaic`) holds ProRes RAW's Bayer
   mosaic: one plane of 16-bit samples, uploaded as the others are, and the
   same `RAW_PARAMS_SIZE` bytes of parameters as Metal's `PlaysRaw`, which

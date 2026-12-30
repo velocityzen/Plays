@@ -942,8 +942,8 @@ fn sized(width: u32, height: u32) -> MediaInfo {
 
 /// Video re-encoded is deinterlaced where it's interlaced and asked to
 /// be, a frame each field, at twice the frame rate and bit rate, and
-/// deblocked where asked; progressive video only deblocked; nothing done
-/// where nothing's asked. Re-encoded later, for keyframes too far apart,
+/// deblocked and debanded where asked; progressive video only those; nothing
+/// done where nothing's asked. Re-encoded later, for keyframes too far apart,
 /// it's filtered then.
 #[test]
 fn filters_video_it_re_encodes_as_asked() {
@@ -968,6 +968,7 @@ fn filters_video_it_re_encodes_as_asked() {
     let both = Filters {
         deinterlace: true,
         deblock: Deblock::Light,
+        deband: Deband::Strong,
     };
     let interlaced = media(true);
     let plain = plan(&interlaced, &request(Filters::default())).unwrap();
@@ -981,7 +982,7 @@ fn filters_video_it_re_encodes_as_asked() {
     assert_eq!(bit_rate(&fields), bit_rate(&plain) * 2);
     assert_eq!(
         fields.describe(),
-        "re-encoded to H.264, deinterlaced, deblocked"
+        "re-encoded to H.264, deinterlaced, deblocked, debanded"
     );
     let unfiltered = |plan: &Plan| match plan.video.clone() {
         Some(VideoPlan::Encode { .. }) => Plan {
@@ -995,14 +996,17 @@ fn filters_video_it_re_encodes_as_asked() {
 
     let progressive = media(false);
     let frames = plan(&progressive, &request(both)).unwrap();
-    let deblocked = Filters {
+    let smoothed = Filters {
         deinterlace: false,
         ..both
     };
-    assert_eq!(frames.filters, deblocked);
+    assert_eq!(frames.filters, smoothed);
     assert_eq!(frames.frame_rate(&progressive), Some(24.0));
     assert_eq!(bit_rate(&frames), bit_rate(&plain));
-    assert_eq!(frames.describe(), "re-encoded to H.264, deblocked");
+    assert_eq!(
+        frames.describe(),
+        "re-encoded to H.264, deblocked, debanded"
+    );
 
     // Copied at first, then re-encoded.
     let h264 = {

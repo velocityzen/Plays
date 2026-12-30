@@ -54,7 +54,7 @@ pub const COMMANDS: &[Spec] = &[
          default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, \
          subtitle_speed: {from, to} or null, effects: {night_mode, dialogue_boost, same_loudness, \
          equalizer: {on, bands}, skip_silence}, picture: {turns, mirrored, aspect_ratio, crop, fit, \
-         upscaling, deinterlace, deblocking, tone_mapping}, \
+         upscaling, deinterlace, deblocking, debanding, tone_mapping}, \
          chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, \
          output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, \
          stays, saving_clip}: the fields of block.ls, and the id and title of its window. Times are in seconds, \
@@ -74,7 +74,8 @@ pub const COMMANDS: &[Spec] = &[
          also while it is off. `turns` counts quarter turns clockwise. `fit` is \
          fit or fill, as block.fit takes it. `upscaling` is as block.video.set_upscaling takes it. \
          `deinterlace` tells whether the block deinterlaces its video (block.video.deinterlace.on), \
-         `deblocking` is as block.video.set_deblocking takes it, and `tone_mapping` is as \
+         `deblocking` is as block.video.set_deblocking takes it, `debanding` is as \
+         block.video.set_debanding takes it, and `tone_mapping` is as \
          block.video.set_tone_mapping takes its curve. `output` is the \
          output of its own that the block plays through. `visible` lists the panels over its video \
          that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its \

@@ -2966,6 +2966,34 @@ A block's subtitles show all their events. Before, they showed only their forced
 - Returns: nothing.
 - Events: none.
 
+#### Next Debanding
+
+`block.video.next_debanding`: Smooth the bands in flat areas of the video the next way: off, light, then strong, then off again.
+
+- Acts on a block.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Previous Debanding
+
+`block.video.previous_debanding`: Smooth the bands in flat areas of the video the previous way: strong, light, then off, then strong again.
+
+- Acts on a block.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Debanding
+
+`block.video.set_debanding`: Smooth the bands and patches that show in flat areas of the video, such as a sky: lightly, strongly, or not at all.
+
+- Acts on a block.
+- Arguments:
+  - `debanding` (one of off, light, strong): `off` shows the bands as they are. `light` smooths the smallest steps, which most bands have. `strong` also smooths steps twice as large, and can smooth faint texture with them.
+- Returns: nothing.
+- Events: none.
+
 ### Video in a window
 
 #### Next Video Track in Window
@@ -3217,6 +3245,34 @@ A block's subtitles show all their events. Before, they showed only their forced
 - Returns: nothing.
 - Events: none.
 
+#### Next Debanding in Window
+
+`window.video.next_debanding`: Smooth the bands in the video of every file in the window the next way.
+
+- Acts on every block in a window.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Previous Debanding in Window
+
+`window.video.previous_debanding`: Smooth the bands in the video of every file in the window the previous way.
+
+- Acts on every block in a window.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Debanding in Window
+
+`window.video.set_debanding`: Smooth the bands in the video of every file in the window: lightly, strongly, or not at all.
+
+- Acts on every block in a window.
+- Arguments:
+  - `debanding` (one of off, light, strong): `off` shows the bands as they are. `light` smooths the smallest steps, which most bands have. `strong` also smooths steps twice as large, and can smooth faint texture with them.
+- Returns: nothing.
+- Events: none.
+
 ### Video in every window
 
 #### Next Video Track in Every Window
@@ -3465,6 +3521,34 @@ A block's subtitles show all their events. Before, they showed only their forced
 - Acts on every block in every window.
 - Arguments:
   - `deblocking` (one of off, light, strong): `off` shows the edges of the blocks as they are. `light` moves the samples on each side of an edge a little closer together. `strong` averages three samples on each side, where both sides are flat.
+- Returns: nothing.
+- Events: none.
+
+#### Next Debanding in Every Window
+
+`app.video.next_debanding`: Smooth the bands in the video of every file in every window the next way.
+
+- Acts on every block in every window.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Previous Debanding in Every Window
+
+`app.video.previous_debanding`: Smooth the bands in the video of every file in every window the previous way.
+
+- Acts on every block in every window.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Debanding in Every Window
+
+`app.video.set_debanding`: Smooth the bands in the video of every file in every window: lightly, strongly, or not at all.
+
+- Acts on every block in every window.
+- Arguments:
+  - `debanding` (one of off, light, strong): `off` shows the bands as they are. `light` smooths the smallest steps, which most bands have. `strong` also smooths steps twice as large, and can smooth faint texture with them.
 - Returns: nothing.
 - Events: none.
 
@@ -4236,7 +4320,7 @@ A block shows no notes on what a shortcut changed. Notes on what is wrong still 
 
 - Acts on a block.
 - Arguments: none.
-- Returns: {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, speed, behind_live, looping, ab_loop: {a, b, on} or null, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, effects: {night_mode, dialogue_boost, same_loudness, equalizer: {on, bands}, skip_silence}, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, deinterlace, deblocking, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays, saving_clip}: the fields of block.ls, and the id and title of its window. Times are in seconds, and the duration is null for a live stream. The frame rate is in frames a second, or null for sound alone. `buffering` tells whether the block waits for data to play from. It does so just after it opens or seeks, or after a stream runs out of data. The volume is in percent, from 0 to 200. The speed is 1 at the file's own speed, as block.playback.set_speed takes it. `behind_live` is how many seconds a live stream plays behind its live edge, and null for a file. `ab_loop` gives the points of the A-B loop, each null if it is not set, and whether the loop is on. Without points, it is null. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives the frame rate that the subtitles were timed for, and the frame rate of the video. It is null for subtitles that play as timed. `effects` tells which sound effects are on (block.audio.night_mode.on, block.audio.dialogue_boost.on, block.audio.same_loudness.on, block.audio.equalizer.on, block.audio.skip_silence.on), and gives the gain of each band of the equalizer in decibels, also while it is off. `turns` counts quarter turns clockwise. `fit` is fit or fill, as block.fit takes it. `upscaling` is as block.video.set_upscaling takes it. `deinterlace` tells whether the block deinterlaces its video (block.video.deinterlace.on), `deblocking` is as block.video.set_deblocking takes it, and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the output of its own that the block plays through. `visible` lists the panels over its video that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in the countdown to it. `countdown` is null while it does not count down. `stays` tells whether going on to the next file is canceled (block.playback.stay). `saving_clip` is the part of a clip that is saved, from 0 to 1, or null if none is being saved (block.playback.save_clip).
+- Returns: {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, speed, behind_live, looping, ab_loop: {a, b, on} or null, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, effects: {night_mode, dialogue_boost, same_loudness, equalizer: {on, bands}, skip_silence}, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, deinterlace, deblocking, debanding, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays, saving_clip}: the fields of block.ls, and the id and title of its window. Times are in seconds, and the duration is null for a live stream. The frame rate is in frames a second, or null for sound alone. `buffering` tells whether the block waits for data to play from. It does so just after it opens or seeks, or after a stream runs out of data. The volume is in percent, from 0 to 200. The speed is 1 at the file's own speed, as block.playback.set_speed takes it. `behind_live` is how many seconds a live stream plays behind its live edge, and null for a file. `ab_loop` gives the points of the A-B loop, each null if it is not set, and whether the loop is on. Without points, it is null. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives the frame rate that the subtitles were timed for, and the frame rate of the video. It is null for subtitles that play as timed. `effects` tells which sound effects are on (block.audio.night_mode.on, block.audio.dialogue_boost.on, block.audio.same_loudness.on, block.audio.equalizer.on, block.audio.skip_silence.on), and gives the gain of each band of the equalizer in decibels, also while it is off. `turns` counts quarter turns clockwise. `fit` is fit or fill, as block.fit takes it. `upscaling` is as block.video.set_upscaling takes it. `deinterlace` tells whether the block deinterlaces its video (block.video.deinterlace.on), `deblocking` is as block.video.set_deblocking takes it, `debanding` is as block.video.set_debanding takes it, and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the output of its own that the block plays through. `visible` lists the panels over its video that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in the countdown to it. `countdown` is null while it does not count down. `stays` tells whether going on to the next file is canceled (block.playback.stay). `saving_clip` is the part of a clip that is saved, from 0 to 1, or null if none is being saved (block.playback.save_clip).
 - Events: none.
 
 #### Go to Block

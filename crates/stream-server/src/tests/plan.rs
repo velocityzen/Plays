@@ -141,7 +141,7 @@ fn delays_the_sound_where_the_media_isnt_sent_as_it_is() {
     assert_eq!(picture.audio_delay, 0.0);
 }
 
-/// Deinterlacing and deblocking are done only where the video's
+/// Deinterlacing, deblocking and debanding are done only where the video's
 /// re-encoded for something else: asked of video copied, or of a file a
 /// device plays itself, it goes as it is, a frame each frame.
 #[test]
@@ -153,6 +153,7 @@ fn filters_never_have_video_re_encoded() {
     let filters = Filters {
         deinterlace: true,
         deblock: Deblock::Strong,
+        deband: Deband::Strong,
     };
     let request = |profile: Profile| CastRequest {
         filters,

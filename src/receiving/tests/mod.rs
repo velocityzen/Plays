@@ -892,19 +892,12 @@ pub(super) fn ask<T: Send + 'static>(
     meanwhile(cx, move || ask(&sender))
 }
 
-#[gpui::test]
-fn changes_tracks_and_subtitles_are_played_as_told(cx: &mut TestAppContext) {
-    use crate::settings::Deblocking;
-    use media::framing::{ASPECT_RATIOS, CROPS};
+/// The indices of `block`'s first subtitles, of the sound it plays, and of
+/// another sound.
+fn tracks_of(block: &Entity<Block>, cx: &VisualTestContext) -> (usize, Option<usize>, usize) {
     use media::tracks::TrackKind;
 
-    let (_, mut cx) = app(cx, true);
-    let (sender, _events) = connected(&mut cx);
-    let sender = std::sync::Arc::new(sender);
-    let load = load_of("clip-languages.mkv");
-    ask(&mut cx, &sender, move |s| s.load(&load)).unwrap();
-    let (_, block) = received(&mut cx);
-    let (subtitle, audio, other) = block.read_with(&cx, |block, _| {
+    block.read_with(cx, |block, _| {
         let info = block.player().info().unwrap();
         let subtitle = info.tracks(TrackKind::Subtitle).next().unwrap().index;
         let audio = info.audio_track.unwrap();
@@ -913,7 +906,21 @@ fn changes_tracks_and_subtitles_are_played_as_told(cx: &mut TestAppContext) {
             .unwrap()
             .index;
         (subtitle, Some(audio), other)
-    });
+    })
+}
+
+#[gpui::test]
+fn changes_tracks_and_subtitles_are_played_as_told(cx: &mut TestAppContext) {
+    use crate::settings::{Debanding, Deblocking};
+    use media::framing::{ASPECT_RATIOS, CROPS};
+
+    let (_, mut cx) = app(cx, true);
+    let (sender, _events) = connected(&mut cx);
+    let sender = std::sync::Arc::new(sender);
+    let load = load_of("clip-languages.mkv");
+    ask(&mut cx, &sender, move |s| s.load(&load)).unwrap();
+    let (_, block) = received(&mut cx);
+    let (subtitle, audio, other) = tracks_of(&block, &cx);
 
     let curve = media::hdr::ToneCurve::ALL[1];
     let effects = media::Effects {
@@ -934,6 +941,7 @@ fn changes_tracks_and_subtitles_are_played_as_told(cx: &mut TestAppContext) {
         tone_curve: curve.key().into(),
         deinterlace: true,
         deblock: "strong".into(),
+        deband: "light".into(),
         effects,
         loudness: Some(peers::Loudness {
             stream: other as u32,
@@ -960,6 +968,7 @@ fn changes_tracks_and_subtitles_are_played_as_told(cx: &mut TestAppContext) {
         assert_eq!(block.tone(), media::picture::Tone::Curve(curve));
         assert!(block.deinterlaces());
         assert_eq!(block.deblocking(), Deblocking::Strong);
+        assert_eq!(block.debanding(), Debanding::Light);
         let info = block.player().info().unwrap();
         assert_eq!(info.audio_track, Some(other));
         assert_eq!(info.subtitle_track, Some(subtitle));
@@ -983,6 +992,7 @@ fn changes_tracks_and_subtitles_are_played_as_told(cx: &mut TestAppContext) {
         assert_eq!(block.adjustments().crop, Some(CROPS[1]));
         assert_eq!(block.tone(), media::picture::Tone::Auto);
         assert_eq!(block.deblocking(), Deblocking::Strong, "left as it was");
+        assert_eq!(block.debanding(), Debanding::Light, "left as it was");
         assert_eq!(block.effects(), media::Effects::default());
         let info = block.player().info().unwrap();
         assert_eq!(info.audio_track, audio);

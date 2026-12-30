@@ -20,9 +20,9 @@ use media::tracks;
 use media::{BANDS, MAX_BAND_GAIN};
 
 use super::{
-    BlockFocus, ControlsSize, ControlsVisibility, Deblocking, FileNames, FloatOnTop, FullScreen,
-    GAMMA_RANGE, IconColor, JPEG_QUALITY_RANGE, MaxResolution, PanelLook, Protocol, RowFormat,
-    SUBTITLE_COLORS, SUBTITLE_POSITION_RANGE, SUBTITLE_SIZE_RANGE, ScreenSpeakers,
+    BlockFocus, ControlsSize, ControlsVisibility, Debanding, Deblocking, FileNames, FloatOnTop,
+    FullScreen, GAMMA_RANGE, IconColor, JPEG_QUALITY_RANGE, MaxResolution, PanelLook, Protocol,
+    RowFormat, SUBTITLE_COLORS, SUBTITLE_POSITION_RANGE, SUBTITLE_SIZE_RANGE, ScreenSpeakers,
     ScreenshotFormat, ScreenshotHdr, Settings, SeveralFiles, SubtitleArea, SubtitleEdge,
     SubtitleWeight, TRANSPARENCY_COLORS, ThemeMode, TimeDuration, TimePrecision, Transparency,
     Upscaling, VideoFit, Visualizer,
@@ -150,6 +150,12 @@ pub const DEBLOCKINGS: [(Deblocking, &str); 3] = [
     (Deblocking::Off, "Off"),
     (Deblocking::Light, "Light"),
     (Deblocking::Strong, "Strong"),
+];
+
+pub const DEBANDINGS: [(Debanding, &str); 3] = [
+    (Debanding::Off, "Off"),
+    (Debanding::Light, "Light"),
+    (Debanding::Strong, "Strong"),
 ];
 
 pub const TRANSPARENCIES: [(Transparency, &str); 3] = [
@@ -564,6 +570,7 @@ settings! {
     UPSCALING = ("upscaling", "Upscaling", "Video", Kind::Choice(|| choices(&UPSCALINGS))),
     DEINTERLACE = ("deinterlace", "Deinterlace", "Video", Kind::Toggle),
     DEBLOCKING = ("deblocking", "Deblocking", "Video", Kind::Choice(|| choices(&DEBLOCKINGS))),
+    DEBANDING = ("debanding", "Debanding", "Video", Kind::Choice(|| choices(&DEBANDINGS))),
     TRANSPARENCY = (
         "transparency",
         "Transparency",

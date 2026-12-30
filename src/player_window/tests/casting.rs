@@ -809,13 +809,14 @@ fn how_loud_a_file_is_reaches_the_device_once_known(cx: &mut TestAppContext) {
 }
 
 const DEBLOCKING_STAYS: &str = "Deblocking stays on this computer";
+const DEBANDING_STAYS: &str = "Debanding stays on this computer";
 
-/// Deblocking goes only where the video's re-encoded for something else:
-/// a file going as it is, the block says it stays here, and nothing's
-/// served again for it. Deinterlacing's left to the device, unsaid.
+/// Deblocking and debanding go only where the video's re-encoded for
+/// something else: a file going as it is, the block says they stay here, and
+/// nothing's served again for them. Deinterlacing's left to the device, unsaid.
 #[gpui::test]
-fn deblocking_stays_here_where_the_video_goes_as_it_is(cx: &mut TestAppContext) {
-    use crate::settings::Deblocking;
+fn deblocking_and_debanding_stay_here_where_the_video_goes_as_it_is(cx: &mut TestAppContext) {
+    use crate::settings::{Debanding, Deblocking};
 
     let (window, mut cx, fake, tv) = start(cx, "clip.mp4", false);
     fake.screen(&tv).lock().profile = stream_server::Profile {
@@ -831,11 +832,16 @@ fn deblocking_stays_here_where_the_video_goes_as_it_is(cx: &mut TestAppContext) 
     wait(&mut cx, "the block to say it stays", |cx| {
         stays_here(window, cx) == [DEBLOCKING_STAYS]
     });
+    view.update(&mut cx, |view, cx| view.set_debanding(Debanding::Light, cx));
+    wait(&mut cx, "the block to say both stay", |cx| {
+        stays_here(window, cx) == [DEBLOCKING_STAYS, DEBANDING_STAYS]
+    });
     view.update(&mut cx, |view, cx| view.rotate(1, cx));
     wait(&mut cx, "the block to say they stay", |cx| {
-        stays_here(window, cx) == [ADJUSTMENTS_STAY, DEBLOCKING_STAYS]
+        stays_here(window, cx) == [ADJUSTMENTS_STAY, DEBLOCKING_STAYS, DEBANDING_STAYS]
     });
     view.update(&mut cx, |view, cx| view.set_deblocking(Deblocking::Off, cx));
+    view.update(&mut cx, |view, cx| view.set_debanding(Debanding::Off, cx));
     wait(&mut cx, "the block to say only they stay", |cx| {
         stays_here(window, cx) == [ADJUSTMENTS_STAY]
     });

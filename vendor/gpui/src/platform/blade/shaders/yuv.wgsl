@@ -28,6 +28,9 @@ struct YuvParams {
     // SDR white in nits where the shot's colors are squeezed into BT.709's
     // gamut, by the table `t_yuv_gamut` holds; 0 where they aren't.
     gamut_white: f32,
+    // The step between two values of what's drawn into, where it has fewer
+    // than the video's colors need: 1/255 for 8 bits. 0 otherwise.
+    step: f32,
     // HDR10+'s curve for the scene fitted under SDR white, as hdr's
     // SceneCurve::params: its degree, 0 without one; the scene's
     // peak relative to SDR white; its knee's x and y; then its control
@@ -150,6 +153,19 @@ fn yuv_srgb_encode(linear: vec3<f32>) -> vec3<f32> {
     return select(1.055 * pow(linear, vec3<f32>(1.0 / 2.4)) - 0.055, 12.92 * linear, linear <= vec3<f32>(0.0031308));
 }
 
+// Plays: `encoded` spread over the values that are drawn into: which of the
+// two nearest a pixel gets is decided by its place in a tile of 8 by 8
+// (Bayer's ordered dither), so an area comes out right on average, where
+// rounding alone would make some of the video's steps twice as large as
+// others. A color which is one of those values stays as it is.
+fn yuv_dithered(encoded: vec3<f32>, position: vec2<f32>) -> vec3<f32> {
+    let at = vec2<u32>(position);
+    let t = at.x ^ at.y;
+    let rank = ((t & 1u) << 5u) | ((at.y & 1u) << 4u) | ((t & 2u) << 2u)
+        | ((at.y & 2u) << 1u) | ((t & 4u) >> 1u) | ((at.y & 4u) >> 2u);
+    return encoded + ((f32(rank) + 0.5) / 64.0 - 0.5) * yuv_params.step;
+}
+
 @fragment
 fn fs_yuv(input: YuvVarying) -> @location(0) vec4<f32> {
     // Plays: scaled up as Plays says, chroma at luma's texel; derivatives
@@ -169,8 +185,8 @@ fn fs_yuv(input: YuvVarying) -> @location(0) vec4<f32> {
         let detail = shot_detail_at(t_yuv_detail, s_yuv, position);
         encoded = yuv_hdr_encoded(yuv_hdr_light(signal), detail);
     }
-    return blend_color(vec4<f32>(yuv_apply_gamma(encoded, yuv_params.gamma), 1.0),
-        window_shown(input.position.xy));
+    let shown = yuv_dithered(yuv_apply_gamma(encoded, yuv_params.gamma), input.position.xy);
+    return blend_color(vec4<f32>(shown, 1.0), window_shown(input.position.xy));
 }
 
 // The frame's nonlinear R'G'B' at `position`.

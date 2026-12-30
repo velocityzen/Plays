@@ -266,7 +266,7 @@ fn decoding_apart(shared: &Arc<Shared>) -> Option<(VideoDecoder, Session<'_>, Ve
 
 #[test]
 fn a_frame_on_the_gpu_that_fails_to_convert_apart_is_copied_from_it_and_so_are_the_rest() {
-    use core_video::pixel_buffer::kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
+    use core_video::pixel_buffer::kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
 
     let shared = Arc::new(Shared::new(None, 1.0));
     let Some((mut decoder, session, packets)) = decoding_apart(&shared) else {
@@ -287,8 +287,8 @@ fn a_frame_on_the_gpu_that_fails_to_convert_apart_is_copied_from_it_and_so_are_t
     let on_gpu = formats(&shared);
     assert!(!on_gpu.is_empty());
     assert!(
-        (on_gpu.iter()).all(|&format| format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange),
-        "converted on the GPU: {on_gpu:x?}"
+        (on_gpu.iter()).all(|&format| format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange),
+        "the decoder's own: {on_gpu:x?}"
     );
 
     shared.fail_converting();
@@ -299,7 +299,7 @@ fn a_frame_on_the_gpu_that_fails_to_convert_apart_is_copied_from_it_and_so_are_t
     // Copied from the GPU, and drawn where they are as frames in memory
     // are, none lost.
     let copied = formats(&shared);
-    assert_eq!(copied, [kCVPixelFormatType_420YpCbCr8BiPlanarFullRange; 6]);
+    assert_eq!(copied, [kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange; 6]);
 }
 
 #[test]

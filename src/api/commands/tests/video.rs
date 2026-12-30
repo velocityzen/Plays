@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use crate::api::{self, Error, Invocation};
 use crate::block::Block;
 use crate::player_window::{PlayerWindow, PlayerWindowHandle};
-use crate::settings::{Deblocking, Upscaling, VideoFit};
+use crate::settings::{Debanding, Deblocking, Upscaling, VideoFit};
 use crate::testing::{self, fixture};
 use ui::theme::layout::WINDOW_SIZE;
 
@@ -338,4 +338,92 @@ fn deinterlacing_and_deblocking_are_asked_of_a_block_or_each_in_a_window_or_in_e
         }
     }
     assert_eq!(all(&cx), everywhere, "left as they were");
+}
+
+#[gpui::test]
+fn debanding_is_asked_of_a_block_or_each_in_a_window_or_in_every_window(cx: &mut TestAppContext) {
+    use Debanding::{Light, Off, Strong};
+
+    let (first, mut cx) = testing::start(cx);
+    let two = opened(first, &["clip.mp4", "clip-subs.mkv"], &mut cx);
+    let second =
+        TestAppContext::update(&cx, |cx| PlayerWindow::open_window(WINDOW_SIZE, cx)).unwrap();
+    let one = opened(second, &["clip.mp4"], &mut cx);
+    let all = |cx: &VisualTestContext| {
+        [&two[0], &two[1], &one[0]].map(|block| block.read_with(cx, |view, _| view.debanding()))
+    };
+    let block = two[1].read_with(&cx, |view, _| view.id().to_string());
+    let window = first
+        .read_with(&cx, |player_window, _| player_window.id().to_string())
+        .unwrap();
+    // `command` on the block, in the window or everywhere, as its first
+    // word says.
+    let ask = |command: &str, args: Value| {
+        let invocation = Invocation::new(command).with_args(args);
+        match command.split('.').next() {
+            Some("block") => invocation.on_block(block.clone()),
+            Some("window") => invocation.in_window(window.clone()),
+            _ => invocation,
+        }
+    };
+    let way = |word: &str| json!({ "debanding": word });
+    for (command, args, expected) in [
+        ("block.video.next_debanding", Value::Null, [Off, Light, Off]),
+        (
+            "block.video.set_debanding",
+            way("strong"),
+            [Off, Strong, Off],
+        ),
+        ("block.video.next_debanding", Value::Null, [Off, Off, Off]),
+        (
+            "block.video.previous_debanding",
+            Value::Null,
+            [Off, Strong, Off],
+        ),
+        (
+            "window.video.set_debanding",
+            way("light"),
+            [Light, Light, Off],
+        ),
+        (
+            "window.video.next_debanding",
+            Value::Null,
+            [Strong, Strong, Off],
+        ),
+        (
+            "window.video.previous_debanding",
+            Value::Null,
+            [Light, Light, Off],
+        ),
+        (
+            "app.video.set_debanding",
+            way("strong"),
+            [Strong, Strong, Strong],
+        ),
+        (
+            "app.video.previous_debanding",
+            Value::Null,
+            [Light, Light, Light],
+        ),
+        (
+            "app.video.next_debanding",
+            Value::Null,
+            [Strong, Strong, Strong],
+        ),
+    ] {
+        run(&mut cx, ask(command, args.clone())).unwrap();
+        assert_eq!(all(&cx), expected, "{command} {args}");
+        let told = TestAppContext::update(&cx, |cx| {
+            let target = ask("block.video.set_debanding", Value::Null).target;
+            api::state("block.video.set_debanding", &target, cx)
+        });
+        assert_eq!(told.unwrap(), json!(expected[1].key()));
+    }
+    for command in ["block", "window", "app"].map(|scope| format!("{scope}.video.set_debanding")) {
+        for wrong in [way("medium"), way(""), json!({"debanding": 2}), Value::Null] {
+            let refused = run(&mut cx, ask(&command, wrong.clone())).is_err();
+            assert!(refused, "{command} {wrong}");
+        }
+    }
+    assert_eq!(all(&cx), [Strong; 3], "left as they were");
 }

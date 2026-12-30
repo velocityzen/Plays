@@ -224,6 +224,7 @@ fn only_effects_that_do_something_are_said_to_stay_here(cx: &mut gpui::TestAppCo
         draws_subtitles: true,
         adjusts_picture: true,
         deblocks: true,
+        debands: true,
         delays_sound: true,
         changes_sound: false,
         skips_silence: false,

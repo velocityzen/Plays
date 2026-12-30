@@ -77,7 +77,7 @@ GPU-accelerated UI framework of Zed.
 - Gamma for SDR and for HDR
 - Fit or fill
 - Upscaling: smooth, sharp, or nearest neighbor for pixel art, set for each block
-- Deinterlacing (a frame for each field) and deblocking (light or strong) on the GPU, set for each block, also in re-encoded casts
+- Deinterlacing (a frame for each field), deblocking and debanding (light or strong) on the GPU, set for each block, also in re-encoded casts
 - Video with alpha (for example, ProRes 4444) over a checkerboard, a color, or what is behind the window
 
 ### Tracks and subtitles

@@ -17,7 +17,7 @@ mod os;
 mod os;
 
 use crate::layout;
-use crate::{Deblock, Filters};
+use crate::{Deband, Deblock, Filters};
 use os::{Gpu, Planes};
 #[cfg(target_os = "macos")]
 pub use os::{buffer_layout, pixel_buffer, pixel_buffer_pool};
@@ -117,7 +117,7 @@ impl Filter {
             return vec![as_is(frame, time)];
         }
         if !self.filters.deinterlace {
-            return vec![self.deblocked(frame, time)];
+            return vec![self.filtered(frame, time)];
         }
         let mut next = Held {
             fields: layout::fields(&frame),
@@ -125,7 +125,7 @@ impl Filter {
             time,
             planes: None,
         };
-        if self.filters.deblock != Deblock::Off {
+        if self.filters.deblock != Deblock::Off || self.filters.deband != Deband::Off {
             self.make_planes(&mut next);
         }
         let ready = match self.held.take() {
@@ -176,12 +176,14 @@ impl Filter {
         }
     }
 
-    /// `frame`, which shows at `time`, deblocked.
-    fn deblocked(&mut self, frame: frame::Video, time: f64) -> Filtered {
-        let deblock = self.filters.deblock;
+    /// `frame`, which shows at `time`, deblocked and debanded as asked.
+    fn filtered(&mut self, frame: frame::Video, time: f64) -> Filtered {
+        let Filters {
+            deblock, deband, ..
+        } = self.filters;
         let made = Self::gpu(&mut self.gpu).map(|gpu| {
             let planes = gpu.planes(&frame, deblock)?;
-            gpu.frame(&planes, &frame)
+            finished(gpu, &planes, deband, &frame)
         });
         match made {
             Some(Ok(made)) => progressive(made, time, false),
@@ -210,7 +212,7 @@ impl Filter {
     }
 
     /// Filter `held` now `next`, the frame after it, has come, if any has:
-    /// its fields, deinterlaced, or itself, deblocked where asked. It's
+    /// its fields, deinterlaced, or itself, filtered otherwise as asked. It's
     /// kept as the frame before the next.
     fn release(&mut self, mut held: Held, next: Option<&mut Held>) -> Vec<Filtered> {
         let ready = match held.fields {
@@ -221,10 +223,12 @@ impl Filter {
         ready
     }
 
-    /// `held` as it is, a progressive frame: deblocked, if it was.
+    /// `held` as it is, a progressive frame: deblocked, if it was, and
+    /// debanded as asked.
     fn progressive(&mut self, held: &Held) -> Filtered {
+        let deband = self.filters.deband;
         let made = match (&held.planes, Self::gpu(&mut self.gpu)) {
-            (Some(planes), Some(gpu)) => Some(gpu.frame(planes, &held.frame)),
+            (Some(planes), Some(gpu)) => Some(finished(gpu, planes, deband, &held.frame)),
             _ => None,
         };
         match made {
@@ -266,12 +270,12 @@ impl Filter {
             planes,
             neighbour(next.as_deref(), planes),
         ];
+        let deband = self.filters.deband;
         let made = Self::gpu(&mut self.gpu).map(|gpu| {
-            let fields = gpu.fields(around, top_first)?;
-            let [first, second] = fields;
+            let [first, second] = gpu.fields(around, top_first)?;
             Ok::<_, String>([
-                gpu.frame(&first, &held.frame)?,
-                gpu.frame(&second, &held.frame)?,
+                finished(gpu, &first, deband, &held.frame)?,
+                finished(gpu, &second, deband, &held.frame)?,
             ])
         });
         match made {
@@ -286,6 +290,21 @@ impl Filter {
             None => vec![held_as_is(held)],
         }
     }
+}
+
+/// `planes`, otherwise filtered, debanded as `deband` says, last so that
+/// nothing sharpens the bands again: a frame like `like`.
+fn finished(
+    gpu: &mut Gpu,
+    planes: &Planes,
+    deband: Deband,
+    like: &frame::Video,
+) -> Result<frame::Video, String> {
+    if deband == Deband::Off {
+        return gpu.frame(planes, like);
+    }
+    let made = gpu.debanded(planes, deband)?;
+    gpu.frame(&made, like)
 }
 
 /// The planes of `other`, a frame beside one of `planes`, if it's one of

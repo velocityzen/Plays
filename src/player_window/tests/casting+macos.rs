@@ -42,12 +42,12 @@ fn adjusting_the_picture_has_the_video_re_encoded_to_show_it(cx: &mut TestAppCon
     assert!(loads(&fake, &tv).remove(3).segments.is_some());
 }
 
-/// Video re-encoded for something else is deblocked there as it is
-/// here, served again as that changes, the block saying nothing stays;
+/// Video re-encoded for something else is deblocked and debanded there as it
+/// is here, served again as that changes, the block saying nothing stays;
 /// progressive video deinterlaced is served as it was.
 #[gpui::test]
-fn deblocking_goes_with_video_re_encoded_for_something_else(cx: &mut TestAppContext) {
-    use crate::settings::Deblocking;
+fn deblocking_and_debanding_go_with_video_re_encoded_for_something_else(cx: &mut TestAppContext) {
+    use crate::settings::{Debanding, Deblocking};
 
     let (window, mut cx, fake, tv) = start(cx, "clip.mp4", false);
     let view = block(window, &cx);
@@ -71,9 +71,16 @@ fn deblocking_goes_with_video_re_encoded_for_something_else(cx: &mut TestAppCont
     cx.run_until_parked();
     assert_eq!(loads(&fake, &tv).len(), 3, "nothing to deinterlace");
 
-    view.update(&mut cx, |view, cx| view.set_deblocking(Deblocking::Off, cx));
+    view.update(&mut cx, |view, cx| {
+        view.set_debanding(Debanding::Strong, cx)
+    });
     wait(&mut cx, "it to load again", |_| {
         loads(&fake, &tv).len() == 4
+    });
+    assert!(stays_here(window, &mut cx).is_empty());
+    view.update(&mut cx, |view, cx| view.set_deblocking(Deblocking::Off, cx));
+    wait(&mut cx, "it to load again", |_| {
+        loads(&fake, &tv).len() == 5
     });
 }
 

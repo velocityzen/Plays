@@ -225,6 +225,7 @@ fn what_a_plays_asked_is_said_as_it_is() {
             tone_curve: "bt2390".into(),
             deinterlace: true,
             deblock: "strong".into(),
+            deband: "light".into(),
             effects,
             loudness: Some(Loudness {
                 stream: 1,
@@ -244,7 +245,7 @@ fn what_a_plays_asked_is_said_as_it_is() {
                 "Changes",
                 "sound -0.5 s, subtitles +1.5 s, subtitles ×1.25, mirrored, turned 270°, \
                  aspect 2, cropped to 2.39, not by its own curves, tone curve bt2390, \
-                 deinterlaced, deblocked strong, night mode, dialogue boost, \
+                 deinterlaced, deblocked strong, debanded light, night mode, dialogue boost, \
                  same loudness, skip silence, equalizer 0 0 0 0 0 0 0 0 0 -1.5, \
                  stream 1 at -12.5 LUFS"
                     .into()

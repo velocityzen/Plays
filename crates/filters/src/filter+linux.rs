@@ -10,7 +10,7 @@ use blade_graphics::{self as gpu, ShaderData as _};
 use ffmpeg_next::frame;
 
 use crate::layout::{self, Layout, Plane};
-use crate::{Deblock, Edges};
+use crate::{Bands, Deband, Deblock, Edges};
 
 /// Threads a workgroup, each way, as `filter.wgsl` has them.
 const GROUP: u32 = 16;
@@ -65,6 +65,14 @@ struct FieldData {
 struct EdgeData {
     plane: Shape,
     edges: Edges,
+    source: gpu::BufferPiece,
+    made: gpu::BufferPiece,
+}
+
+#[derive(blade_macros::ShaderData)]
+struct BandData {
+    plane: Shape,
+    bands: Bands,
     source: gpu::BufferPiece,
     made: gpu::BufferPiece,
 }
@@ -201,6 +209,7 @@ struct Pipelines {
     deinterlace: gpu::ComputePipeline,
     columns: gpu::ComputePipeline,
     rows: gpu::ComputePipeline,
+    deband: gpu::ComputePipeline,
 }
 
 /// The pipelines, made once, and the encoder their passes go in.
@@ -229,9 +238,11 @@ impl Gpu {
             })
         };
         let (fields, edges) = (FieldData::layout(), EdgeData::layout());
+        let bands = BandData::layout();
         let deinterlace = pipeline("deinterlace", &fields);
         let columns = pipeline("deblock_columns", &edges);
         let rows = pipeline("deblock_rows", &edges);
+        let deband = pipeline("deband", &bands);
         let encoder = context.create_command_encoder(gpu::CommandEncoderDesc {
             name: "filters",
             buffer_count: 1,
@@ -247,6 +258,7 @@ impl Gpu {
                 deinterlace,
                 columns,
                 rows,
+                deband,
             },
             spare,
         })
@@ -319,6 +331,31 @@ impl Gpu {
                     );
                     pipeline.dispatch(groups(plane));
                 }
+            }
+        })?;
+        Ok(made)
+    }
+
+    /// Returns the planes debanded with the strength `deband`.
+    pub fn debanded(&mut self, planes: &Planes, deband: Deband) -> Result<Planes, String> {
+        let made = self.like(planes);
+        self.run(|encoder, pipelines| {
+            let mut pass = encoder.compute("deband");
+            let mut pipeline = pass.with(&pipelines.deband);
+            for (at, plane) in planes.layout.planes.iter().enumerate() {
+                let Some(bands) = Bands::of(deband, plane.bits) else {
+                    continue;
+                };
+                pipeline.bind(
+                    0,
+                    &BandData {
+                        plane: Shape::of(plane),
+                        bands,
+                        source: planes.buffers[at].1.into(),
+                        made: made.buffers[at].1.into(),
+                    },
+                );
+                pipeline.dispatch(groups(plane));
             }
         })?;
         Ok(made)
@@ -414,6 +451,7 @@ impl Drop for Gpu {
             &mut pipelines.deinterlace,
             &mut pipelines.columns,
             &mut pipelines.rows,
+            &mut pipelines.deband,
         ] {
             self.context.destroy_compute_pipeline(pipeline);
         }

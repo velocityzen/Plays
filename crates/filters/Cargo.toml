@@ -2,7 +2,7 @@
 name = "filters"
 version = "0.1.0"
 edition = "2024"
-description = "Video deinterlaced and deblocked on the GPU, for a player and a stream server alike"
+description = "Video deinterlaced, deblocked and debanded on the GPU, for a player and a stream server alike"
 license = "MIT"
 publish = false
 

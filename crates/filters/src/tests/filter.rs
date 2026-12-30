@@ -4,7 +4,9 @@ use hegel::generators as gs;
 use test_skipped::Need;
 
 use super::*;
-use crate::tests::reference::{self, FORMATS, Values, frame_deblocked, frame_fields, made, values};
+use crate::tests::reference::{
+    self, FORMATS, Values, frame_deblocked, frame_fields, made, planes_debanded, values,
+};
 
 /// How long a frame shows in these tests.
 const DURATION: f64 = 0.04;
@@ -24,13 +26,21 @@ pub(super) fn deinterlacing(deblock: Deblock) -> Filters {
     Filters {
         deinterlace: true,
         deblock,
+        ..Filters::default()
     }
 }
 
 pub(super) fn deblocking(deblock: Deblock) -> Filters {
     Filters {
-        deinterlace: false,
         deblock,
+        ..Filters::default()
+    }
+}
+
+fn debanding(deband: Deband) -> Filters {
+    Filters {
+        deband,
+        ..Filters::default()
     }
 }
 
@@ -84,6 +94,9 @@ enum Picture {
     Blocks,
     /// A gradient, its two fields apart, as a moving picture's are.
     Combs,
+    /// Patches one or two values apart, as a flat area's coded, one far
+    /// off among them.
+    Patches,
 }
 
 /// A frame of `picture`, varied by `seed`.
@@ -113,6 +126,10 @@ fn picture(
                 let field = if y % 2 == 1 { lift } else { 0 };
                 base + (x as i32 * 3 + y as i32 * 2) % 40 + field
             }
+            Picture::Patches => {
+                let patch = (x / 6 + y / 5 + plane + c) % 7;
+                base + [0, 1, 0, 2, 1, 0, 30][patch]
+            }
         };
         value * unit
     })
@@ -136,6 +153,7 @@ fn any_stream(tc: &TestCase) -> Stream {
         Picture::Noise,
         Picture::Blocks,
         Picture::Combs,
+        Picture::Patches,
     ]));
     let still = tc.draw(gs::booleans());
     let count = tc.draw(gs::integers::<usize>().min_value(1).max_value(4));
@@ -157,6 +175,11 @@ fn any_stream(tc: &TestCase) -> Stream {
             Deblock::Off,
             Deblock::Light,
             Deblock::Strong,
+        ])),
+        deband: tc.draw(gs::sampled_from(vec![
+            Deband::Off,
+            Deband::Light,
+            Deband::Strong,
         ])),
     };
     // Each a frame after the one before, or more or less: up to four
@@ -188,7 +211,8 @@ fn any_stream(tc: &TestCase) -> Stream {
 
 /// What filtering `stream` makes, done on the CPU: each frame deblocked,
 /// those interlaced made a frame a field, between the frames either side,
-/// or the frame itself at either end. The second field shows halfway to
+/// or the frame itself at either end, and last each debanded. The second
+/// field shows halfway to
 /// the next frame; or half a frame on, after the last, or where the next
 /// isn't after it, or is more than four frames on.
 fn expected(stream: &Stream) -> Vec<(f64, bool, Vec<Values>)> {
@@ -205,15 +229,16 @@ fn expected(stream: &Stream) -> Vec<(f64, bool, Vec<Values>)> {
             .filter(|step| *step > 0.0 && *step <= 4.0 * DURATION)
             .unwrap_or(DURATION);
         let now = &deblocked[at];
+        let debanded = |planes| planes_debanded(planes, frame, stream.filters.deband);
         match layout::fields(frame).filter(|_| stream.filters.deinterlace) {
             Some(top_first) => {
                 let before = at.checked_sub(1).map_or(now, |before| &deblocked[before]);
                 let after = deblocked.get(at + 1).unwrap_or(now);
                 let [first, second] = frame_fields(before, now, after, top_first);
-                out.push((time, false, first));
-                out.push((time + step / 2.0, true, second));
+                out.push((time, false, debanded(first)));
+                out.push((time + step / 2.0, true, debanded(second)));
             }
-            None => out.push((time, false, now.clone())),
+            None => out.push((time, false, debanded(now.clone()))),
         }
     }
     out
@@ -509,4 +534,102 @@ fn a_frame_between_others_of_another_size_stands_in_for_them() {
     let [first, second] = frame_fields(&now, &now, &now, true);
     assert_eq!(values(&out[2].frame), first);
     assert_eq!(values(&out[3].frame), second);
+}
+
+/// The largest step between neighbors in a row, and the average over each
+/// eighth of it, a plane's values as wide as a row is.
+fn steps_and_averages(luma: &Values) -> (i32, Vec<f64>) {
+    let step = (0..luma.height)
+        .flat_map(|y| luma.row(y).windows(2))
+        .map(|pair| (pair[1] - pair[0]).abs())
+        .max();
+    let eighth = luma.width / 8;
+    let averages = (0..8)
+        .map(|at| {
+            let values = (0..luma.height).flat_map(|y| &luma.row(y)[at * eighth..][..eighth]);
+            f64::from(values.sum::<i32>()) / (eighth * luma.height) as f64
+        })
+        .collect();
+    (step.unwrap(), averages)
+}
+
+/// Two flat areas a value apart, as a sky's bands are, meet in a slope of
+/// both values mixed, in 8 bits and 10, where the step was all at once; far
+/// from it they stay as they are. Two values apart, only strong does so.
+#[test]
+fn debanding_makes_a_slope_of_a_small_step() {
+    if !gpu_here() {
+        return;
+    }
+    for (format, unit) in [(Pixel::YUV420P, 1), (Pixel::P010LE, 4)] {
+        for (deband, values_apart, slopes) in [
+            (Deband::Light, 1, true),
+            (Deband::Strong, 1, true),
+            (Deband::Light, 2, false),
+            (Deband::Strong, 2, true),
+        ] {
+            let what = format!("{format:?}, {deband:?}, {values_apart} apart");
+            let frame = made(format, (256, 64), None, |_, x, _, _| {
+                (100 + values_apart * i32::from(x >= 128)) * unit
+            });
+            let out = filtered(debanding(deband), std::slice::from_ref(&frame));
+            assert_eq!(out.len(), 1, "{what}");
+            let luma = &values(&out[0].frame)[0];
+            let (_, averages) = steps_and_averages(luma);
+            let (low, high) = (
+                100.0 * unit as f64,
+                f64::from(100 + values_apart) * unit as f64,
+            );
+            assert_eq!((averages[0], averages[7]), (low, high), "{what}");
+            assert!(averages.is_sorted(), "{what}: {averages:?}");
+            let inside = averages[3] > low && averages[4] < high;
+            assert_eq!(inside, slopes, "{what}: {averages:?}");
+        }
+    }
+}
+
+/// A picture's own edges and texture, further apart than bands are, and a
+/// flat area, are left as they are.
+#[test]
+fn debanding_leaves_edges_texture_and_flat_areas_alone() {
+    if !gpu_here() {
+        return;
+    }
+    type Value = fn(usize, usize) -> i32;
+    let edge: Value = |x, _| if x < 40 { 60 } else { 90 };
+    let texture: Value = |x, y| 100 + ((x * 5 + y * 3) % 9) as i32 * 8;
+    let flat: Value = |_, _| 77;
+    for (what, value) in [("edge", edge), ("texture", texture), ("flat", flat)] {
+        for format in [Pixel::YUV420P, Pixel::NV12] {
+            let frame = made(format, (96, 48), None, |_, x, y, _| value(x, y));
+            for deband in [Deband::Light, Deband::Strong] {
+                let out = filtered(debanding(deband), std::slice::from_ref(&frame));
+                assert_eq!(values(&out[0].frame), values(&frame), "{what}, {deband:?}");
+            }
+        }
+    }
+}
+
+/// A still picture's bands are smoothed the same in every frame, so that
+/// nothing flickers, whether each frame is progressive or not.
+#[test]
+fn a_still_pictures_bands_are_smoothed_the_same_in_each_frame() {
+    if !gpu_here() {
+        return;
+    }
+    for fields in [None, Some(true)] {
+        let frame = picture(Pixel::NV12, (64, 48), fields, Picture::Patches, 5);
+        let filters = Filters {
+            deinterlace: true,
+            deband: Deband::Light,
+            ..Filters::default()
+        };
+        let out = filtered(filters, &[frame.clone(), frame.clone(), frame.clone()]);
+        assert_eq!(out.len(), if fields.is_some() { 6 } else { 3 });
+        let first = values(&out[0].frame);
+        assert_ne!(first, values(&frame), "smoothed");
+        for made in &out {
+            assert_eq!(values(&made.frame), first, "{fields:?}");
+        }
+    }
 }

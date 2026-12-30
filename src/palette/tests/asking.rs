@@ -221,6 +221,18 @@ fn track(number: u64, label: &str) -> Value {
 /// What `block.inspect` hands back for a block that plays one.mkv, with
 /// its tracks `tracks` and those picked, `picked`.
 fn inspected(tracks: Value, picked: Value) -> Value {
+    let picture = json!({
+        "turns": 0,
+        "mirrored": false,
+        "aspect_ratio": null,
+        "crop": null,
+        "fit": "fit",
+        "upscaling": "auto",
+        "deinterlace": false,
+        "deblocking": "off",
+        "debanding": "off",
+        "tone_mapping": "auto",
+    });
     json!({
         "id": "b1",
         "label": null,
@@ -257,17 +269,7 @@ fn inspected(tracks: Value, picked: Value) -> Value {
             "skip_silence": false,
         },
         "subtitle_speed": null,
-        "picture": {
-            "turns": 0,
-            "mirrored": false,
-            "aspect_ratio": null,
-            "crop": null,
-            "fit": "fit",
-            "upscaling": "auto",
-            "deinterlace": false,
-            "deblocking": "off",
-            "tone_mapping": "auto",
-        },
+        "picture": picture,
         "chapter": null,
         "chapters": [],
         "casting": null,

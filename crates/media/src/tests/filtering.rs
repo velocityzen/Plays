@@ -2,7 +2,8 @@ use std::thread;
 
 use super::*;
 
-const ALL: [Deblock; 3] = [Deblock::Off, Deblock::Light, Deblock::Strong];
+const DEBLOCKS: [Deblock; 3] = [Deblock::Off, Deblock::Light, Deblock::Strong];
+const DEBANDS: [Deband; 3] = [Deband::Off, Deband::Light, Deband::Strong];
 
 /// Each way of filtering set is the one got back, by every clone of it,
 /// starting with none.
@@ -12,13 +13,16 @@ fn keeps_each_way_of_filtering_for_every_clone() {
     assert_eq!(shared.get(), Filters::default());
     let clone = shared.clone();
     for deinterlace in [true, false] {
-        for deblock in ALL {
-            let filters = Filters {
-                deinterlace,
-                deblock,
-            };
-            shared.set(filters);
-            assert_eq!(clone.get(), filters);
+        for deblock in DEBLOCKS {
+            for deband in DEBANDS {
+                let filters = Filters {
+                    deinterlace,
+                    deblock,
+                    deband,
+                };
+                shared.set(filters);
+                assert_eq!(clone.get(), filters);
+            }
         }
     }
 }
@@ -32,6 +36,7 @@ fn a_decoder_thread_filters_as_its_block_asks() {
     let wanted = Filters {
         deinterlace: true,
         deblock: Deblock::Strong,
+        deband: Deband::Light,
     };
     shared.set(wanted);
     assert_eq!(

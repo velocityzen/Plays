@@ -25,7 +25,7 @@ use metal::{
 };
 
 use crate::layout::{self, Layout, Plane};
-use crate::{Deblock, Edges};
+use crate::{Bands, Deband, Deblock, Edges};
 
 /// Threads a group, each way.
 const GROUP: u64 = 16;
@@ -167,6 +167,7 @@ pub(crate) struct Gpu {
     deinterlace: ComputePipelineState,
     columns: ComputePipelineState,
     rows: ComputePipelineState,
+    deband: ComputePipelineState,
     cache: CVMetalTextureCache,
     /// Textures of pixel buffers read and written.
     usage: CFDictionary<CFString, CFType>,
@@ -206,6 +207,7 @@ impl Gpu {
             deinterlace: pipeline("deinterlace")?,
             columns: pipeline("deblock_columns")?,
             rows: pipeline("deblock_rows")?,
+            deband: pipeline("deband")?,
             cache,
             usage,
             pool: None,
@@ -252,6 +254,25 @@ impl Gpu {
                     set_bytes(encoder, 1, &field_of);
                     dispatch(encoder, plane);
                 }
+            }
+        })?;
+        Ok(made)
+    }
+
+    /// Returns the planes debanded with the strength `deband`.
+    pub fn debanded(&mut self, planes: &Planes, deband: Deband) -> Result<Planes, String> {
+        let made = self.like(planes)?;
+        self.run(|encoder| {
+            encoder.set_compute_pipeline_state(&self.deband);
+            for (at, plane) in planes.layout.planes.iter().enumerate() {
+                let Some(bands) = Bands::of(deband, plane.bits) else {
+                    continue;
+                };
+                encoder.set_texture(0, Some(&planes.textures[at]));
+                encoder.set_texture(1, Some(&made.textures[at]));
+                set_bytes(encoder, 0, &Size::of(plane));
+                set_bytes(encoder, 1, &bands);
+                dispatch(encoder, plane);
             }
         })?;
         Ok(made)

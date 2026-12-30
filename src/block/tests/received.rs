@@ -21,6 +21,7 @@ fn plain() -> PlayedAs {
         tone: Tone::Auto,
         deinterlace: false,
         deblocking: Deblocking::Off,
+        debanding: Debanding::Off,
         effects: Effects::default(),
         loudness: None,
     }
@@ -48,6 +49,7 @@ fn played_as_asked_a_block_takes_it_all_at_once_with_no_note(cx: &mut TestAppCon
         tone: Tone::Curve(ToneCurve::ALL[1]),
         deinterlace: true,
         deblocking: Deblocking::Strong,
+        debanding: Debanding::Light,
         effects: Effects {
             night_mode: true,
             ..Effects::default()
@@ -64,6 +66,7 @@ fn played_as_asked_a_block_takes_it_all_at_once_with_no_note(cx: &mut TestAppCon
         assert_eq!(block.tone(), played.tone);
         assert!(block.deinterlaces());
         assert_eq!(block.deblocking(), Deblocking::Strong);
+        assert_eq!(block.debanding(), Debanding::Light);
         assert_eq!(block.effects(), played.effects);
         assert!(block.osd().is_none(), "no note");
     });
@@ -76,6 +79,7 @@ fn played_as_asked_a_block_takes_it_all_at_once_with_no_note(cx: &mut TestAppCon
         assert_eq!(block.tone(), Tone::Auto);
         assert!(!block.deinterlaces());
         assert_eq!(block.deblocking(), Deblocking::Off);
+        assert_eq!(block.debanding(), Debanding::Off);
         assert_eq!(block.effects(), Effects::default());
     });
 }

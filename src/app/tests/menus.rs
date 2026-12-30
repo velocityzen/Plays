@@ -484,31 +484,39 @@ fn the_video_menu_sizes_the_window_for_its_videos() {
 
 #[test]
 fn the_video_menu_picks_the_deblocking_checking_the_block_in_fronts() {
-    let deblocking = |menu: &Menu| {
+    picks_a_filter("Deblocking", "deblocking");
+}
+
+#[test]
+fn the_video_menu_picks_the_debanding_checking_the_block_in_fronts() {
+    picks_a_filter("Debanding", "debanding");
+}
+
+/// The Video menu has a menu `title` of how strongly to filter, which sets
+/// `argument` and has the block in front's checked.
+fn picks_a_filter(title: &str, argument: &str) {
+    let found = |menu: &Menu| {
         menu.items.iter().find_map(|item| match item {
-            MenuItem::Submenu(menu) if menu.name == "Deblocking" => Some(menu.clone()),
+            MenuItem::Submenu(menu) if menu.name == title => Some(menu.clone()),
             _ => None,
         })
     };
+    let command: &'static str = crate::api::by_id()
+        .into_iter()
+        .map(|spec| spec.id)
+        .find(|id| *id == format!("block.video.set_{argument}"))
+        .expect("its command");
     let mut state = MenuState::default();
     for (key, name) in [("off", "Off"), ("light", "Light"), ("strong", "Strong")] {
-        state
-            .states
-            .insert("block.video.set_deblocking", json!(key));
-        let menu = deblocking(&video_menu(&state)).expect("a Deblocking menu");
+        state.states.insert(command, json!(key));
+        let menu = found(&video_menu(&state)).expect("its menu");
         assert_eq!(checked(&menu), [name], "{key}");
         let picks = menu.items.iter().any(|item| match item {
             MenuItem::Action {
                 name: named,
                 action,
                 ..
-            } => {
-                named == name
-                    && action.partial_eq(&Run::with(
-                        "block.video.set_deblocking",
-                        json!({ "deblocking": key }),
-                    ))
-            }
+            } => named == name && action.partial_eq(&Run::with(command, json!({ argument: key }))),
             _ => false,
         });
         assert!(picks, "{name} picks it");
@@ -519,18 +527,16 @@ fn the_video_menu_picks_the_deblocking_checking_the_block_in_fronts() {
                 "Off",
                 "Light",
                 "Strong",
-                "Next Deblocking",
-                "Previous Deblocking"
+                &format!("Next {title}"),
+                &format!("Previous {title}")
             ]
         );
     }
     // No block in front, or one with a way Plays has none of: none checked.
     for state in [json!(null), json!("medium")] {
         let mut menu_state = MenuState::default();
-        menu_state
-            .states
-            .insert("block.video.set_deblocking", state);
-        let menu = deblocking(&video_menu(&menu_state)).unwrap();
+        menu_state.states.insert(command, state);
+        let menu = found(&video_menu(&menu_state)).unwrap();
         assert_eq!(checked(&menu), Vec::<String>::new());
     }
 }

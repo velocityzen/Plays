@@ -138,6 +138,7 @@ impl Block {
                 "upscaling": self.upscaling().key(),
                 "deinterlace": self.deinterlaces(),
                 "deblocking": self.deblocking().key(),
+                "debanding": self.debanding().key(),
                 "tone_mapping": self.tone().key(),
             },
             "chapter": self.chapter().map(|at| at + 1),

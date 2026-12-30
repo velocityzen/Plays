@@ -67,7 +67,7 @@ use crate::id::Id;
 use crate::palette::Listing;
 use crate::progress;
 use crate::screens;
-use crate::settings::{Deblocking, OverVideo, Settings, Upscaling, VideoFit};
+use crate::settings::{Debanding, Deblocking, OverVideo, Settings, Upscaling, VideoFit};
 use media::Equalizer;
 use media::picture;
 use media::picture::Tone;
@@ -202,6 +202,7 @@ struct Starting {
     upscaling: Upscaling,
     deinterlace: bool,
     deblocking: Deblocking,
+    debanding: Debanding,
     previews: bool,
     max_volume: f32,
     equalizer: Equalizer,
@@ -216,6 +217,7 @@ impl Starting {
             upscaling: settings.upscaling,
             deinterlace: settings.deinterlace,
             deblocking: settings.deblocking,
+            debanding: settings.debanding,
             previews: settings.seek_preview,
             max_volume: settings.max_volume(),
             equalizer: settings.equalizer,
@@ -242,6 +244,9 @@ impl Starting {
         }
         if self.deblocking != was.deblocking {
             block.set_deblocking_quietly(self.deblocking, cx);
+        }
+        if self.debanding != was.debanding {
+            block.set_debanding_quietly(self.debanding, cx);
         }
         if self.previews != was.previews {
             block.set_previews(self.previews);

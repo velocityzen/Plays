@@ -1029,24 +1029,22 @@ fragment float4 surface_fragment(SurfaceFragmentInput input [[stage_in]],
                                  [[texture(SurfaceInputIndex_YTexture)]],
                                  texture2d<float> cb_cr_texture
                                  [[texture(SurfaceInputIndex_CbCrTexture)]],
+                                 constant float4x4 &ycbcr_to_rgb
+                                 [[buffer(SurfaceInputIndex_YcbcrToRgb)]],
                                  constant float &gamma
                                  [[buffer(SurfaceInputIndex_Gamma)]],
                                  constant uint &upscaling
                                  [[buffer(SurfaceInputIndex_Upscaling)]]) {
   constexpr sampler texture_sampler(mag_filter::linear, min_filter::linear);
-  const float4x4 ycbcrToRGBTransform =
-      float4x4(float4(+1.0000f, +1.0000f, +1.0000f, +0.0000f),
-               float4(+0.0000f, -0.3441f, +1.7720f, +0.0000f),
-               float4(+1.4020f, -0.7141f, +0.0000f, +0.0000f),
-               float4(-0.7010f, +0.5291f, -0.8860f, +1.0000f));
   // Plays: scaled up as Plays says, chroma at luma's texel.
   float2 position = upscaled_in(y_texture, input.texture_position, upscaling);
   float4 ycbcr = float4(
       y_texture.sample(texture_sampler, position).r,
       cb_cr_texture.sample(texture_sampler, position).rg, 1.0);
 
-  float4 rgb = ycbcrToRGBTransform * ycbcr;
-  return float4(apply_gamma(rgb.rgb, gamma), rgb.a);
+  // Plays: by the video's own matrix and range, within black and white.
+  float3 rgb = saturate((ycbcr_to_rgb * ycbcr).rgb);
+  return float4(apply_gamma(rgb, gamma), 1.0);
 }
 
 float4 hsla_to_rgba(Hsla hsla) {

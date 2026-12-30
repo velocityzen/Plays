@@ -889,7 +889,7 @@ fn a_crop_of_0_cuts_the_bars_and_an_unknown_one_none() {
             crop,
             ..peers::Changes::default()
         };
-        played_as(&changes, Tone::Auto, Deblocking::Off)
+        played_as(&changes, Tone::Auto, Filters::default())
             .picture
             .crop
     };

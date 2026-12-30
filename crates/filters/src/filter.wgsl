@@ -1,4 +1,4 @@
-// Frames' planes deinterlaced and deblocked, as `filter.metal` does
+// Frames' planes deinterlaced, deblocked and debanded, as `filter.metal` does
 // them, sum for sum: each plane a buffer of words holding its samples,
 // 8 bits a sample or 16, little-endian, a value sitting `shift` bits up
 // its container, rows `stride` words apart. A thread a word, each of its
@@ -34,9 +34,16 @@ struct Edges {
   most: i32,
 }
 
+// How far samples around one may be from it to be averaged (`Bands` in
+// lib.rs).
+struct Bands {
+  limits: vec4<i32>,
+}
+
 var<uniform> plane: Plane;
 var<uniform> field: Field;
 var<uniform> edges: Edges;
+var<uniform> bands: Bands;
 var<storage, read> before: array<u32>;
 var<storage, read> now: array<u32>;
 var<storage, read> after: array<u32>;
@@ -331,4 +338,64 @@ fn deblock_columns(@builtin(global_invocation_id) id: vec3<u32>) {
 @compute @workgroup_size(16, 16)
 fn deblock_rows(@builtin(global_invocation_id) id: vec3<u32>) {
   deblock(id, false);
+}
+
+// A number that looks random, the same for a place and a round each time,
+// so that a still picture stays still.
+fn scattered(x: u32, y: u32, round: u32) -> u32 {
+  var h = (x * 0x9E3779B1u) ^ (y * 0x85EBCA77u) ^ (round * 0xC2B2AE3Du);
+  h ^= h >> 15u;
+  h *= 0x2C1B3C6Du;
+  h ^= h >> 12u;
+  h *= 0x297A2D39u;
+  return h ^ (h >> 15u);
+}
+
+// A sample of `source` smoothed where it's flat: it becomes the average of
+// four around it, the corners of a square turned at random, if each is within
+// the limit of it, then of four further off. In quarters of a value, which
+// neighbors round up or down in turn.
+fn debanded(x: i32, y: i32, c: u32) -> i32 {
+  var quarters = from_source(x, y, c) * 4;
+  for (var round = 1u; round <= 4u; round++) {
+    let limit = bands.limits[round - 1u];
+    if limit <= 0 {
+      break;
+    }
+    let h = scattered(u32(x), u32(y), round);
+    let reach = 16u * round + 1u;
+    let dx = i32(((h & 0xffffu) * reach) >> 16u);
+    let dy = i32(((h >> 16u) * reach) >> 16u);
+    let around = vec4<i32>(
+      from_source(x + dx, y + dy, c),
+      from_source(x - dx, y - dy, c),
+      from_source(x + dy, y - dx, c),
+      from_source(x - dy, y + dx, c),
+    );
+    if all(abs(around * 4 - quarters) <= vec4<i32>(limit)) {
+      quarters = around.x + around.y + around.z + around.w;
+    }
+  }
+  var lifts = vec4<i32>(0, 2, 3, 1);
+  let lift = lifts[(u32(y) & 1u) * 2u + (u32(x) & 1u)];
+  return (quarters + lift) >> 2u;
+}
+
+// The plane with its flat areas smoothed.
+@compute @workgroup_size(16, 16)
+fn deband(@builtin(global_invocation_id) id: vec3<u32>) {
+  if id.x >= row_words() || id.y >= plane.height {
+    return;
+  }
+  var word = 0u;
+  for (var k = 0u; k < 4u / plane.bytes; k++) {
+    let sample = (id.x * 4u) / plane.bytes + k;
+    let x = sample / plane.channels;
+    if x >= plane.width {
+      break;
+    }
+    let value = u32(debanded(i32(x), i32(id.y), sample % plane.channels)) << plane.shift;
+    word |= value << (k * plane.bytes * 8u);
+  }
+  made[id.y * plane.stride + id.x] = word;
 }

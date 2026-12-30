@@ -96,7 +96,7 @@ pub(super) struct VideoDecoder {
     sized: bool,
     /// Dolby Vision profile 7's enhancement layer, decoded beside it.
     enhanced: Option<Enhanced>,
-    /// Deinterlaces and deblocks frames as their block asks, a frame
+    /// Deinterlaces, deblocks and debands frames as their block asks, a frame
     /// behind where it deinterlaces.
     filter: Filter,
     next_pts: f64,

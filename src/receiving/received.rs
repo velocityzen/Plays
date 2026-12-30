@@ -18,6 +18,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use ffmpeg_safe::Pinned;
+use filters::Filters;
 use futures::StreamExt;
 use gpui::{App, AppContext, Context, Entity, EntityId, Global, Subscription, WeakEntity};
 use peers::{Asked, Command, Connection, Event, Load, Pick, State, Status, Subtitles, Tells};
@@ -27,7 +28,7 @@ use crate::api::commands::window::opened;
 use crate::block::{Block, BlockEvent, Direction, PlayedAs};
 use crate::player_window::{Opening, PlayerWindowHandle};
 use crate::receiving::Receiving;
-use crate::settings::{Deblocking, SeveralFiles};
+use crate::settings::{Debanding, Deblocking, SeveralFiles};
 use crate::time::Seconds;
 use media::decoder;
 use media::fitting::{Speed, speeds};
@@ -197,7 +198,7 @@ impl ReceivedCast {
                 block.set_muted(muted);
             }),
             Command::Changes(changes) => self.with_block(cx, |block, cx| {
-                let played = played_as(&changes, block.tone(), block.deblocking());
+                let played = played_as(&changes, block.tone(), block.filters());
                 block.play_as(played, cx);
             }),
             Command::Tracks { video, audio } => self.pick(video, audio, cx),
@@ -346,7 +347,7 @@ impl ReceivedCast {
             if load.speed != block.speed() {
                 block.set_speed(load.speed, cx);
             }
-            let played = played_as(&load.changes, block.tone(), block.deblocking());
+            let played = played_as(&load.changes, block.tone(), block.filters());
             block.play_as(played, cx);
         });
         if !load.cast.is_empty() {
@@ -761,8 +762,9 @@ impl ReceivedCast {
 }
 
 /// How `changes` say to play, as the block takes them: what they leave to
-/// the receiver, its `tone` and `deblocking`, as the block plays now.
-fn played_as(changes: &peers::Changes, tone: Tone, deblocking: Deblocking) -> PlayedAs {
+/// the receiver, its `tone`, deblocking and debanding (`filters`), as the
+/// block plays now.
+fn played_as(changes: &peers::Changes, tone: Tone, filters: Filters) -> PlayedAs {
     let among = |value: Option<f64>, ratios: &[Ratio]| {
         let value = value?;
         ratios
@@ -790,7 +792,9 @@ fn played_as(changes: &peers::Changes, tone: Tone, deblocking: Deblocking) -> Pl
         subtitle_speed,
         tone,
         deinterlace: changes.deinterlace,
-        deblocking: Deblocking::from_key(&changes.deblock).unwrap_or(deblocking),
+        deblocking: Deblocking::from_key(&changes.deblock)
+            .unwrap_or(Deblocking::of(filters.deblock)),
+        debanding: Debanding::from_key(&changes.deband).unwrap_or(Debanding::of(filters.deband)),
         effects: changes.effects,
         loudness: changes.loudness.map(|loudness| Measured {
             track: loudness.stream as usize,

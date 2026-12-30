@@ -2,6 +2,8 @@
 mod hdr_video;
 pub(crate) use hdr_video::{is_hdr, light_of};
 use hdr_video::{HdrSurfaceParams, gamut_squeeze};
+/// Plays: how a surface's samples code its picture, see `ycbcr.rs`.
+mod ycbcr;
 /// Plays: Dolby Vision's colors squeezed into the screen's gamut, see
 /// `gamut.rs`.
 mod gamut;
@@ -52,7 +54,6 @@ use core_foundation::base::TCFType;
 use core_graphics::color_space::{CGColorSpace, kCGColorSpaceExtendedSRGB};
 use core_video::{
     metal_texture::CVMetalTextureGetTexture, metal_texture_cache::CVMetalTextureCache,
-    pixel_buffer::kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
 };
 use foreign_types::{ForeignType, ForeignTypeRef};
 use metal::{
@@ -1513,8 +1514,9 @@ impl MetalRenderer {
                 DevicePixels::from(surface.image_buffer.get_height() as i32),
             );
 
-            // Plays: 10-bit surfaces are HDR video (see PLAYS.md), as is
-            // ProRes RAW's mosaic, drawn as `develop_mosaics` developed it.
+            // Plays: 10-bit surfaces tagged with PQ or HLG are HDR video (see
+            // PLAYS.md), as is ProRes RAW's mosaic, drawn as
+            // `develop_mosaics` developed it.
             let raw = raw::params(&surface.image_buffer);
             let developed = match &raw {
                 Some(raw) => match self.developed_picture(raw) {
@@ -1524,17 +1526,12 @@ impl MetalRenderer {
                 None => None,
             };
             let hdr = is_hdr(&surface.image_buffer);
-            if !hdr {
-                assert_eq!(
-                    surface.image_buffer.get_pixel_format(),
-                    kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
-                );
-            }
-            let (y_format, cb_cr_format) = if hdr {
-                (MTLPixelFormat::R16Unorm, MTLPixelFormat::RG16Unorm)
-            } else {
-                (MTLPixelFormat::R8Unorm, MTLPixelFormat::RG8Unorm)
-            };
+            let coding = ycbcr::Coding::of(&surface.image_buffer);
+            assert!(
+                coding.is_some() || raw.is_some(),
+                "a surface in pixel format {:#x}",
+                surface.image_buffer.get_pixel_format()
+            );
             if hdr {
                 let dovi = surface.look.reshaping.as_deref();
                 command_encoder.set_render_pipeline_state(if raw.is_some() {
@@ -1571,6 +1568,13 @@ impl MetalRenderer {
                 }
             } else {
                 command_encoder.set_render_pipeline_state(&self.surfaces_pipeline_state);
+                // Plays: by its own matrix and range.
+                let to_rgb = coding.expect("only a mosaic, HDR, has none").to_rgb();
+                command_encoder.set_fragment_bytes(
+                    SurfaceInputIndex::YcbcrToRgb as u64,
+                    mem::size_of_val(&to_rgb) as u64,
+                    to_rgb.as_ptr() as *const _,
+                );
             }
             let gamma = surface.look.gamma;
             command_encoder.set_fragment_bytes(
@@ -1588,21 +1592,23 @@ impl MetalRenderer {
 
             // Plays: the mosaic's picture is drawn as it was developed.
             let buffer = &surface.image_buffer;
-            let planes = if developed.is_some() {
-                Vec::new()
-            } else {
-                vec![
-                    (
-                        y_format,
-                        buffer.get_width_of_plane(0),
-                        buffer.get_height_of_plane(0),
-                    ),
-                    (
-                        cb_cr_format,
-                        buffer.get_width_of_plane(1),
-                        buffer.get_height_of_plane(1),
-                    ),
-                ]
+            let planes = match coding.filter(|_| developed.is_none()) {
+                None => Vec::new(),
+                Some(coding) => {
+                    let (y_format, cb_cr_format) = coding.textures();
+                    vec![
+                        (
+                            y_format,
+                            buffer.get_width_of_plane(0),
+                            buffer.get_height_of_plane(0),
+                        ),
+                        (
+                            cb_cr_format,
+                            buffer.get_width_of_plane(1),
+                            buffer.get_height_of_plane(1),
+                        ),
+                    ]
+                }
             };
             let textures: Vec<_> = planes
                 .into_iter()
@@ -1959,6 +1965,8 @@ enum SurfaceInputIndex {
     /// Plays: a Dolby Vision surface's squeeze into the screen's gamut,
     /// see `gamut.rs`.
     GamutTexture = 11,
+    /// Plays: an SDR surface's matrix to R'G'B', see `ycbcr.rs`.
+    YcbcrToRgb = 12,
 }
 
 #[repr(C)]

@@ -43,3 +43,25 @@ fn deblocking_steps_round_each_way_from_off_through_light_to_strong() {
         ]
     );
 }
+
+#[test]
+fn debanding_steps_round_each_way_from_off_through_light_to_strong() {
+    use Debanding::{Light, Off, Strong};
+
+    assert_eq!(
+        [Off, Light, Strong].map(|d| d.step(false)),
+        [Light, Strong, Off]
+    );
+    assert_eq!(
+        [Off, Light, Strong].map(|d| d.step(true)),
+        [Strong, Off, Light]
+    );
+    assert_eq!(
+        [Off, Light, Strong].map(Debanding::filtered),
+        [
+            filters::Deband::Off,
+            filters::Deband::Light,
+            filters::Deband::Strong
+        ]
+    );
+}

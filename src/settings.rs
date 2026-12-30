@@ -41,7 +41,8 @@ pub use self::screenshots::{
     JPEG_QUALITY_RANGE, ScreenshotFormat, ScreenshotHdr, ScreenshotSettings,
 };
 pub use self::video::{
-    Deblocking, GAMMA_RANGE, MaxResolution, TRANSPARENCY_COLORS, Transparency, Upscaling, VideoFit,
+    Debanding, Deblocking, GAMMA_RANGE, MaxResolution, TRANSPARENCY_COLORS, Transparency,
+    Upscaling, VideoFit,
 };
 
 /// All settings of the app.
@@ -137,6 +138,9 @@ pub struct Settings {
     /// How new blocks smooth the edges of blocks in old video. A change also
     /// applies to all open blocks.
     pub deblocking: Deblocking,
+    /// How new blocks smooth the bands in flat areas. A change also applies to
+    /// all open blocks.
+    pub debanding: Debanding,
     /// The largest resolution for decoded video. A lower limit saves processor
     /// time and memory when many videos play.
     pub max_resolution: MaxResolution,
@@ -252,6 +256,7 @@ impl Default for Settings {
             deinterlace: false,
             match_refresh_rate: false,
             deblocking: Deblocking::Off,
+            debanding: Debanding::Off,
             max_resolution: MaxResolution::Original,
             hardware_decoding: true,
             languages: Languages::default(),
@@ -350,6 +355,7 @@ impl Settings {
         filters::Filters {
             deinterlace: self.deinterlace,
             deblock: self.deblocking.filtered(),
+            deband: self.debanding.filtered(),
         }
     }
 

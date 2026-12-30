@@ -6,6 +6,7 @@
 struct HdrSurfaceParams {
   float4x4 ycbcr_to_rgb;
   float4x4 to_srgb_primaries;
+  // 1 for PQ, 2 for HLG.
   uint transfer;
   // The screen's EDR headroom, bent by the surface's gamma.
   float edr_headroom;
@@ -66,12 +67,10 @@ float3 hdr_surface_light(texture2d<float> y_texture, texture2d<float> cb_cr_text
       y_texture.sample(texture_sampler, position).r,
       cb_cr_texture.sample(texture_sampler, position).rg, 1.0);
   float3 signal = saturate((params->ycbcr_to_rgb * ycbcr).rgb);
-  if (params->transfer == 1) {
-    return pq_to_nits(signal) / REFERENCE_WHITE_NITS;
-  } else if (params->transfer == 2) {
+  if (params->transfer == 2) {
     return hlg_to_nits(signal) / REFERENCE_WHITE_NITS;
   }
-  return pow(signal, 2.4);
+  return pq_to_nits(signal) / REFERENCE_WHITE_NITS;
 }
 
 // Plays: Dolby Vision profile 5's light at `position`, relative to SDR

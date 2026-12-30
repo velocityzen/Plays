@@ -24,7 +24,7 @@ pub(crate) const MAX_SPEED: f64 = 4.0;
 const MAX_SHAPE: f64 = 16.0;
 /// The longest title or name kept, in characters.
 const MAX_TITLE: usize = 256;
-/// The longest name of a tone curve or of deblocking, in bytes.
+/// The longest name of a tone curve, of deblocking or of debanding, in bytes.
 const MAX_WORD: usize = 32;
 /// The longest class of a subtitle file's lines, in bytes.
 const MAX_CLASS: usize = 64;
@@ -136,6 +136,9 @@ pub struct Changes {
     /// The name of the deblocking level. If it is empty, the receiver uses its
     /// own setting.
     pub deblock: String,
+    /// The name of the debanding level. If it is empty, the receiver uses its
+    /// own setting.
+    pub deband: String,
     /// The sound effects that are on.
     pub effects: Effects,
     /// The loudness of the audio stream that plays, if the sender knows it.
@@ -166,6 +169,7 @@ impl Default for Changes {
             tone_curve: String::new(),
             deinterlace: false,
             deblock: String::new(),
+            deband: String::new(),
             effects: Effects::default(),
             loudness: None,
         }
@@ -456,7 +460,7 @@ fn checked_changes(changes: Changes) -> Result<Changes, String> {
             return Err(format!("a picture's shape of {shape}"));
         }
     }
-    for word in [&changes.tone_curve, &changes.deblock] {
+    for word in [&changes.tone_curve, &changes.deblock, &changes.deband] {
         word_checked(word)?;
     }
     if let Some(Loudness { lufs, .. }) = changes.loudness

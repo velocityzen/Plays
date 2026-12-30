@@ -28,7 +28,7 @@ use crate::cast::{
     Casting, Changes, Device, Error, Holds, Link, Phase, Protocol, Request, Shows, SubtitleChoice,
 };
 use crate::progress::Note;
-use crate::settings::{Deblocking, Settings};
+use crate::settings::{Debanding, Deblocking, Settings};
 use media::decoder::MediaInfo;
 use media::details::VideoDetails;
 use media::framing::{Adjustments, BARS_CUT, Framing};
@@ -533,6 +533,7 @@ impl Block {
             draws_subtitles: drawn,
             adjusts_picture: adjusted,
             deblocks: deblocked,
+            debands: debanded,
             delays_sound: delayed,
             changes_sound: changed,
             skips_silence: skips,
@@ -558,13 +559,16 @@ impl Block {
                         .any(|track| track.index == index && !track.is_text())
                 })
             });
-        let deblocks = self.deblocking() != Deblocking::Off && self.playback.local().has_video();
+        let has_video = self.playback.local().has_video();
+        let deblocks = has_video && self.deblocking() != Deblocking::Off;
+        let debands = has_video && self.debanding() != Debanding::Off;
         let delays = self.playback.local().audio_delay() != 0.0;
         let pauses = self.effects().skip_silence && self.can_skip_silence();
         [
             (adjusts && !adjusted)
                 .then_some("Gamma, crop, rotation, flips and aspect ratio stay on this computer"),
             (deblocks && !deblocked).then_some("Deblocking stays on this computer"),
+            (debands && !debanded).then_some("Debanding stays on this computer"),
             bitmap_subtitles.then_some("Bitmap subtitles stay on this computer"),
             (delays && !delayed).then_some("The audio delay stays on this computer"),
             (self.changes_sound() && !changed).then_some("The sound effects stay on this computer"),

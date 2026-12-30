@@ -28,7 +28,7 @@ use crate::cast::{Casting, Device, Holds, Protocol, Shows};
 use crate::player_window::PlayerWindowHandle;
 use crate::recents;
 use crate::screens::{self, Screen};
-use crate::settings::fields::{DEBLOCKINGS, FITS, TONE_MAPPINGS, UPSCALINGS};
+use crate::settings::fields::{DEBANDINGS, DEBLOCKINGS, FITS, TONE_MAPPINGS, UPSCALINGS};
 use crate::settings::{AudioDevice, Settings};
 use media::framing::{ASPECT_RATIOS, CROPS, Ratio};
 use media::output::DeviceInfo;
@@ -345,6 +345,10 @@ fn video_menu(state: &MenuState) -> Menu {
     menu.extend(items(&["block.video.deinterlace.toggle"], state));
     menu.push(MenuItem::submenu(deblocking_menu(
         state.state("block.video.set_deblocking"),
+        state,
+    )));
+    menu.push(MenuItem::submenu(debanding_menu(
+        state.state("block.video.set_debanding"),
         state,
     )));
     menu.push(MenuItem::submenu(tone_menu(
@@ -956,6 +960,29 @@ fn deblocking_menu(deblocking: &Value, state: &MenuState) -> Menu {
                     "",
                     "block.video.next_deblocking",
                     "block.video.previous_deblocking",
+                ],
+                state,
+            ))
+            .collect(),
+    }
+}
+
+/// The ways to deband, the block in front's, `debanding` (by key),
+/// checked; then Next and Previous Debanding.
+fn debanding_menu(debanding: &Value, state: &MenuState) -> Menu {
+    Menu {
+        name: title("block.video.set_debanding").into(),
+        items: DEBANDINGS
+            .into_iter()
+            .map(|(each, name)| {
+                MenuItem::action(name, video::set_debanding(each))
+                    .checked(debanding.as_str() == Some(each.key()))
+            })
+            .chain(items(
+                &[
+                    "",
+                    "block.video.next_debanding",
+                    "block.video.previous_debanding",
                 ],
                 state,
             ))

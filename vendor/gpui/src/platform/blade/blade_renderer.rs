@@ -1079,6 +1079,7 @@ impl BladeRenderer {
                     &self.yuv,
                     globals,
                     self.atlas_sampler,
+                    self.target_info.format,
                 ),
                 // Plays: what's drawn so far is copied and halved, then the
                 // backdrops drawn from it.

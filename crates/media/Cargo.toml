@@ -42,7 +42,7 @@ ffmpeg-next = { workspace = true }
 file-types = { path = "../file-types", default-features = false }
 # Sound reads of what ffmpeg-next reads unsoundly.
 ffmpeg-safe = { workspace = true }
-# Video deinterlaced and deblocked on the GPU.
+# Video deinterlaced, deblocked and debanded on the GPU.
 filters = { workspace = true }
 # HDR's light and Dolby Vision's reshaping.
 hdr = { workspace = true }

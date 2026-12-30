@@ -4,7 +4,7 @@
 //! This module therefore opens the file again, finds a frame by its timestamp,
 //! and converts it at full size on the CPU. If the video is Dolby Vision
 //! profile 7, it adds the enhancement layer, as playback does. It also
-//! deinterlaces and deblocks the frame as the player does ([`Filtering`]).
+//! deinterlaces, deblocks and debands the frame as the player does ([`Filtering`]).
 //!
 //! A live stream cannot be opened again at an earlier position. For such a
 //! stream, [`shown`] copies the picture that the player shows.

@@ -407,6 +407,7 @@ fn deinterlacing_and_deblocking_start_off_and_are_kept_as_the_commands_say_them(
             filters::Filters {
                 deinterlace: true,
                 deblock: deblocking.filtered(),
+                ..filters::Filters::default()
             }
         );
     }
@@ -424,6 +425,36 @@ fn deinterlacing_and_deblocking_start_off_and_are_kept_as_the_commands_say_them(
             settings.deblocking
         ),
         (0.5, false, Deblocking::Off)
+    );
+}
+
+#[test]
+fn debanding_starts_off_and_is_kept_as_the_commands_say_it() {
+    assert_eq!(Settings::default().debanding, Debanding::Off);
+    for (debanding, key) in Debanding::ALL.into_iter().zip(["off", "light", "strong"]) {
+        let settings = Settings {
+            debanding,
+            ..Settings::default()
+        };
+        assert_eq!(settings.filters().deband, debanding.filtered());
+        let written = serde_json::to_value(settings).unwrap();
+        assert_eq!((&written["debanding"], debanding.key()), (&key.into(), key));
+        assert_eq!(Debanding::from_key(key), Some(debanding));
+        assert_eq!(Debanding::of(debanding.filtered()), debanding);
+        let text = format!(r#"{{ "debanding": "{key}" }}"#);
+        let read = serde_json::from_str::<Settings>(&text).unwrap();
+        assert_eq!(read.debanding, debanding);
+    }
+    // A way Plays has none of: only that setting is lost, back to off.
+    assert_eq!(Debanding::from_key("medium"), None);
+    let path = file(
+        "unknown-debanding",
+        r#"{ "deblocking": "light", "debanding": "medium" }"#,
+    );
+    let settings = Settings::load_from(&path);
+    assert_eq!(
+        (settings.deblocking, settings.debanding),
+        (Deblocking::Light, Debanding::Off)
     );
 }
 

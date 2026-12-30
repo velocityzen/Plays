@@ -8,6 +8,7 @@ use core_video::buffer::{CVBufferSetAttachment, kCVAttachmentMode_ShouldPropagat
 use core_video::image_buffer::{
     kCVImageBufferColorPrimaries_ITU_R_2020, kCVImageBufferTransferFunction_ITU_R_709_2,
     kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ, kCVImageBufferYCbCrMatrix_ITU_R_2020,
+    kCVImageBufferYCbCrMatrixKey,
 };
 use core_video::pixel_buffer::{
     kCVPixelBufferIOSurfacePropertiesKey, kCVPixelBufferMetalCompatibilityKey,
@@ -239,21 +240,23 @@ fn pq_is_shown_as_the_light_it_codes() {
     }
 }
 
-/// A 10-bit surface tagged with neither PQ nor HLG is SDR, its signal
-/// decoded by BT.1886's 2.4 power, not as PQ.
+/// A 10-bit surface tagged with neither PQ nor HLG is SDR: its signal is
+/// shown as it is, as an 8-bit one's, bent by the gamma, whatever the
+/// screen's headroom.
 #[test]
-fn a_10_bit_surface_tagged_sdr_is_shown_by_bt1886() {
-    for signal in [0.25, 0.5, 1.] {
-        let (sdr, held) = grey(signal, false, Coded::Sdr);
-        let on_screen = shown(&sdr, 64., 1.);
-        let expected = fitted(held.powf(2.4), 64., None);
-        assert_near(on_screen, expected, &format!("signal {signal}"));
-        let (pq, _) = grey(signal, false, Coded::Pq);
-        let as_pq = shown(&pq, 64., 1.);
-        assert!(
-            (on_screen - as_pq).abs() > 0.1 * as_pq,
-            "signal {signal} as PQ"
-        );
+fn a_10_bit_surface_tagged_sdr_is_shown_as_it_is() {
+    for full in [false, true] {
+        for signal in [0.25, 0.5, 1.] {
+            let (sdr, held) = grey(signal, full, Coded::Sdr);
+            assert!(!is_hdr(&sdr));
+            for (headroom, gamma) in [(1., 1.), (64., 1.), (64., 2.)] {
+                let on_screen = shown(&sdr, headroom, gamma);
+                let expected = srgb_decode(held.powf(1. / gamma));
+                let what = format!("signal {signal}, full {full}, {headroom}, {gamma}");
+                assert_near(on_screen, expected, &what);
+            }
+            assert!(is_hdr(&grey(signal, full, Coded::Pq).0));
+        }
     }
 }
 

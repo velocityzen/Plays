@@ -9,7 +9,7 @@ use gpui::Context;
 
 use super::Block;
 use crate::equalizer::BlockEqualizer;
-use crate::settings::Deblocking;
+use crate::settings::{Debanding, Deblocking};
 use crate::time::Seconds;
 use media::Effects;
 use media::fitting::Speed;
@@ -32,6 +32,7 @@ pub struct PlayedAs {
     pub tone: Tone,
     pub deinterlace: bool,
     pub deblocking: Deblocking,
+    pub debanding: Debanding,
     pub effects: Effects,
     /// The loudness of an audio track, if the other Plays knows it.
     pub loudness: Option<Measured>,
@@ -66,6 +67,7 @@ impl Block {
             filters::Filters {
                 deinterlace: played.deinterlace,
                 deblock: played.deblocking.filtered(),
+                deband: played.debanding.filtered(),
             },
             cx,
         );

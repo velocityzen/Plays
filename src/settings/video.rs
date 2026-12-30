@@ -160,6 +160,63 @@ impl Deblocking {
     }
 }
 
+/// How much to smooth the bands and patches in flat areas, such as a sky.
+/// Codecs round the slow changes there to a few values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Debanding {
+    Off,
+    /// Smooths the smallest steps, which most bands have.
+    Light,
+    /// Smooths larger steps too, and faint texture with them.
+    Strong,
+}
+
+impl Debanding {
+    /// All values.
+    pub const ALL: [Self; 3] = [Self::Off, Self::Light, Self::Strong];
+
+    /// Returns the name in the commands and in the settings file.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Light => "light",
+            Self::Strong => "strong",
+        }
+    }
+
+    /// Returns the value with the name `key`, or `None` if there is none.
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|debanding| debanding.key() == key)
+    }
+
+    /// Returns the next value in [`ALL`](Self::ALL), or the previous one if
+    /// `back` is `true`. After the last value comes the first one.
+    pub fn step(self, back: bool) -> Self {
+        step(Self::ALL, self, back)
+    }
+
+    /// Returns the same value for the filter crate.
+    pub fn filtered(self) -> filters::Deband {
+        match self {
+            Self::Off => filters::Deband::Off,
+            Self::Light => filters::Deband::Light,
+            Self::Strong => filters::Deband::Strong,
+        }
+    }
+
+    /// Converts a value of the filter crate.
+    pub fn of(deband: filters::Deband) -> Self {
+        match deband {
+            filters::Deband::Off => Self::Off,
+            filters::Deband::Light => Self::Light,
+            filters::Deband::Strong => Self::Strong,
+        }
+    }
+}
+
 /// What shows in the transparent areas of a video. For example, ProRes 4444
 /// video can have them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

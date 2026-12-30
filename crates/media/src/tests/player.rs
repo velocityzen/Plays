@@ -2538,6 +2538,7 @@ fn a_field_decoded_again_stays_that_field() {
         filters.set(Filters {
             deinterlace,
             deblock,
+            ..Filters::default()
         });
     };
     filter(true, Deblock::Off);

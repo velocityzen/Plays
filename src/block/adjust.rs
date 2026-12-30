@@ -1,7 +1,7 @@
 //! Changes to the picture of a block, for the shortcuts and the menu items.
 //!
 //! These are rotation, mirroring, the aspect ratio, the crop, the fit,
-//! upscaling, deinterlacing, deblocking and HDR tone mapping. Tone mapping
+//! upscaling, deinterlacing, deblocking, debanding and HDR tone mapping. Tone mapping
 //! fits the brightness of HDR video to the screen. Deblocking smooths the
 //! edges of compression blocks.
 //!
@@ -13,8 +13,8 @@ use gpui::Context;
 use super::Block;
 use super::osd::{Reel, ReelRow, Roll};
 use crate::screens::refresh_rate::Shows;
-use crate::settings::fields::{DEBLOCKINGS, UPSCALINGS};
-use crate::settings::{Deblocking, Settings, Upscaling, VideoFit};
+use crate::settings::fields::{DEBANDINGS, DEBLOCKINGS, UPSCALINGS};
+use crate::settings::{Debanding, Deblocking, Settings, Upscaling, VideoFit};
 use media::decoder::MediaInfo;
 use media::framing::{ASPECT_RATIOS, Adjustments, CROPS, Ratio, ratio_place, step_ratio};
 use media::hdr::ToneMapping;
@@ -213,7 +213,7 @@ impl Block {
         self.roll_reel(upscaling_reel(upscaling, roll), cx);
     }
 
-    /// Returns how frames are deinterlaced and deblocked. The choice stays
+    /// Returns how frames are deinterlaced, deblocked and debanded. The choice stays
     /// when another file opens.
     pub fn filters(&self) -> filters::Filters {
         self.filters.get()
@@ -323,6 +323,56 @@ impl Block {
         }
         self.set_deblocking_quietly(deblocking, cx);
         self.roll_reel(deblocking_reel(deblocking, roll), cx);
+    }
+
+    /// Returns how strongly the bands in flat areas of the video are smoothed.
+    pub fn debanding(&self) -> Debanding {
+        Debanding::of(self.filters().deband)
+    }
+
+    /// Sets how strongly the bands in flat areas of the video are smoothed, and
+    /// shows the reel at that value.
+    ///
+    /// If the block shows no video, a note says so and nothing changes.
+    pub fn set_debanding(&mut self, debanding: Debanding, cx: &mut Context<Self>) {
+        self.deband_rolling(debanding, Roll::Still, cx);
+    }
+
+    /// Changes to the next strength of debanding, and rolls the reel.
+    ///
+    /// The first value follows the last. If the block shows no video, a note
+    /// says so and nothing changes.
+    pub fn next_debanding(&mut self, cx: &mut Context<Self>) {
+        let debanding = self.debanding().step(false);
+        self.deband_rolling(debanding, Roll::going(false), cx);
+    }
+
+    /// Changes to the previous strength of debanding, as
+    /// [`next_debanding`](Self::next_debanding) does to the next.
+    pub fn previous_debanding(&mut self, cx: &mut Context<Self>) {
+        let debanding = self.debanding().step(true);
+        self.deband_rolling(debanding, Roll::going(true), cx);
+    }
+
+    /// Sets the strength of debanding, without a reel. This is for a change
+    /// in Settings.
+    pub fn set_debanding_quietly(&mut self, debanding: Debanding, cx: &mut Context<Self>) {
+        self.refilter(
+            filters::Filters {
+                deband: debanding.filtered(),
+                ..self.filters()
+            },
+            cx,
+        );
+    }
+
+    fn deband_rolling(&mut self, debanding: Debanding, roll: Roll, cx: &mut Context<Self>) {
+        if !self.playback.local().has_video() {
+            self.note("No video", cx);
+            return;
+        }
+        self.set_debanding_quietly(debanding, cx);
+        self.roll_reel(debanding_reel(debanding, roll), cx);
     }
 
     /// Filter its frames as `filters` say from now on: the picture on
@@ -443,6 +493,19 @@ fn deblocking_reel(deblocking: Deblocking, roll: Roll) -> Reel {
     let rows = DEBLOCKINGS
         .iter()
         .map(|(_, name)| ReelRow::named(format!("Deblocking {}", name.to_lowercase())))
+        .collect();
+    Reel::round(rows, at, roll)
+}
+
+/// The reel of the ways to deband, at `debanding`, rolling `roll`.
+fn debanding_reel(debanding: Debanding, roll: Roll) -> Reel {
+    let at = DEBANDINGS
+        .iter()
+        .position(|(each, _)| *each == debanding)
+        .unwrap_or(0);
+    let rows = DEBANDINGS
+        .iter()
+        .map(|(_, name)| ReelRow::named(format!("Debanding {}", name.to_lowercase())))
         .collect();
     Reel::round(rows, at, roll)
 }

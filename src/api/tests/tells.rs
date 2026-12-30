@@ -740,18 +740,6 @@ fn other_ways(plan: &Plan) -> Option<Vec<Way>> {
             vec![command("block.subtitles.select_track").with_args(json!({"number": 1}))],
             vec![plan.it()],
         )],
-        "block.video.select_track" | "window.video.select_track" | "app.video.select_track" => {
-            Plan::twice(plan.with(json!({"number": 1})))
-        }
-        "block.video.set_tone_mapping"
-        | "window.video.set_tone_mapping"
-        | "app.video.set_tone_mapping" => Plan::twice(plan.with(json!({"curve": "reinhard"}))),
-        "block.video.set_upscaling" | "window.video.set_upscaling" | "app.video.set_upscaling" => {
-            Plan::twice(plan.with(json!({"upscaling": "nearest"})))
-        }
-        "block.video.set_deblocking"
-        | "window.video.set_deblocking"
-        | "app.video.set_deblocking" => Plan::twice(plan.with(json!({"deblocking": "strong"}))),
         "cast.to" | "cast.pair" | "cast.trust" => Plan::twice(plan.with(device())),
         "cast.stop" => vec![way(
             vec![command("cast.to").with_args(device())],
@@ -799,6 +787,28 @@ fn other_ways(plan: &Plan) -> Option<Vec<Way>> {
             })],
             runs: vec![plan.it()],
         }],
+        _ => return other_video_ways(plan),
+    })
+}
+
+/// Those of the commands for the picture.
+fn other_video_ways(plan: &Plan) -> Option<Vec<Way>> {
+    Some(match plan.id {
+        "block.video.select_track" | "window.video.select_track" | "app.video.select_track" => {
+            Plan::twice(plan.with(json!({"number": 1})))
+        }
+        "block.video.set_tone_mapping"
+        | "window.video.set_tone_mapping"
+        | "app.video.set_tone_mapping" => Plan::twice(plan.with(json!({"curve": "reinhard"}))),
+        "block.video.set_upscaling" | "window.video.set_upscaling" | "app.video.set_upscaling" => {
+            Plan::twice(plan.with(json!({"upscaling": "nearest"})))
+        }
+        "block.video.set_deblocking"
+        | "window.video.set_deblocking"
+        | "app.video.set_deblocking" => Plan::twice(plan.with(json!({"deblocking": "strong"}))),
+        "block.video.set_debanding" | "window.video.set_debanding" | "app.video.set_debanding" => {
+            Plan::twice(plan.with(json!({"debanding": "strong"})))
+        }
         _ => return None,
     })
 }

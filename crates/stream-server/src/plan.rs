@@ -21,7 +21,7 @@
 //! it is. Sound effects make it re-encode the sound.
 
 use ::hdr::ToneMapping;
-use filters::{Deblock, Filters};
+use filters::{Deband, Deblock, Filters};
 
 use crate::Error;
 use crate::adjust::Adjustments;
@@ -260,6 +260,9 @@ impl Plan {
         }
         if self.filters.deblock != Deblock::Off {
             said.push_str(", deblocked");
+        }
+        if self.filters.deband != Deband::Off {
+            said.push_str(", debanded");
         }
         if let Some(VideoPlan::Encode { composed: true, .. }) = self.video {
             said.push_str(", Dolby Vision's layers composed");
@@ -801,7 +804,7 @@ fn by_field(info: &VideoInfo, asked: Filters) -> bool {
 }
 
 /// What's done to `video`'s frames as `asked`, where it's re-encoded:
-/// deinterlaced where they're interlaced, deblocked; else nothing.
+/// deinterlaced where they're interlaced, deblocked, debanded; else nothing.
 fn filtered(media: &MediaInfo, video: Option<&VideoPlan>, asked: Filters) -> Filters {
     let Some(VideoPlan::Encode { stream, .. }) = video else {
         return Filters::default();
@@ -811,6 +814,7 @@ fn filtered(media: &MediaInfo, video: Option<&VideoPlan>, asked: Filters) -> Fil
             .video(*stream)
             .is_some_and(|info| by_field(info, asked)),
         deblock: asked.deblock,
+        deband: asked.deband,
     }
 }
 

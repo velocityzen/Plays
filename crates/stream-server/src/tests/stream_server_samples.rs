@@ -4,7 +4,7 @@ use std::fs;
 
 use ffmpeg_next::media::Type;
 
-use filters::{Deblock, Filters};
+use filters::{Deband, Deblock, Filters};
 
 use super::tests::*;
 use super::*;
@@ -189,12 +189,13 @@ fn all_near(steps: &[f64], of: f64) -> bool {
 const DEINTERLACED: Filters = Filters {
     deinterlace: true,
     deblock: Deblock::Off,
+    deband: Deband::Off,
 };
 
 /// Interlaced broadcast video a cast re-encodes, deinterlaced, goes a
 /// frame each field: twice the frames, half a frame apart, the last
-/// frame's second field too, as the master playlist says; deblocked
-/// alone, a frame each frame, as it goes asked for nothing.
+/// frame's second field too, as the master playlist says; deblocked and
+/// debanded, a frame each frame, as it goes asked for nothing.
 #[test]
 fn sends_interlaced_video_it_re_encodes_deinterlaced_a_frame_each_field() {
     let server = server();
@@ -245,13 +246,14 @@ fn sends_interlaced_video_it_re_encodes_deinterlaced_a_frame_each_field() {
     let to_end = last_time(&fields) - last_time(&plain);
     assert!((to_end - BROADCAST_FRAME / 2.0).abs() < 1e-3, "{to_end}");
 
-    let deblocked = Filters {
+    let smoothed = Filters {
         deinterlace: false,
         deblock: Deblock::Strong,
+        deband: Deband::Strong,
     };
-    let cast = broadcast_cast(&server, deblocked, hls(Segments::Ts)).unwrap();
-    assert_eq!(cast.plan().filters, deblocked);
-    assert!(cast.plan().describe().ends_with(", deblocked"));
+    let cast = broadcast_cast(&server, smoothed, hls(Segments::Ts)).unwrap();
+    assert_eq!(cast.plan().filters, smoothed);
+    assert!(cast.plan().describe().ends_with(", deblocked, debanded"));
     let frames = frame_steps(&cast);
     assert!(all_near(&frames, 1.0), "a frame each frame: {frames:?}");
 }
@@ -287,6 +289,7 @@ fn names_deinterlaced_video_as_encoded_and_sends_video_copied_as_it_is() {
     let both = Filters {
         deinterlace: true,
         deblock: Deblock::Light,
+        deband: Deband::Light,
     };
     let copied = broadcast_cast(&server, both, mpeg2).unwrap();
     assert!(matches!(copied.plan().video, Some(VideoPlan::Copy { .. })));

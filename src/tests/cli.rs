@@ -1809,6 +1809,7 @@ fn a_screenshot_reads_how_it_looks_as_the_app_has_it() {
         hdr_gamma: 0.9,
         deinterlace: true,
         deblocking: crate::settings::Deblocking::Strong,
+        debanding: crate::settings::Debanding::Light,
         max_volume: 0.5,
         command_line_control: true,
         ..Settings::default()
@@ -1826,6 +1827,7 @@ fn a_screenshot_reads_how_it_looks_as_the_app_has_it() {
             hdr_gamma: 0.9,
             deinterlace: true,
             deblocking: crate::settings::Deblocking::Strong,
+            debanding: crate::settings::Debanding::Light,
             ..Settings::default()
         },
         "those, not the rest"

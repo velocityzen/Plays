@@ -922,16 +922,25 @@ fn played_faster_than_its_screen_refreshes_the_frames_no_refresh_shows_arent_que
 
 #[test]
 fn played_faster_than_its_screen_refreshes_frames_filtered_are_each_queued() {
+    use filters::{Deband, Deblock, Filters};
+
     // A filter goes from each frame to the next.
-    let filters = crate::filtering::SharedFilters::default();
-    filters.set(filters::Filters {
-        deinterlace: false,
-        deblock: filters::Deblock::Light,
-    });
-    filters.follow();
-    let queued = queued_running_on(4.0, -10.0, Some(1.0 / 30.0));
-    crate::filtering::SharedFilters::default().follow();
-    assert_eq!(queued, (0..50).collect::<Vec<_>>());
+    let deblocked = Filters {
+        deblock: Deblock::Light,
+        ..Filters::default()
+    };
+    let debanded = Filters {
+        deband: Deband::Light,
+        ..Filters::default()
+    };
+    for asked in [deblocked, debanded] {
+        let filters = crate::filtering::SharedFilters::default();
+        filters.set(asked);
+        filters.follow();
+        let queued = queued_running_on(4.0, -10.0, Some(1.0 / 30.0));
+        crate::filtering::SharedFilters::default().follow();
+        assert_eq!(queued, (0..50).collect::<Vec<_>>(), "{asked:?}");
+    }
 }
 
 #[test]

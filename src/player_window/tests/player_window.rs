@@ -6,7 +6,7 @@ use gpui::{Bounds, Entity, TestAppContext, VisualTestContext, px};
 use super::open;
 use crate::block::Block;
 use crate::player_window::{PlayerWindow, PlayerWindowHandle};
-use crate::settings::{Deblocking, Save, Settings, Upscaling, VideoFit};
+use crate::settings::{Debanding, Deblocking, Save, Settings, Upscaling, VideoFit};
 use crate::testing::{self, find, fixture};
 use media::hdr::ToneCurve;
 use media::picture::Tone;
@@ -118,6 +118,33 @@ fn blocks_filter_again_as_settings_say_once_that_changes(cx: &mut TestAppContext
     one[0].update(&mut cx, |view, cx| view.set_deblocking(Off, cx));
     change(&mut cx, another);
     assert_eq!(filtering(&one, &cx), [(true, Off)], "its own");
+}
+
+#[gpui::test]
+fn blocks_deband_again_as_settings_say_once_that_changes(cx: &mut TestAppContext) {
+    use Debanding::{Light, Off, Strong};
+
+    let (window, mut cx) = testing::start(cx);
+    open(window, &mut cx, &["clip.mp4", "clip-subs.mkv"], false);
+    let both = blocks(window, &cx);
+    let debanding = |cx: &VisualTestContext| {
+        [&both[0], &both[1]].map(|block| block.read_with(cx, |view, _| view.debanding()))
+    };
+    assert_eq!(debanding(&cx), [Off, Off], "as Settings start them");
+    both[0].update(&mut cx, |view, cx| view.set_debanding(Strong, cx));
+    change(&mut cx, another);
+    assert_eq!(debanding(&cx), [Strong, Off], "each its own");
+    change(&mut cx, |s| s.debanding = Light);
+    assert_eq!(debanding(&cx), [Light, Light]);
+    let reels = both[1].read_with(&cx, |view, _| view.shows_reel());
+    assert!(!reels, "quietly");
+
+    // A window opened since starts from Settings as they are.
+    let later =
+        TestAppContext::update(&cx, |cx| PlayerWindow::open_window(WINDOW_SIZE, cx)).unwrap();
+    open(later, &mut cx, &["clip.mp4"], false);
+    let one = &blocks(later, &cx)[0];
+    assert_eq!(one.read_with(&cx, |view, _| view.debanding()), Light);
 }
 
 /// Whether each block's player previews frames over the seek bar.

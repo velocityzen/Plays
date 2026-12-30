@@ -190,8 +190,8 @@ fn prores_raw_says_how_its_stored_and_what_it_develops_into() {
     );
 }
 
-/// The video says how its frames are deinterlaced and deblocked, after
-/// what they are and before how they're decoded; nothing where they
+/// The video says how its frames are deinterlaced, deblocked and debanded,
+/// after what they are and before how they're decoded; nothing where they
 /// aren't.
 #[test]
 fn says_how_frames_are_filtered_where_they_are() {
@@ -204,11 +204,12 @@ fn says_how_frames_are_filtered_where_they_are() {
         }),
         ..MediaInfo::default()
     };
-    let rows = |deinterlace, deblock| {
+    let rows = |deinterlace, deblock, deband| {
         let facts = Facts {
             filters: Filters {
                 deinterlace,
                 deblock,
+                deband,
             },
             ..facts(&info)
         };
@@ -223,15 +224,25 @@ fn says_how_frames_are_filtered_where_they_are() {
     };
     let video = "Video: mpeg2video · 720×480";
     let decoder = "Decoder: software → 1280×720 GPU surface";
-    assert_eq!(rows(false, Deblock::Off), [video, decoder]);
-    assert_eq!(rows(true, Deblock::Off), [video, "Filters: deinterlaced"]);
+    assert_eq!(rows(false, Deblock::Off, Deband::Off), [video, decoder]);
     assert_eq!(
-        rows(false, Deblock::Light),
+        rows(true, Deblock::Off, Deband::Off),
+        [video, "Filters: deinterlaced"]
+    );
+    assert_eq!(
+        rows(false, Deblock::Light, Deband::Off),
         [video, "Filters: deblocked lightly"]
     );
     assert_eq!(
-        rows(true, Deblock::Strong),
-        [video, "Filters: deinterlaced · deblocked strongly"]
+        rows(false, Deblock::Off, Deband::Strong),
+        [video, "Filters: debanded strongly"]
+    );
+    assert_eq!(
+        rows(true, Deblock::Strong, Deband::Light),
+        [
+            video,
+            "Filters: deinterlaced · deblocked strongly · debanded lightly"
+        ]
     );
 }
 

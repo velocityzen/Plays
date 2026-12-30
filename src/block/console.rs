@@ -4,7 +4,7 @@
 //! while it shows. The `~` key shows or hides it over the block in front. ⌥~
 //! shows it in a window of its own (`console_window`).
 
-use filters::{Deblock, Filters};
+use filters::{Deband, Deblock, Filters};
 use gpui::Context;
 
 use super::Block;
@@ -105,7 +105,7 @@ pub(in crate::block) struct Facts<'a> {
     pub(in crate::block) subtitle_delay: f64,
     /// What the subtitles' times are multiplied by before their delay.
     pub(in crate::block) subtitle_speed: Speed,
-    /// How frames are deinterlaced and deblocked as they're decoded.
+    /// How frames are deinterlaced, deblocked and debanded as they're decoded.
     pub(in crate::block) filters: Filters,
     /// How the sound is changed as it's played.
     pub(in crate::block) effects: Effects,
@@ -245,8 +245,14 @@ fn filters_row(filters: Filters) -> Option<String> {
         Deblock::Light => Some("deblocked lightly"),
         Deblock::Strong => Some("deblocked strongly"),
     };
+    let debanded = match filters.deband {
+        Deband::Off => None,
+        Deband::Light => Some("debanded lightly"),
+        Deband::Strong => Some("debanded strongly"),
+    };
+    let deinterlaced = filters.deinterlace.then_some("deinterlaced");
     let row = joined(
-        [filters.deinterlace.then_some("deinterlaced"), deblocked]
+        [deinterlaced, deblocked, debanded]
             .into_iter()
             .flatten()
             .map(str::to_owned),

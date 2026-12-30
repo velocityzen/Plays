@@ -6,7 +6,7 @@ use ffmpeg_next::format::Pixel;
 use ffmpeg_next::{ffi, frame};
 
 use crate::layout::{Layout, Plane};
-use crate::{Deblock, Edges};
+use crate::{Bands, Deband, Deblock, Edges};
 
 /// A plane's values, each pixel's channels in turn, row by row.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -277,6 +277,59 @@ pub fn frame_deblocked(frame: &frame::Video, deblock: Deblock) -> Vec<Values> {
                 None => values.clone(),
             },
         )
+        .collect()
+}
+
+/// `values` with its flat areas smoothed: each becomes the average of four
+/// around it, if all are within the limit of it, a round after another.
+pub fn debanded(values: &Values, bands: &Bands) -> Values {
+    let mut made = values.clone();
+    for y in 0..values.height {
+        for x in 0..values.width {
+            for c in 0..values.channels {
+                made.set(x, y, c, debanded_at(values, bands, (x as i32, y as i32), c));
+            }
+        }
+    }
+    made
+}
+
+fn debanded_at(values: &Values, bands: &Bands, (x, y): (i32, i32), c: usize) -> i32 {
+    let mut quarters = values.at(x, y, c) * 4;
+    let rounds = bands.limits.into_iter().take_while(|limit| *limit > 0);
+    for (round, limit) in (1..).zip(rounds) {
+        let h = scattered(x as u32, y as u32, round);
+        let within = |part: u32| ((part * (16 * round + 1)) >> 16) as i32;
+        let (dx, dy) = (within(h & 0xffff), within(h >> 16));
+        let around = [(dx, dy), (-dx, -dy), (dy, -dx), (-dy, dx)]
+            .map(|(dx, dy)| values.at(x + dx, y + dy, c));
+        if around.iter().all(|at| (at * 4 - quarters).abs() <= limit) {
+            quarters = around.iter().sum();
+        }
+    }
+    let lift = [[0, 2], [3, 1]][y as usize % 2][x as usize % 2];
+    (quarters + lift) >> 2
+}
+
+/// A number that looks random, the same for a place and a round each time.
+fn scattered(x: u32, y: u32, round: u32) -> u32 {
+    let mut h =
+        x.wrapping_mul(0x9E3779B1) ^ y.wrapping_mul(0x85EBCA77) ^ round.wrapping_mul(0xC2B2AE3D);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x2C1B3C6D);
+    h ^= h >> 12;
+    h = h.wrapping_mul(0x297A2D39);
+    h ^ (h >> 15)
+}
+
+/// `planes`, of a frame like `frame`, debanded as `deband` says.
+pub fn planes_debanded(planes: Vec<Values>, frame: &frame::Video, deband: Deband) -> Vec<Values> {
+    let layout = Layout::of(frame).unwrap();
+    (planes.into_iter().zip(&layout.planes))
+        .map(|(values, plane)| match Bands::of(deband, plane.bits) {
+            Some(bands) => debanded(&values, &bands),
+            None => values,
+        })
         .collect()
 }
 

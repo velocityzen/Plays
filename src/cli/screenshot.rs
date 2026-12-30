@@ -4,7 +4,7 @@
 //! It reads the video with FFmpeg in this process and does not connect to
 //! Plays, like `plays info`. The options that the command line leaves out come
 //! from the settings: the file format, the gamma, the tone curve, whether to
-//! keep HDR, and how to deinterlace and deblock.
+//! keep HDR, and how to deinterlace, deblock and deband.
 
 use std::ffi::OsString;
 use std::io::Write;
@@ -50,6 +50,7 @@ pub(super) const SETTINGS: &[&str] = &[
     "hdr_gamma",
     "deinterlace",
     "deblocking",
+    "debanding",
 ];
 
 /// Saves the frame that `asked` describes, and prints the path of the new

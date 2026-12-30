@@ -4,15 +4,16 @@
 //! copy to main memory, and gpui draws them with its `surface()` element. A
 //! [`Surface`] is such a frame, and a [`Converter`] creates it:
 //!
-//! - SDR video becomes an 8-bit surface in the full range, with the BT.601
-//!   matrix that gpui expects.
+//! - SDR video keeps the samples of the decoder, in 8 or 10 bits, with their
+//!   own range and matrix. gpui converts the colors when it draws them, so no
+//!   sample is rounded on the way.
 //! - HDR video (PQ or HLG) becomes a 10-bit surface in BT.2020. The gpui fork
 //!   of Plays draws it brighter than SDR white if the screen can show that.
 //! - Dolby Vision without a compatible base layer (profiles 5 and 20) is only
 //!   scaled. gpui converts its colors with the metadata of each frame.
 //!
-//! The conversion and the scaling run on the GPU. If a frame already has the
-//! correct format and size, it is used directly. Frames that the CPU decoded
+//! If a frame already has a format that gpui draws and the correct size, it is
+//! used directly. Otherwise it is converted and scaled on the GPU. Frames that the CPU decoded
 //! are first copied into a buffer of the GPU, and then follow the same way.
 //!
 //! ProRes RAW video is not converted here. [`Mosaics`] passes its sensor
@@ -40,6 +41,7 @@ use core_video::image_buffer::{
 use core_video::pixel_buffer::{
     CVPixelBuffer, CVPixelBufferGetPixelFormatType, CVPixelBufferKeys, CVPixelBufferRef,
     kCVPixelBufferLock_ReadOnly, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
+    kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
     kCVPixelFormatType_420YpCbCr10BiPlanarFullRange,
     kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange, kCVPixelFormatType_OneComponent16,
 };
@@ -238,51 +240,31 @@ impl Surface {
         if let Some(raw) = &self.raw {
             return raw.developed();
         }
-        let colors = |range, space, primaries, transfer| Colors {
-            range,
-            space,
-            primaries,
-            transfer,
-        };
-        let transfer = match self.transfer {
-            Some(Transfer::Pq) => color::TransferCharacteristic::SMPTE2084,
-            Some(Transfer::Hlg) => color::TransferCharacteristic::ARIB_STD_B67,
-            None => color::TransferCharacteristic::Unspecified,
-        };
         let buffer = &self.buffer;
         // CoreVideo's names, as they are.
         #[allow(non_upper_case_globals)]
-        let (format, colors) = match buffer.get_pixel_format() {
-            // gpui draws these with BT.601's matrix.
-            kCVPixelFormatType_420YpCbCr8BiPlanarFullRange => (
-                Pixel::NV12,
-                colors(
-                    color::Range::JPEG,
-                    color::Space::SMPTE170M,
-                    color::Primaries::Unspecified,
-                    color::TransferCharacteristic::Unspecified,
-                ),
-            ),
-            kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange => (
-                Pixel::P010LE,
-                colors(
-                    color::Range::MPEG,
-                    color::Space::BT2020NCL,
-                    color::Primaries::BT2020,
-                    transfer,
-                ),
-            ),
-            // Only Dolby Vision, in its own format.
-            kCVPixelFormatType_420YpCbCr10BiPlanarFullRange => (
-                Pixel::P010LE,
-                colors(
-                    color::Range::JPEG,
-                    color::Space::BT2020NCL,
-                    color::Primaries::BT2020,
-                    transfer,
-                ),
-            ),
+        let (format, range) = match buffer.get_pixel_format() {
+            kCVPixelFormatType_420YpCbCr8BiPlanarFullRange => (Pixel::NV12, color::Range::JPEG),
+            kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange => (Pixel::NV12, color::Range::MPEG),
+            kCVPixelFormatType_420YpCbCr10BiPlanarFullRange => (Pixel::P010LE, color::Range::JPEG),
+            kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange => (Pixel::P010LE, color::Range::MPEG),
             format => bail!("a surface in pixel format {format:#x}"),
+        };
+        let matrix = DrawnMatrix::of(buffer).context("a surface has no matrix that gpui draws")?;
+        let colors = Colors {
+            range,
+            space: matrix.space(),
+            // SDR is shown as it is, whatever its primaries and curve.
+            primaries: if self.hdr {
+                color::Primaries::BT2020
+            } else {
+                color::Primaries::Unspecified
+            },
+            transfer: match self.transfer {
+                Some(Transfer::Pq) => color::TransferCharacteristic::SMPTE2084,
+                Some(Transfer::Hlg) => color::TransferCharacteristic::ARIB_STD_B67,
+                None => color::TransferCharacteristic::Unspecified,
+            },
         };
         let status = buffer.lock_base_address(kCVPixelBufferLock_ReadOnly);
         ensure!(status == 0, "couldn't lock a pixel buffer (error {status})");
@@ -418,8 +400,8 @@ fn next_id() -> u64 {
 /// CPU decoded. Use one for each decoder.
 pub struct Converter {
     session: TransferSession,
-    /// What the session is set up for: HDR frames or not.
-    hdr: Option<bool>,
+    /// The matrix the session converts to, once it's set.
+    matrix: Option<DrawnMatrix>,
     pool: Option<Pool>,
     upload: Option<Upload>,
     /// Whether the surfaces it makes may be kept.
@@ -429,11 +411,86 @@ pub struct Converter {
 /// Frames decoded in software, copied into pixel buffers for the session,
 /// for frames of one format, size and range, stored one way up: by
 /// swscale, or, for 8-bit or 10-bit 4:2:0 already stored top down, by
-/// `to_p010`.
+/// `to_nv12` or `to_p010`.
 struct Upload {
-    key: (Pixel, u32, u32, bool, bool),
+    key: UploadKey,
     context: Option<scaling::Context>,
     pool: CVPixelBufferPool,
+}
+
+/// The frames' format, width and height, their samples once copied, and
+/// whether they're stored bottom up.
+type UploadKey = (Pixel, u32, u32, Samples, bool);
+
+impl Upload {
+    fn new(key: UploadKey) -> Result<Self> {
+        let (format, width, height, samples, bottom_up) = key;
+        let made = if samples.deep {
+            Pixel::P010LE
+        } else {
+            Pixel::NV12
+        };
+        let context = (!COPIED.contains(&format) || bottom_up)
+            .then(|| {
+                scaling::Context::get(
+                    format,
+                    width,
+                    height,
+                    made,
+                    width,
+                    height,
+                    scaling::Flags::BILINEAR,
+                )
+            })
+            .transpose()
+            .context("creating the pixel converter")?;
+        Ok(Self {
+            key,
+            context,
+            pool: pixel_buffer_pool(width, height, samples.format())?,
+        })
+    }
+}
+
+/// How the samples of a 4:2:0 pixel buffer in two planes code a picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Samples {
+    /// 10 bits, in the high ones of 16, not 8.
+    deep: bool,
+    full_range: bool,
+}
+
+impl Samples {
+    /// The pixel format of a buffer of such samples.
+    fn format(self) -> u32 {
+        match (self.deep, self.full_range) {
+            (false, false) => kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+            (false, true) => kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
+            (true, false) => kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
+            (true, true) => kCVPixelFormatType_420YpCbCr10BiPlanarFullRange,
+        }
+    }
+
+    /// Those as near as they come to a buffer's in the pixel format
+    /// `source`, of any chroma: the session then stretches no code to fit
+    /// others, which would leave uneven steps between them.
+    fn nearest(source: u32) -> Self {
+        let any_of = |formats: [&[u8; 4]; 3]| formats.contains(&&source.to_be_bytes());
+        let eight_bit_full = any_of([b"420f", b"422f", b"444f"]);
+        Self {
+            deep: !eight_bit_full && !any_of([b"420v", b"422v", b"444v"]),
+            full_range: eight_bit_full || any_of([b"xf20", b"xf22", b"xf44"]),
+        }
+    }
+}
+
+/// Whose a frame's pixel buffer is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Holder {
+    /// The decoder's, which uses it again once it's let go of.
+    Decoder,
+    /// The converter's, that a frame in memory was copied into.
+    Converter,
 }
 
 struct Pool {
@@ -453,7 +510,7 @@ impl Converter {
     pub fn new() -> Result<Self> {
         Ok(Self {
             session: TransferSession::new()?,
-            hdr: None,
+            matrix: None,
             pool: None,
             upload: None,
             kept: false,
@@ -470,28 +527,22 @@ impl Converter {
         self.kept = kept;
     }
 
-    /// Set the session up for HDR frames or SDR ones: the matrix to convert to
-    /// is the one gpui's shader for that kind of surface expects.
-    fn set_hdr(&mut self, hdr: bool) -> Result<()> {
-        if self.hdr == Some(hdr) {
+    /// Have the session convert to `matrix`.
+    fn set_matrix(&mut self, matrix: DrawnMatrix) -> Result<()> {
+        if self.matrix == Some(matrix) {
             return Ok(());
         }
-        let matrix = CFString::from(if hdr {
-            CVImageBufferYCbCrMatrix::ITU_R_2020
-        } else {
-            CVImageBufferYCbCrMatrix::ITU_R_601_4
-        });
         // SAFETY: the key is a VideoToolbox constant, which takes a string.
         unsafe {
             self.session.set(
                 kVTPixelTransferPropertyKey_DestinationYCbCrMatrix,
-                matrix.as_CFTypeRef(),
+                matrix.tag().as_CFTypeRef(),
             )
         }
         .map_err(|status| {
             anyhow!("couldn't configure the pixel transfer session (error {status})")
         })?;
-        self.hdr = Some(hdr);
+        self.matrix = Some(matrix);
         Ok(())
     }
 
@@ -513,7 +564,7 @@ impl Converter {
         if format != ffi::AVPixelFormat::AV_PIX_FMT_VIDEOTOOLBOX as i32 || source.is_null() {
             bail!("not a VideoToolbox frame");
         }
-        self.convert_buffer(frame, source, width, height)
+        self.convert_buffer(frame, (source, Holder::Decoder), width, height)
     }
 
     /// Converts a frame that the CPU decoded into a surface with this width
@@ -528,50 +579,35 @@ impl Converter {
     /// or if the conversion fails.
     pub fn upload(&mut self, frame: &frame::Video, width: u32, height: u32) -> Result<Surface> {
         let source = self.copy(frame)?;
-        self.convert_buffer(frame, source.as_concrete_TypeRef(), width, height)
+        let source = (source.as_concrete_TypeRef(), Holder::Converter);
+        self.convert_buffer(frame, source, width, height)
     }
 
-    /// `frame`'s samples in a 10-bit 4:2:0 pixel buffer of its size, in its
-    /// own range: only copied, if it's 8-bit or 10-bit 4:2:0 already, stored
-    /// top down. One stored bottom up, swscale turns the right way up. Not
-    /// into an 8-bit one, even for 8-bit samples: the session converts
-    /// those on the CPU, slower than making them BGRA, and 10-bit ones on
-    /// the GPU. Of its own if surfaces may be kept, as it may be one.
+    /// `frame`'s samples in a 4:2:0 pixel buffer of its size, in its own
+    /// range, of 8 bits for SDR of 8 bits, else of 10: only copied, if it's
+    /// 8-bit or 10-bit 4:2:0 already, stored top down. One stored bottom up,
+    /// swscale turns the right way up. Of its own if surfaces may be kept,
+    /// as it may be one.
     fn copy(&mut self, frame: &frame::Video) -> Result<CVPixelBuffer> {
-        let full_range = Colors::of_frame(frame).range == color::Range::JPEG;
+        let hdr = Transfer::of(frame).is_some() || dovi::reshaping(frame).is_some();
+        let samples = Samples {
+            deep: hdr || ffmpeg_safe::depth(frame) != Some(8),
+            full_range: Colors::of_frame(frame).range == color::Range::JPEG,
+        };
         let bottom_up = ffmpeg_safe::bottom_up(frame);
         let key = (
             frame.format(),
             frame.width(),
             frame.height(),
-            full_range,
+            samples,
             bottom_up,
         );
         if self.upload.as_ref().is_none_or(|upload| upload.key != key) {
-            let (format, width, height) = (key.0, key.1, key.2);
-            let context = (!P010_COPIED.contains(&format) || bottom_up)
-                .then(|| {
-                    scaling::Context::get(
-                        format,
-                        width,
-                        height,
-                        Pixel::P010LE,
-                        width,
-                        height,
-                        scaling::Flags::BILINEAR,
-                    )
-                })
-                .transpose()
-                .context("creating the pixel converter")?;
-            self.upload = Some(Upload {
-                key,
-                context,
-                pool: pixel_buffer_pool(width, height, upload_format(full_range))?,
-            });
+            self.upload = Some(Upload::new(key)?);
         }
         let upload = self.upload.as_mut().expect("made above");
         let buffer = if self.kept {
-            pixel_buffer(key.1, key.2, upload_format(full_range))?
+            pixel_buffer(key.1, key.2, samples.format())?
         } else {
             upload
                 .pool
@@ -587,8 +623,8 @@ impl Converter {
         let status = buffer.lock_base_address(0);
         ensure!(status == 0, "couldn't lock a pixel buffer (error {status})");
         // SAFETY: locked, the buffer's two planes are its rows times the
-        // bytes a row, the luma and chroma planes of P010 at the frame's
-        // size; the context reads `frame`'s planes, as long as their
+        // bytes a row, the luma and chroma planes of NV12 or P010 at the
+        // frame's size; the context reads `frame`'s planes, as long as their
         // strides say (either way through memory), for the format and size
         // its key holds it to.
         let made = unsafe {
@@ -619,7 +655,12 @@ impl Converter {
                         stride,
                     )
                 };
-                match to_p010(frame, plane(0), plane(1)) {
+                let copied = if samples.deep {
+                    to_p010(frame, plane(0), plane(1))
+                } else {
+                    to_nv12(frame, plane(0), plane(1))
+                };
+                match copied {
                     Some(()) => frame.height() as c_int,
                     None => -1,
                 }
@@ -634,47 +675,62 @@ impl Converter {
         Ok(buffer)
     }
 
-    /// Convert `source`, `frame`'s samples, into a `width` x `height`
-    /// surface.
+    /// Convert `source`, a buffer with `frame`'s samples and whose it is,
+    /// into a `width` x `height` surface.
     fn convert_buffer(
         &mut self,
         frame: &frame::Video,
-        source: CVPixelBufferRef,
+        (source, holder): (CVPixelBufferRef, Holder),
         width: u32,
         height: u32,
     ) -> Result<Surface> {
         let reshaping = dovi::reshaping(frame);
         let transfer = Transfer::of(frame).filter(|_| reshaping.is_none());
         let hdr = reshaping.is_some() || transfer.is_some();
+        // SAFETY: the frame keeps the buffer alive.
+        let source_format = unsafe { CVPixelBufferGetPixelFormatType(source) };
+        // What it's converted to where it isn't drawn as it is.
         let format = if reshaping.is_some() {
-            // SAFETY: the frame keeps the buffer alive.
-            let format = unsafe { CVPixelBufferGetPixelFormatType(source) };
-            if format != kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
-                && format != kCVPixelFormatType_420YpCbCr10BiPlanarFullRange
+            if source_format != kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
+                && source_format != kCVPixelFormatType_420YpCbCr10BiPlanarFullRange
             {
-                bail!("Dolby Vision frames came in pixel format {format:#x}");
+                bail!("Dolby Vision frames came in pixel format {source_format:#x}");
             }
-            format
+            source_format
         } else if hdr {
             kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
         } else {
-            kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
+            Samples::nearest(source_format).format()
         };
         if reshaping.is_some() {
             tag_bt2020_pq(source);
         } else {
             tag_colors(source, frame);
         }
-        self.set_hdr(hdr)?;
 
         // SAFETY: the frame keeps the source alive, and the surface may
         // keep it longer: nothing writes to it once decoded or uploaded.
         let source = unsafe { CVPixelBuffer::wrap_under_get_rule(source) };
-        // An HDR frame as the surface would be is the surface: copying an
-        // 8K frame takes about as long as it shows.
-        let destination = if hdr && as_drawn(&source, format, width, height) {
+        // A frame as the surface would be is the surface: copying an 8K
+        // frame takes about as long as it shows. Not an SDR one that may be
+        // kept, which the decoder's pool would hold on to once it's let go
+        // of.
+        let drawn = as_drawn(&source, format, width, height).filter(|matrix| {
+            if hdr {
+                *matrix == DrawnMatrix::Bt2020
+            } else {
+                !(self.kept && holder == Holder::Decoder)
+            }
+        });
+        let destination = if drawn.is_some() {
             source.clone()
         } else {
+            let matrix = if hdr {
+                DrawnMatrix::Bt2020
+            } else {
+                DrawnMatrix::of(&source).unwrap_or(DrawnMatrix::Bt709)
+            };
+            self.set_matrix(matrix)?;
             let destination = if self.kept {
                 pixel_buffer(width, height, format)?
             } else {
@@ -687,13 +743,13 @@ impl Converter {
                 .map_err(|status| {
                     anyhow!("converting a frame on the GPU failed (error {status})")
                 })?;
+            if reshaping.is_some() {
+                tag_bt2020_pq(destination.as_concrete_TypeRef());
+            } else {
+                tag_converted(&source, &destination, matrix);
+            }
             destination
         };
-        if reshaping.is_some() {
-            tag_bt2020_pq(destination.as_concrete_TypeRef());
-        } else {
-            tag_converted(&source, &destination, hdr);
-        }
         let peak_nits = match &reshaping {
             Some(reshaping) => reshaping.peak_nits(),
             None => hdr::peak_nits(frame),
@@ -746,16 +802,6 @@ impl Converter {
             });
         }
         Ok(&self.pool.as_ref().expect("pool was just created").pool)
-    }
-}
-
-/// The 10-bit 4:2:0 pixel format frames decoded in software are copied
-/// into, in their own range.
-fn upload_format(full_range: bool) -> u32 {
-    if full_range {
-        kCVPixelFormatType_420YpCbCr10BiPlanarFullRange
-    } else {
-        kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
     }
 }
 
@@ -866,35 +912,78 @@ impl Drop for TransferSession {
     }
 }
 
+/// The matrices gpui draws a surface by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DrawnMatrix {
+    Bt601,
+    Bt709,
+    Bt2020,
+}
+
+impl DrawnMatrix {
+    /// The one `buffer` is tagged with; none for any other, or none.
+    fn of(buffer: &CVPixelBuffer) -> Option<Self> {
+        let key = CFString::from(CVImageBufferKeys::YCbCrMatrix);
+        let tagged = (buffer.as_buffer())
+            .get_attachment(&key, None)
+            .and_then(|value| value.downcast::<CFString>())?;
+        [Self::Bt601, Self::Bt709, Self::Bt2020]
+            .into_iter()
+            .find(|matrix| matrix.tag() == tagged)
+    }
+
+    /// CoreVideo's name for it.
+    fn tag(self) -> CFString {
+        CFString::from(match self {
+            Self::Bt601 => CVImageBufferYCbCrMatrix::ITU_R_601_4,
+            Self::Bt709 => CVImageBufferYCbCrMatrix::ITU_R_709_2,
+            Self::Bt2020 => CVImageBufferYCbCrMatrix::ITU_R_2020,
+        })
+    }
+
+    /// FFmpeg's.
+    fn space(self) -> color::Space {
+        match self {
+            Self::Bt601 => color::Space::SMPTE170M,
+            Self::Bt709 => color::Space::BT709,
+            Self::Bt2020 => color::Space::BT2020NCL,
+        }
+    }
+}
+
 /// Give a surface the source's color tags (primaries, transfer function and
-/// HDR metadata), with the matrix the session converted to. gpui's HDR
-/// shader reads them; Picture in Picture shows any surface by them.
-fn tag_converted(source: &CVPixelBuffer, destination: &CVPixelBuffer, hdr: bool) {
+/// HDR metadata), with the `matrix` the session converted to. gpui draws it
+/// by them, and Picture in Picture shows it by them.
+fn tag_converted(source: &CVPixelBuffer, destination: &CVPixelBuffer, matrix: DrawnMatrix) {
     let matrix_key = CFString::from(CVImageBufferKeys::YCbCrMatrix);
-    let matrix = CFString::from(if hdr {
-        CVImageBufferYCbCrMatrix::ITU_R_2020
-    } else {
-        CVImageBufferYCbCrMatrix::ITU_R_601_4
-    });
     // SAFETY: both buffers are valid, and nothing reads the destination yet.
     unsafe {
-        if source.as_concrete_TypeRef() != destination.as_concrete_TypeRef() {
-            CVBufferPropagateAttachments(
-                source.as_concrete_TypeRef(),
-                destination.as_concrete_TypeRef(),
-            );
-        }
+        CVBufferPropagateAttachments(
+            source.as_concrete_TypeRef(),
+            destination.as_concrete_TypeRef(),
+        );
         CVBufferSetAttachment(
             destination.as_concrete_TypeRef(),
             matrix_key.as_concrete_TypeRef(),
-            matrix.as_CFTypeRef(),
+            matrix.tag().as_CFTypeRef(),
             kCVAttachmentMode_ShouldPropagate,
         );
     }
 }
 
 /// The formats `to_p010` copies: 4:2:0 planes of 8 or 10 bits.
-const P010_COPIED: [Pixel; 3] = [Pixel::YUV420P, Pixel::YUVJ420P, Pixel::YUV420P10LE];
+const COPIED: [Pixel; 3] = [Pixel::YUV420P, Pixel::YUVJ420P, Pixel::YUV420P10LE];
+
+/// An 8-bit 4:2:0 frame's planes into NV12's `luma` and `chroma`, as
+/// `to_p010` does.
+fn to_nv12(
+    frame: &frame::Video,
+    luma: (&mut [u8], usize),
+    chroma: (&mut [u8], usize),
+) -> Option<()> {
+    (ffmpeg_safe::depth(frame)? == 8)
+        .then(|| interleaved(frame, luma, chroma, |&sample: &[u8; 1]| sample))?
+}
 
 /// An 8-bit or 10-bit 4:2:0 frame's planes into P010's `luma` and
 /// `chroma`, each a plane and the bytes a row of it: samples in the high
@@ -909,23 +998,23 @@ fn to_p010(
 ) -> Option<()> {
     match ffmpeg_safe::depth(frame)? {
         // 8-bit samples are a quarter of 10-bit ones.
-        8 => into_p010(frame, luma, chroma, |&[sample]: &[u8; 1]| {
+        8 => interleaved(frame, luma, chroma, |&[sample]: &[u8; 1]| {
             (u16::from(sample) << 8).to_le_bytes()
         }),
-        10 => into_p010(frame, luma, chroma, |sample: &[u8; 2]| {
+        10 => interleaved(frame, luma, chroma, |sample: &[u8; 2]| {
             (u16::from_le_bytes(*sample) << 6).to_le_bytes()
         }),
         _ => None,
     }
 }
 
-/// `frame`'s planes, of samples `N` bytes each, into P010's `luma` and
-/// `chroma`, each made `high`.
-fn into_p010<const N: usize>(
+/// `frame`'s planes, of samples `N` bytes each, into `luma` and `chroma`,
+/// the two chroma planes interleaved, each sample `made` one of `M` bytes.
+fn interleaved<const N: usize, const M: usize>(
     frame: &frame::Video,
     luma: (&mut [u8], usize),
     chroma: (&mut [u8], usize),
-    high: impl Fn(&[u8; N]) -> [u8; 2] + Sync,
+    made: impl Fn(&[u8; N]) -> [u8; M] + Sync,
 ) -> Option<()> {
     let (width, height) = (frame.width() as usize, frame.height() as usize);
     let (chroma_width, chroma_height) = (width.div_ceil(2), height.div_ceil(2));
@@ -940,13 +1029,9 @@ fn into_p010<const N: usize>(
         .take(height)
         .for_each(|(out, row)| {
             let samples = row[..N * width].as_chunks::<N>().0;
-            for (out, sample) in out[..2 * width]
-                .as_chunks_mut::<2>()
-                .0
-                .iter_mut()
-                .zip(samples)
-            {
-                *out = high(sample);
+            let out = out[..M * width].as_chunks_mut::<M>().0;
+            for (out, sample) in out.iter_mut().zip(samples) {
+                *out = made(sample);
             }
         });
     chroma
@@ -960,36 +1045,31 @@ fn into_p010<const N: usize>(
                 u[..N * chroma_width].as_chunks::<N>().0,
                 v[..N * chroma_width].as_chunks::<N>().0,
             );
-            let out = out[..4 * chroma_width].as_chunks_mut::<4>().0;
-            for (out, (u, v)) in out.iter_mut().zip(u.iter().zip(v)) {
-                let ([u0, u1], [v0, v1]) = (high(u), high(v));
-                *out = [u0, u1, v0, v1];
+            let out = out[..2 * M * chroma_width].as_chunks_mut::<M>().0;
+            let pairs = out.as_chunks_mut::<2>().0;
+            for (out, (u, v)) in pairs.iter_mut().zip(u.iter().zip(v)) {
+                *out = [made(u), made(v)];
             }
         });
     Some(())
 }
 
-/// Whether `buffer` is in `format`, `width` x `height`, BT.2020's matrix
-/// and on an IOSurface: as an HDR surface of it would be.
-fn as_drawn(buffer: &CVPixelBuffer, format: u32, width: u32, height: u32) -> bool {
-    let matrix = CFString::from(CVImageBufferKeys::YCbCrMatrix);
-    let bt2020 = CFString::from(CVImageBufferYCbCrMatrix::ITU_R_2020);
+/// The matrix gpui would draw `buffer` by as it is, if it can be a surface
+/// of `width` x `height` in the pixel format `format` itself: it's one, on
+/// an IOSurface and tagged with a matrix gpui has.
+fn as_drawn(buffer: &CVPixelBuffer, format: u32, width: u32, height: u32) -> Option<DrawnMatrix> {
     // SAFETY: reading a valid buffer.
-    let (actual, on_surface) = unsafe {
+    let (its_format, on_surface) = unsafe {
         let raw = buffer.as_concrete_TypeRef();
         (
             CVPixelBufferGetPixelFormatType(raw),
             !CVPixelBufferGetIOSurface(raw).is_null(),
         )
     };
-    actual == format
+    let fits = its_format == format
         && on_surface
-        && (buffer.get_width(), buffer.get_height()) == (width as usize, height as usize)
-        && buffer
-            .as_buffer()
-            .get_attachment(&matrix, None)
-            .and_then(|value| value.downcast::<CFString>())
-            .is_some_and(|value| value == bt2020)
+        && (buffer.get_width(), buffer.get_height()) == (width as usize, height as usize);
+    DrawnMatrix::of(buffer).filter(|_| fits)
 }
 
 /// Tag a Dolby Vision buffer as BT.2020 PQ. On the source, its matrix is

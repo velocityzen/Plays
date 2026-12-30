@@ -1,4 +1,4 @@
-use filters::{Deblock, Filters};
+use filters::{Deband, Deblock, Filters};
 use hegel::TestCase;
 use hegel::generators as gs;
 
@@ -119,15 +119,20 @@ fn what_a_block_does_another_plays_does_the_same(tc: TestCase) {
         own: tc.draw(gs::booleans()),
         curve: tc.draw(gs::sampled_from(ToneCurve::ALL.to_vec())),
     };
-    let deblock = tc.draw(gs::sampled_from(vec![
-        Deblock::Off,
-        Deblock::Light,
-        Deblock::Strong,
-    ]));
-    let filters = Filters {
+    let any_filters = || Filters {
         deinterlace: tc.draw(gs::booleans()),
-        deblock,
+        deblock: tc.draw(gs::sampled_from(vec![
+            Deblock::Off,
+            Deblock::Light,
+            Deblock::Strong,
+        ])),
+        deband: tc.draw(gs::sampled_from(vec![
+            Deband::Off,
+            Deband::Light,
+            Deband::Strong,
+        ])),
     };
+    let filters = any_filters();
     let block = Changes {
         audio_delay: delay(&tc),
         subtitle_delay: delay(&tc),
@@ -154,12 +159,7 @@ fn what_a_block_does_another_plays_does_the_same(tc: TestCase) {
             .chain(ToneCurve::ALL.map(Tone::Curve))
             .collect::<Vec<_>>(),
     ));
-    let own_deblocking = tc.draw(gs::sampled_from(vec![
-        Deblocking::Off,
-        Deblocking::Light,
-        Deblocking::Strong,
-    ]));
-    let played = played_as(&taken, own_tone, own_deblocking);
+    let played = played_as(&taken, own_tone, any_filters());
     let expected = PlayedAs {
         picture,
         audio_delay: block.audio_delay,
@@ -171,10 +171,15 @@ fn what_a_block_does_another_plays_does_the_same(tc: TestCase) {
             Tone::Curve(tone.curve)
         },
         deinterlace: filters.deinterlace,
-        deblocking: match deblock {
+        deblocking: match filters.deblock {
             Deblock::Off => Deblocking::Off,
             Deblock::Light => Deblocking::Light,
             Deblock::Strong => Deblocking::Strong,
+        },
+        debanding: match filters.deband {
+            Deband::Off => Debanding::Off,
+            Deband::Light => Debanding::Light,
+            Deband::Strong => Debanding::Strong,
         },
         effects: block.effects,
         loudness: block.loudness,

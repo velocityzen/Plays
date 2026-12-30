@@ -796,6 +796,7 @@ fn a_player_is_told_how_to_play_the_file_as_it_is_and_of_each_change() {
             draws_subtitles: true,
             adjusts_picture: true,
             deblocks: true,
+            debands: true,
             delays_sound: true,
             changes_sound: true,
             skips_silence: true,
@@ -1221,6 +1222,7 @@ fn leaves_media_it_cant_change_as_it_is() {
         filters: filters::Filters {
             deinterlace: true,
             deblock: filters::Deblock::Light,
+            deband: filters::Deband::Light,
         },
         effects: night_mode(),
         loudness: as_loud_as(-20.0),
@@ -1232,6 +1234,8 @@ fn leaves_media_it_cant_change_as_it_is() {
         Phase::On {
             delays_sound: false,
             adjusts_picture: false,
+            deblocks: false,
+            debands: false,
             changes_sound: false,
             skips_silence: false,
             ..

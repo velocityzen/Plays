@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use filters::{Deblock, Filters};
+use filters::{Deband, Deblock, Filters};
 use futures::StreamExt as _;
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use futures::future::{Either, select};
@@ -122,8 +122,8 @@ pub struct Changes {
     /// each shot, and HDR10+ has one for each scene. Otherwise it uses a curve
     /// of Plays.
     pub tone: ToneMapping,
-    /// The filters for the video frames, which deinterlace and deblock. They
-    /// run only if the video is re-encoded for another reason.
+    /// The filters for the video frames, which deinterlace, deblock and deband.
+    /// They run only if the video is re-encoded for another reason.
     pub filters: Filters,
     /// The sound effects that are on. The stream server cannot skip silence.
     pub effects: Effects,
@@ -197,6 +197,8 @@ pub enum Phase {
         adjusts_picture: bool,
         /// Whether the picture is deblocked.
         deblocks: bool,
+        /// Whether the picture is debanded.
+        debands: bool,
         /// Whether the sound has the same delay as here.
         delays_sound: bool,
         /// Whether the sound has the same effects as here, except that its
@@ -1493,6 +1495,7 @@ fn on(cast: &Cast, profile: &Profile) -> Phase {
             draws_subtitles: true,
             adjusts_picture: true,
             deblocks: true,
+            debands: true,
             delays_sound: true,
             changes_sound: true,
             skips_silence: true,
@@ -1503,6 +1506,7 @@ fn on(cast: &Cast, profile: &Profile) -> Phase {
         draws_subtitles: plan.subtitles.is_some(),
         adjusts_picture: plan.adjustments.is_some(),
         deblocks: plan.filters.deblock != Deblock::Off,
+        debands: plan.filters.deband != Deband::Off,
         delays_sound: plan.audio_delay != 0.0,
         changes_sound: plan.effects.is_some(),
         skips_silence: false,

@@ -1,6 +1,6 @@
-//! Plays: HDR video on Metal. A 10-bit surface, or ProRes RAW's mosaic, is
-//! HDR: its color tags, and what Plays attaches to it, say how
-//! `surface_hdr_fragment` and `surface_dovi_fragment` turn it into light and
+//! Plays: HDR video on Metal. A 10-bit surface tagged with PQ or HLG, or
+//! ProRes RAW's mosaic, is HDR: its color tags, and what Plays attaches to
+//! it, say how `surface_hdr_fragment` and `surface_dovi_fragment` turn it into light and
 //! tone map it under the screen's EDR headroom, which the layer asks for
 //! only while HDR is on screen, and a Dolby Vision shot by its trims for the
 //! screen's primaries, its colors squeezed into the screen's gamut.
@@ -16,9 +16,8 @@ use core_video::{
     buffer::CVBufferGetAttachment,
     image_buffer::{
         CVColorPrimariesGetIntegerCodePointForString,
-        CVTransferFunctionGetIntegerCodePointForString, CVYCbCrMatrixGetIntegerCodePointForString,
-        kCVImageBufferColorPrimariesKey, kCVImageBufferTransferFunctionKey,
-        kCVImageBufferYCbCrMatrixKey,
+        CVTransferFunctionGetIntegerCodePointForString, kCVImageBufferColorPrimariesKey,
+        kCVImageBufferTransferFunctionKey,
     },
     pixel_buffer::{
         CVPixelBuffer, kCVPixelFormatType_420YpCbCr10BiPlanarFullRange,
@@ -32,6 +31,7 @@ use hdr::{
 use objc::{msg_send, sel, sel_impl};
 
 use super::MetalRenderer;
+use super::ycbcr::Coding;
 
 /// Plays: frames without an HDR surface before EDR is turned off again, so a
 /// paused or briefly hidden HDR video doesn't make the screen ramp up and down.
@@ -131,13 +131,39 @@ impl MetalRenderer {
     }
 }
 
-/// Plays: whether a surface is HDR video, which comes as 10-bit YCbCr, or
-/// as ProRes RAW's mosaic.
+/// Plays: whether a surface is HDR video, which comes as 10-bit YCbCr
+/// tagged with PQ or HLG, or as ProRes RAW's mosaic.
 pub(crate) fn is_hdr(buffer: &CVPixelBuffer) -> bool {
     let format = buffer.get_pixel_format();
-    format == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
-        || format == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange
-        || super::raw::params(buffer).is_some()
+    let ten_bit = format == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
+        || format == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange;
+    (ten_bit && Signal::of(buffer).is_some()) || super::raw::params(buffer).is_some()
+}
+
+/// Plays: how an HDR surface's samples code light, as `HdrSurfaceParams` in
+/// `shaders/hdr_video.metal` numbers it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+enum Signal {
+    Pq = 1,
+    Hlg = 2,
+}
+
+impl Signal {
+    /// `buffer`'s, by its transfer function's tag; none for SDR.
+    fn of(buffer: &CVPixelBuffer) -> Option<Self> {
+        // ITU-T H.273 code points.
+        let transfer = code_point(
+            buffer,
+            unsafe { kCVImageBufferTransferFunctionKey },
+            |s| unsafe { CVTransferFunctionGetIntegerCodePointForString(s) },
+        );
+        match transfer {
+            Some(16) => Some(Self::Pq),
+            Some(18) => Some(Self::Hlg),
+            _ => None,
+        }
+    }
 }
 
 /// Plays: the bytes Plays attached to a surface as `key`.
@@ -166,7 +192,7 @@ pub(super) struct HdrSurfaceParams {
     ycbcr_to_rgb: [[f32; 4]; 4],
     /// Columns of a matrix from the video's linear RGB to BT.709/sRGB's.
     to_srgb_primaries: [[f32; 4]; 4],
-    /// 1 for PQ, 2 for HLG, 0 for anything else (taken as BT.1886 SDR).
+    /// A `Signal`; 0 for a mosaic, which is light once developed.
     transfer: u32,
     /// The screen's EDR headroom, bent by the surface's gamma: what tone
     /// mapping fits light under, which gamma then takes to the screen's.
@@ -202,28 +228,11 @@ impl HdrSurfaceParams {
         screen_primaries: Primaries,
     ) -> Self {
         // ITU-T H.273 code points.
-        let matrix = code_point(
-            buffer,
-            unsafe { kCVImageBufferYCbCrMatrixKey },
-            |s| unsafe { CVYCbCrMatrixGetIntegerCodePointForString(s) },
-        );
         let primaries = code_point(
             buffer,
             unsafe { kCVImageBufferColorPrimariesKey },
             |s| unsafe { CVColorPrimariesGetIntegerCodePointForString(s) },
         );
-        let transfer = code_point(
-            buffer,
-            unsafe { kCVImageBufferTransferFunctionKey },
-            |s| unsafe { CVTransferFunctionGetIntegerCodePointForString(s) },
-        );
-        let (kr, kb) = match matrix {
-            Some(1) => (0.2126, 0.0722),
-            Some(5) | Some(6) => (0.299, 0.114),
-            _ => (0.2627, 0.0593),
-        };
-        let full_range =
-            buffer.get_pixel_format() == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange;
         let headroom = bent_headroom(edr_headroom, look.gamma);
         let scene_curve = (look.scene_curve).map_or([0.; SCENE_PARAMS], |curve| {
             curve.params(headroom * REFERENCE_WHITE_NITS)
@@ -245,17 +254,14 @@ impl HdrSurfaceParams {
             [0., 0., 0., 1.],
         ];
         Self {
-            ycbcr_to_rgb: ycbcr_to_rgb(kr, kb, full_range),
+            // None of a mosaic's, whose one plane isn't YCbCr.
+            ycbcr_to_rgb: Coding::of(buffer).map_or(identity, Coding::to_rgb),
             to_srgb_primaries: match primaries {
                 Some(1) => identity,
                 Some(12) => P3_TO_SRGB,
                 _ => BT2020_TO_SRGB,
             },
-            transfer: match transfer {
-                Some(16) => 1,
-                Some(18) => 2,
-                _ => 0,
-            },
+            transfer: Signal::of(buffer).map_or(0, |signal| signal as u32),
             edr_headroom: headroom,
             peak_nits: peak_nits.unwrap_or(0.),
             scene_curve,
@@ -323,7 +329,7 @@ const P3_TO_SRGB: [[f32; 4]; 4] = [
 ];
 
 /// Plays: a pixel buffer's color tag as an ITU-T H.273 code point.
-fn code_point(
+pub(super) fn code_point(
     buffer: &CVPixelBuffer,
     key: CFStringRef,
     to_code_point: impl Fn(CFStringRef) -> i32,
@@ -331,28 +337,6 @@ fn code_point(
     let value =
         unsafe { CVBufferGetAttachment(buffer.as_concrete_TypeRef(), key, ptr::null_mut()) };
     (!value.is_null()).then(|| to_code_point(value as CFStringRef))
-}
-
-/// Plays: the matrix from 10-bit YCbCr, read as 16-bit unorm samples (the 10
-/// bits are the top ones), to nonlinear R'G'B', for the given luma weights.
-fn ycbcr_to_rgb(kr: f32, kb: f32, full_range: bool) -> [[f32; 4]; 4] {
-    let kg = 1. - kr - kb;
-    // A 16-bit sample of 10-bit code c reads as c * 64 / 65535.
-    let to_code = 65535. / 64.;
-    let (y_scale, y_offset, c_scale, c_offset) = if full_range {
-        (to_code / 1023., 0., to_code / 1023., -512. / 1023.)
-    } else {
-        (to_code / 876., -64. / 876., to_code / 896., -512. / 896.)
-    };
-    let cb = [0., -2. * kb * (1. - kb) / kg, 2. * (1. - kb)];
-    let cr = [2. * (1. - kr), -2. * kr * (1. - kr) / kg, 0.];
-    let offset = |i: usize| y_offset + c_offset * (cb[i] + cr[i]);
-    [
-        [y_scale, y_scale, y_scale, 0.],
-        [cb[0] * c_scale, cb[1] * c_scale, cb[2] * c_scale, 0.],
-        [cr[0] * c_scale, cr[1] * c_scale, cr[2] * c_scale, 0.],
-        [offset(0), offset(1), offset(2), 1.],
-    ]
 }
 
 #[cfg(test)]

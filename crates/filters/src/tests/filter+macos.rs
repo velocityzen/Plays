@@ -3,7 +3,9 @@ use std::slice;
 use ffmpeg_next::format::Pixel;
 
 use super::*;
-use crate::tests::reference::{Values, frame_deblocked, frame_fields, made, read, set_fields};
+use crate::tests::reference::{
+    Values, frame_deblocked, frame_fields, made, planes_debanded, read, set_fields,
+};
 use crate::{Filter, Filters};
 
 /// A pixel buffer of `fourcc`, holding `frame`'s samples, NV12's or
@@ -121,6 +123,7 @@ fn a_frame_that_cant_be_read_shows_as_it_is_in_its_turn() {
         let filters = Filters {
             deinterlace,
             deblock: Deblock::Light,
+            deband: Deband::Light,
         };
         let mut filter = Filter::new(filters, 0.04);
         let mut out = filter.push(&frames[0], 0.0);
@@ -152,6 +155,7 @@ fn filters_videotoolbox_frames_where_they_are() {
         let filters = Filters {
             deinterlace: true,
             deblock: Deblock::Light,
+            deband: Deband::Strong,
         };
         let mut filter = Filter::new(filters, 0.04);
         let mut out = Vec::new();
@@ -172,6 +176,7 @@ fn filters_videotoolbox_frames_where_they_are() {
                 true,
             );
             for (made, expected) in pair.iter().zip([first, second]) {
+                let expected = planes_debanded(expected, &frames[at], Deband::Strong);
                 assert!(takes(&made.frame), "{format:?}: a VideoToolbox frame");
                 assert!(!layout::on_hardware(&made.frame), "of no hardware frames");
                 let buffer = pixel_buffer(&made.frame).unwrap();
@@ -212,8 +217,8 @@ fn takes_frames_in_pixel_buffers_of_two_planes_alone() {
     assert!(buffer_layout(&bgra).is_none());
     let mut filter = Filter::new(
         Filters {
-            deinterlace: false,
             deblock: Deblock::Strong,
+            ..Filters::default()
         },
         0.04,
     );

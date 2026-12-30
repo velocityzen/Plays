@@ -61,7 +61,16 @@ const AT: Size<DevicePixels> = Size {
 /// Draws `frames`, each over all of a frame 4 by 2, and reads back what
 /// it drew, row by row.
 fn draw(offscreen: &mut BladeOffscreen, frames: &[YuvFrame]) -> Vec<[f32; 4]> {
-    let bounds = Bounds::new(point(px(0.), px(0.)), size(px(4.), px(2.)));
+    draw_at(offscreen, frames, AT)
+}
+
+/// As `draw`, over all of `at`.
+fn draw_at(
+    offscreen: &mut BladeOffscreen,
+    frames: &[YuvFrame],
+    at: Size<DevicePixels>,
+) -> Vec<[f32; 4]> {
+    let bounds = Bounds::new(point(px(0.), px(0.)), at.map(|side| px(side.0 as f32)));
     let content_mask = ContentMask { bounds }.scale(1.);
     let mut scene = Scene::default();
     for frame in frames {
@@ -79,7 +88,7 @@ fn draw(offscreen: &mut BladeOffscreen, frames: &[YuvFrame]) -> Vec<[f32; 4]> {
         });
     }
     scene.finish();
-    offscreen.render(&scene, AT).unwrap();
+    offscreen.render(&scene, at).unwrap();
     let mut halves = Vec::new();
     offscreen.read(&mut halves);
     halves
@@ -119,6 +128,60 @@ fn a_frames_samples_are_drawn_8_or_16_bits_each_apart_or_interleaved() {
                 );
             }
         }
+    }
+}
+
+/// What's drawn of an area of `signal`, a 16-bit grey, for a window of 8
+/// bits, which rounds it: each pixel, 0 to 255.
+fn for_8_bits(offscreen: &mut BladeOffscreen, signal: u16) -> Vec<f32> {
+    let (width, height) = (16, 16);
+    let luma = signal.to_le_bytes().repeat(width * height);
+    let chroma = signal.to_le_bytes().repeat(width * height / 2);
+    let layout = YuvLayout::SemiPlanar;
+    let planes = vec![luma, chroma];
+    let size_of = (width as u32, height as u32);
+    let frame = YuvFrame::new(size_of.0, size_of.1, layout, true, planes, AS_THEY_ARE).unwrap();
+    offscreen.renderer.target_info.format = gpu::TextureFormat::Bgra8Unorm;
+    let at = size(DevicePixels(width as i32), DevicePixels(height as i32));
+    let shown = draw_at(offscreen, &[frame], at);
+    offscreen.renderer.target_info.format = gpu::TextureFormat::Rgba16Float;
+    assert_eq!(shown.len(), width * height);
+    shown
+        .into_iter()
+        .map(|[r, g, b, a]| {
+            assert!(r == g && g == b && a == 1., "{r} {g} {b} {a}");
+            r * 255.
+        })
+        .collect()
+}
+
+/// In a window's 8 bits, a grey between two values is some pixels of each,
+/// so that it's right on average, and one that's a value is that all over,
+/// as black and white are.
+#[test]
+fn a_color_between_two_of_a_windows_is_shown_as_some_of_each() {
+    let Some(mut offscreen) = offscreen() else {
+        return;
+    };
+    // The half floats it's read back as are up to this far off, those of dark
+    // values less.
+    let halves = 1. / 16.;
+    for value in [0, 1, 100, 254, 255] {
+        let shown = for_8_bits(&mut offscreen, value * 257);
+        let near = |at: &f32| (at - f32::from(value)).abs() < 0.5 + halves;
+        assert!(shown.iter().all(near), "{value}: {shown:?}");
+    }
+    for (value, parts) in [(16, 64), (24, 128), (40, 192)] {
+        let shown = for_8_bits(&mut offscreen, value * 257 + parts);
+        let above = f32::from(value) + 0.5;
+        let near = |at: &f32| (at - above).abs() < 1. + halves;
+        assert!(shown.iter().all(near), "{value}: {shown:?}");
+        let share = shown.iter().filter(|&&at| at > above).count() as f32 / shown.len() as f32;
+        let expected = f32::from(parts) / 257.;
+        assert!(
+            (share - expected).abs() <= halves,
+            "{value} and {parts} parts of 257: {share} above"
+        );
     }
 }
 

@@ -1,4 +1,4 @@
-//! Deinterlaces and deblocks video on the GPU.
+//! Deinterlaces, deblocks and debands video on the GPU.
 //!
 //! Interlaced video stores two fields in each frame. A field has every second
 //! row of a picture, and the two fields show different times. Deinterlacing
@@ -10,6 +10,12 @@
 //! Older codecs encode each picture in blocks of 8 × 8 pixels. At low
 //! bitrates, the edges of these blocks become visible. Deblocking smooths
 //! them, in the same way as the loop filter of H.264.
+//!
+//! All codecs round the slow changes of a flat area, such as a wall or a sky,
+//! to a few values. Patches and bands with visible edges are the result.
+//! Debanding replaces a sample with the average of samples around it, but only
+//! where they are all almost equal to it, and spreads the average over the
+//! values that the video has.
 //!
 //! To filter a video:
 //!
@@ -30,13 +36,14 @@
 //!
 //! ```
 //! use ffmpeg_next::frame;
-//! use filters::{Deblock, Filter, Filtered, Filters};
+//! use filters::{Deband, Deblock, Filter, Filtered, Filters};
 //!
 //! /// Filters decoded frames, which come with their times in seconds.
 //! fn filter_all(decoded: &[(frame::Video, f64)]) -> Vec<Filtered> {
 //!     let filters = Filters {
 //!         deinterlace: true,
 //!         deblock: Deblock::Light,
+//!         deband: Deband::Light,
 //!     };
 //!     let mut filter = Filter::new(filters, 1.0 / 25.0);
 //!     let mut ready = Vec::new();
@@ -67,12 +74,14 @@ pub struct Filters {
     pub deinterlace: bool,
     /// The strength of the deblocking.
     pub deblock: Deblock,
+    /// The strength of the debanding.
+    pub deband: Deband,
 }
 
 impl Filters {
     /// Returns `true` if at least one filter is on.
     pub fn any(self) -> bool {
-        self.deinterlace || self.deblock != Deblock::Off
+        self.deinterlace || self.deblock != Deblock::Off || self.deband != Deband::Off
     }
 }
 
@@ -131,6 +140,43 @@ impl Edges {
             strong,
             chroma: i32::from(chroma),
             most: (1 << bits) - 1,
+        })
+    }
+}
+
+/// The strength of the debanding.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Deband {
+    /// No debanding.
+    #[default]
+    Off,
+    /// Smooths steps of one value, in 8 bits, which most bands have.
+    Light,
+    /// Smooths steps of two values too, and looks further around each sample.
+    /// Fine texture that is as faint can become smooth.
+    Strong,
+}
+
+/// How far samples around one may be from it, as the shaders take it, for
+/// it to become their average: a limit for each round, which looks further
+/// than the one before, in quarters of a value; 0 for a round not done.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
+#[repr(C)]
+pub(crate) struct Bands {
+    pub limits: [i32; 4],
+}
+
+impl Bands {
+    /// Returns the limits for a plane with `bits` bits per sample, or `None`
+    /// for [`Deband::Off`].
+    pub fn of(deband: Deband, bits: u32) -> Option<Self> {
+        let limits = match deband {
+            Deband::Off => return None,
+            Deband::Light => [6, 5, 4, 0],
+            Deband::Strong => [12, 9, 7, 6],
+        };
+        Some(Self {
+            limits: limits.map(|limit| limit << bits.saturating_sub(8)),
         })
     }
 }

@@ -1,6 +1,6 @@
 //! The video filters of a block, which is one video pane of the window.
 //!
-//! Frames are deinterlaced and deblocked on the GPU by the `filters` crate,
+//! Frames are deinterlaced, deblocked and debanded on the GPU by the `filters` crate,
 //! right after they are decoded and before they are scaled. The user can
 //! change the filters during playback, and the next frame uses the new choice.
 
@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
-use filters::{Deblock, Filters};
+use filters::{Deband, Deblock, Filters};
 
 thread_local! {
     /// The filters of the block whose frames this thread decodes, a
@@ -22,21 +22,29 @@ pub struct SharedFilters(Arc<AtomicU8>);
 
 /// Where `Filters` are in the bits shared.
 const DEINTERLACE: u8 = 1;
-const LIGHT: u8 = 2;
-const STRONG: u8 = 4;
+const DEBLOCK_LIGHT: u8 = 2;
+const DEBLOCK_STRONG: u8 = 4;
+const DEBAND_LIGHT: u8 = 8;
+const DEBAND_STRONG: u8 = 16;
 
 impl SharedFilters {
     /// Returns the current filters.
     pub fn get(&self) -> Filters {
         let bits = self.0.load(Ordering::Relaxed);
-        let deblock = match bits & (LIGHT | STRONG) {
-            LIGHT => Deblock::Light,
-            STRONG => Deblock::Strong,
+        let deblock = match bits & (DEBLOCK_LIGHT | DEBLOCK_STRONG) {
+            DEBLOCK_LIGHT => Deblock::Light,
+            DEBLOCK_STRONG => Deblock::Strong,
             _ => Deblock::Off,
+        };
+        let deband = match bits & (DEBAND_LIGHT | DEBAND_STRONG) {
+            DEBAND_LIGHT => Deband::Light,
+            DEBAND_STRONG => Deband::Strong,
+            _ => Deband::Off,
         };
         Filters {
             deinterlace: bits & DEINTERLACE != 0,
             deblock,
+            deband,
         }
     }
 
@@ -44,11 +52,17 @@ impl SharedFilters {
     pub fn set(&self, filters: Filters) {
         let deblock = match filters.deblock {
             Deblock::Off => 0,
-            Deblock::Light => LIGHT,
-            Deblock::Strong => STRONG,
+            Deblock::Light => DEBLOCK_LIGHT,
+            Deblock::Strong => DEBLOCK_STRONG,
+        };
+        let deband = match filters.deband {
+            Deband::Off => 0,
+            Deband::Light => DEBAND_LIGHT,
+            Deband::Strong => DEBAND_STRONG,
         };
         let deinterlace = if filters.deinterlace { DEINTERLACE } else { 0 };
-        self.0.store(deinterlace | deblock, Ordering::Relaxed);
+        self.0
+            .store(deinterlace | deblock | deband, Ordering::Relaxed);
     }
 
     /// Applies these filters to all frames that the current thread decodes

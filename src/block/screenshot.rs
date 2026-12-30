@@ -2,7 +2,7 @@
 //! copied to the clipboard as PNG.
 //!
 //! A screenshot has the full resolution of the video. It is deinterlaced,
-//! deblocked, rotated, shaped and cropped as the block shows it, and it
+//! deblocked, debanded, rotated, shaped and cropped as the block shows it, and it
 //! includes the subtitles.
 //!
 //! The frame is decoded again for this (`media::still`), because the frame in

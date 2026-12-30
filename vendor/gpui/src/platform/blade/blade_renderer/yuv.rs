@@ -42,7 +42,9 @@ pub(super) struct YuvParams {
     /// SDR white in nits where the shot's colors are squeezed into BT.709's
     /// gamut, by the table `t_yuv_gamut` holds; 0 where they aren't.
     gamut_white: f32,
-    _padding: f32,
+    /// The step between two values of what's drawn into, where the video's
+    /// colors are spread over them; 0 where it's fine enough.
+    step: f32,
     /// HDR10+'s curve for the scene fitted under SDR white, its degree 0
     /// without one (`SceneCurve::params`).
     scene_curve: [[f32; 4]; SCENE_PARAMS / 4],
@@ -96,7 +98,7 @@ impl YuvParams {
             peak_nits: color.peak_nits.unwrap_or(0.),
             upscaling: surface.upscaling as u32,
             gamut_white,
-            _padding: 0.,
+            step: 0.,
             scene_curve: bytemuck::cast(surface.scene_curve.map_or(
                 [0.; SCENE_PARAMS],
                 |curve| {
@@ -133,6 +135,15 @@ impl YuvParams {
     /// uploaded.
     fn without_gamut_squeeze(&mut self) {
         self.gamut_white = 0.;
+    }
+}
+
+/// The step between two values of a target of `format`, where video's colors
+/// fall between them. A window's is 8 bits; half floats are fine enough.
+fn step_of(format: gpu::TextureFormat) -> f32 {
+    match format {
+        gpu::TextureFormat::Rgba16Float => 0.,
+        _ => 1. / 255.,
     }
 }
 
@@ -703,7 +714,8 @@ impl BladeRenderer {
 
 /// Draw the frames of `surfaces` uploaded to `textures` in `pass`, a
 /// ProRes RAW frame's developed picture by its pipeline of `pipelines`,
-/// and another's planes by theirs, converted as they are drawn.
+/// and another's planes by theirs, converted as they are drawn. `pass` draws
+/// into a texture in `format`.
 pub(super) fn draw(
     surfaces: &[PaintSurface],
     pass: &mut gpu::RenderCommandEncoder,
@@ -711,6 +723,7 @@ pub(super) fn draw(
     textures: &YuvTextures,
     globals: GlobalParams,
     sampler: gpu::Sampler,
+    format: gpu::TextureFormat,
 ) {
     for surface in surfaces {
         let Some([t_yuv_y, t_yuv_cb, t_yuv_cr]) = textures.views(surface.frame.id()) else {
@@ -723,6 +736,7 @@ pub(super) fn draw(
         });
         // Its tone detail, as readied for its shot, or none.
         let mut yuv_params = YuvParams::new(surface);
+        yuv_params.step = step_of(format);
         let detail = textures.detail(surface.frame.id(), yuv_params.shot());
         if detail.is_none() {
             yuv_params.without_tone_detail();

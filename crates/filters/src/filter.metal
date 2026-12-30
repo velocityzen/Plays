@@ -1,4 +1,4 @@
-// Frames' planes deinterlaced and deblocked, a thread a sample (or the
+// Frames' planes deinterlaced, deblocked and debanded, a thread a sample (or the
 // pair of chroma samples of an interleaved plane's pixel), each plane a
 // texture of unsigned codes: 8 bits a sample, or 16, a value sitting
 // `shift` bits up its container. `filter.wgsl` does the same sums for
@@ -29,6 +29,12 @@ struct Edges {
     int strong;
     int chroma;
     int most;
+};
+
+// How far samples around one may be from it to be averaged (`Bands` in
+// lib.rs).
+struct Bands {
+    int limits[4];
 };
 
 typedef texture2d<uint, access::read> Codes;
@@ -276,5 +282,56 @@ kernel void deblock_rows(Codes from [[texture(0)]],
             codes[c] = uint(v) << plane.shift;
         }
     }
+    made.write(codes, at);
+}
+
+// A number that looks random, the same for a place and a round each time,
+// so that a still picture stays still.
+static uint scattered(uint2 at, uint round) {
+    uint h = at.x * 0x9E3779B1u ^ at.y * 0x85EBCA77u ^ round * 0xC2B2AE3Du;
+    h ^= h >> 15;
+    h *= 0x2C1B3C6Du;
+    h ^= h >> 12;
+    h *= 0x297A2D39u;
+    return h ^ (h >> 15);
+}
+
+// Both channels of the pixel at `at`, the nearest within the plane.
+static int2 values_at(Codes codes, int2 at, constant Plane& plane) {
+    uint2 near = uint2(clamp(at, int2(0), int2(plane.width, plane.height) - 1));
+    return int2(codes.read(near).xy >> plane.shift);
+}
+
+// The plane with its flat areas smoothed: a sample becomes the average of
+// four around it, the corners of a square turned at random, if each is within
+// the limit of it, then of four further off. In quarters of a value, which
+// neighbors round up or down in turn.
+kernel void deband(Codes from [[texture(0)]],
+                   Written made [[texture(1)]],
+                   constant Plane& plane [[buffer(0)]],
+                   constant Bands& bands [[buffer(1)]],
+                   uint2 at [[thread_position_in_grid]]) {
+    int2 here = int2(at);
+    if (here.x >= plane.width || here.y >= plane.height) {
+        return;
+    }
+    uint4 codes = from.read(at);
+    int2 quarters = int2(codes.xy >> plane.shift) * 4;
+    for (uint round = 1; round <= 4 && bands.limits[round - 1] > 0; round++) {
+        uint h = scattered(at, round);
+        uint reach = 16 * round + 1;
+        int dx = int(((h & 0xffff) * reach) >> 16);
+        int dy = int(((h >> 16) * reach) >> 16);
+        int2 a = values_at(from, here + int2(dx, dy), plane);
+        int2 b = values_at(from, here - int2(dx, dy), plane);
+        int2 c = values_at(from, here + int2(dy, -dx), plane);
+        int2 d = values_at(from, here - int2(dy, -dx), plane);
+        int2 away = max(max(abs(a * 4 - quarters), abs(b * 4 - quarters)),
+                        max(abs(c * 4 - quarters), abs(d * 4 - quarters)));
+        quarters = select(quarters, a + b + c + d, away <= bands.limits[round - 1]);
+    }
+    const int lifts[4] = {0, 2, 3, 1};
+    int lift = lifts[(at.y & 1) * 2 + (at.x & 1)];
+    codes.xy = uint2((quarters + lift) >> 2) << plane.shift;
     made.write(codes, at);
 }

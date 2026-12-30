@@ -475,11 +475,11 @@ fn filtered_times(path: &std::path::Path, filters: filters::Filters, hardware: b
 /// Broadcast video, interlaced, deinterlaced shows a frame each field,
 /// the second halfway to the next frame, from where it's sought to on,
 /// the last frame's two fields too; a scrub shows its frame's first field
-/// alone. Deblocked alone it shows a frame each frame, as it does
+/// alone. Deblocked and debanded it shows a frame each frame, as it does
 /// unfiltered; as does progressive video deinterlaced.
 #[test]
 fn interlaced_video_deinterlaced_shows_a_frame_each_field() {
-    use filters::{Deblock, Filters};
+    use filters::{Deband, Deblock, Filters};
 
     // MPEG-2 at 29.97 frames a second, top field first.
     let Some(path) = crate::testing::ignored("subtitles/scte20.ts") else {
@@ -502,7 +502,7 @@ fn interlaced_video_deinterlaced_shows_a_frame_each_field() {
         assert_eq!(plain.scrubbed.len(), 1, "a scrub's frame alone");
         let deinterlaced = Filters {
             deinterlace: true,
-            deblock: Deblock::Off,
+            ..Filters::default()
         };
         let fields = filtered_times(&path, deinterlaced, hardware);
         for times in [&fields.opened, &fields.sought] {
@@ -535,24 +535,26 @@ fn interlaced_video_deinterlaced_shows_a_frame_each_field() {
             (to_end - frame / 2.0).abs() < 1e-3,
             "the last frame's second field: {to_end}"
         );
-        let deblocked = Filters {
+        let smoothed = Filters {
             deinterlace: false,
             deblock: Deblock::Strong,
+            deband: Deband::Strong,
         };
-        let blocks = filtered_times(&path, deblocked, hardware);
-        assert_eq!(blocks.opened[..8], plain.opened[..8], "a frame each frame");
-        assert_eq!(blocks.last, plain.last);
+        let smooth = filtered_times(&path, smoothed, hardware);
+        assert_eq!(smooth.opened[..8], plain.opened[..8], "a frame each frame");
+        assert_eq!(smooth.last, plain.last);
     }
     let progressive = crate::testing::fixture("clip.mp4");
     let deinterlaced = Filters {
         deinterlace: true,
         deblock: Deblock::Light,
+        deband: Deband::Light,
     };
     for hardware in [false, true] {
         let (plain, as_is, _) = opened_filtering(&progressive, Filters::default(), hardware);
         let (player, filtered, _) = opened_filtering(&progressive, deinterlaced, hardware);
         assert_eq!(filtered[..8], as_is[..8], "progressive frames as they come");
-        // Deblocked where they're decoded, on the GPU or not.
+        // Smoothed where they're decoded, on the GPU or not.
         let kind = |player: &Player| match player.frame() {
             Some(Picture::Frame(_)) => "frame",
             Some(Picture::Image(_)) => "image",

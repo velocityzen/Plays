@@ -374,6 +374,68 @@ fn an_8_bit_frame_goes_into_p010_widened_sample_for_sample() {
     assert!(to_p010(&deep, (&mut y, 32), (&mut uv, 32)).is_none());
 }
 
+/// An 8-bit SDR frame in memory is a surface of its own 8-bit samples, the
+/// chroma interleaved, in its own range, and scaled if smaller. One of more
+/// bits, or HDR, is of 10.
+#[test]
+fn an_uploaded_8_bit_frame_shows_its_own_samples() {
+    let mut converter = Converter::new().unwrap();
+    for (width, height) in [(16, 8), (6, 4)] {
+        for (range, format) in [
+            (
+                color::Range::MPEG,
+                kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+            ),
+            (
+                color::Range::JPEG,
+                kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
+            ),
+        ] {
+            let what = format!("{width} x {height}, {range:?}");
+            let mut frame = planar_8_bit(width, height);
+            frame.set_color_range(range);
+            let surface = converter.upload(&frame, width, height).unwrap();
+            assert_eq!(surface.buffer().get_pixel_format(), format, "{what}");
+            let read = surface.read().unwrap();
+            let (w, h) = (width as usize, height as usize);
+            let plane = |index| ffmpeg_safe::plane(&frame, index).unwrap();
+            let luma = ffmpeg_safe::plane(&read, 0).unwrap();
+            assert_eq!(rows(luma, h, w), rows(plane(0), h, w), "{what}");
+            let chroma = ffmpeg_safe::plane(&read, 1).unwrap();
+            let expected: Vec<Vec<u8>> = rows(plane(1), h / 2, w / 2)
+                .into_iter()
+                .zip(rows(plane(2), h / 2, w / 2))
+                .map(|(u, v)| u.iter().zip(v).flat_map(|(&u, &v)| [u, v]).collect())
+                .collect();
+            assert_eq!(rows(chroma, h / 2, w), expected, "{what}");
+        }
+    }
+    let surface = converter.upload(&planar_8_bit(16, 8), 8, 4).unwrap();
+    assert_eq!(surface.size(), (8, 4));
+
+    let ten_bit = kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange;
+    let mut hdr = planar_8_bit(16, 8);
+    tag_pq(&mut hdr);
+    let deep = frame::Video::new(Pixel::YUV420P12LE, 16, 8);
+    for frame in [hdr, deep] {
+        let surface = converter.upload(&frame, 16, 8).unwrap();
+        assert_eq!(
+            surface.buffer().get_pixel_format(),
+            ten_bit,
+            "{:?}",
+            frame.format()
+        );
+    }
+}
+
+/// Only 8-bit samples go into NV12.
+#[test]
+fn a_10_bit_frame_doesnt_go_into_nv12() {
+    let (mut y, mut uv) = (vec![0; 32 * 8], vec![0; 32 * 4]);
+    let copied = to_nv12(&planar_frame(16, 8), (&mut y, 32), (&mut uv, 32));
+    assert!(copied.is_none());
+}
+
 #[test]
 fn an_uploaded_10_bit_frame_shows_its_own_samples() {
     let mut converter = Converter::new().unwrap();
@@ -422,32 +484,32 @@ fn an_hdr_buffer_as_drawn_is_its_own_surface() {
     let frame = pq_frame();
     let source = pooled();
     tag_colors(source.as_concrete_TypeRef(), &frame);
-    assert!(as_drawn(&source, video_range, 16, 16));
-    assert!(!as_drawn(&source, video_range, 16, 8), "another size");
-    assert!(!as_drawn(&source, video_range, 8, 16), "another size");
+    let bt2020 = Some(DrawnMatrix::Bt2020);
+    assert_eq!(as_drawn(&source, video_range, 16, 16), bt2020);
+    assert_eq!(as_drawn(&source, video_range, 16, 8), None, "another size");
+    assert_eq!(as_drawn(&source, video_range, 8, 16), None, "another size");
     let full_range = kCVPixelFormatType_420YpCbCr10BiPlanarFullRange;
-    assert!(!as_drawn(&source, full_range, 16, 16), "another format");
-    // BT.709's matrix, or none.
-    let mut bt709 = pq_frame();
-    bt709.set_color_space(color::Space::BT709);
-    let other = pooled();
-    tag_colors(other.as_concrete_TypeRef(), &bt709);
-    assert!(!as_drawn(&other, video_range, 16, 16));
-    assert!(!as_drawn(&pooled(), video_range, 16, 16));
+    assert_eq!(as_drawn(&source, full_range, 16, 16), None, "another");
+    // No matrix.
+    assert_eq!(as_drawn(&pooled(), video_range, 16, 16), None);
     // Not on an IOSurface, gpui can't draw it.
     let plain = CVPixelBuffer::new(video_range, 16, 16, None).unwrap();
     tag_colors(plain.as_concrete_TypeRef(), &frame);
-    assert!(!as_drawn(&plain, video_range, 16, 16));
+    assert_eq!(as_drawn(&plain, video_range, 16, 16), None);
 
     let mut converter = Converter::new().unwrap();
     let raw = source.as_concrete_TypeRef();
-    let surface = converter.convert_buffer(&frame, raw, 16, 16).unwrap();
+    let surface = converter
+        .convert_buffer(&frame, (raw, Holder::Decoder), 16, 16)
+        .unwrap();
     assert_eq!(surface.buffer().as_concrete_TypeRef(), raw);
     // Drawn by the gamma handed over with it.
     let (drawn, look) = surface.for_drawing(hdr::ToneMapping::default());
     assert_eq!(drawn.as_concrete_TypeRef(), raw);
     assert_eq!(look.gamma, surface.gamma());
-    let smaller = converter.convert_buffer(&frame, raw, 8, 8).unwrap();
+    let smaller = converter
+        .convert_buffer(&frame, (raw, Holder::Decoder), 8, 8)
+        .unwrap();
     assert_ne!(smaller.buffer().as_concrete_TypeRef(), raw);
     assert_eq!(smaller.size(), (8, 8));
     // A copy carries its source's colors.
@@ -460,24 +522,261 @@ fn an_hdr_buffer_as_drawn_is_its_own_surface() {
         .and_then(|value| value.downcast::<CFString>());
     assert_eq!(carried, Some(pq));
     let plain = converter
-        .convert_buffer(&frame, plain.as_concrete_TypeRef(), 16, 16)
+        .convert_buffer(
+            &frame,
+            (plain.as_concrete_TypeRef(), Holder::Decoder),
+            16,
+            16,
+        )
         .unwrap();
     assert_ne!(plain.buffer().as_concrete_TypeRef(), raw);
-
-    // SDR goes into BT.601 whatever its matrix, so it's always copied.
-    let eight_bit = kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
-    let mut sdr = frame::Video::new(Pixel::NV12, 16, 16);
-    sdr.set_color_range(color::Range::JPEG);
-    sdr.set_color_space(color::Space::BT2020NCL);
-    let source = pixel_buffer_pool(16, 16, eight_bit)
-        .unwrap()
-        .create_pixel_buffer()
+    // One in BT.709's matrix goes into BT.2020's.
+    let mut bt709 = pq_frame();
+    bt709.set_color_space(color::Space::BT709);
+    let other = pooled();
+    let raw = other.as_concrete_TypeRef();
+    let converted = converter
+        .convert_buffer(&bt709, (raw, Holder::Decoder), 16, 16)
         .unwrap();
-    tag_colors(source.as_concrete_TypeRef(), &sdr);
-    assert!(as_drawn(&source, eight_bit, 16, 16));
-    let raw = source.as_concrete_TypeRef();
-    let copied = converter.convert_buffer(&sdr, raw, 16, 16).unwrap();
-    assert_ne!(copied.buffer().as_concrete_TypeRef(), raw);
+    assert_ne!(converted.buffer().as_concrete_TypeRef(), raw);
+    assert_eq!(DrawnMatrix::of(converted.buffer()), bt2020);
+}
+
+/// An SDR frame in `space` and `range`, `width` x 16, and a decoder's
+/// buffer in the format `code` that holds it: its luma `luma(x)` in every
+/// row and its chroma the middle.
+fn sdr_buffer(
+    code: u32,
+    space: color::Space,
+    range: color::Range,
+    width: u32,
+    luma: impl Fn(usize) -> u16,
+) -> (frame::Video, CVPixelBuffer) {
+    let wide = code == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
+        || code == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange;
+    let format = if wide { Pixel::P010LE } else { Pixel::NV12 };
+    // Its colors alone are read.
+    let mut frame = frame::Video::new(format, width, 16);
+    frame.set_color_space(space);
+    frame.set_color_range(range);
+    let buffer = pixel_buffer(width, 16, code).unwrap();
+    assert_eq!(buffer.lock_base_address(0), 0);
+    for plane in 0..2 {
+        let stride = buffer.get_bytes_per_row_of_plane(plane);
+        let length = stride * buffer.get_height_of_plane(plane);
+        // SAFETY: locked, the plane is its rows times the bytes a row.
+        let bytes = unsafe {
+            let base = buffer.get_base_address_of_plane(plane).cast::<u8>();
+            slice::from_raw_parts_mut(base, length)
+        };
+        for row in bytes.chunks_mut(stride) {
+            for x in 0..width as usize {
+                match (plane, wide) {
+                    (0, false) => row[x] = luma(x) as u8,
+                    (0, true) => row[2 * x..][..2].copy_from_slice(&(luma(x) << 6).to_le_bytes()),
+                    (_, false) => row[x] = 128,
+                    (_, true) => row[2 * x..][..2].copy_from_slice(&(512u16 << 6).to_le_bytes()),
+                }
+            }
+        }
+    }
+    buffer.unlock_base_address(0);
+    (frame, buffer)
+}
+
+/// The formats SDR's drawn in as it is, each with its range, the code of
+/// black and the codes from there to white.
+const SDR_FORMATS: [(u32, color::Range, u16, u16); 4] = [
+    (
+        kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+        color::Range::MPEG,
+        16,
+        219,
+    ),
+    (
+        kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
+        color::Range::JPEG,
+        0,
+        255,
+    ),
+    (
+        kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
+        color::Range::MPEG,
+        64,
+        876,
+    ),
+    (
+        kCVPixelFormatType_420YpCbCr10BiPlanarFullRange,
+        color::Range::JPEG,
+        0,
+        1023,
+    ),
+];
+
+/// The decoder's buffer is an SDR frame's surface, in 8 bits or 10, either
+/// range and each matrix gpui draws by. If it may be kept, it's a copy,
+/// sample for sample, as the decoder's pool would hold on to its own. Each
+/// reads back as it is, with its own colors.
+#[test]
+fn an_sdr_buffer_as_drawn_is_its_own_surface() {
+    let mut converter = Converter::new().unwrap();
+    for (code, range, black, _) in SDR_FORMATS {
+        for space in [
+            color::Space::BT709,
+            color::Space::SMPTE170M,
+            color::Space::BT2020NCL,
+        ] {
+            let what = format!("{code:#x}, {space:?}");
+            let luma = |x: usize| black + 5 + x as u16;
+            let (frame, buffer) = sdr_buffer(code, space, range, 16, luma);
+            let raw = buffer.as_concrete_TypeRef();
+            for kept in [false, true] {
+                converter.set_kept(kept);
+                let surface = converter
+                    .convert_buffer(&frame, (raw, Holder::Decoder), 16, 16)
+                    .unwrap();
+                let its_own = surface.buffer().as_concrete_TypeRef() == raw;
+                assert_eq!(its_own, !kept, "{what}, kept: {kept}");
+                assert_eq!(surface.buffer().get_pixel_format(), code, "{what}");
+                let read = surface.read().unwrap();
+                let colors = Colors::of_frame(&read);
+                assert_eq!((colors.space, colors.range), (space, range), "{what}");
+                let row = ffmpeg_safe::plane(&read, 0).unwrap().0;
+                let samples: Vec<u16> = match read.format() {
+                    Pixel::NV12 => row[..16].iter().map(|&code| code.into()).collect(),
+                    _ => (row[..32].as_chunks::<2>().0.iter())
+                        .map(|&code| u16::from_le_bytes(code) >> 6)
+                        .collect(),
+                };
+                let expected: Vec<u16> = (0..16).map(luma).collect();
+                assert_eq!(samples, expected, "{what}, kept: {kept}");
+            }
+        }
+    }
+}
+
+/// An SDR frame scaled, or in a matrix that gpui doesn't draw, is converted
+/// in its own depth and range, to its own matrix where gpui draws by it, else
+/// to BT.709's.
+#[test]
+fn an_sdr_buffer_not_as_drawn_is_converted_in_its_own_depth_and_range() {
+    let mut converter = Converter::new().unwrap();
+    for (code, range, black, _) in SDR_FORMATS {
+        for (space, size, matrix) in [
+            (color::Space::BT709, 8, DrawnMatrix::Bt709),
+            (color::Space::SMPTE170M, 8, DrawnMatrix::Bt601),
+            (color::Space::BT2020NCL, 8, DrawnMatrix::Bt2020),
+            (color::Space::SMPTE240M, 16, DrawnMatrix::Bt709),
+        ] {
+            let (frame, buffer) = sdr_buffer(code, space, range, 16, |_| black + 100);
+            let raw = buffer.as_concrete_TypeRef();
+            let source = (raw, Holder::Decoder);
+            let surface = converter
+                .convert_buffer(&frame, source, size, size)
+                .unwrap();
+            let what = format!("{code:#x}, {space:?}");
+            assert_ne!(surface.buffer().as_concrete_TypeRef(), raw, "{what}");
+            assert_eq!(surface.size(), (size, size), "{what}");
+            assert_eq!(surface.buffer().get_pixel_format(), code, "{what}");
+            assert_eq!(DrawnMatrix::of(surface.buffer()), Some(matrix), "{what}");
+        }
+    }
+}
+
+/// Other chroma is converted to 4:2:0 of the same depth and range, and any
+/// format of another kind to 10 bits.
+#[test]
+fn a_format_gpui_doesnt_draw_is_converted_to_the_nearest_it_does() {
+    let code = |name: &[u8; 4]| u32::from_be_bytes(*name);
+    for (source, drawn) in [
+        (b"420v", b"420v"),
+        (b"422v", b"420v"),
+        (b"444v", b"420v"),
+        (b"422f", b"420f"),
+        (b"444f", b"420f"),
+        (b"x422", b"x420"),
+        (b"x444", b"x420"),
+        (b"xf22", b"xf20"),
+        (b"xf44", b"xf20"),
+        (b"sv22", b"x420"),
+        (b"y416", b"x420"),
+    ] {
+        let nearest = Samples::nearest(code(source)).format();
+        assert_eq!(nearest, code(drawn), "{}", source.escape_ascii());
+    }
+    // And is so on the GPU.
+    let mut converter = Converter::new().unwrap();
+    let mut frame = frame::Video::new(Pixel::P010LE, 16, 16);
+    frame.set_color_space(color::Space::BT709);
+    let buffer = pixel_buffer(16, 16, code(b"x422")).unwrap();
+    let source = (buffer.as_concrete_TypeRef(), Holder::Decoder);
+    let surface = converter.convert_buffer(&frame, source, 16, 16).unwrap();
+    assert_eq!(surface.buffer().get_pixel_format(), code(b"x420"));
+    assert_eq!(DrawnMatrix::of(surface.buffer()), Some(DrawnMatrix::Bt709));
+}
+
+/// Every code of an SDR grey is shown as the light it codes, so steps of
+/// one code are all as large: 8-bit codes aren't fitted to other 8-bit
+/// ones on the way, which would take some twice as far as others. Scaled,
+/// or copied to be kept, it's shown so too.
+#[test]
+fn every_code_of_an_sdr_grey_is_shown_as_its_own() {
+    if !crate::testing::gpu_draws() {
+        return;
+    }
+    let mut converter = Converter::new().unwrap();
+    for (code, range, black, codes) in SDR_FORMATS {
+        for space in [color::Space::BT709, color::Space::SMPTE170M] {
+            // Each code four pixels wide.
+            let width = (u32::from(codes) + 1) * 4;
+            let grey = |x: usize| black + (x / 4) as u16;
+            let (frame, buffer) = sdr_buffer(code, space, range, width, grey);
+            let raw = buffer.as_concrete_TypeRef();
+            for (times, kept) in [(1, false), (1, true), (2, false)] {
+                converter.set_kept(kept);
+                let size = (width / times, 16 / times);
+                let surface = converter
+                    .convert_buffer(&frame, (raw, Holder::Decoder), size.0, size.1)
+                    .unwrap();
+                let shown = shown(&surface, size);
+                let row = &shown[..size.0 as usize];
+                for (at, rgb) in row.iter().enumerate() {
+                    // Between two codes, scaling mixes them.
+                    let x = at * times as usize;
+                    if times > 1 && !(4..width as usize - 4).contains(&x) {
+                        continue;
+                    }
+                    let expected = (x / 4) as f32 / f32::from(codes);
+                    let near = 0.3 / f32::from(codes).min(255.);
+                    assert!(
+                        rgb.iter().all(|channel| (channel - expected).abs() < near),
+                        "{code:#x}, {space:?}, 1/{times}, kept: {kept}, code {}: {rgb:?}, not {expected}",
+                        x / 4
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// An SDR surface's colors outside black and white are shown as those: a
+/// video's codes go past both.
+#[test]
+fn an_sdr_code_past_white_is_shown_as_white_and_one_under_black_as_black() {
+    if !crate::testing::gpu_draws() {
+        return;
+    }
+    let mut converter = Converter::new().unwrap();
+    let eight_bit = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
+    let past = |x: usize| if x < 8 { 1 } else { 254 };
+    let range = color::Range::MPEG;
+    let (frame, buffer) = sdr_buffer(eight_bit, color::Space::BT709, range, 16, past);
+    let raw = buffer.as_concrete_TypeRef();
+    let surface = converter
+        .convert_buffer(&frame, (raw, Holder::Decoder), 16, 16)
+        .unwrap();
+    let shown = shown(&surface, (16, 16));
+    assert_eq!((shown[0], shown[15]), ([0.; 3], [1.; 3]));
 }
 
 /// A decoder's buffer handed on twice, as it is, with other values of its
@@ -512,7 +811,9 @@ fn a_buffer_handed_on_twice_keeps_the_values_of_each() {
         let source = converter.copy(&frames[0]).unwrap();
         let raw = source.as_concrete_TypeRef();
         let mut hand_on = |frame| {
-            let surface = converter.convert_buffer(frame, raw, 16, 16).unwrap();
+            let surface = converter
+                .convert_buffer(frame, (raw, Holder::Decoder), 16, 16)
+                .unwrap();
             assert_eq!(surface.buffer().as_concrete_TypeRef(), raw);
             surface
         };
@@ -544,6 +845,23 @@ const HEADROOM: f32 = 64.0;
 /// primaries, SDR white 1.
 pub(super) fn drawn(surface: &Surface, size: (u32, u32)) -> Vec<[f32; 3]> {
     drawn_by(&mut drawing(size), &[surface], size)
+}
+
+/// `surface`, SDR, drawn alone at `width` x `height`: what a window shows of
+/// it by pixel, red, green and blue as encoded, black 0 and white 1.
+pub fn shown(surface: &Surface, (width, height): (u32, u32)) -> Vec<[f32; 3]> {
+    use gpui::{Bounds, point, px, size};
+
+    let bounds = Bounds::new(
+        point(px(0.), px(0.)),
+        size(px(width as f32), px(height as f32)),
+    );
+    let (buffer, look) = surface.for_drawing(hdr::ToneMapping::default());
+    drawing((width, height))
+        .draw(&[(bounds, buffer, look)])
+        .into_iter()
+        .map(|[r, g, b, _]| [r, g, b])
+        .collect()
 }
 
 /// Drawing `width` x `height` pixels as `drawn` does, frame after frame.
