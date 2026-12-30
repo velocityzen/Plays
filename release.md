@@ -1,37 +1,45 @@
-# What is new in Plays since 0.12.0
+# What is new in Plays since 0.13.0
 
-## ✨ New features
+## New features
+
+### Picture
+
+- Debanding smooths the bands and patches in flat areas of a video, such as a sky. It is off at first
+- Light smooths the smallest steps between shades. Strong also smooths larger steps, but it can smooth faint texture too
+- For all files, set Debanding in Settings → Video. For one file, use the menu Video → Debanding
+- Screenshots have debanding too. If Plays converts the video of a cast, or casts to another Plays, the cast also has it
 
 ### Finder (macOS)
 
-- Quick Look with Plays: press the space key on an MKV, WebM, AVI, WMV, M4V, 3GP, MPG or AVCHD file in Finder, and it plays with sound. HDR, Dolby Vision and rotation look as they do in Plays
-- The preview has the same bar as the previews of macOS, with buttons that go back or forward 15 seconds. It also has a volume, and menus for the audio track, the subtitles and the speed
-- A badge in the preview names the kind of HDR, such as HDR10+ or Dolby Vision 8.1
-- The preview of a song, such as an APE or WMA file, shows its cover, title and artist. A damaged file shows why it cannot play
-- Get Info shows the codecs, HDR, tracks and chapters of files that macOS cannot read, such as MKV, WebM, AVI, WMV and Ogg. Look under More Info
-- Get Info can show the same for MP4, MOV, M4V, 3GP and MPG files. Turn on Show video details in Get Info, in Settings → Playback
+- If Plays is the default player for a sound format, Quick Look plays the files of that format with Plays. This works for AAC, AIFF, FLAC, M4A, M4B, MP2, MP3, OGG, Opus and WAV
+- To pick the formats, open Settings → Default Player
+- The preview of a song also shows its album
 
-### AppleScript and Shortcuts (macOS)
+## Improvements
 
-- AppleScript can open, play, pause and close files, and go to the next or previous one. It can also read and change the position, volume and speed. To see all of it, open the dictionary of Plays in Script Editor
-- Shortcuts, Spotlight and Siri have eight actions: Open File or URL, Play, Pause, Go to Time, Set Volume, Take Screenshot, Get What Plays Now and Run Command. They need macOS 13 or later
-- Both can run any command of Plays by its id
+- SDR video (video without HDR) keeps its full color depth until the screen shows it. Before, Plays rounded the colors to 8 bits, and this made some bands stronger (macOS)
+- SDR video has smoother gradients in windows with 8 bits for each color (Linux)
+- If Finder loads a preview again while it shows, the preview continues at the same position. It keeps the tracks and the speed (macOS)
 
-To use them, turn on Allow control from the command line in Settings → Command Line.
+## Fixes
 
-## 🔧 Improvements
-
-- The picture over the seek bar follows the pointer while it moves. Before, it froze until the pointer stopped
+- If subtitles are off and you go back to hear a line again, Plays shows the subtitles that you had last. Before, it often showed the first track of the file
+- Screenshots have the same deinterlacing and deblocking as the video. Deinterlacing removes the combed lines from TV video. Deblocking smooths the blocks in old video
+- If you change the deblocking, the deinterlacing or the gamma while a video is paused, the same frame stays. Before, the video sometimes went back one frame
+- If you double-click the video to go to full screen or back, a hidden pointer no longer flickers (macOS)
+- If a window shrinks and a hidden pointer is then outside it, the pointer shows again (macOS)
+- If Plays synced the subtitles to the speech and made them faster, a cast no longer misses lines. An example is a change from 24 to 25 fps
+- If Plays is slow to answer another Plays that casts to it, the app no longer freezes. Before, it froze for up to 5 seconds
 
 ## Changes to know about
 
-- macOS always shows MP4 and MOV files with its own preview, so the space key does not use Plays for them
-- Show video details in Get Info is off at first, because it changes your files. Plays writes the details beside the content of each such file that you open. The content and the modification date stay the same
-- Allow control from the command line now also allows AppleScript and Shortcuts. If it is on already, they work at once
+- This update clears two saved choices of a file: subtitles off, and only forced subtitles. Forced subtitles are the lines for foreign speech. The positions and the audio tracks stay, and Plays keeps your new choices
+- If you change the default player outside Plays, start Plays again, or open Settings → Default Player. The sound previews then follow the change (macOS)
+- After this update, the volume of the Quick Look previews starts at 100%. Plays then keeps the volume that you set (macOS)
 
 ## For scripts
 
-- `block.video.take_screenshot` returns the `path` of the file once it is saved, or says why there is none. Before, it returned nothing
-- For Dolby Vision profile 7, `plays info` names the kind of the second layer: full (FEL) or minimal (MEL). With `--json`, it is the new field `enhancement` of a video
-- The `source` of `app.command_run` can be `applescript` or `shortcuts`
-- New setting: `get_info_details`
+- New commands: `block.video.set_debanding`, `.next_debanding` and `.previous_debanding`. They also work for `window` and `app`
+- `block.inspect` has the new field `debanding` in `picture`
+- `plays screenshot` uses the settings `deinterlace`, `deblocking` and `debanding`
+- New setting: `debanding`
