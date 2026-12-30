@@ -44,6 +44,11 @@ impl Player {
         TOOK_FRAMES.set(Some(Box::new(move || then(&shared))));
     }
 
+    /// A look at the thread of its previews, if they're on.
+    pub fn preview_thread(&self) -> Option<crate::decoder::preview::hooks::Watched> {
+        self.preview.as_ref().map(Preview::watched)
+    }
+
     /// Whether the GPU declined its picture or failed on it since it
     /// opened (`test_skipped::gpu_refused`).
     pub fn refused(&self) -> bool {

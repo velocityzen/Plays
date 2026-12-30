@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ContentTransform, Corners, RenderImage, Upscaling, Window, canvas, div,
+    AnyElement, App, ContentTransform, Corners, Entity, RenderImage, Upscaling, Window, canvas, div,
 };
 
 use super::block::Block;
@@ -55,25 +55,26 @@ impl SeekPicture {
 
     /// What shows over the seek bar's tip at each point along it, from 0
     /// to 1, of `block`'s file, `duration` long: the picture of the frame
-    /// there, while the bar isn't `dragging`. Pictures it no longer draws
-    /// are buried in `graveyard`. None for a stream, or a file without
-    /// video.
+    /// there, which `asked` is asked for, the same block, while the bar
+    /// isn't `dragging`. Pictures it no longer draws are buried in
+    /// `graveyard`. None for a stream, or a file without video.
     pub(super) fn over_tip(
         &self,
         block: &Block,
+        asked: Entity<Block>,
         duration: Option<f64>,
         dragging: Rc<Cell<bool>>,
         graveyard: Graveyard,
     ) -> Option<impl Fn(f32, &mut Window, &mut App) -> Option<AnyElement> + 'static> {
-        let duration = duration?;
-        let previews = block.player().previews()?;
+        let duration = duration.filter(|_| block.player().has_previews())?;
         let framing = block.framing();
         let drawn = self.0.clone();
-        Some(move |at: f32, window: &mut Window, _: &mut App| {
+        Some(move |at: f32, window: &mut Window, cx: &mut App| {
             if dragging.get() {
                 return None;
             }
-            let previewed = previews.at(f64::from(at) * duration);
+            let time = f64::from(at) * duration;
+            let previewed = asked.update(cx, |block, _| block.preview_at(time));
             let mut drawn = drawn.borrow_mut();
             drawn.now = true;
             if drawn.follow(previewed, &graveyard) {

@@ -277,12 +277,14 @@ impl BlockControlsView {
         self.time_menu.set_open(false, cx);
     }
 
-    /// The controls of `block`; pictures they no longer draw are buried
-    /// in `graveyard`.
+    /// The controls of `block`, which `asked` is asked for its previews as
+    /// they're drawn; pictures they no longer draw are buried in
+    /// `graveyard`.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn render(
         &self,
         block: &Block,
+        asked: &Entity<Block>,
         reveal: &Reveal,
         info: Option<&MediaInfo>,
         theme: &Theme,
@@ -322,7 +324,8 @@ impl BlockControlsView {
         let over_tip = (!live)
             .then(|| {
                 let dragging = self.seek_drag.clone();
-                (self.seek_picture).over_tip(block, duration, dragging, graveyard.clone())
+                let asked = asked.clone();
+                (self.seek_picture).over_tip(block, asked, duration, dragging, graveyard.clone())
             })
             .flatten();
         let cast = self.render_cast_button(block, info, theme, window, cx);

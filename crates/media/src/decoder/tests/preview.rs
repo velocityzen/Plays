@@ -1,5 +1,10 @@
+use std::cell::RefCell;
+use std::ops::Deref;
 use std::path::Path;
 
+use futures::FutureExt as _;
+
+use super::hooks::Watched;
 use super::*;
 use crate::frame_cache::{FrameCache, Place};
 use crate::testing::made::{damaged, damaged_within};
@@ -10,22 +15,73 @@ fn options(hardware: bool) -> DecodeOptions {
     crate::decoder::tests::decoding(None, hardware)
 }
 
+/// Previews, and the stream they're asked for spots of.
+pub(super) struct Previewing {
+    preview: RefCell<Preview>,
+    watched: Watched,
+    of: Ask,
+}
+
+impl Previewing {
+    /// Of the video stream `stream`, the player's pick `pick`, `end` long.
+    fn of(preview: Preview, stream: usize, pick: u64, end: f64) -> Self {
+        Self {
+            watched: preview.watched(),
+            preview: RefCell::new(preview),
+            of: Ask {
+                time: 0.0,
+                stream,
+                pick,
+                start: 0.0,
+                end: Some(end),
+            },
+        }
+    }
+
+    fn at(&self, time: f64) -> Previewed {
+        self.preview.borrow_mut().at(Ask { time, ..self.of })
+    }
+
+    fn hear(&self) {
+        self.preview.borrow_mut().hear();
+    }
+
+    /// How many pictures it keeps, with all that's made by now.
+    fn kept(&self) -> usize {
+        self.hear();
+        self.preview.borrow().kept()
+    }
+
+    /// Let go of it: what's left to look at.
+    fn let_go(self) -> Watched {
+        self.watched
+    }
+}
+
+impl Deref for Previewing {
+    type Target = Watched;
+
+    fn deref(&self) -> &Watched {
+        &self.watched
+    }
+}
+
 /// Previews of `path`'s first stream, its video, `end` long, letting go
 /// of what it holds after `idle` of `time`.
 pub(super) fn previewing_with(
     path: &Path,
     end: f64,
     hardware: bool,
-    (idle, time): (Idle, Time),
-) -> (Preview, Previewing) {
+    idling: (Idle, Time),
+) -> Previewing {
     let source = Source::File(path.to_path_buf());
-    let preview = Preview::idling(source, options(hardware), idle, time, None);
-    let previewing = preview.of(0, 0, 0.0, Some(end));
-    (preview, previewing)
+    let nudge = Nudge::default();
+    let preview = Preview::idling(source, options(hardware), idling, None, nudge);
+    Previewing::of(preview, 0, 0, end)
 }
 
 /// Previews of `name`'s video, `end` long.
-fn previewing(name: &str, end: f64, hardware: bool) -> (Preview, Previewing) {
+fn previewing(name: &str, end: f64, hardware: bool) -> Previewing {
     previewing_with(&fixture(name), end, hardware, (IDLE, Time::System))
 }
 
@@ -34,9 +90,13 @@ fn settled(previewing: &Previewing, time: f64) -> Previewed {
     let mut last = Previewed::Coming;
     until(|| {
         last = previewing.at(time);
-        matches!(last, Previewed::Exact(_) | Previewed::Nothing)
+        is_settled(&last)
     });
     last
+}
+
+fn is_settled(previewed: &Previewed) -> bool {
+    matches!(previewed, Previewed::Exact(_) | Previewed::Nothing)
 }
 
 /// The frame shown at `time` once it's settled.
@@ -52,47 +112,82 @@ pub(super) fn exact(previewing: &Previewing, time: f64) -> Thumbnail {
 pub(super) struct ByHand {
     preview: Preview,
     previewer: Previewer,
+    /// Asks the previewer, as nothing else does.
+    orders: Arc<Orders>,
     end: f64,
 }
 
 impl ByHand {
     /// Of `name`'s video, `end` long.
     pub(super) fn new(name: &str, end: f64, hardware: bool) -> Self {
-        let (preview, _) = previewing(name, end, hardware);
-        let previewer = Previewer::new(preview.control.clone());
+        let mut preview = previewing(name, end, hardware).preview.into_inner();
+        let (orders, receiver) = mpsc::channel();
+        let orders = Arc::new(Orders(orders));
+        // So it starts no thread.
+        preview.orders = Some(orders.clone());
+        let line = Line {
+            control: preview.control.clone(),
+            orders: receiver,
+            tells: preview.tells.clone(),
+            asked: Asked {
+                ask: Self::of(end, 0.0),
+                number: 0,
+                at: Instant::now(),
+                settled: true,
+                nearest: None,
+                taken: 0,
+            },
+            settled: None,
+            made: 0,
+            under_way: VecDeque::new(),
+        };
         Self {
             preview,
-            previewer,
+            previewer: Previewer::new(line),
+            orders,
             end,
         }
     }
 
-    fn ask(&self, time: f64) -> Ask {
+    fn of(end: f64, time: f64) -> Ask {
         Ask {
             time,
             stream: 0,
             pick: 0,
             start: 0.0,
-            end: Some(self.end),
+            end: Some(end),
         }
+    }
+
+    fn ask(&self, time: f64) -> Ask {
+        Self::of(self.end, time)
+    }
+
+    /// Ask for the spot at `time` anew, whatever was asked for before:
+    /// what's worked on for it.
+    fn asked(&mut self, time: f64) -> Asked {
+        self.preview.spot = None;
+        self.preview.at(self.ask(time));
+        self.previewer.line.hear();
+        // Made anew too where its picture is kept.
+        self.previewer.line.asked
     }
 
     /// Work on the spot at `time`, asked for last, or `left` for another
     /// before the work starts.
     fn work_on(&mut self, time: f64, left: bool) {
-        let ask = self.ask(time);
-        let control = self.preview.control.clone();
-        let changes = {
-            let mut state = control.state.lock();
-            state.asked = Some(ask);
-            state.changes += 1;
-            let changes = state.changes;
-            state.changes += u64::from(left);
-            changes
-        };
+        let asked = self.asked(time);
+        if left {
+            let another = Asked {
+                number: asked.number + 1,
+                ..asked
+            };
+            self.orders.0.send(Order::Show(another)).unwrap();
+        }
         self.previewer.open(0).unwrap();
         let work = self.previewer.work.as_mut().unwrap();
-        work.preview(ask, changes, &control, "by hand");
+        work.preview(asked, &mut self.previewer.line, "by hand");
+        self.preview.hear();
     }
 
     /// The pointer passes `time`, elsewhere before a picture's made.
@@ -111,29 +206,26 @@ impl ByHand {
     }
 
     /// What shows at `time` as it's asked for, nothing made for it yet.
-    fn showing_new(&self, time: f64) -> Previewed {
-        self.preview.control.state.lock().changes += 1;
+    fn showing_new(&mut self, time: f64) -> Previewed {
+        self.preview.spot = None;
         self.showing(time)
     }
 
     /// What shows at `time` now.
-    fn showing(&self, time: f64) -> Previewed {
-        let control = &self.preview.control;
-        let state = control.state.lock();
-        state.showing(self.ask(time), control.options.tone.get())
+    fn showing(&mut self, time: f64) -> Previewed {
+        self.preview.at(self.ask(time))
     }
 
     /// The frames whose pictures are kept, in the order they were made.
     fn kept(&self) -> Vec<i64> {
-        let state = self.preview.control.state.lock();
-        (state.kept.pictures.iter())
+        (self.preview.kept.pictures.iter())
             .map(|kept| frame(&kept.thumbnail))
             .collect()
     }
 
     /// How many times it decoded afresh, from a keyframe.
     fn starts(&self) -> usize {
-        self.preview.of(0, 0, 0.0, Some(self.end)).starts()
+        self.preview.watched().starts()
     }
 }
 
@@ -151,7 +243,7 @@ pub(super) fn size(image: &RenderImage) -> (i32, i32) {
 fn its_picture_is_of_the_frame_at_the_spot() {
     for hardware in [false, true] {
         // Two seconds, a keyframe each, 25 frames a second.
-        let (_preview, previewing) = previewing("clip.mp4", 2.0, hardware);
+        let previewing = previewing("clip.mp4", 2.0, hardware);
         for (time, shown) in [
             (0.0, 0),
             (0.5, 12),
@@ -174,7 +266,7 @@ fn its_picture_is_of_the_frame_at_the_spot() {
 #[test]
 fn far_past_its_keyframe_the_keyframe_shows_first_then_its_frame() {
     // One keyframe, at the start of 6 seconds.
-    let (_preview, previewing) = previewing("clip-one-key.mp4", 6.0, false);
+    let previewing = previewing("clip-one-key.mp4", 6.0, false);
     assert_eq!(frame(&exact(&previewing, 5.01)), 125);
     let shown: Vec<_> = (previewing.shown().into_iter())
         .map(|(_, shown)| match shown {
@@ -195,7 +287,7 @@ fn far_past_its_keyframe_the_keyframe_shows_first_then_its_frame() {
 
 #[test]
 fn a_quick_move_shows_only_the_latest_spots_picture() {
-    let (_preview, previewing) = previewing("clip-one-key.mp4", 6.0, false);
+    let previewing = previewing("clip-one-key.mp4", 6.0, false);
     // Faster than it decodes: each spot asked for once.
     let mut spots = 0;
     for step in 0..120 {
@@ -223,12 +315,16 @@ fn a_quick_move_shows_only_the_latest_spots_picture() {
 
 #[test]
 fn a_picture_coming_for_a_spot_no_longer_asked_for_isnt_shown() {
-    let (_preview, previewing) = previewing("clip.mp4", 2.0, false);
+    let previewing = previewing("clip.mp4", 2.0, false);
     let first = exact(&previewing, 0.3);
     let second = exact(&previewing, 1.3);
     // The first spot's comes late, as one decoded on its way does.
-    let late = Previewed::Exact(first);
-    previewing.control.show(1, late, Some((0, 0.04)));
+    let late = Told::Shows {
+        number: 1,
+        previewed: Previewed::Exact(first),
+        made: Some(made(0, Tone::Auto)),
+    };
+    previewing.preview.borrow_mut().take(late);
     match previewing.at(1.3) {
         Previewed::Exact(shown) => assert_eq!(shown.image.id, second.image.id),
         other => panic!("{other:?} shows"),
@@ -297,14 +393,10 @@ fn a_spot_near_one_shown_has_that_picture_till_its_own_is_made() {
     // But nearer than its keyframe, as the thread finds: none is made of
     // that.
     let made = by_hand.kept();
-    let control = by_hand.preview.control.clone();
     for (time, key, stands_in) in [(5.9, 0.0, true), (5.9, 5.0, false)] {
-        assert!(matches!(by_hand.showing_new(time), Previewed::Far(_)));
-        let changes = control.state.lock().changes;
-        assert_eq!(
-            control.stands_in(by_hand.ask(time), changes, key),
-            stands_in
-        );
+        let asked = by_hand.asked(time);
+        assert!(matches!(by_hand.showing(time), Previewed::Far(_)));
+        assert_eq!(by_hand.previewer.line.stands_in(asked, key), stands_in);
         let near = matches!(by_hand.showing(time), Previewed::Near(near) if frame(&near) == 82);
         assert_eq!(near, stands_in, "{time}, its keyframe at {key}");
     }
@@ -357,7 +449,7 @@ fn stepped_exact(previewing: &Previewing, clock: &Time, each: Duration, time: f6
             clock.step(each);
         }
         last = previewing.at(time);
-        matches!(last, Previewed::Exact(_) | Previewed::Nothing)
+        is_settled(&last)
     });
     match last {
         Previewed::Exact(thumbnail) => thumbnail,
@@ -370,7 +462,7 @@ fn a_spot_asked_for_while_one_decodes_shows_its_own_frame() {
     // Decoded slowly, on a time the test steps.
     let clock = Time::stepped(Instant::now());
     let path = fixture("clip-one-key.mp4");
-    let (_preview, previewing) = previewing_with(&path, 6.0, false, (IDLE, clock.clone()));
+    let previewing = previewing_with(&path, 6.0, false, (IDLE, clock.clone()));
     let each = Duration::from_millis(20);
     previewing.slow(each);
     let exact = |time| stepped_exact(&previewing, &clock, each, time);
@@ -390,7 +482,7 @@ fn a_spot_asked_for_while_one_decodes_shows_its_own_frame() {
 
 #[test]
 fn a_picture_shown_again_shows_at_once() {
-    let (_preview, previewing) = previewing("clip.mp4", 2.0, false);
+    let previewing = previewing("clip.mp4", 2.0, false);
     exact(&previewing, 0.5);
     exact(&previewing, 1.5);
     let starts = previewing.starts();
@@ -404,6 +496,16 @@ fn a_picture_shown_again_shows_at_once() {
     assert_eq!(previewing.starts(), starts);
     // Those of its two keyframes too.
     assert_eq!(previewing.kept(), 4);
+}
+
+/// How a picture of a frame of 25 a second of `stream` was made, with
+/// `tone`.
+fn made(stream: usize, tone: Tone) -> Made {
+    Made {
+        stream,
+        tone,
+        duration: 0.04,
+    }
 }
 
 /// A picture `width` by `height`, as kept, of the frame at `time`.
@@ -421,18 +523,18 @@ fn pictures_are_kept_within_a_bound_the_least_lately_shown_going_first() {
     let own = Tone::Auto;
     // Eight of 4 MiB fill it.
     for frame in 0..8 {
-        kept.keep(0, own, 0.04, picture(1024, 1024, f64::from(frame) * 0.04));
+        kept.keep(made(0, own), picture(1024, 1024, f64::from(frame) * 0.04));
     }
     assert_eq!((kept.pictures.len(), kept.bytes), (8, KEPT_BYTES));
     // Shown again, the first is the latest.
     assert!(kept.find(0, own, 0.01).is_some());
-    kept.keep(0, own, 0.04, picture(1024, 1024, 0.32));
+    kept.keep(made(0, own), picture(1024, 1024, 0.32));
     let times: Vec<_> = (kept.pictures.iter()).map(|k| k.thumbnail.time).collect();
     assert_eq!(times.len(), 8);
     assert!(!times.contains(&0.04), "the least lately shown goes");
     assert_eq!(times.last(), Some(&0.32));
     // One kept again is kept once, no other going for it.
-    kept.keep(0, own, 0.04, picture(1024, 1024, 0.32));
+    kept.keep(made(0, own), picture(1024, 1024, 0.32));
     assert_eq!((kept.pictures.len(), kept.bytes), (8, KEPT_BYTES));
     let times: Vec<_> = (kept.pictures.iter()).map(|k| k.thumbnail.time).collect();
     assert_eq!(times.iter().filter(|&&time| time == 0.32).count(), 1);
@@ -457,7 +559,7 @@ fn the_nearest_picture_kept_is_of_the_same_stream_and_tone() {
     let (own, other) = (Tone::Auto, Tone::Curve(ToneCurve::default()));
     assert!(kept.nearest(0, own, 1.0).is_none());
     for (stream, tone, time) in [(0, own, 1.0), (0, own, 3.0), (1, own, 2.0), (0, other, 2.1)] {
-        kept.keep(stream, tone, 0.04, picture(2, 2, time));
+        kept.keep(made(stream, tone), picture(2, 2, time));
     }
     let nearest = |stream, tone, time| kept.nearest(stream, tone, time).map(|near| near.time);
     assert_eq!(nearest(0, own, 0.0), Some(1.0));
@@ -474,7 +576,7 @@ fn a_spot_that_wont_decode_shows_no_picture() {
     // Its second keyframe on written over.
     let path = damaged("clip.mp4", 1.0);
     for hardware in [false, true] {
-        let (_preview, previewing) = previewing_with(&path, 2.0, hardware, (IDLE, Time::System));
+        let previewing = previewing_with(&path, 2.0, hardware, (IDLE, Time::System));
         assert_eq!(frame(&exact(&previewing, 0.5)), 12);
         for time in [1.5, 1.02, 1.97] {
             assert!(
@@ -494,7 +596,7 @@ fn a_spot_that_wont_decode_shows_no_picture() {
 fn a_spot_whose_frame_and_the_next_wont_decode_shows_no_later_one() {
     // Frames 12 to 14 written over, those after decoding from 11.
     let path = damaged_within("clip.mp4", 0.47..0.59);
-    let (_preview, previewing) = previewing_with(&path, 2.0, false, (IDLE, Time::System));
+    let previewing = previewing_with(&path, 2.0, false, (IDLE, Time::System));
     let shown = settled(&previewing, 0.5);
     assert!(matches!(shown, Previewed::Nothing), "{shown:?}");
     assert_eq!(frame(&exact(&previewing, 0.62)), 15);
@@ -505,7 +607,7 @@ fn a_spot_whose_frame_and_the_next_wont_decode_shows_no_later_one() {
 fn a_spot_that_wont_decode_is_given_up_on_a_second_past_it() {
     // Its one keyframe at 0, from halfway on.
     let path = damaged("clip-one-key.mp4", 3.0);
-    let (_preview, previewing) = previewing_with(&path, 6.0, false, (IDLE, Time::System));
+    let previewing = previewing_with(&path, 6.0, false, (IDLE, Time::System));
     assert!(matches!(settled(&previewing, 3.5), Previewed::Nothing));
     let furthest = previewing.furthest();
     assert!((4.5..4.7).contains(&furthest), "read to {furthest}");
@@ -520,7 +622,7 @@ fn idle_it_lets_go_of_its_decoder_then_of_its_pictures_and_thread() {
     };
     let time = Time::stepped(Instant::now());
     let path = fixture("clip.mp4");
-    let (_preview, previewing) = previewing_with(&path, 2.0, false, (idle, time.clone()));
+    let previewing = previewing_with(&path, 2.0, false, (idle, time.clone()));
     assert!(!previewing.is_running(), "not till asked");
     exact(&previewing, 0.5);
     assert!(previewing.holds_decoder() && previewing.is_running());
@@ -533,7 +635,7 @@ fn idle_it_lets_go_of_its_decoder_then_of_its_pictures_and_thread() {
     assert!(!previewing.holds_decoder());
     time.step(idle.pictures);
     until(|| !previewing.is_running());
-    assert_eq!(previewing.kept(), 0);
+    assert_eq!(previewing.kept(), 0, "let go of as that is heard");
     // Asked again, it starts again.
     assert_eq!(frame(&exact(&previewing, 0.5)), 12);
     // Asked again and again, it holds on.
@@ -552,19 +654,23 @@ fn idle_it_lets_go_of_its_decoder_then_of_its_pictures_and_thread() {
 fn a_spot_asked_for_as_its_thread_ends_shows() {
     let time = Time::stepped(Instant::now());
     let path = fixture("clip.mp4");
-    let (_preview, previewing) = previewing_with(&path, 2.0, false, (IDLE, time.clone()));
+    let previewing = previewing_with(&path, 2.0, false, (IDLE, time.clone()));
     let gate = Arc::new(Gate::default());
     previewing.hold_its_end(&gate);
     exact(&previewing, 0.5);
     time.step(IDLE.pictures);
     gate.wait_reached(1);
     assert!(previewing.is_running(), "till it says it ended");
-    assert!(matches!(previewing.at(1.5), Previewed::Coming));
+    assert!(!is_settled(&previewing.at(1.5)), "none makes it now");
     gate.open();
-    // Not asked for again meanwhile, which would start one too.
-    until(|| match previewing.shown().last() {
-        Some((_, Previewed::Exact(exact))) => frame(exact) == 37,
-        _ => false,
+    // Heard as its windows are nudged, and not asked for again meanwhile,
+    // which would start one too.
+    until(|| {
+        previewing.hear();
+        match previewing.shown().last() {
+            Some((_, Previewed::Exact(exact))) => frame(exact) == 37,
+            _ => false,
+        }
     });
     assert!(previewing.is_running() && previewing.holds_decoder());
     assert_eq!(gate.reached(), 1, "the one started since goes on");
@@ -575,14 +681,14 @@ fn a_spot_asked_for_as_its_thread_ends_shows() {
 fn let_go_of_as_its_thread_ends_none_is_started_after_it() {
     let time = Time::stepped(Instant::now());
     let path = fixture("clip.mp4");
-    let (preview, previewing) = previewing_with(&path, 2.0, false, (IDLE, time.clone()));
+    let previewing = previewing_with(&path, 2.0, false, (IDLE, time.clone()));
     let gate = Arc::new(Gate::default());
     previewing.hold_its_end(&gate);
     exact(&previewing, 0.5);
     time.step(IDLE.pictures);
     gate.wait_reached(1);
-    assert!(matches!(previewing.at(1.5), Previewed::Coming));
-    drop(preview);
+    assert!(!is_settled(&previewing.at(1.5)), "none makes it now");
+    let previewing = previewing.let_go();
     gate.open();
     until(|| !previewing.is_running());
     assert!(!previewing.holds_decoder());
@@ -593,7 +699,7 @@ fn let_go_of_as_its_thread_ends_none_is_started_after_it() {
 /// a thread and a decoder again.
 #[test]
 fn a_panic_over_a_spot_shows_nothing_for_it_alone() {
-    let (_preview, previewing) = previewing("clip.mp4", 2.0, false);
+    let previewing = previewing("clip.mp4", 2.0, false);
     previewing.panic_once();
     let shown = settled(&previewing, 0.5);
     assert!(matches!(shown, Previewed::Nothing), "{shown:?}");
@@ -605,10 +711,11 @@ fn a_panic_over_a_spot_shows_nothing_for_it_alone() {
 /// let go of all the same, and is said to be.
 #[test]
 fn a_stream_with_nothing_to_decode_leaves_no_decoder_open() {
-    let (preview, previewing) = previewing("clip.mp4", 2.0, false);
+    let mut previewing = previewing("clip.mp4", 2.0, false);
     exact(&previewing, 0.5);
     assert!(previewing.holds_decoder());
-    let none = preview.of(9, 0, 0.0, Some(2.0));
+    previewing.of.stream = 9;
+    let none = previewing;
     let shown = settled(&none, 0.5);
     assert!(matches!(shown, Previewed::Nothing), "{shown:?}");
     assert!(!none.holds_decoder());
@@ -616,14 +723,12 @@ fn a_stream_with_nothing_to_decode_leaves_no_decoder_open() {
 
 #[test]
 fn let_go_of_it_stops_and_lets_go_of_its_decoder() {
-    let (preview, previewing) = previewing("clip-one-key.mp4", 6.0, false);
+    let previewing = previewing("clip-one-key.mp4", 6.0, false);
     exact(&previewing, 1.0);
     // While decoding, too.
     previewing.at(5.9);
-    drop(preview);
+    let previewing = previewing.let_go();
     until(|| !previewing.is_running() && !previewing.holds_decoder());
-    assert!(matches!(previewing.at(3.0), Previewed::Nothing));
-    assert!(!previewing.is_running(), "nor started again");
 }
 
 /// A cache open for the pick 7 of `clip.mp4`'s video, keeping a picture
@@ -652,19 +757,19 @@ fn keeping_one() -> Arc<FrameCache> {
     cache
 }
 
-/// Previews of `clip.mp4` looking in `cache` first, as the player's pick 7
-/// of its video, letting go of what they hold after `idle` of `time`.
-fn previewing_kept(cache: Arc<FrameCache>, (idle, time): (Idle, Time)) -> (Preview, Previewing) {
+/// Previews of `clip.mp4` looking in `cache` first, as the player's pick
+/// `pick` of its video, letting go of what they hold as `idling` says.
+fn previewing_kept(cache: Arc<FrameCache>, pick: u64, idling: (Idle, Time)) -> Previewing {
     let source = Source::File(fixture("clip.mp4"));
     let place = Arc::new(Place::of_its_own(cache));
-    let preview = Preview::idling(source, options(false), idle, time, Some(place));
-    let previewing = preview.of(0, 7, 0.0, Some(2.0));
-    (preview, previewing)
+    let nudge = Nudge::default();
+    let preview = Preview::idling(source, options(false), idling, Some(place), nudge);
+    Previewing::of(preview, 0, pick, 2.0)
 }
 
 #[test]
 fn a_frame_the_cache_keeps_shows_scaled_down_without_decoding_one() {
-    let (_preview, previewing) = previewing_kept(keeping_one(), (IDLE, Time::System));
+    let previewing = previewing_kept(keeping_one(), 7, (IDLE, Time::System));
     let thumbnail = exact(&previewing, 0.5);
     assert_eq!(frame(&thumbnail), 12);
     assert_eq!(size(&thumbnail.image), (384, 192), "within its long side");
@@ -674,12 +779,11 @@ fn a_frame_the_cache_keeps_shows_scaled_down_without_decoding_one() {
 
 #[test]
 fn where_the_cache_keeps_none_it_decodes_its_own() {
-    let (_preview, previewing) = previewing_kept(keeping_one(), (IDLE, Time::System));
+    let previewing = previewing_kept(keeping_one(), 7, (IDLE, Time::System));
     assert_eq!(frame(&exact(&previewing, 1.5)), 37);
     assert_eq!((previewing.cached(), previewing.starts()), (0, 1));
     // Nor another pick's, the track picked again.
-    let (preview, _) = previewing_kept(keeping_one(), (IDLE, Time::System));
-    let another = preview.of(0, 8, 0.0, Some(2.0));
+    let another = previewing_kept(keeping_one(), 8, (IDLE, Time::System));
     assert_eq!(frame(&exact(&another, 0.5)), 12);
     assert_eq!((another.cached(), another.starts()), (0, 1));
 }
@@ -691,25 +795,76 @@ fn looking_in_the_cache_it_keeps_its_pictures_till_let_go_of() {
         pictures: Duration::from_millis(300),
     };
     let time = Time::stepped(Instant::now());
-    let (preview, previewing) = previewing_kept(keeping_one(), (idle, time.clone()));
+    let previewing = previewing_kept(keeping_one(), 7, (idle, time.clone()));
     exact(&previewing, 0.5);
     exact(&previewing, 1.5);
     time.step(idle.pictures);
     until(|| !previewing.is_running() && !previewing.holds_decoder());
     assert_eq!(previewing.kept(), 3, "kept past its idle");
     assert!(matches!(previewing.at(1.5), Previewed::Exact(_)), "at once");
-    drop(preview);
-    assert!(
-        matches!(previewing.at(1.5), Previewed::Nothing),
-        "let go of"
-    );
 }
 
 /// A path with a zero in it, which no file has, nor can a thread's name.
 #[test]
 fn a_path_with_a_zero_in_it_has_nothing_to_preview() {
     let path = Path::new("/media/clip\0.mp4");
-    let (_preview, previewing) = previewing_with(path, 1.0, false, (IDLE, Time::System));
+    let previewing = previewing_with(path, 1.0, false, (IDLE, Time::System));
     let shown = settled(&previewing, 0.5);
     assert!(matches!(shown, Previewed::Nothing), "{shown:?}");
+}
+
+/// Its windows are nudged as its thread lets go of its decoder, and as it
+/// ends, so that a player that's paused hears of it, and lets go of its
+/// pictures, with nothing asked for.
+#[test]
+fn a_nudge_says_that_its_thread_let_go_of_something() {
+    let time = Time::stepped(Instant::now());
+    let nudge = Nudge::default();
+    let source = Source::File(fixture("clip.mp4"));
+    let idling = (IDLE, time.clone());
+    let preview = Preview::idling(source, options(false), idling, None, nudge.clone());
+    let previewing = Previewing::of(preview, 0, 0, 2.0);
+    exact(&previewing, 0.5);
+    let activity = || {
+        let preview = previewing.preview.borrow();
+        (preview.orders.is_some(), preview.open)
+    };
+    assert_eq!(activity(), (true, true));
+    for (idle, left) in [
+        (IDLE.decoder, (true, false)),
+        (IDLE.pictures, (false, false)),
+    ] {
+        let mut nudged = nudge.listen();
+        time.step(idle);
+        until(|| (&mut nudged).now_or_never().is_some());
+        assert!(previewing.preview.borrow_mut().hear());
+        assert_eq!(activity(), left);
+    }
+    assert_eq!(previewing.kept(), 0);
+}
+
+/// A picture made that the spot was asked for without counts as kept all the
+/// same, and once: none is made further off than it.
+#[test]
+fn a_picture_on_its_way_counts_as_one_kept() {
+    let mut by_hand = ByHand::new("clip-one-key.mp4", 6.0, false);
+    let asked = by_hand.asked(3.0);
+    let line = &mut by_hand.previewer.line;
+    assert!(!line.has_no_further(asked, 0.0), "none is kept");
+    let near = Previewed::Near(picture(2, 2, 2.0));
+    line.show(asked.number, near, Some((0, 0.04)));
+    assert!(line.has_no_further(asked, 0.0) && !line.has_no_further(asked, 2.5));
+    let of_another = Asked {
+        ask: Ask {
+            stream: 1,
+            ..asked.ask
+        },
+        ..asked
+    };
+    assert!(!line.has_no_further(of_another, 0.0), "of another stream");
+    // Taken in as it's asked for again, it's the nearest of those kept.
+    let asked = by_hand.asked(3.0);
+    assert_eq!((asked.nearest, asked.taken), (Some(2.0), 1));
+    let line = &by_hand.previewer.line;
+    assert!(line.under_way.is_empty() && line.has_no_further(asked, 0.0));
 }

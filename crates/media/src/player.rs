@@ -23,8 +23,8 @@ use super::certificates::Certificates;
 use super::clock::Time;
 use super::contents::Contents;
 use super::decoder::{
-    self, Around, Command, DecodeOptions, FIRST_SERIAL, MediaInfo, Partway, Prefetch, Preview,
-    Previewing, SeekMode, Shared, VideoFrame,
+    self, Around, Ask, Command, DecodeOptions, FIRST_SERIAL, MediaInfo, Partway, Prefetch, Preview,
+    Previewed, SeekMode, Shared, VideoFrame,
 };
 use super::filtering::SharedFilters;
 use super::fitting::Speed;
@@ -103,7 +103,7 @@ pub struct PlayerOptions {
     /// Whether the player decodes the frames around the playhead in advance
     /// while it is paused. This has no effect for streams.
     pub prefetch: bool,
-    /// Whether [`Player::previews`] offers pictures for positions on the seek
+    /// Whether [`Player::preview_at`] offers pictures for positions on the seek
     /// bar. This has no effect for streams.
     pub previews: bool,
     /// The clock of the player and its decoder.
@@ -463,6 +463,7 @@ impl Player {
                 decoding.clone(),
                 options.time.clone(),
                 previews_from(&shared),
+                options.nudge.clone(),
             )
         });
         let on_screen = Arc::new(Mutex::new(OnScreen::default()));
@@ -511,12 +512,14 @@ impl Player {
     }
 
     /// Takes in what the decoder threads found out about the source since the
-    /// last call. Returns `true` if they found out something.
+    /// last call, and what the thread for previews did. Returns `true` if there
+    /// was something.
     ///
     /// [`tick`](Self::tick) does this too, but does not say whether there was
     /// something. The decoder threads send a [`Nudge`] each time.
     pub fn hear(&mut self) -> bool {
-        self.contents.hear(self.shared.clock().now())
+        let previewed = self.preview.as_mut().is_some_and(Preview::hear);
+        self.contents.hear(self.shared.clock().now()) || previewed
     }
 
     /// Look which subtitles show now.
@@ -547,17 +550,39 @@ impl Player {
         self.contents.subtitles_settled()
     }
 
-    /// Returns the pictures for positions on the seek bar, for the video track
-    /// that plays.
+    /// Returns `true` if there are pictures for positions on the seek bar.
     ///
-    /// Returns `None` for a stream, for a file without video, while previews
+    /// Returns `false` for a stream, for a file without video, while previews
     /// are off, and while the contents are not known.
-    pub fn previews(&self) -> Option<Previewing> {
-        let preview = self.preview.as_ref()?;
+    pub fn has_previews(&self) -> bool {
+        self.preview.is_some() && self.ask_at(0.0).is_some()
+    }
+
+    /// Requests the picture of the video track that plays at the media time
+    /// `time`, in seconds, and returns what is available now.
+    ///
+    /// The request replaces the one before. Call this again with the same time
+    /// until the result is [`Previewed::Exact`] or [`Previewed::Nothing`]. If
+    /// there are no [previews](Self::has_previews), the result is
+    /// [`Previewed::Nothing`].
+    pub fn preview_at(&mut self, time: f64) -> Previewed {
+        match (self.ask_at(time), &mut self.preview) {
+            (Some(ask), Some(preview)) => preview.at(ask),
+            _ => Previewed::Nothing,
+        }
+    }
+
+    /// What its previews are asked for the frame at `time`: none while it
+    /// isn't known to have video.
+    fn ask_at(&self, time: f64) -> Option<Ask> {
         let info = self.info().filter(|info| info.has_video)?;
-        let stream = info.selected(TrackKind::Video)?;
-        let pick = self.contents.pick_number(TrackKind::Video);
-        Some(preview.of(stream, pick, self.shared.start_offset()?, self.duration()))
+        Some(Ask {
+            time,
+            stream: info.selected(TrackKind::Video)?,
+            pick: self.contents.pick_number(TrackKind::Video),
+            start: self.shared.start_offset()?,
+            end: self.duration(),
+        })
     }
 
     /// Returns `true` if the source has video. Returns `false` while the
@@ -1369,6 +1394,7 @@ impl Player {
                 self.decoding.clone(),
                 time,
                 previews_from(&self.shared),
+                self.nudge.clone(),
             ));
         }
     }

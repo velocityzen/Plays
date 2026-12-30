@@ -25,6 +25,7 @@ use super::recap::Recap;
 use super::sync::Delays;
 use crate::cast::{Changes, Device, Phase, Request};
 use crate::time::Seconds;
+use media::decoder::Previewed;
 use media::fitting::Speed;
 use media::loudness::Measured;
 use media::player::Tick;
@@ -818,6 +819,12 @@ impl Playback {
         self.player.set_previews(on);
     }
 
+    /// Requests the picture of the local file at the media time `time`, in
+    /// seconds, and returns what is available now.
+    pub fn preview_at(&mut self, time: f64) -> Previewed {
+        self.player.preview_at(time)
+    }
+
     /// Adds the tracks of another file, and plays the first track of `kind`.
     ///
     /// A cast device plays the sound of the media itself, not the sound of an
@@ -1304,6 +1311,15 @@ impl Block {
     /// (`seek_preview`).
     pub fn set_previews(&mut self, on: bool) {
         self.playback.set_previews(on);
+    }
+
+    /// Requests the picture of the file at the media time `time`, in seconds,
+    /// and returns what is available now.
+    ///
+    /// Call this again with the same time until the result is
+    /// [`Previewed::Exact`] or [`Previewed::Nothing`].
+    pub fn preview_at(&mut self, time: f64) -> Previewed {
+        self.playback.preview_at(time)
     }
 
     /// Plays another track, here and on the cast device. `None` turns the

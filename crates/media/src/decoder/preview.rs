@@ -3,7 +3,8 @@
 //!
 //! A separate thread opens the file again and decodes it with its own decoder.
 //! It works on the latest requested position. If the keyframe is far before the
-//! position, the picture of the keyframe shows first.
+//! position, the picture of the keyframe shows first. The player owns the
+//! pictures: the thread sends each one that it makes.
 //!
 //! A pointer that moves asks for another position every few milliseconds,
 //! before the frame at the last one is ready. Pictures are therefore also made
@@ -22,14 +23,14 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, bail};
 use ffmpeg::format::context::Input;
 use ffmpeg_next as ffmpeg;
 use gpui::RenderImage;
-use parking_lot::{Condvar, Mutex};
-use threads::{Ended, Runs};
+use threads::Ended;
 
 use super::convert_pixels;
 use super::demux::{next_packet_of, packet_time};
@@ -40,6 +41,7 @@ use super::{DecodeOptions, Session, Shared, StreamInfo, VideoFrame, open_input};
 use crate::clock::{Time, Wake};
 use crate::filtering::SharedFilters;
 use crate::frame_cache::Place;
+use crate::nudge::Nudge;
 use crate::picture::{Look, Picture, Tone};
 use crate::source::Source;
 use crate::still;
@@ -107,18 +109,24 @@ pub enum Previewed {
 /// The previews of a player. The thread stops when this value is dropped.
 pub struct Preview {
     control: Arc<Control>,
+    /// The spot asked for last.
+    spot: Option<Spot>,
+    /// How many spots were asked for.
+    changes: u64,
+    kept: Kept,
+    /// How many pictures its threads made that it took in.
+    taken: u64,
+    /// To the thread that runs, if one does.
+    orders: Option<Arc<Orders>>,
+    /// Whether that thread's decoder is open.
+    open: bool,
+    /// What its threads tell it by, one after another.
+    tells: Sender<Told>,
+    told: Receiver<Told>,
 }
 
-/// The previews of one video stream. Create it with [`Preview::of`].
-#[derive(Clone)]
-pub struct Previewing {
-    control: Arc<Control>,
-    stream: usize,
-    pick: u64,
-    start: f64,
-    end: Option<f64>,
-}
-
+/// What a preview and its thread both go by, which doesn't change but for
+/// `stop`.
 struct Control {
     source: Source,
     options: DecodeOptions,
@@ -127,23 +135,30 @@ struct Control {
     time: Time,
     /// Where the file's players keep their frames, looked in first.
     cache: Option<Arc<Place>>,
-    state: Mutex<State>,
-    changed: Condvar,
+    /// Nudged as the thread lets go of something, for the player to hear
+    /// of it while nothing's asked.
+    nudge: Nudge,
     stop: AtomicBool,
     /// What a test slows in it and counts.
     hooks: PreviewHooked,
 }
 
-/// A spot asked for: `time`, in the video stream `stream`, the player's
+impl Control {
+    fn stopped(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+}
+
+/// A spot to ask for: `time`, in the video stream `stream`, the player's
 /// pick `pick` of it, of media that `start`s there on its streams'
-/// timeline and `end`s, if that's known.
+/// timeline and `end`s, if that's known. All in seconds.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Ask {
-    time: f64,
-    stream: usize,
-    pick: u64,
-    start: f64,
-    end: Option<f64>,
+pub(crate) struct Ask {
+    pub time: f64,
+    pub stream: usize,
+    pub pick: u64,
+    pub start: f64,
+    pub end: Option<f64>,
 }
 
 impl Ask {
@@ -153,37 +168,191 @@ impl Ask {
     }
 }
 
-struct State {
-    asked: Option<Ask>,
-    /// Counts each spot asked for.
-    changes: u64,
-    /// When a spot was last asked for, the same or another.
-    last: Instant,
-    /// What shows for the spot asked for, at its count.
-    result: Option<(u64, Previewed)>,
-    kept: Kept,
-    /// Whether its thread runs.
-    runs: Runs,
-    /// Whether its thread's decoder is open.
-    open: bool,
+/// The spot asked for.
+struct Spot {
+    ask: Ask,
+    /// Which of those asked for it is, from 1.
+    number: u64,
+    /// What its thread made for it, or what was kept.
+    shows: Option<Previewed>,
 }
 
-impl State {
-    /// Whether what shows for the spot asked for is settled.
-    fn answered(&self) -> bool {
-        matches!(
-            &self.result,
-            Some((at, Previewed::Exact(_) | Previewed::Nothing)) if *at == self.changes
-        )
+impl Spot {
+    /// Whether what shows for it is settled.
+    fn is_settled(&self) -> bool {
+        matches!(self.shows, Some(Previewed::Exact(_) | Previewed::Nothing))
+    }
+}
+
+/// What the previewing thread is told.
+enum Order {
+    Show(Asked),
+    /// Its time moved on, as a test has it: it looks at it again.
+    Look,
+}
+
+/// Tells the previewing thread, which stops once this is let go of.
+struct Orders(Sender<Order>);
+
+impl Wake for Orders {
+    /// Have the thread look again at how long nothing's been asked.
+    fn wake(&self) {
+        let _ = self.0.send(Order::Look);
+    }
+}
+
+/// A spot as its thread is asked for it, each time it is, the same or
+/// another.
+#[derive(Clone, Copy)]
+struct Asked {
+    ask: Ask,
+    /// The spot's number.
+    number: u64,
+    /// When it was asked for.
+    at: Instant,
+    /// Whether what shows for it is settled: it's told so to know that it's
+    /// still asked for things.
+    settled: bool,
+    /// The time of the nearest picture kept, of the first `taken` that were
+    /// made.
+    nearest: Option<f64>,
+    taken: u64,
+}
+
+/// What the previewing thread tells.
+enum Told {
+    /// Its decoder is open, or no more.
+    Open(bool),
+    /// `previewed` shows for the spot `number`, if it's still the one asked
+    /// for. A frame's picture is kept either way, as `made` says, to show
+    /// near where the pointer is by now.
+    Shows {
+        number: u64,
+        previewed: Previewed,
+        made: Option<Made>,
+    },
+    /// The nearest picture kept shows for the spot `number` till its own is
+    /// made, however far off, as it's no further off than the spot's
+    /// keyframe, at `key`.
+    StandsIn { number: u64, key: f64 },
+    /// It's over, and its decoder closed.
+    Ended(Ended<Over>),
+}
+
+/// How a picture was made: of a frame `duration` long of the video stream
+/// `stream`, with `tone`.
+#[derive(Clone, Copy)]
+struct Made {
+    stream: usize,
+    tone: Tone,
+    duration: f64,
+}
+
+/// Why the previewing thread is over.
+enum Over {
+    /// It was let go of.
+    Stopped,
+    /// Nothing was asked for a while, after the spot `last`.
+    Idle { last: u64 },
+}
+
+impl Preview {
+    /// Creates the previews for `source`. The thread starts with the first
+    /// request.
+    ///
+    /// `options` says how to decode, and `time` measures how long nothing was
+    /// requested. If `cache` is given, the previews first look for a frame in
+    /// the frame cache of the file. The thread sends a signal to `nudge` when
+    /// there is something to [`hear`](Self::hear) without a request.
+    pub(crate) fn new(
+        source: Source,
+        options: DecodeOptions,
+        time: Time,
+        cache: Option<Arc<Place>>,
+        nudge: Nudge,
+    ) -> Self {
+        Self::idling(source, options, (IDLE, time), cache, nudge)
     }
 
-    /// What shows now for the spot asked for, `ask`, with `tone`: till
-    /// that's settled, the nearest picture kept.
-    fn showing(&self, ask: Ask, tone: Tone) -> Previewed {
-        let own = (self.result.as_ref())
-            .filter(|(at, _)| *at == self.changes)
-            .map(|(_, previewed)| previewed);
-        let keyframe = match own {
+    /// As `new`, letting go of what it holds after `idle` of `time`.
+    fn idling(
+        source: Source,
+        options: DecodeOptions,
+        (idle, time): (Idle, Time),
+        cache: Option<Arc<Place>>,
+        nudge: Nudge,
+    ) -> Self {
+        let (tells, told) = mpsc::channel();
+        let control = Arc::new(Control {
+            source,
+            // Small, they show no more for being filtered.
+            options: DecodeOptions {
+                filters: SharedFilters::default(),
+                ..options
+            },
+            idle,
+            time,
+            cache,
+            nudge,
+            stop: AtomicBool::new(false),
+            hooks: PreviewHooked::default(),
+        });
+        Self {
+            control,
+            spot: None,
+            changes: 0,
+            kept: Kept::default(),
+            taken: 0,
+            orders: None,
+            open: false,
+            tells,
+            told,
+        }
+    }
+
+    /// Asks for the picture of the spot `ask`, and returns what is available
+    /// now.
+    ///
+    /// The request replaces the one before. Call this again with the same spot
+    /// until the result is [`Previewed::Exact`] or [`Previewed::Nothing`].
+    pub(crate) fn at(&mut self, ask: Ask) -> Previewed {
+        self.hear();
+        let tone = self.control.options.tone.get();
+        if (self.spot.as_ref()).is_none_or(|spot| spot.ask != ask) {
+            self.changes += 1;
+            let kept = self.kept.find(ask.stream, tone, ask.time);
+            self.spot = Some(Spot {
+                ask,
+                number: self.changes,
+                shows: kept.map(Previewed::Exact),
+            });
+        }
+        self.order();
+        (self.spot.as_ref()).map_or(Previewed::Nothing, |spot| self.showing(spot, tone))
+    }
+
+    /// Takes in what the thread made and did since the last call. Returns
+    /// `true` if there was something.
+    pub(crate) fn hear(&mut self) -> bool {
+        let mut heard = false;
+        while let Ok(told) = self.told.try_recv() {
+            self.take(told);
+            heard = true;
+        }
+        heard
+    }
+
+    /// Returns whether the thread runs, and whether its decoder is open.
+    #[cfg(debug_assertions)]
+    pub(crate) fn activity(&self) -> (bool, bool) {
+        (self.orders.is_some(), self.open)
+    }
+
+    /// What shows now for `spot`, with `tone`: till that's settled, the
+    /// nearest picture kept.
+    fn showing(&self, spot: &Spot, tone: Tone) -> Previewed {
+        let ask = spot.ask;
+        let keyframe = match &spot.shows {
             Some(settled @ (Previewed::Exact(_) | Previewed::Nothing)) => return settled.clone(),
             Some(Previewed::Near(keyframe)) => Some(keyframe),
             Some(Previewed::Coming | Previewed::Far(_)) | None => None,
@@ -198,230 +367,252 @@ impl State {
             (Some(nearest), _) => Previewed::Near(nearest),
         }
     }
-}
 
-impl Wake for Control {
-    /// Have its thread look again at how long nothing's been asked.
-    fn wake(&self) {
-        let _state = self.state.lock();
-        self.changed.notify_all();
-    }
-}
-
-impl Preview {
-    /// Creates the previews for `source`. The thread starts with the first
-    /// request.
-    ///
-    /// `options` says how to decode, and `time` measures how long nothing was
-    /// requested. If `cache` is
-    /// given, the previews first look for a frame in the frame cache of the
-    /// file.
-    pub fn new(
-        source: Source,
-        options: DecodeOptions,
-        time: Time,
-        cache: Option<Arc<Place>>,
-    ) -> Self {
-        Self::idling(source, options, IDLE, time, cache)
-    }
-
-    /// As `new`, letting go of what it holds after `idle`.
-    fn idling(
-        source: Source,
-        options: DecodeOptions,
-        idle: Idle,
-        time: Time,
-        cache: Option<Arc<Place>>,
-    ) -> Self {
-        let last = time.now();
-        let control = Arc::new(Control {
-            source,
-            // Small, they show no more for being filtered.
-            options: DecodeOptions {
-                filters: SharedFilters::default(),
-                ..options
-            },
-            idle,
-            time,
-            cache,
-            state: Mutex::new(State {
-                asked: None,
-                changes: 0,
-                last,
-                result: None,
-                kept: Kept::default(),
-                runs: Runs::default(),
-                open: false,
-            }),
-            changed: Condvar::new(),
-            stop: AtomicBool::new(false),
-            hooks: PreviewHooked::default(),
-        });
-        let waiting: Arc<dyn Wake> = control.clone();
-        control.time.register_wake(Arc::downgrade(&waiting));
-        Self { control }
-    }
-
-    /// Returns the previews of the video stream `stream`.
-    ///
-    /// `pick` is the number of the video track selection of the player.
-    /// `start` is the time in the timestamps of the file where the media
-    /// starts. `end` is the media time of the end, if it is known. Both are in
-    /// seconds.
-    pub fn of(&self, stream: usize, pick: u64, start: f64, end: Option<f64>) -> Previewing {
-        Previewing {
-            control: self.control.clone(),
-            stream,
-            pick,
-            start,
-            end,
+    /// Ask the thread for the spot, one started for it if none runs and it
+    /// isn't settled.
+    fn order(&mut self) {
+        let Some(spot) = &self.spot else {
+            return;
+        };
+        let ask = spot.ask;
+        let tone = self.control.options.tone.get();
+        let asked = Asked {
+            ask,
+            number: spot.number,
+            at: self.control.time.now(),
+            settled: spot.is_settled(),
+            nearest: (self.kept.nearest(ask.stream, tone, ask.time)).map(|near| near.time),
+            taken: self.taken,
+        };
+        match &self.orders {
+            // One that just ended doesn't take it: it's asked for again once
+            // that's heard (`ended`).
+            Some(orders) => drop(orders.0.send(Order::Show(asked))),
+            None if !asked.settled => self.start(asked),
+            None => {}
         }
     }
 
-    /// Returns whether the thread runs, and whether its decoder is open.
-    #[cfg(debug_assertions)]
-    pub fn activity(&self) -> (bool, bool) {
-        let state = self.control.state.lock();
-        (state.runs.any(), state.open)
+    /// Start its thread, for the spot `asked` for: nothing shows for it if
+    /// the thread doesn't start.
+    fn start(&mut self, asked: Asked) {
+        let (orders, receiver) = mpsc::channel();
+        let orders = Arc::new(Orders(orders));
+        let waiting: Arc<dyn Wake> = orders.clone();
+        (self.control.time).register_wake(Arc::downgrade(&waiting));
+        let line = Line {
+            control: self.control.clone(),
+            orders: receiver,
+            tells: self.tells.clone(),
+            asked,
+            settled: None,
+            made: asked.taken,
+            under_way: VecDeque::new(),
+        };
+        let name = ::decoders::thread_name("preview", &self.control.source.name());
+        let (control, tells) = (self.control.clone(), self.tells.clone());
+        let ended = move |ended| {
+            control.hooks.ending();
+            let _ = tells.send(Told::Ended(ended));
+            control.hooks.runs(false);
+            control.nudge.nudge();
+            changed();
+        };
+        self.control.hooks.runs(true);
+        match threads::start(name, move || Previewer::new(line).run(), ended) {
+            Ok(_) => self.orders = Some(orders),
+            Err(err) => {
+                log::warn!("couldn't start previewing: {err}");
+                self.control.hooks.runs(false);
+                self.settle_with_nothing();
+            }
+        }
+    }
+
+    /// Nothing shows for the spot asked for.
+    fn settle_with_nothing(&mut self) {
+        if let Some(spot) = &mut self.spot {
+            spot.shows = Some(Previewed::Nothing);
+        }
+    }
+
+    fn take(&mut self, told: Told) {
+        match told {
+            Told::Open(open) => self.open = open,
+            Told::Shows {
+                number,
+                previewed,
+                made,
+            } => {
+                if let (Previewed::Exact(picture) | Previewed::Near(picture), Some(made)) =
+                    (&previewed, made)
+                {
+                    self.kept.keep(made, picture.clone());
+                    self.taken += 1;
+                }
+                if let Some(spot) = (self.spot.as_mut()).filter(|spot| spot.number == number) {
+                    self.control.hooks.shown(number, &previewed);
+                    spot.shows = Some(previewed);
+                }
+            }
+            Told::StandsIn { number, key } => {
+                let tone = self.control.options.tone.get();
+                if let Some(spot) = (self.spot.as_mut()).filter(|spot| spot.number == number) {
+                    let Ask { stream, time, .. } = spot.ask;
+                    let nearest = self.kept.no_further(stream, tone, time, key);
+                    spot.shows = nearest.cloned().map(Previewed::Near);
+                }
+            }
+            Told::Ended(ended) => self.ended(ended),
+        }
+    }
+
+    /// Its thread is over. Another is started for a spot asked for since it
+    /// last looked for one; nothing shows for one it panicked over.
+    fn ended(&mut self, ended: Ended<Over>) {
+        self.orders = None;
+        self.open = false;
+        match ended.how() {
+            Err(said) => {
+                let name = self.control.source.name();
+                log::error!("{name}: previewing stopped: {said}");
+                self.settle_with_nothing();
+            }
+            Ok(Over::Idle { last }) => {
+                // Kept till it's let go of where it looks in the cache: the
+                // file's pictures, while it's open.
+                if self.control.cache.is_none() {
+                    self.kept.clear();
+                }
+                self.spot.take_if(|spot| spot.number == last);
+            }
+            Ok(Over::Stopped) => {}
+        }
+        self.order();
     }
 }
 
 impl Drop for Preview {
+    /// Its thread stops: it's told no more, too.
     fn drop(&mut self) {
         self.control.stop.store(true, Ordering::Relaxed);
-        let _state = self.control.state.lock();
-        self.control.changed.notify_all();
     }
 }
 
-impl Previewing {
-    /// Requests the picture for the media time `time`, and returns what is
-    /// available now.
-    ///
-    /// The request replaces the one before. Call this again with the same time
-    /// until the result is [`Previewed::Exact`] or [`Previewed::Nothing`].
-    pub fn at(&self, time: f64) -> Previewed {
-        let control = &self.control;
-        if control.stopped() {
-            return Previewed::Nothing;
-        }
-        let ask = Ask {
-            time,
-            stream: self.stream,
-            pick: self.pick,
-            start: self.start,
-            end: self.end,
-        };
-        let now = control.time.now();
-        let tone = control.options.tone.get();
-        let mut state = control.state.lock();
-        state.last = now;
-        if state.asked != Some(ask) {
-            state.asked = Some(ask);
-            state.changes += 1;
-            let changes = state.changes;
-            state.result = (state.kept.find(ask.stream, tone, time))
-                .map(|kept| (changes, Previewed::Exact(kept)));
-            control.changed.notify_all();
-        }
-        if !state.runs.any() && !state.answered() {
-            control.start(&mut state);
-        }
-        state.showing(ask, tone)
-    }
+/// What the previewing thread is asked for, and tells.
+struct Line {
+    control: Arc<Control>,
+    orders: Receiver<Order>,
+    tells: Sender<Told>,
+    /// The spot asked for last.
+    asked: Asked,
+    /// The number of the spot it settled last.
+    settled: Option<u64>,
+    /// How many pictures were made, by the threads before it too.
+    made: u64,
+    /// Those that the spot was asked for without: their numbers, and how
+    /// and at which time they were made, the oldest first.
+    under_way: VecDeque<(u64, Made, f64)>,
 }
 
-impl Control {
-    fn stopped(&self) -> bool {
-        self.stop.load(Ordering::Relaxed)
-    }
+/// What there is instead of the spot worked on.
+enum Instead {
+    Stopped,
+    /// Another spot.
+    Of(Asked),
+}
 
-    /// Start its thread, for the spot asked for: nothing shows for it if
-    /// the thread doesn't start.
-    fn start(self: &Arc<Self>, state: &mut State) {
-        let (control, after) = (self.clone(), self.clone());
-        let name = ::decoders::thread_name("preview", &self.source.name());
-        let work = move || {
-            Previewer::new(control).run();
+impl Line {
+    fn take(&mut self, order: Order) {
+        let Order::Show(asked) = order else {
+            return;
         };
-        if let Err(err) = (state.runs).start(name, work, move |ended| after.ended(ended)) {
-            log::warn!("couldn't start previewing: {err}");
-            state.result = Some((state.changes, Previewed::Nothing));
+        self.asked = asked;
+        while (self.under_way.front()).is_some_and(|(number, ..)| *number <= asked.taken) {
+            self.under_way.pop_front();
         }
     }
 
-    /// Its thread is over, and its decoder closed. Another is started for
-    /// a spot asked for since it last looked for one; nothing shows for
-    /// one it panicked over.
-    fn ended(self: &Arc<Self>, ended: Ended<()>) {
-        self.hooks.ending();
-        let mut state = self.state.lock();
-        state.runs.end(&ended);
-        state.open = false;
-        if let Err(said) = ended.how() {
-            log::error!("{}: previewing stopped: {said}", self.source.name());
-            state.result = Some((state.changes, Previewed::Nothing));
-        } else if !self.stopped() && state.asked.is_some() && !state.answered() {
-            self.start(&mut state);
+    /// Take in what it was asked for by now.
+    fn hear(&mut self) {
+        while let Ok(order) = self.orders.try_recv() {
+            self.take(order);
         }
-        drop(state);
+    }
+
+    /// Wait until it's asked for something, for at most `most`.
+    fn wait(&mut self, most: Duration) {
+        if let Ok(order) = self.orders.recv_timeout(most) {
+            self.take(order);
+        }
+    }
+
+    /// The spot asked for, if it's to be worked on.
+    fn unsettled(&self) -> Option<Asked> {
+        let settled = self.asked.settled || self.settled == Some(self.asked.number);
+        (!settled).then_some(self.asked)
+    }
+
+    /// What's asked for now, if it isn't the spot `number`.
+    fn changed(&mut self, number: u64) -> Option<Instead> {
+        if self.control.stopped() {
+            return Some(Instead::Stopped);
+        }
+        self.hear();
+        (self.asked.number != number).then_some(Instead::Of(self.asked))
+    }
+
+    /// Whether a picture is kept that is no further from the spot `asked`
+    /// than one of the frame at `time` would be.
+    fn has_no_further(&self, asked: Asked, time: f64) -> bool {
+        let Ask { stream, .. } = asked.ask;
+        let tone = self.control.options.tone.get();
+        let made = (self.under_way.iter())
+            .filter(|(_, made, _)| made.stream == stream && made.tone == tone)
+            .map(|(.., at)| *at);
+        let off = |at: f64| (at - asked.ask.time).abs();
+        (asked.nearest.into_iter().chain(made)).any(|at| off(at) <= off(time))
+    }
+
+    fn tell(&self, told: Told) {
+        let _ = self.tells.send(told);
         changed();
     }
 
-    /// The spot asked for now, if it's another than the one counted
-    /// `changes`, with its count; or none, stopped.
-    fn changed(&self, changes: u64) -> Option<Option<(Ask, u64)>> {
-        if self.stopped() {
-            return Some(None);
+    /// Have the nearest picture kept show for the spot `asked`, till its own
+    /// is made: whether it does, being no further off than the spot's
+    /// keyframe, at `key`.
+    fn stands_in(&self, asked: Asked, key: f64) -> bool {
+        let stands_in = self.has_no_further(asked, key);
+        if stands_in {
+            let number = asked.number;
+            self.tell(Told::StandsIn { number, key });
         }
-        let state = self.state.lock();
-        (state.changes != changes).then(|| state.asked.map(|ask| (ask, state.changes)))
+        stands_in
     }
 
-    /// Whether a picture of the frame at `time` would be nearer to the spot
-    /// `ask` than those kept.
-    fn lacks(&self, ask: Ask, time: f64) -> bool {
-        let tone = self.options.tone.get();
-        let state = self.state.lock();
-        (state.kept.no_further(ask.stream, tone, ask.time, time)).is_none()
-    }
-
-    /// Have the nearest picture kept show for the spot `ask`, counted
-    /// `changes`, till its own is made, however far off: whether it does,
-    /// being no further off than the spot's keyframe, at `key`.
-    fn stands_in(&self, ask: Ask, changes: u64, key: f64) -> bool {
-        let tone = self.options.tone.get();
-        let mut state = self.state.lock();
-        let nearest = state.kept.no_further(ask.stream, tone, ask.time, key);
-        let Some(nearest) = nearest.cloned() else {
-            return false;
-        };
-        if state.changes == changes {
-            state.result = Some((changes, Previewed::Near(nearest)));
-        }
-        changed();
-        true
-    }
-
-    /// Show `previewed` for the spot counted `changes`, if it's still the
-    /// one asked for. A frame's picture is kept either way, as made for
-    /// video stream `stream`, a frame `duration` long, to show near where
-    /// the pointer is by now.
-    fn show(&self, changes: u64, previewed: Previewed, kept: Option<(usize, f64)>) {
-        let tone = self.options.tone.get();
-        let mut state = self.state.lock();
-        if let (
-            Previewed::Exact(thumbnail) | Previewed::Near(thumbnail),
-            Some((stream, duration)),
-        ) = (&previewed, kept)
+    /// Show `previewed` for the spot `number`: a frame's picture, made of a
+    /// `frame` of a video stream, its number and how long it is, is kept.
+    fn show(&mut self, number: u64, previewed: Previewed, frame: Option<(usize, f64)>) {
+        let made = frame.map(|(stream, duration)| Made {
+            stream,
+            tone: self.control.options.tone.get(),
+            duration,
+        });
+        if let (Previewed::Exact(picture) | Previewed::Near(picture), Some(made)) =
+            (&previewed, made)
         {
-            state.kept.keep(stream, tone, duration, thumbnail.clone());
+            self.made += 1;
+            self.under_way.push_back((self.made, made, picture.time));
         }
-        if state.changes == changes {
-            self.hooks.shown(changes, &previewed);
-            state.result = Some((changes, previewed));
+        if matches!(previewed, Previewed::Exact(_) | Previewed::Nothing) {
+            self.settled = Some(number);
         }
-        changed();
+        self.tell(Told::Shows {
+            number,
+            previewed,
+            made,
+        });
     }
 }
 
@@ -433,9 +624,7 @@ struct Kept {
 }
 
 struct KeptPicture {
-    stream: usize,
-    tone: Tone,
-    duration: f64,
+    made: Made,
     thumbnail: Thumbnail,
 }
 
@@ -448,7 +637,12 @@ impl KeptPicture {
     /// `stream`, as made with `tone`.
     fn shows(&self, stream: usize, tone: Tone, time: f64) -> bool {
         let at = self.thumbnail.time;
-        self.stream == stream && self.tone == tone && at <= time && time < at + self.duration
+        self.is_of(stream, tone) && at <= time && time < at + self.made.duration
+    }
+
+    /// Whether it's of the video stream `stream`, as made with `tone`.
+    fn is_of(&self, stream: usize, tone: Tone) -> bool {
+        self.made.stream == stream && self.made.tone == tone
     }
 }
 
@@ -468,7 +662,7 @@ impl Kept {
     fn nearest(&self, stream: usize, tone: Tone, time: f64) -> Option<&Thumbnail> {
         let off = |thumbnail: &Thumbnail| (thumbnail.time - time).abs();
         (self.pictures.iter())
-            .filter(|kept| kept.stream == stream && kept.tone == tone)
+            .filter(|kept| kept.is_of(stream, tone))
             .map(|kept| &kept.thumbnail)
             .min_by(|a, b| off(a).total_cmp(&off(b)))
     }
@@ -479,23 +673,17 @@ impl Kept {
             .filter(|kept| (kept.time - time).abs() <= (other - time).abs())
     }
 
-    /// Keep `thumbnail`, of a frame `duration` long in video stream
-    /// `stream`, made with `tone`, letting go of those least lately shown
+    /// Keep `thumbnail`, `made` so, letting go of those least lately shown
     /// past its bound.
-    fn keep(&mut self, stream: usize, tone: Tone, duration: f64, thumbnail: Thumbnail) {
+    fn keep(&mut self, made: Made, thumbnail: Thumbnail) {
         let time = thumbnail.time;
-        if let Some(index) = (self.pictures.iter()).position(|kept| {
-            kept.stream == stream && kept.tone == tone && kept.thumbnail.time == time
-        }) && let Some(old) = self.pictures.remove(index)
+        if let Some(index) = (self.pictures.iter())
+            .position(|kept| kept.is_of(made.stream, made.tone) && kept.thumbnail.time == time)
+            && let Some(old) = self.pictures.remove(index)
         {
             self.bytes -= old.bytes();
         }
-        let kept = KeptPicture {
-            stream,
-            tone,
-            duration,
-            thumbnail,
-        };
+        let kept = KeptPicture { made, thumbnail };
         self.bytes += kept.bytes();
         self.pictures.push_back(kept);
         while self.bytes > KEPT_BYTES
@@ -519,7 +707,7 @@ fn image_bytes(image: &RenderImage) -> usize {
 
 /// The previewing thread's own.
 struct Previewer {
-    control: Arc<Control>,
+    line: Line,
     name: String,
     /// The file opened, and its decoder, while spots are asked for.
     work: Option<Work>,
@@ -556,106 +744,100 @@ struct Run {
 }
 
 impl Previewer {
-    fn new(control: Arc<Control>) -> Self {
+    fn new(line: Line) -> Self {
         Self {
-            name: control.source.name(),
-            control,
+            name: line.control.source.name(),
+            line,
             work: None,
             failed: None,
         }
     }
 
-    fn run(mut self) {
-        while let Some((ask, changes)) = self.next() {
-            if self.cached(ask, changes) {
-                continue;
-            }
-            if self.failed == Some(ask.stream) || self.open(ask.stream).is_err() {
-                self.failed = Some(ask.stream);
-                self.control.show(changes, Previewed::Nothing, None);
-                continue;
-            }
-            let work = self.work.as_mut().expect("opened for it");
-            work.preview(ask, changes, &self.control, &self.name);
-        }
-    }
-
-    /// The spot to show next, with its count: none once it stops, or
-    /// nothing's been asked for a while. Its decoder is let go of once
-    /// nothing's been asked for a little while.
-    fn next(&mut self) -> Option<(Ask, u64)> {
-        let control = self.control.clone();
+    fn run(mut self) -> Over {
         loop {
-            {
-                let mut state = control.state.lock();
-                loop {
-                    if control.stopped() {
-                        return None;
-                    }
-                    if let Some(ask) = state.asked
-                        && !state.answered()
-                    {
-                        return Some((ask, state.changes));
-                    }
-                    let idle = control.time.now().saturating_duration_since(state.last);
-                    if idle >= control.idle.pictures {
-                        // Kept till it's let go of where it looks in the
-                        // cache: the file's pictures, while it's open.
-                        if control.cache.is_none() {
-                            state.kept.clear();
-                        }
-                        state.result = None;
-                        state.asked = None;
-                        return None;
-                    }
-                    if self.work.is_some() && idle >= control.idle.decoder {
-                        break;
-                    }
-                    let until = if self.work.is_some() {
-                        control.idle.decoder
-                    } else {
-                        control.idle.pictures
-                    };
-                    control.changed.wait_for(&mut state, until - idle);
-                }
+            match self.next() {
+                Ok(asked) => self.show(asked),
+                Err(over) => return over,
             }
-            self.let_go();
         }
     }
 
-    /// Let go of its decoder, if it has one, outside the state's lock, as
-    /// closing one takes a while.
-    fn let_go(&mut self) {
-        self.work = None;
-        self.control.state.lock().open = false;
-        changed();
+    fn show(&mut self, asked: Asked) {
+        if self.cached(asked) {
+            return;
+        }
+        let stream = asked.ask.stream;
+        if self.failed == Some(stream) || self.open(stream).is_err() {
+            self.failed = Some(stream);
+            self.line.show(asked.number, Previewed::Nothing, None);
+            return;
+        }
+        let work = self.work.as_mut().expect("opened for it");
+        work.preview(asked, &mut self.line, &self.name);
     }
 
-    /// Show the spot `ask` counted `changes` from the frame the file's
-    /// players keep there, if one's kept: whether it showed.
-    fn cached(&mut self, ask: Ask, changes: u64) -> bool {
-        let Some(cache) = self.control.cache.as_ref().and_then(|place| place.cache()) else {
+    /// The spot to show next, or why there is none. Its decoder is let go
+    /// of once nothing's been asked for a little while.
+    fn next(&mut self) -> Result<Asked, Over> {
+        loop {
+            self.line.hear();
+            let control = &self.line.control;
+            if control.stopped() {
+                return Err(Over::Stopped);
+            }
+            if let Some(asked) = self.line.unsettled() {
+                return Ok(asked);
+            }
+            let Asked { at, number, .. } = self.line.asked;
+            let idle = control.time.now().saturating_duration_since(at);
+            if idle >= control.idle.pictures {
+                return Err(Over::Idle { last: number });
+            }
+            let until = match self.work {
+                Some(_) => control.idle.decoder,
+                None => control.idle.pictures,
+            };
+            match until.checked_sub(idle).filter(|left| !left.is_zero()) {
+                Some(left) => self.line.wait(left),
+                None => self.let_go(),
+            }
+        }
+    }
+
+    /// Let go of its decoder, if it has one.
+    fn let_go(&mut self) {
+        if self.work.take().is_some() {
+            self.line.control.hooks.opened(false);
+            self.line.tell(Told::Open(false));
+            self.line.control.nudge.nudge();
+        }
+    }
+
+    /// Show the spot `asked` for from the frame the file's players keep
+    /// there, if one's kept: whether it showed.
+    fn cached(&mut self, asked: Asked) -> bool {
+        let Asked { ask, number, .. } = asked;
+        let control = &self.line.control;
+        let Some(cache) = control.cache.as_ref().and_then(|place| place.cache()) else {
             return false;
         };
         let time = ask.end.map_or(ask.time, |end| ask.time.min(end)).max(0.0);
         let Some((found, till)) = cache.peek(ask.pick, time) else {
             return false;
         };
-        let Some(image) =
-            (image_within(&found.picture, LONG_SIDE, self.control.options.tone.look()))
-                .inspect_err(|err| log::debug!("previewing from the cache: {err:#}"))
-                .ok()
+        let Some(image) = (image_within(&found.picture, LONG_SIDE, control.options.tone.look()))
+            .inspect_err(|err| log::debug!("previewing from the cache: {err:#}"))
+            .ok()
         else {
             return false;
         };
-        self.control.hooks.cached();
+        control.hooks.cached();
         let thumbnail = Thumbnail {
             image,
             time: found.pts,
         };
-        let kept = Some((ask.stream, till - found.pts));
-        self.control
-            .show(changes, Previewed::Exact(thumbnail), kept);
+        let frame = Some((ask.stream, till - found.pts));
+        self.line.show(number, Previewed::Exact(thumbnail), frame);
         true
     }
 
@@ -666,7 +848,7 @@ impl Previewer {
             return Ok(());
         }
         self.let_go();
-        let control = self.control.clone();
+        let control = self.line.control.clone();
         let options = &control.options;
         let stopping = control.clone();
         let input = open_input(
@@ -691,18 +873,20 @@ impl Previewer {
             shared,
             run: None,
         });
-        control.state.lock().open = true;
-        changed();
+        control.hooks.opened(true);
+        self.line.tell(Told::Open(true));
         Ok(())
     }
 }
 
 impl Work {
-    /// Show the frame at the spot `ask`, counted `changes`, or that it
-    /// won't. Another spot asked for meanwhile ends it, a picture of a
-    /// frame on the way made first where one's due: a pointer that keeps
-    /// moving would never show one else.
-    fn preview(&mut self, ask: Ask, changes: u64, control: &Control, name: &str) {
+    /// Show the frame at the spot `asked` for, or that it won't. Another
+    /// spot asked for meanwhile ends it, a picture of a frame on the way
+    /// made first where one's due: a pointer that keeps moving would never
+    /// show one else.
+    fn preview(&mut self, asked: Asked, line: &mut Line, name: &str) {
+        let Asked { ask, number, .. } = asked;
+        let control = line.control.clone();
         let target = self.clamped(ask);
         let shared = self.shared.clone();
         let mut session = Session {
@@ -719,7 +903,7 @@ impl Work {
             leads: false,
             converts_apart: false,
         };
-        if !self.goes_on_to(target) && !self.start(ask, target, changes, control, &mut session) {
+        if !self.goes_on_to(target) && !self.start(asked, target, line, &mut session) {
             return;
         }
         if let Some(run) = &mut self.run {
@@ -734,16 +918,16 @@ impl Work {
                     run.pictured = Some(run.given);
                 }
                 if session.seek_target.is_none() {
-                    self.passed(&frame, changes, control);
-                } else if !self.shown(&frame, target, changes, control) {
+                    self.passed(&frame, number, line);
+                } else if !self.shown(&frame, target, number, line) {
                     self.run = None;
                 }
                 return;
             }
-            match control.changed(changes) {
-                Some(None) => return,
-                Some(Some((next, _))) if further && session.seek_target.is_some() => {
-                    if !self.is_due(next, control) {
+            match line.changed(number) {
+                Some(Instead::Stopped) => return,
+                Some(Instead::Of(next)) if further && session.seek_target.is_some() => {
+                    if !self.is_due(next, line) {
                         return;
                     }
                     // The next frame out, whichever it is.
@@ -756,9 +940,9 @@ impl Work {
                 self.decoder.finish(&session);
                 match self.take() {
                     Some(frame) => {
-                        self.shown(&frame, target, changes, control);
+                        self.shown(&frame, target, number, line);
                     }
-                    None => control.show(changes, Previewed::Nothing, None),
+                    None => line.show(number, Previewed::Nothing, None),
                 }
                 return;
             };
@@ -766,7 +950,7 @@ impl Work {
             control.hooks.read(read);
             if read.is_some_and(|read| read > target + MISSING_REACH) {
                 self.run = None;
-                control.show(changes, Previewed::Nothing, None);
+                line.show(number, Previewed::Nothing, None);
                 return;
             }
             control.hooks.decoding(&control.time);
@@ -779,26 +963,20 @@ impl Work {
         }
     }
 
-    /// Seek to the keyframe before `target`, the spot `ask` counted
-    /// `changes` as clamped, and have the decoder decode from there: on
+    /// Seek to the keyframe before `target`, the spot `asked` for as
+    /// clamped, and have the decoder decode from there: on
     /// from its run, where that started at the same keyframe, else from
     /// the keyframe's packet, its picture shown first where the spot is
     /// far past it and no nearer one is kept. Whether it got there: else
     /// it's shown nothing will show, or another spot's asked for.
-    fn start(
-        &mut self,
-        ask: Ask,
-        target: f64,
-        changes: u64,
-        control: &Control,
-        session: &mut Session,
-    ) -> bool {
+    fn start(&mut self, asked: Asked, target: f64, line: &mut Line, session: &mut Session) -> bool {
+        let Asked { ask, number, .. } = asked;
         // The file's read from elsewhere from now.
         let run = self.run.take();
         let at = prefetch::target(target, ask.start);
         if let Err(err) = self.input.seek(at, ..at) {
             log::debug!("{}: previewing {target:.2}s: {err}", session.name);
-            control.show(changes, Previewed::Nothing, None);
+            line.show(number, Previewed::Nothing, None);
             return false;
         }
         let time_base = self.time_base;
@@ -809,21 +987,21 @@ impl Work {
                 // None before the spot: another asked for goes first.
                 Some(packet)
                     if time_of(&packet).is_none_or(|time| time > target)
-                        && control.changed(changes).is_some() =>
+                        && line.changed(number).is_some() =>
                 {
                     return false;
                 }
-                Some(_) if control.stopped() => return false,
+                Some(_) if line.control.stopped() => return false,
                 Some(_) => {}
                 None => {
-                    control.show(changes, Previewed::Nothing, None);
+                    line.show(number, Previewed::Nothing, None);
                     return false;
                 }
             }
         };
         let key_time = time_of(&key);
         let far = key_time.filter(|_| !self.is_close(key_time, target));
-        let first = far.is_some_and(|key| !control.stands_in(ask, changes, key));
+        let first = far.is_some_and(|key| !line.stands_in(asked, key));
         if let Some(run) = run
             && run.key.is_some()
             && run.key == key_time
@@ -837,7 +1015,7 @@ impl Work {
             self.run = Some(run);
             return true;
         }
-        control.hooks.starting();
+        line.control.hooks.starting();
         self.reset();
         let mut pictured = far.filter(|_| !first).map(|_| 1);
         if first {
@@ -850,13 +1028,13 @@ impl Work {
             if let Some(frame) = self.take()
                 && let Some(thumbnail) = thumbnail_of(&frame, self.decoder.look())
             {
-                let kept = Some((self.stream, self.decoder.frame_duration));
-                control.show(changes, Previewed::Near(thumbnail), kept);
+                let frame = Some((self.stream, self.decoder.frame_duration));
+                line.show(number, Previewed::Near(thumbnail), frame);
                 pictured = Some(1);
             }
             self.reset();
             session.seek_target = Some(target);
-            if pictured.is_some() && control.changed(changes).is_some() {
+            if pictured.is_some() && line.changed(number).is_some() {
                 return false;
             }
         }
@@ -871,19 +1049,19 @@ impl Work {
         true
     }
 
-    /// Keep the picture of `frame`, on the way to the spot counted
-    /// `changes`, to show near where the pointer is by now.
-    fn passed(&self, frame: &VideoFrame, changes: u64, control: &Control) {
+    /// Keep the picture of `frame`, on the way to the spot `number`, to show
+    /// near where the pointer is by now.
+    fn passed(&self, frame: &VideoFrame, number: u64, line: &mut Line) {
         if let Some(thumbnail) = thumbnail_of(frame, self.decoder.look()) {
-            let kept = Some((self.stream, self.decoder.frame_duration));
-            control.show(changes, Previewed::Near(thumbnail), kept);
+            let frame = Some((self.stream, self.decoder.frame_duration));
+            line.show(number, Previewed::Near(thumbnail), frame);
         }
     }
 
-    /// Show `frame`, decoded for the spot `target` counted `changes`: its
+    /// Show `frame`, decoded for the spot `number`, at `target`: its
     /// picture, where it's the frame there or the one after it, a frame
     /// missing, and kept; else nothing. Whether it showed.
-    fn shown(&self, frame: &VideoFrame, target: f64, changes: u64, control: &Control) -> bool {
+    fn shown(&self, frame: &VideoFrame, target: f64, number: u64, line: &mut Line) -> bool {
         let duration = self.decoder.frame_duration;
         let near = frame.pts <= target + duration;
         let thumbnail = near
@@ -891,12 +1069,12 @@ impl Work {
             .flatten();
         let shown = thumbnail.is_some();
         match thumbnail {
-            Some(thumbnail) => control.show(
-                changes,
+            Some(thumbnail) => line.show(
+                number,
                 Previewed::Exact(thumbnail),
                 Some((self.stream, duration)),
             ),
-            None => control.show(changes, Previewed::Nothing, None),
+            None => line.show(number, Previewed::Nothing, None),
         }
         shown
     }
@@ -912,11 +1090,12 @@ impl Work {
     /// Whether the next frame out is to be made into a picture, for the
     /// pointer at `next` by now: a few came out since the last one, and
     /// it's nearer than those kept.
-    fn is_due(&self, next: Ask, control: &Control) -> bool {
+    fn is_due(&self, next: Asked, line: &Line) -> bool {
         self.run.is_some_and(|run| {
             let since = run.pictured.map(|at| run.given - at);
             since.is_none_or(|since| since >= PICTURE_EVERY)
-                && (self.decoder.position().or(run.key)).is_none_or(|at| control.lacks(next, at))
+                && (self.decoder.position().or(run.key))
+                    .is_none_or(|at| !line.has_no_further(next, at))
         })
     }
 

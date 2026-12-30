@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 
-use super::{Previewed, Previewing};
+use super::{Control, Preview, Previewed};
 use crate::clock::Time;
 use crate::decoder::hooks::PreviewHooks;
 use crate::testing::Gate;
@@ -54,6 +54,10 @@ pub(in crate::decoder) struct PreviewHooked {
     /// Where its thread is held once it did all it had to, before it says
     /// that it ended.
     ending: Mutex<Option<Arc<Gate>>>,
+    /// Whether its thread runs.
+    runs: AtomicBool,
+    /// Whether its thread's decoder is open.
+    open: AtomicBool,
 }
 
 impl PreviewHooks for PreviewHooked {
@@ -100,74 +104,90 @@ impl PreviewHooks for PreviewHooked {
             gate.pass();
         }
     }
-}
 
-impl Previewing {
-    /// Whether its decoder is open.
-    pub fn holds_decoder(&self) -> bool {
-        self.control.state.lock().open
+    /// Over, it left no decoder open.
+    fn runs(&self, runs: bool) {
+        self.runs.store(runs, Ordering::Relaxed);
+        self.open.store(false, Ordering::Relaxed);
     }
 
-    /// Whether its thread runs.
-    pub fn is_running(&self) -> bool {
-        self.control.state.lock().runs.any()
+    fn opened(&self, open: bool) {
+        self.open.store(open, Ordering::Relaxed);
+    }
+}
+
+/// A look at a preview's thread, which can go on once that's let go of.
+pub struct Watched(Arc<Control>);
+
+impl Preview {
+    /// A look at its thread from now on.
+    pub fn watched(&self) -> Watched {
+        Watched(Arc::clone(&self.control))
     }
 
     /// How many pictures it keeps.
     pub fn kept(&self) -> usize {
-        self.control.state.lock().kept.pictures.len()
+        self.kept.pictures.len()
+    }
+}
+
+impl Watched {
+    /// Whether its decoder is open.
+    pub fn holds_decoder(&self) -> bool {
+        self.0.hooks.open.load(Ordering::Relaxed)
+    }
+
+    /// Whether its thread runs.
+    pub fn is_running(&self) -> bool {
+        self.0.hooks.runs.load(Ordering::Relaxed)
     }
 
     /// How many times it decoded afresh, from a keyframe.
     pub fn starts(&self) -> usize {
-        self.control.hooks.starts.load(Ordering::Relaxed)
+        self.0.hooks.starts.load(Ordering::Relaxed)
     }
 
     /// How many spots it showed from the frame cache.
     pub fn cached(&self) -> usize {
-        self.control.hooks.cached.load(Ordering::Relaxed)
+        self.0.hooks.cached.load(Ordering::Relaxed)
     }
 
     /// What it showed for each spot, as the spot asked for then, counted.
     #[cfg(test)]
     pub(super) fn shown(&self) -> Vec<(u64, Previewed)> {
-        self.control.hooks.shown.lock().clone()
+        self.0.hooks.shown.lock().clone()
     }
 
     /// The latest time it's read a packet of, in seconds.
     #[cfg(test)]
     pub(super) fn furthest(&self) -> f64 {
-        *self.control.hooks.furthest.lock()
+        *self.0.hooks.furthest.lock()
     }
 
     /// Take `each` over each packet decoded to a spot from now on.
     #[cfg(test)]
     pub(super) fn slow(&self, each: Duration) {
-        *self.control.hooks.slowed.lock() = each;
+        *self.0.hooks.slowed.lock() = each;
     }
 
     /// Panic over the next packet it decodes to a spot.
     #[cfg(test)]
     pub(super) fn panic_once(&self) {
-        self.control.hooks.panics.store(true, Ordering::Relaxed);
+        self.0.hooks.panics.store(true, Ordering::Relaxed);
     }
 
     /// Hold its thread at `gate` from now on, once it did all it had to
     /// and before it says that it ended.
     #[cfg(test)]
     pub(super) fn hold_its_end(&self, gate: &Arc<Gate>) {
-        *self.control.hooks.ending.lock() = Some(Arc::clone(gate));
+        *self.0.hooks.ending.lock() = Some(Arc::clone(gate));
     }
 
     /// Whether it takes the time it's slowed by over a packet now, and
     /// goes on only once its time moves on: its time has yet to come.
     #[cfg(test)]
     pub(super) fn taking(&self) -> bool {
-        let now = self.control.time.now();
-        self.control
-            .hooks
-            .taking
-            .lock()
-            .is_some_and(|until| until > now)
+        let now = self.0.time.now();
+        self.0.hooks.taking.lock().is_some_and(|until| until > now)
     }
 }

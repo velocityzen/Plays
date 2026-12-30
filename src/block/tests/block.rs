@@ -242,14 +242,14 @@ fn the_file_opened_next_previews_frames_over_the_seek_bar_as_settings_say(cx: &m
         block.update(cx, |view, cx| view.open_neighbor(direction, cx));
         cx.run_until_parked();
         plays(&block, cx);
-        block.read_with(cx, |view, _| view.player().previews().is_some())
+        block.read_with(cx, |view, _| view.player().has_previews())
     };
     let set = |on: bool, cx: &mut VisualTestContext| {
         cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.seek_preview = on));
     };
     // Its neighbors found, to open them.
     plays(&block, &mut cx);
-    assert!(block.read_with(&cx, |view, _| view.player().previews().is_some()));
+    assert!(block.read_with(&cx, |view, _| view.player().has_previews()));
     set(false, &mut cx);
     assert!(!previews(1, &mut cx), "the next opens with none");
     set(true, &mut cx);

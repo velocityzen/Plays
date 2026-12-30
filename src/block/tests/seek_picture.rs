@@ -124,9 +124,8 @@ fn dragging_the_seek_bar_shows_its_time_alone(cx: &mut TestAppContext) {
 #[gpui::test]
 fn with_previews_off_hovering_the_seek_bar_shows_its_time_alone(cx: &mut TestAppContext) {
     let (mut cx, block, view) = opened_with(cx, fixture("clip.mp4"), false);
-    let previews = |cx: &VisualTestContext| {
-        block.read_with(cx, |block, _| block.player().previews().is_some())
-    };
+    let previews =
+        |cx: &VisualTestContext| block.read_with(cx, |block, _| block.player().has_previews());
     assert!(!previews(&cx), "none to decode");
     hover_at(&mut cx, &block, 0.5);
     // With nothing to make one, none comes later.
@@ -145,13 +144,13 @@ fn previews_turned_off_while_it_plays_go_and_turned_on_come_back(cx: &mut TestAp
     });
     hover_at(&mut cx, &block, 0.5);
     drawn_till(&mut cx, &view, Some(12));
-    let previews = block.read_with(&cx, |block, _| block.player().previews().unwrap());
+    let previews = block.read_with(&cx, |block, _| block.player().preview_thread().unwrap());
 
     set_previews(&mut cx, false);
     drawn_till(&mut cx, &view, None);
     assert!(testing::shows(&mut cx, "seek-tip"), "the time still");
     let (none, playing) = block.read_with(&cx, |block, _| {
-        (block.player().previews().is_none(), block.is_playing())
+        (!block.player().has_previews(), block.is_playing())
     });
     assert!(none && playing);
     testing::wait_until(&mut cx, |_| !previews.is_running());
@@ -167,7 +166,7 @@ fn previews_turned_off_while_it_plays_go_and_turned_on_come_back(cx: &mut TestAp
 #[gpui::test]
 fn a_file_without_video_shows_the_time_alone(cx: &mut TestAppContext) {
     let (mut cx, block, view) = opened(cx, fixture("tone.m4a"));
-    assert!(block.read_with(&cx, |block, _| block.player().previews().is_none()));
+    assert!(!block.read_with(&cx, |block, _| block.player().has_previews()));
     hover_at(&mut cx, &block, 0.5);
     assert!(testing::shows(&mut cx, "seek-tip"));
     assert!(!testing::shows(&mut cx, "seek-picture"));

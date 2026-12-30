@@ -175,6 +175,12 @@ pub(super) trait PreviewHooks {
 
     /// Its thread did all it had to, and is to say that it ended.
     fn ending(&self) {}
+
+    /// Its thread runs from now on, or is over.
+    fn runs(&self, _runs: bool) {}
+
+    /// Its thread's decoder is open, or no more.
+    fn opened(&self, _open: bool) {}
 }
 
 /// What a player's prefetching tells a test as it goes, and asks of it.

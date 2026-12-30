@@ -335,17 +335,17 @@ fn scenario_preview_sweep() {
                 .filter(|&time| player.caches(time))
                 .take(10)
                 .collect();
-            let Some(previews) = player.previews() else {
+            let Some(thread) = player.preview_thread().filter(|_| player.has_previews()) else {
                 eprintln!("{}: no previews", clip.name);
                 continue;
             };
-            let sweep = |spots: &[f64]| -> Vec<f64> {
+            let mut sweep = |spots: &[f64]| -> Vec<f64> {
                 spots
                     .iter()
                     .filter_map(|&time| {
                         let start = Instant::now();
                         loop {
-                            match previews.at(time) {
+                            match player.preview_at(time) {
                                 Previewed::Exact(_) => {
                                     return Some(start.elapsed().as_secs_f64() * 1000.0);
                                 }
@@ -362,7 +362,7 @@ fn scenario_preview_sweep() {
             };
             let mut near_ms = sweep(&near);
             let mut far_ms = sweep(&far);
-            let cached = previews.cached();
+            let cached = thread.cached();
             println!(
                 "{:<20} {:<7} {:>6} {:>9.1} {:>9.1} {:>6} {:>9.1} {:>9.1} {cached:>7}",
                 clip.name,
@@ -383,10 +383,9 @@ fn scenario_preview_sweep() {
                     "near_ms": near_ms,
                     "far_ms": far_ms,
                     "cached": cached,
-                    "starts": previews.starts(),
+                    "starts": thread.starts(),
                 }),
             );
-            drop(previews);
             drop(players);
             thread::sleep(Duration::from_millis(300));
         }
@@ -415,7 +414,7 @@ struct Swept {
 
 /// Move over `spots` as the app's frames do, one each 120th of a second,
 /// then rest on the last, `player` going on meanwhile.
-fn sweep_bar(player: &mut Player, previews: &preview::Previewing, spots: &[f64]) -> Swept {
+fn sweep_bar(player: &mut Player, spots: &[f64]) -> Swept {
     let frame = Duration::from_secs_f64(1.0 / 120.0);
     let start = Instant::now();
     let ms = |since: Instant| since.elapsed().as_secs_f64() * 1000.0;
@@ -433,7 +432,7 @@ fn sweep_bar(player: &mut Player, previews: &preview::Previewing, spots: &[f64])
         thread::sleep((start + frame * index as u32).saturating_duration_since(Instant::now()));
         player.tick();
         // As the seek bar draws them.
-        let shown = match previews.at(spot) {
+        let shown = match player.preview_at(spot) {
             Previewed::Near(shown) | Previewed::Exact(shown) => Some(shown),
             Previewed::Far(shown) => drawn.map(|_| shown),
             Previewed::Coming | Previewed::Nothing => None,
@@ -456,7 +455,7 @@ fn sweep_bar(player: &mut Player, previews: &preview::Previewing, spots: &[f64])
     let last = spots[spots.len() - 1];
     while stopped.elapsed() < Duration::from_secs(20) {
         player.tick();
-        match previews.at(last) {
+        match player.preview_at(last) {
             Previewed::Near(_) => {
                 swept.near_ms.get_or_insert(ms(stopped));
             }
@@ -498,7 +497,8 @@ fn scenario_preview_moves() {
             let mut players = vec![open(&path, false, playing, true)];
             tick_until(&mut players, Duration::from_secs(20), |p| landed(&p[0]));
             let duration = players[0].duration().expect("a file's");
-            let Some(previews) = players[0].previews() else {
+            let has_previews = players[0].has_previews();
+            let Some(thread) = players[0].preview_thread().filter(|_| has_previews) else {
                 eprintln!("{}: no previews", clip.name);
                 continue;
             };
@@ -516,7 +516,7 @@ fn scenario_preview_moves() {
                 ("warm", way(0.55, 0.8)),
                 ("back", way(0.8, 0.6)),
             ] {
-                let mut swept = sweep_bar(&mut players[0], &previews, &spots);
+                let mut swept = sweep_bar(&mut players[0], &spots);
                 let off = median(&mut swept.off);
                 println!(
                     "{:<18} {:<8} {:<5} {:>8} {:>5} {:>9.0} {:>8.2} {:>8} {:>9}",
@@ -542,11 +542,10 @@ fn scenario_preview_moves() {
                         "off": off,
                         "near_ms": swept.near_ms,
                         "exact_ms": swept.exact_ms,
-                        "starts": previews.starts(),
+                        "starts": thread.starts(),
                     }),
                 );
             }
-            drop(previews);
             drop(players);
             thread::sleep(Duration::from_millis(300));
         }

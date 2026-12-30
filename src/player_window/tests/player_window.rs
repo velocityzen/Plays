@@ -151,7 +151,7 @@ fn blocks_deband_again_as_settings_say_once_that_changes(cx: &mut TestAppContext
 fn previewing(blocks: &[Entity<Block>], cx: &VisualTestContext) -> Vec<bool> {
     blocks
         .iter()
-        .map(|block| block.read_with(cx, |view, _| view.player().previews().is_some()))
+        .map(|block| block.read_with(cx, |view, _| view.player().has_previews()))
         .collect()
 }
 

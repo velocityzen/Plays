@@ -3049,12 +3049,12 @@ fn frames_kept_are_its_own_at_its_resolution_limit() {
     assert_eq!(player.frame().unwrap().size(), (80, 60));
 }
 
-/// What `previews` shows at `time` once it's settled.
+/// What the previews of `player` show at `time` once it's settled.
 #[track_caller]
-fn previewed(previews: &crate::decoder::Previewing, time: f64) -> Previewed {
+fn previewed(player: &mut Player, time: f64) -> Previewed {
     let mut last = Previewed::Coming;
     until(|| {
-        last = previews.at(time);
+        last = player.preview_at(time);
         matches!(last, Previewed::Exact(_) | Previewed::Nothing)
     });
     last
@@ -3139,11 +3139,11 @@ fn a_preview_is_the_frame_an_exact_seek_shows() {
         let fixture = crate::testing::fixture("clip.mp4");
         let mut player = Player::open(Source::File(fixture), None, options);
         shown_till_landed(&mut player);
-        let previews = player.previews().expect("a file with video");
+        assert!(player.has_previews(), "a file with video");
         for time in [0.5, 1.5, 1.97, 0.0, 1.02] {
             player.seek(Seconds(time));
             shown_till_landed(&mut player);
-            let Previewed::Exact(preview) = previewed(&previews, time) else {
+            let Previewed::Exact(preview) = previewed(&mut player, time) else {
                 panic!("no picture at {time}, hardware {hardware}");
             };
             let shown = player.frame_pts().unwrap();
@@ -3187,18 +3187,20 @@ fn a_file_of_sound_alone_and_a_stream_have_no_previews() {
     let mixer = Some(Mixer::detached(48_000));
     let mut sound = Player::open(Source::File(fixture), mixer, stepped(false, false));
     assert!(known(&mut sound), "{:?}", sound.error());
-    assert!(sound.previews().is_none());
+    assert!(!sound.has_previews());
+    assert!(matches!(sound.preview_at(0.5), Previewed::Nothing));
     // A stream of video, as it isn't read twice.
     let path = crate::testing::fixture("clip.mp4");
     let addr = http::serve(path.parent().unwrap().to_path_buf(), None);
     let source = Source::parse_url(&format!("http://{addr}/clip.mp4")).unwrap();
     let mut stream = Player::open(source, None, stepped(false, false));
     assert!(known(&mut stream) && stream.has_video());
-    assert!(stream.previews().is_none());
+    assert!(!stream.has_previews());
+    assert!(matches!(stream.preview_at(0.5), Previewed::Nothing));
     // A file of video has them.
     let fixture = crate::testing::fixture("clip.mp4");
     let mut file = Player::open(Source::File(fixture), None, stepped(false, false));
-    assert!(known(&mut file) && file.previews().is_some());
+    assert!(known(&mut file) && file.has_previews());
 }
 
 #[test]
@@ -3216,7 +3218,7 @@ fn a_file_known_has_where_it_starts_known_and_so_its_previews() {
     player.hear();
     assert!(player.is_known());
     assert!(player.shared.start_offset().is_some());
-    assert!(player.previews().is_some());
+    assert!(player.has_previews());
     gate.open();
 }
 
@@ -3284,11 +3286,12 @@ fn previews_stop_once_the_player_is_let_go_of() {
     let fixture = crate::testing::fixture("clip.mp4");
     let mut player = Player::open(Source::File(fixture), None, stepped(false, false));
     shown_till_landed(&mut player);
-    let previews = player.previews().unwrap();
-    assert!(matches!(previewed(&previews, 0.5), Previewed::Exact(_)));
-    assert!(previews.holds_decoder());
+    let exact = previewed(&mut player, 0.5);
+    assert!(matches!(exact, Previewed::Exact(_)), "{exact:?}");
+    let thread = player.preview_thread().unwrap();
+    assert!(thread.holds_decoder());
     drop(player);
-    until(|| !previews.is_running() && !previews.holds_decoder());
+    until(|| !thread.is_running() && !thread.holds_decoder());
 }
 
 #[test]
@@ -3300,12 +3303,14 @@ fn a_player_opened_with_previews_off_has_none_till_theyre_turned_on() {
     };
     let mut player = Player::open(Source::File(fixture), None, off);
     shown_till_landed(&mut player);
-    assert!(player.has_video() && player.previews().is_none());
+    assert!(player.has_video() && !player.has_previews());
     player.set_previews(false);
-    assert!(player.previews().is_none(), "off still");
+    assert!(!player.has_previews(), "off still");
+    assert!(matches!(player.preview_at(0.5), Previewed::Nothing));
     player.set_previews(true);
-    let previews = player.previews().expect("on");
-    assert!(matches!(previewed(&previews, 0.5), Previewed::Exact(_)));
+    assert!(player.has_previews(), "on");
+    let exact = previewed(&mut player, 0.5);
+    assert!(matches!(exact, Previewed::Exact(_)), "{exact:?}");
 
     // A stream has none, turned on or not.
     let path = crate::testing::fixture("clip.mp4");
@@ -3317,7 +3322,7 @@ fn a_player_opened_with_previews_off_has_none_till_theyre_turned_on() {
     });
     assert!(stream.has_video(), "{:?}", stream.error());
     stream.set_previews(true);
-    assert!(stream.previews().is_none());
+    assert!(!stream.has_previews());
 }
 
 #[test]
@@ -3328,15 +3333,17 @@ fn previews_turned_off_while_it_plays_stop_and_let_go_of_what_they_hold() {
     // Playing, looped, as it plays on past its 2 s.
     let mut player = Player::open(Source::File(fixture), None, stepped(true, true));
     shown_till_landed(&mut player);
-    let previews = player.previews().unwrap();
-    assert!(matches!(previewed(&previews, 0.5), Previewed::Exact(_)));
-    assert!(previews.holds_decoder() && previews.kept() > 0);
+    let exact = previewed(&mut player, 0.5);
+    assert!(matches!(exact, Previewed::Exact(_)), "{exact:?}");
+    let thread = player.preview_thread().unwrap();
+    assert!(thread.holds_decoder());
 
     player.set_previews(false);
-    assert!(player.previews().is_none());
-    until(|| !previews.is_running() && !previews.holds_decoder());
-    assert!(matches!(previews.at(1.5), Previewed::Nothing), "none made");
-    assert!(!previews.is_running(), "nor started again");
+    assert!(!player.has_previews());
+    until(|| !thread.is_running() && !thread.holds_decoder());
+    let none = player.preview_at(1.5);
+    assert!(matches!(none, Previewed::Nothing), "{none:?}");
+    assert!(!thread.is_running(), "nor started again");
     // It plays on.
     let shown = player.frame_pts();
     let moved = play_on(&mut player, None, FRAME, |player, _| {
@@ -3345,12 +3352,10 @@ fn previews_turned_off_while_it_plays_stop_and_let_go_of_what_they_hold() {
     assert!(moved && player.is_playing(), "{:?}", player.error());
 
     player.set_previews(true);
-    let again = player.previews().expect("on again");
-    assert!(matches!(previewed(&again, 1.5), Previewed::Exact(_)));
-    assert!(
-        matches!(previews.at(1.5), Previewed::Nothing),
-        "the old ones stay stopped"
-    );
+    assert!(player.has_previews(), "on again");
+    let exact = previewed(&mut player, 1.5);
+    assert!(matches!(exact, Previewed::Exact(_)), "{exact:?}");
+    assert!(!thread.is_running(), "the old one stays stopped");
 }
 
 #[test]

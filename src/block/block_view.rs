@@ -642,7 +642,8 @@ impl BlockView {
             .top_bar
             .then(|| BlockHeaderView::render(self, block, reveal, info, window, cx));
         let controls = shown.controls.then(|| {
-            (self.controls).render(block, reveal, info, theme, &self.graveyard, window, cx)
+            let (asked, graveyard) = (&self.block, &self.graveyard);
+            (self.controls).render(block, asked, reveal, info, theme, graveyard, window, cx)
         });
         // Presses on the bars mustn't reach the surface underneath (which
         // expands the block and drags it), but they can't `occlude()`

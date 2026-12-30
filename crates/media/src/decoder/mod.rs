@@ -86,7 +86,8 @@ pub(crate) use open::open_file;
 pub use open::{Listed, OpenedAgain, Place, open_again, open_input};
 pub(super) use open::{best_video, chapters};
 pub use prefetch::{Around, Prefetch};
-pub use preview::{Preview, Previewed, Previewing, Thumbnail};
+pub(crate) use preview::{Ask, Preview};
+pub use preview::{Previewed, Thumbnail};
 pub(crate) use report::Report;
 pub(crate) use shared::FIRST_SERIAL;
 #[cfg(any(test, feature = "testing"))]
