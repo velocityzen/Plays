@@ -53,6 +53,7 @@ mod open;
 mod prefetch;
 pub mod preview;
 mod report;
+mod rest;
 mod segments;
 mod shared;
 mod sound_file;
@@ -117,7 +118,7 @@ use open::{
     media_start, open_audio, open_best_video, open_playing, recorder, start_demuxer,
     start_subtitles, waits_for_files,
 };
-use shared::Idle;
+use rest::Rest;
 use video::VideoDecoder;
 
 /// How far ahead of the playhead a subtitle file is decoded.
@@ -196,8 +197,13 @@ pub enum Command {
     /// Open the video decoder again after it was closed during a long pause.
     ///
     /// The player sends this before it plays or steps, so that playback
-    /// continues from the queued frames.
+    /// continues from the queued frames. If the decoder is open, it stays open
+    /// for a while.
     Wake,
+    /// Keep the video decoder open during a long pause, or let it close again.
+    ///
+    /// This is needed, for example, while the block casts.
+    StayAwake(bool),
     /// Stop decoding and end the thread.
     Stop,
 }
@@ -782,17 +788,21 @@ fn decode_until_stopped(
             selects,
             timing,
             wake,
+            stay_awake,
         }) = receive(commands)
         else {
             return;
         };
         decoders.timing = timing.unwrap_or(decoders.timing);
+        if let Some(awake) = stay_awake {
+            rest.keep_awake(awake);
+        }
         let told = seek.is_some() || !selects.is_empty() || wake;
         // Resting, it's woken by a seek, which decodes from where it goes;
-        // else to play on from the frames queued.
+        // else to play on from the frames queued. Following, it goes on so.
         let woken = match seek {
             Some(_) => decoders.wake(demuxer, shared),
-            None if wake => {
+            None if wake && rest.is_resting() => {
                 let now = shared.clock().now();
                 decoders.wake_on(demuxer, shared, now, session.start_offset())
             }
@@ -917,76 +927,6 @@ fn sleep_for(
     }
 }
 
-/// A paused player's decoder resting: since when it's had nothing to do,
-/// and since when it's rested, while the frames kept stay.
-#[derive(Default)]
-struct Rest {
-    still: Option<Instant>,
-    rested: Option<Instant>,
-    idle: Idle,
-}
-
-impl Rest {
-    /// Paused with nothing to do, not `busy`, for a while, a file's video
-    /// decoder rests till the player seeks, plays or steps, where it wakes
-    /// quickly enough to play on from the frames queued meanwhile. Resting
-    /// a while longer, the frames kept go too, but those queued: a seek
-    /// decodes again from then on.
-    fn note(&mut self, busy: bool, decoders: &mut Decoders, demuxer: &Demuxer, shared: &Shared) {
-        let clock = shared.clock();
-        let idle = !busy && !shared.plays();
-        let busy = busy || !decoders.may_rest() || shared.plays();
-        // Waking it decodes on to the frame queued last, those queued
-        // playing meanwhile: however long, decoded to the end.
-        let shown = clock.now();
-        let until = shared.queued_until().unwrap_or(shown);
-        let waking = decoders.wake_cost(until);
-        let lasting = match waking {
-            Some(Duration::ZERO) => Duration::MAX,
-            _ => Duration::from_secs_f64((until - shown).max(0.0)),
-        };
-        let now = shared.time().now();
-        if shared.rests_now(now, &mut self.still, busy, waking, lasting) {
-            decoders.rest(demuxer);
-            self.rested = Some(now);
-        }
-        if let Some(since) = self.rested
-            && shared.rested_long(since, now)
-        {
-            self.rested = None;
-            shared.place().close();
-        }
-        // Where it doesn't rest, they go all the same once it's been paused
-        // with nothing to do as long.
-        if shared.idle_long(&mut self.idle, idle, now) {
-            shared.place().close();
-        }
-    }
-
-    /// When it next does something by itself, paused with nothing to do:
-    /// rests, lets the frames kept go, or, where it doesn't rest, lets them
-    /// go all the same. None once it has all it will till it's busy.
-    fn due(&self, shared: &Shared) -> Option<Instant> {
-        let (after, pictures_after) = shared.rest_lengths();
-        let rests = self.still.and_then(|still| still.checked_add(after));
-        let rested = (self.rested).and_then(|rested| rested.checked_add(pictures_after));
-        let let_go = (self.idle.since())
-            .and_then(|since| since.checked_add(after.saturating_add(pictures_after)));
-        [rests, rested, let_go].into_iter().flatten().min()
-    }
-
-    /// Its decoders woken, by a seek or a track picked, it's awake.
-    fn woken(&mut self, decoders: &Decoders, shared: &Shared) {
-        if decoders.rests() {
-            return;
-        }
-        self.rested = None;
-        if shared.is_resting() {
-            shared.woke();
-        }
-    }
-}
-
 /// The commands sent since the decode thread last looked.
 struct Received {
     /// The latest seek, as `(time, serial, mode)`.
@@ -997,6 +937,8 @@ struct Received {
     timing: Option<CueTiming>,
     /// Whether to wake where it rests (`Command::Wake`).
     wake: bool,
+    /// Whether it never rests from now on (`Command::StayAwake`).
+    stay_awake: Option<bool>,
 }
 
 /// A pick, with its number: of a track of a kind, or none, or of the
@@ -1016,6 +958,7 @@ fn receive(commands: &Receiver<Command>) -> Option<Received> {
     let mut selects = Vec::new();
     let mut timing = None;
     let mut wake = false;
+    let mut stay_awake = None;
     let first = match commands.try_recv() {
         Ok(command) => Some(command),
         Err(TryRecvError::Empty) => None,
@@ -1034,6 +977,7 @@ fn receive(commands: &Receiver<Command>) -> Option<Received> {
                 Command::Add { tracks } => selects.push(Select::Add(tracks)),
                 Command::Timing(times) => timing = Some(times),
                 Command::Wake => wake = true,
+                Command::StayAwake(awake) => stay_awake = Some(awake),
             }
             command = match commands.try_recv() {
                 Ok(next) => next,
@@ -1047,6 +991,7 @@ fn receive(commands: &Receiver<Command>) -> Option<Received> {
         selects,
         timing,
         wake,
+        stay_awake,
     })
 }
 

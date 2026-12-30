@@ -18,6 +18,7 @@ pub(super) use test_hooks::{Count, Counting, Unhooked, changed};
 use super::demux::{Demuxer, Feed};
 use super::prefetch::Around;
 use super::preview::Previewed;
+use super::rest::Limits;
 use crate::clock::Time;
 use crate::source::Source;
 
@@ -154,6 +155,14 @@ pub(super) trait Hooks {
 
     /// A frame was queued following another player of the file.
     fn followed(&self) {}
+
+    /// How long it's paused before it rests, and so on.
+    fn rest_limits(&self) -> Limits {
+        Limits::default()
+    }
+
+    /// Its video decoder rests from now on, or is awake again.
+    fn resting(&self, _rests: bool) {}
 }
 
 /// What a player's previewing tells a test as it goes, and asks of it.

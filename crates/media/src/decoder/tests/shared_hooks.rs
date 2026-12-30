@@ -16,6 +16,7 @@ use super::{Shared, VideoFrame};
 use crate::clock::Time;
 use crate::decoder::demux::{self, Demuxer, Feed};
 use crate::decoder::hooks::Hooks;
+use crate::decoder::rest::Limits;
 use crate::frame_cache::FrameCache;
 use crate::source::Source;
 use crate::testing::{Gate, Work};
@@ -40,6 +41,10 @@ pub static HELD_COVERS: std::sync::Mutex<Vec<(PathBuf, Arc<Gate>)>> =
 pub(in crate::decoder) struct Hooked {
     /// Whether its media is open, and that's said.
     open: AtomicBool,
+    /// How long it's paused before it rests, and so on.
+    limits: Mutex<Limits>,
+    /// Whether its video decoder rests.
+    resting: AtomicBool,
     /// How many times the decode thread waited, for tests to tell it
     /// sleeps.
     waits: AtomicU64,
@@ -153,6 +158,14 @@ impl Hooked {
 }
 
 impl Hooks for Hooked {
+    fn rest_limits(&self) -> Limits {
+        *self.limits.lock()
+    }
+
+    fn resting(&self, rests: bool) {
+        self.resting.store(rests, Ordering::Relaxed);
+    }
+
     fn demuxing(&self, name: &str) {
         demux::hooks::demuxing(name);
     }
@@ -502,14 +515,19 @@ impl Shared {
     /// Rest after `after` paused with nothing to do, letting go of the
     /// frames kept after resting `pictures_after`.
     pub fn rest_after(&self, after: Duration, pictures_after: Duration) {
-        let mut rest = self.rest.lock();
-        rest.after = after;
-        rest.pictures_after = pictures_after;
+        let mut limits = self.hooks().limits.lock();
+        limits.after = after;
+        limits.pictures_after = pictures_after;
     }
 
     /// Let waking it take `most` at most.
     pub fn wake_within(&self, most: Duration) {
-        self.rest.lock().wake_most = most;
+        self.hooks().limits.lock().wake_most = most;
+    }
+
+    /// Whether its video decoder rests.
+    pub fn is_resting(&self) -> bool {
+        self.hooks().resting.load(Ordering::Relaxed)
     }
 
     /// The cache its decode thread joined, for tests that look in it once

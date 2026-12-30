@@ -12,7 +12,7 @@ use super::decoders::tests::{frame_at, playing, playing_as, playing_on};
 use super::demux::{Demuxer, FILE_READ_AHEAD, Packets};
 use super::video::VideoDecoder;
 use super::{
-    DecodeOptions, Rest, Seek, SeekMode, Session, Shared, StreamInfo, decode_video, seek_to, waits,
+    DecodeOptions, Seek, SeekMode, Session, Shared, StreamInfo, decode_video, seek_to, waits,
 };
 use crate::certificates::Certificates;
 use crate::clock::Time;
@@ -324,7 +324,7 @@ fn a_scrub_waits_for_the_one_decoding_to_its_frame() {
 
 /// The session of a player `playing` set up, landed, its media known,
 /// its packets read for the seek it's at.
-fn landed<'a>(shared: &'a Arc<Shared>, demuxer: &Demuxer) -> Session<'a> {
+pub(super) fn landed<'a>(shared: &'a Arc<Shared>, demuxer: &Demuxer) -> Session<'a> {
     demuxer.packets.lock().serial = shared.serial();
     Session {
         shared,
@@ -369,30 +369,6 @@ fn woken_on_it_decodes_past_the_frames_queued_however_full_the_queue_then_waits_
         !decode_video(&mut session, &mut decoders, &demuxer),
         "past them"
     );
-}
-
-#[test]
-fn it_never_rests_while_its_clock_runs() {
-    let (mut decoders, demuxer, shared) = playing(&Source::File(fixture("clip.mp4")));
-    let mut session = landed(&shared, &demuxer);
-    shared.queue(std::iter::empty());
-    while decode_video(&mut session, &mut decoders, &demuxer) {}
-    assert!(shared.queued_until().is_some_and(|until| until > 0.2));
-    shared.rest_after(
-        std::time::Duration::ZERO,
-        std::time::Duration::from_secs(60),
-    );
-    let mut rest = Rest::default();
-    let rests = |rest: &mut Rest, decoders: &mut Decoders| {
-        (0..5).any(|_| {
-            rest.note(false, decoders, &demuxer, &shared);
-            decoders.rests()
-        })
-    };
-    shared.clock().start();
-    assert!(!rests(&mut rest, &mut decoders), "rested playing");
-    shared.clock().pause();
-    assert!(rests(&mut rest, &mut decoders), "paused, it rests");
 }
 
 /// How long making each of a scrub's pictures apart takes, of the time

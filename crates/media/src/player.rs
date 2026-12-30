@@ -888,14 +888,13 @@ impl Player {
         self.nudge();
         self.moving.play();
         self.on_screen.lock().moves.end_step();
-        let resting = self.shared.stir();
         if self.phase.has_ended() {
             self.seek(Seconds(0.0));
         } else if matches!(self.live, Live::AtEdge { paused: true, .. }) {
             self.catch_up_live();
-        } else if resting {
-            // Its decoder wakes to play on after the frames queued, which
-            // play meanwhile.
+        } else {
+            // Its decoder wakes, if it rests, to play on after the frames
+            // queued, which play meanwhile.
             self.send(Command::Wake);
         }
         if self.run == Run::Paused {
@@ -925,7 +924,7 @@ impl Player {
     /// controls. The decoder then stays ready for a while.
     pub fn warm(&mut self) {
         // Played out, play seeks back to the start, waking it then.
-        if self.shared.stir() && !self.phase.has_ended() {
+        if !self.phase.has_ended() {
             self.send(Command::Wake);
         }
     }
@@ -934,7 +933,7 @@ impl Player {
     /// is cast to a device. With `false`, it can rest again after a while in
     /// pause.
     pub fn stay_awake(&self, awake: bool) {
-        self.shared.stay_awake(awake);
+        self.send(Command::StayAwake(awake));
     }
 
     /// Returns `true` if the player is set to play and has already moved since
@@ -1001,9 +1000,7 @@ impl Player {
     fn step_on(&mut self, time: f64) {
         // A decoder resting wakes to decode on after the frames queued,
         // stepped on to meanwhile.
-        if self.shared.stir() {
-            self.send(Command::Wake);
-        }
+        self.send(Command::Wake);
         self.shared.clock().set(time);
         if let Some(audio) = self.shared.audio() {
             audio.pass_over(time);

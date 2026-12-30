@@ -19,7 +19,7 @@ crates/media/src/decoder/converting.rs 2
 crates/media/src/decoder/demux.rs 2
 crates/media/src/decoder/downloads.rs 5
 crates/media/src/decoder/segments.rs 2
-crates/media/src/decoder/shared.rs 4
+crates/media/src/decoder/shared.rs 3
 crates/media/src/decoder/timeshift.rs 2
 crates/media/src/decoder/versions.rs 3
 crates/media/src/frame_cache.rs 3

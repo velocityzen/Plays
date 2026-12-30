@@ -60,41 +60,6 @@ struct VideoQueue {
     landed: Option<(u64, f64)>,
 }
 
-/// How long a paused player's decoder has had nothing to do before it
-/// rests (`Shared::rests_now`).
-const REST_AFTER: Duration = Duration::from_secs(3);
-
-/// How long it rests before the frames kept, to seek onto at once, go
-/// too (`Shared::rested_long`).
-const PICTURES_REST_AFTER: Duration = Duration::from_secs(60);
-
-/// Whether a paused player's decode thread rests, its video decoder, the
-/// frames it queued and the packets read for it let go of till its next
-/// seek; and what keeps it from resting.
-struct Rest {
-    stage: Stage,
-    /// It never rests: its block casts.
-    awake: bool,
-    /// How long it has nothing to do, paused, before it rests; and how
-    /// long it rests before the frames kept go.
-    after: Duration,
-    pictures_after: Duration,
-    /// How long waking it may take, at most, for tests.
-    wake_most: Duration,
-}
-
-/// Whether a decode thread rests.
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
-enum Stage {
-    #[default]
-    Awake,
-    /// Awake, and the player wanted it so, to play or step on, since the
-    /// thread last looked.
-    Stirred,
-    /// Till its next seek.
-    Resting,
-}
-
 /// Wakes the decode thread when what it waits for may have come: a
 /// command, packets read, a seek carried out, a frame taken off its queue,
 /// or its time moved on by a test. It carries the player's hooks, as each
@@ -173,7 +138,6 @@ pub struct Shared {
     error: OnceLock<String>,
     video: Mutex<VideoQueue>,
     audio: Option<Arc<AudioSource>>,
-    /// Subtitle cues decoded ahead of the playhead.
     /// Set to the current serial once every frame and sample for it has been queued.
     eof_serial: AtomicU64,
     /// Each set to the serial its stream has nothing more for: all of it
@@ -201,8 +165,6 @@ pub struct Shared {
     /// Where frames decoded while paused are kept, to show again without
     /// decoding: the cache of its file, once its decode thread joins it.
     place: Arc<Place>,
-    /// Whether the decode thread rests, paused.
-    rest: Mutex<Rest>,
     /// Where the media starts on its streams' timeline (`f64` bits), NaN
     /// till that's known: what's taken off every frame's time.
     start_offset: AtomicU64,
@@ -212,27 +174,6 @@ pub struct Shared {
     /// What it nudges its app's windows by as its decoder threads find
     /// something out, to have the player take it in.
     nudge: Nudge,
-}
-
-/// How a paused player's decoder that doesn't rest has been: busy, paused
-/// with nothing to do since a time, or that long already, its frames kept
-/// let go of.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(super) enum Idle {
-    #[default]
-    Busy,
-    Since(Instant),
-    LetGo,
-}
-
-impl Idle {
-    /// Since when it's been paused with nothing to do, its frames kept.
-    pub(super) fn since(self) -> Option<Instant> {
-        match self {
-            Self::Since(since) => Some(since),
-            Self::Busy | Self::LetGo => None,
-        }
-    }
 }
 
 impl frame_cache::Bell for Shared {
@@ -299,13 +240,6 @@ impl Shared {
             place,
             start_offset: AtomicU64::new(f64::NAN.to_bits()),
             refresh_length: AtomicU64::new(f64::NAN.to_bits()),
-            rest: Mutex::new(Rest {
-                stage: Stage::default(),
-                awake: false,
-                after: REST_AFTER,
-                pictures_after: PICTURES_REST_AFTER,
-                wake_most: Duration::MAX,
-            }),
             nudge: Nudge::default(),
         }
     }
@@ -342,109 +276,6 @@ impl Shared {
     /// until it is known.
     pub fn refresh_length(&self) -> Option<f64> {
         Some(f64::from_bits(self.refresh_length.load(Ordering::Relaxed))).filter(|t| !t.is_nan())
-    }
-
-    /// Returns `true` if the decode thread closed its video decoder during a
-    /// long pause.
-    pub fn is_resting(&self) -> bool {
-        self.rest.lock().stage == Stage::Resting
-    }
-
-    /// Keeps the video decoder open, because the player is about to play or
-    /// step.
-    ///
-    /// Returns `true` if the decoder is already closed. The caller must then
-    /// wake it with a [`Command`](super::Command).
-    pub fn stir(&self) -> bool {
-        let mut rest = self.rest.lock();
-        let resting = rest.stage == Stage::Resting;
-        if !resting {
-            rest.stage = Stage::Stirred;
-        }
-        resting
-    }
-
-    /// Sets whether the video decoder stays open during a long pause.
-    ///
-    /// This is needed, for example, while the block casts.
-    pub fn stay_awake(&self, awake: bool) {
-        self.rest.lock().awake = awake;
-    }
-
-    /// On the decode thread, once a round, at `now`: whether it rests from
-    /// now on, having had nothing to do, not `busy`, since `still`, for
-    /// long enough, waking it taking `waking` and the frames queued
-    /// `lasting`. Stirred meanwhile, it's busy; and it stays awake where
-    /// waking takes longer than half what the frames queued last, which
-    /// play while it wakes, or how long isn't known.
-    pub(super) fn rests_now(
-        &self,
-        now: Instant,
-        still: &mut Option<Instant>,
-        busy: bool,
-        waking: Option<Duration>,
-        lasting: Duration,
-    ) -> bool {
-        let mut rest = self.rest.lock();
-        let slow = waking.is_none_or(|waking| waking * 2 > lasting || waking > rest.wake_most);
-        let was = rest.stage;
-        if was == Stage::Stirred {
-            rest.stage = Stage::Awake;
-        }
-        if was != Stage::Awake || busy || slow || rest.awake {
-            *still = None;
-            return false;
-        }
-        let since = *still.get_or_insert(now);
-        if now.duration_since(since) < rest.after {
-            return false;
-        }
-        *still = None;
-        rest.stage = Stage::Resting;
-        true
-    }
-
-    /// Whether it's been paused with nothing to do, `idle`, by `now` as
-    /// long as resting and then the frames kept going take, where it
-    /// doesn't rest, as where waking would be slow or its block casts:
-    /// once, till it's busy again. `since` is how it's been.
-    pub(super) fn idle_long(&self, since: &mut Idle, idle: bool, now: Instant) -> bool {
-        let rest = self.rest.lock();
-        if !idle || rest.stage == Stage::Resting {
-            *since = Idle::Busy;
-            return false;
-        }
-        let from = match *since {
-            Idle::LetGo => return false,
-            Idle::Since(from) => from,
-            Idle::Busy => {
-                *since = Idle::Since(now);
-                now
-            }
-        };
-        if now.saturating_duration_since(from) < rest.after.saturating_add(rest.pictures_after) {
-            return false;
-        }
-        *since = Idle::LetGo;
-        true
-    }
-
-    /// How long a paused player's decoder has nothing to do before it
-    /// rests, and how long it rests before the frames kept go.
-    pub(super) fn rest_lengths(&self) -> (Duration, Duration) {
-        let rest = self.rest.lock();
-        (rest.after, rest.pictures_after)
-    }
-
-    /// Whether it's rested long enough by `now`, since `rested`, for the
-    /// frames kept to go.
-    pub(super) fn rested_long(&self, rested: Instant, now: Instant) -> bool {
-        now.saturating_duration_since(rested) >= self.rest.lock().pictures_after
-    }
-
-    /// On the decode thread: it's awake again, its video decoder open.
-    pub(super) fn woke(&self) {
-        self.rest.lock().stage = Stage::Awake;
     }
 
     /// When the last frame queued shows, if one is.
