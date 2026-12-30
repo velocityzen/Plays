@@ -159,8 +159,8 @@ impl PlayerWindowView {
 /// How often a window ticks (`keep_ticking`): often while something in it
 /// plays or it's on its way to another screen; now and then while
 /// something in it changes by itself, as a block waits for what it's to
-/// show or casts, or sooner as a player changes (`Nudge`); and else not at
-/// all, till a player changes.
+/// show or casts; either sooner as a player changes (`Nudge`); and else not
+/// at all, till a player changes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(in crate::player_window) enum Ticking {
     Often,
@@ -176,38 +176,47 @@ const TICK_NOW_AND_THEN: Duration = Duration::from_secs(1);
 fn keep_ticking(window: &mut Window, cx: &mut Context<PlayerWindowView>) {
     let nudges = Nudge::of(cx);
     cx.spawn_in(window, async move |this, cx| {
-        let mut ticking = Ticking::Often;
+        let mut wait = Some(TICK_OFTEN);
         let mut nudged = nudges.listen();
         loop {
-            match ticking {
-                Ticking::Often => cx.background_executor().timer(TICK_OFTEN).await,
-                Ticking::NowAndThen => {
-                    let timer = cx.background_executor().timer(TICK_NOW_AND_THEN);
-                    select(timer, nudged).await;
+            match wait {
+                Some(wait) => {
+                    select(cx.background_executor().timer(wait), nudged).await;
                 }
-                Ticking::Not => nudged.await,
+                None => nudged.await,
             }
             // Taken before it looks, so a player changing meanwhile wakes
             // it once nothing in it changes by itself.
             nudged = nudges.listen();
             let ticked = this.update_in(cx, |this, window, cx| {
-                this.hooks.ticked();
                 for slot in &this.grid.slots {
                     slot.view.update(cx, |view, cx| view.background_tick(cx));
                 }
+                this.hooks.ticked();
                 this.player_window.update(cx, |player_window, cx| {
                     player_window.update_on_top(window, cx);
                     player_window.finish_moving(window, cx);
                     player_window.ticking(cx)
                 })
             });
-            let Ok(next) = ticked else {
+            let Ok(ticking) = ticked else {
                 break;
             };
-            ticking = next;
-            if ticking == Ticking::NowAndThen {
-                // What it changed as it ticked doesn't cut its wait short.
+            wait = match ticking {
+                Ticking::Often => Some(TICK_OFTEN),
+                Ticking::NowAndThen => Some(TICK_NOW_AND_THEN),
+                Ticking::Not => None,
+            };
+            if wait.is_some() {
+                // What it changed as it ticked doesn't cut its wait short,
+                // but what its players found out meanwhile does.
                 nudged = nudges.listen();
+                let heard = this.update(cx, |this, cx| {
+                    (this.player_window).update(cx, |player_window, cx| player_window.hear(cx))
+                });
+                if heard.is_ok_and(|heard| heard) {
+                    wait = Some(Duration::ZERO);
+                }
             }
         }
     })

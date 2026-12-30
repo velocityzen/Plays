@@ -1057,6 +1057,12 @@ impl Block {
         self.send_cast_changes(cx);
     }
 
+    /// Take in what its player's threads found out: whether that was
+    /// anything. It ticks then, to tell whoever goes by it.
+    pub(crate) fn hear(&mut self) -> bool {
+        self.playback.hear()
+    }
+
     /// Move playback along, as its window draws a frame: frame queues, end
     /// of file, looping; tell the cues set on it where it is, whoever draws
     /// it what changed (`tell_changes`), and those listening for it where

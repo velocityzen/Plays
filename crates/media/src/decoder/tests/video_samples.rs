@@ -1,5 +1,6 @@
 use super::tests::{every_step, seeks_show_their_own_frames, session, video};
 use super::*;
+use crate::contents::Contents;
 use crate::decoder::MediaInfo;
 use crate::decoder::shared::Shared;
 use crate::testing::ignored;
@@ -40,12 +41,14 @@ fn prores_raw_says_what_it_develops_into_once_a_frame_has() {
     };
     let (stream, packets) = first_frame(&path);
     let mut decoder = VideoDecoder::new(&stream, None, false).unwrap();
-    let shared = Arc::new(Shared::new(None, 1.0));
-    shared.set_info(MediaInfo {
+    let (shared, mut contents) = Contents::of(Shared::new(None, 1.0));
+    let shared = Arc::new(shared);
+    let info = MediaInfo {
         video_details: Some(VideoDetails::of(&decoder.decoder)),
         ..MediaInfo::default()
-    });
-    let details = || shared.info().unwrap().video_details.clone().unwrap();
+    };
+    shared.opened(info, None);
+    let mut details = || contents.info_now().video_details.clone().unwrap();
     assert_eq!(details().developed, None);
     assert!(!details().hdr(), "a mosaic, as it's stored");
     let session = session(&shared);
@@ -89,11 +92,13 @@ fn prores_raw_develops_on_the_gpu_with_hardware_decoding_on() {
     let (stream, packets) = first_frame(&path);
     for hardware in [true, false] {
         let mut decoder = VideoDecoder::new(&stream, None, hardware).unwrap();
-        let shared = Arc::new(Shared::new(None, 1.0));
-        shared.set_info(MediaInfo {
+        let (shared, mut contents) = Contents::of(Shared::new(None, 1.0));
+        let shared = Arc::new(shared);
+        let info = MediaInfo {
             video_details: Some(VideoDetails::of(&decoder.decoder)),
             ..MediaInfo::default()
-        });
+        };
+        shared.opened(info, None);
         let session = session(&shared);
         for packet in &packets {
             decoder.decode(packet, &session);
@@ -112,7 +117,7 @@ fn prores_raw_develops_on_the_gpu_with_hardware_decoding_on() {
         assert_eq!(mosaic, hardware, "hardware decoding {hardware}");
         assert_eq!(frame.size(), (4096, 2160));
         drop(frames);
-        let info = shared.info().unwrap();
+        let info = contents.info_now();
         assert_eq!(info.video_size, Some((4096, 2160)));
         let developed = info.video_details.clone().unwrap().developed.unwrap();
         assert_eq!((developed.width, developed.height), (4096, 2160));

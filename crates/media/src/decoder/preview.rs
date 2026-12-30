@@ -713,6 +713,7 @@ impl Work {
             seek_frame: None,
             settled: true,
             scrub: true,
+            live: false,
             start_offset: Some(ask.start),
             captions_wait: false,
             leads: false,

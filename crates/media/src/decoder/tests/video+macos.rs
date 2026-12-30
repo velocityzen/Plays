@@ -4,6 +4,8 @@ use parking_lot::Mutex;
 use super::twin::{PACKETS_AHEAD, Twin};
 use super::*;
 
+use crate::contents::Contents;
+use crate::decoder::MediaInfo;
 use crate::decoder::tests::{giving_apart, stepped_shared, stepping};
 use crate::testing::{gpu_decodes, until};
 
@@ -88,7 +90,6 @@ fn frames_that_may_be_kept_are_surfaces_of_their_own_on_the_gpu_or_not() {
     for (hardware, apart) in [(true, false), (true, true), (false, false)] {
         for (kept_for, takes) in ways {
             let shared = Arc::new(Shared::new(None, 1.0));
-            shared.set_info(MediaInfo::default());
             let session = Session {
                 converts_apart: apart,
                 ..session(&shared)
@@ -254,7 +255,6 @@ fn decoding_apart(shared: &Arc<Shared>) -> Option<(VideoDecoder, Session<'_>, Ve
     let (stream, packets) = video(&crate::testing::fixture("clip.mp4"));
     let decoder = VideoDecoder::new(&stream, None, true).unwrap();
     decoder.decoder.hardware()?;
-    shared.set_info(MediaInfo::default());
     let session = Session {
         converts_apart: true,
         ..session(shared)
@@ -417,7 +417,6 @@ fn twinned_from(
 
 /// Its clock running at `speed` from `at` s.
 fn running(shared: &Shared, speed: f64, at: f64) {
-    shared.set_info(MediaInfo::default());
     shared.clock().set(at);
     shared.clock().set_rate(speed);
     shared.clock().start();
@@ -618,7 +617,9 @@ fn a_stream_the_gpu_declines_is_seen_refused_in_its_own_decoder_and_in_its_secon
     // At real time its own decoder decodes them all; faster, the second
     // decodes its one run.
     for speed in [1.0, 4.0] {
-        let shared = Arc::new(Shared::new(None, 1.0));
+        let (shared, mut contents) = Contents::of(Shared::new(None, 1.0));
+        let shared = Arc::new(shared);
+        shared.opened(MediaInfo::default(), None);
         let mut decoder = VideoDecoder::new(&stream, None, true).unwrap();
         running(&shared, speed, -10.0);
         let session = session(&shared);
@@ -627,7 +628,7 @@ fn a_stream_the_gpu_declines_is_seen_refused_in_its_own_decoder_and_in_its_secon
         let giving = Giving::default();
         giving.give(&mut decoder, &session, &packets, &mut queued);
         giving.finish(&mut decoder, &session, &mut queued);
-        let on_gpu = shared.info().unwrap().hardware.is_some();
+        let on_gpu = contents.info_now().hardware.is_some();
         if on_gpu {
             test_skipped::skip(
                 test_skipped::Need::Fallback,

@@ -6,6 +6,7 @@
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
@@ -14,11 +15,11 @@ use parking_lot::{Condvar, MappedMutexGuard, Mutex, MutexGuard};
 use subtitles::CueQueue;
 
 use super::hooks::{Hooked, Hooks, changed};
+use super::report::Report;
 use super::{MediaInfo, Partway};
 use crate::audio::{AudioSource, Rung};
 use crate::clock::{Clock, Time, Wake};
 use crate::frame_cache::{self, CACHE_BYTES, FrameCache, Place};
-use crate::loudness::Measured;
 use crate::nudge::Nudge;
 use crate::picture::Picture;
 use crate::tracks::{Track, TrackKind};
@@ -57,15 +58,6 @@ struct VideoQueue {
     /// Where a skip landed (serial, time) when that isn't where it was
     /// asked to, for the clock.
     landed: Option<(u64, f64)>,
-}
-
-/// What is known once the media is open.
-struct Known {
-    /// Shared rather than copied, as the UI reads it every frame; changed
-    /// (rarely) by copying it.
-    info: Arc<MediaInfo>,
-    /// Where the stream asks to start, till the player goes there.
-    partway: Option<Partway>,
 }
 
 /// How long a paused player's decoder has had nothing to do before it
@@ -328,8 +320,8 @@ pub struct Shared {
     /// The seek generation the UI wants; frames and samples from older
     /// generations are ignored.
     serial: Arc<AtomicU64>,
-    /// What its file holds, once it's open.
-    known: Mutex<Option<Known>>,
+    /// Takes what its decoder threads find out, for the player.
+    reports: Sender<Report>,
     /// Why it can't play, as the thread that failed first said.
     error: OnceLock<String>,
     video: Mutex<VideoQueue>,
@@ -359,18 +351,9 @@ pub struct Shared {
     /// or takes a frame, by the demux thread when it reads, and by a
     /// stepped time as it steps.
     wake: Arc<Doorbell>,
-    /// How many tracks of each kind (`pick_slot`) have been picked, the
-    /// last pick's number: changed and read with `known` locked.
-    picks: [AtomicU64; 3],
     /// The index the next track found or added takes: after the file's
     /// streams and the subtitle files beside it, once it's open.
     next_track: AtomicUsize,
-    /// Whether the subtitles it opens with are picked: once the subtitle
-    /// files beside it are found, or they've been waited for long enough.
-    subtitles_settled: AtomicBool,
-    /// Whether subtitles have been asked for since it opened, those
-    /// showing or others, or none.
-    subtitles_chosen: AtomicBool,
     /// Where frames decoded while paused are kept, to show again without
     /// decoding: the cache of its file, once its decode thread joins it.
     place: Arc<Place>,
@@ -382,7 +365,8 @@ pub struct Shared {
     /// How long a refresh of the screen its frames are drawn for lasts, in
     /// seconds (`f64` bits), NaN till that's known.
     refresh_length: AtomicU64,
-    /// What it nudges its app's windows by as what the file holds changes.
+    /// What it nudges its app's windows by as its decoder threads find
+    /// something out, to have the player take it in.
     nudge: Nudge,
 }
 
@@ -454,7 +438,8 @@ impl Shared {
         Self {
             clock,
             serial,
-            known: Mutex::new(None),
+            // To none, till it's told whom to.
+            reports: mpsc::channel().0,
             error: OnceLock::new(),
             video: Mutex::new(VideoQueue::default()),
             audio,
@@ -468,10 +453,7 @@ impl Shared {
             seek_waits: AtomicBool::new(false),
             picture_waits: AtomicBool::new(false),
             wake,
-            picks: Default::default(),
             next_track: AtomicUsize::new(0),
-            subtitles_settled: AtomicBool::new(false),
-            subtitles_chosen: AtomicBool::new(false),
             place,
             start_offset: AtomicU64::new(f64::NAN.to_bits()),
             refresh_length: AtomicU64::new(f64::NAN.to_bits()),
@@ -486,9 +468,24 @@ impl Shared {
         }
     }
 
-    /// Sets the signal that is sent when the media information changes.
+    /// Sets the signal that is sent when a decoder thread finds something out
+    /// about the media.
     pub fn nudging(self, nudge: Nudge) -> Self {
         Self { nudge, ..self }
+    }
+
+    /// Have what the decoder threads find out go to `reports`.
+    pub(crate) fn reporting(self, reports: Sender<Report>) -> Self {
+        Self { reports, ..self }
+    }
+
+    /// Have the player take `report` in: its windows are nudged, as paused or
+    /// hidden, it doesn't tick by itself.
+    fn report(&self, report: Report) {
+        // Nobody plays it, as a preview's.
+        let _ = self.reports.send(report);
+        self.nudge.nudge();
+        changed();
     }
 
     /// Records how long a refresh of the screen lasts, in seconds. Only macOS
@@ -641,12 +638,6 @@ impl Shared {
         self.start_offset.store(bits, Ordering::Relaxed);
     }
 
-    /// Returns the number of the latest selection for `kind`, or 0 if there
-    /// was none.
-    pub fn pick_number(&self, kind: TrackKind) -> u64 {
-        self.picks[pick_slot(kind)].load(Ordering::Relaxed)
-    }
-
     /// Returns the playback clock.
     pub fn clock(&self) -> &Clock {
         &self.clock
@@ -669,62 +660,15 @@ impl Shared {
         self.serial.fetch_add(1, Ordering::AcqRel) + 1
     }
 
-    /// Returns what is known about the media, or `None` until it is open.
-    pub fn info(&self) -> Option<Arc<MediaInfo>> {
-        let known = self.known.lock();
-        known.as_ref().map(|known| known.info.clone())
-    }
-
     /// The media is open: say what it holds, and where the stream asks to
     /// start, if that's not at its beginning.
-    pub(super) fn opened(&self, info: MediaInfo, partway: Option<Partway>) {
-        let mut known = self.known.lock();
-        self.tell_loudness(&info);
-        *known = Some(Known {
-            info: Arc::new(info),
-            partway,
-        });
-        drop(known);
-        self.nudge.nudge();
+    pub(crate) fn opened(&self, info: MediaInfo, partway: Option<Partway>) {
+        self.report(Report::Opened(Box::new(info), partway));
     }
 
-    /// Change what the file holds (`change_info`); nothing until it is
-    /// known.
-    pub(super) fn update_info(&self, change: impl FnOnce(&mut MediaInfo)) {
-        if let Some(known) = self.known.lock().as_mut() {
-            self.change_info(&mut known.info, change);
-        }
-    }
-
-    /// Change what the file holds, `info`, on a copy, as anyone may be reading
-    /// it: new info only if it changed. Said again as it was, by a decoder
-    /// opened again or by what plays, it stays the info it was, so whoever
-    /// holds that, as a block does to tell the menus, finds no change.
-    fn change_info(&self, info: &mut Arc<MediaInfo>, change: impl FnOnce(&mut MediaInfo)) {
-        let mut changed = MediaInfo::clone(info);
-        change(&mut changed);
-        if changed != **info {
-            self.tell_loudness(&changed);
-            *info = Arc::new(changed);
-            self.nudge.nudge();
-        }
-    }
-
-    /// Have the sound know how loud it is, as `info` says, which is locked: so
-    /// what it knows is never of a track before.
-    fn tell_loudness(&self, info: &MediaInfo) {
-        if let Some(audio) = &self.audio {
-            audio.set_loudness(info.loudness());
-        }
-    }
-
-    /// Records the loudness that was measured of an audio track. The sound uses
-    /// it if [`Effects::same_loudness`](crate::Effects::same_loudness) is on.
-    ///
-    /// This does nothing if the tags of the file state the loudness, or if the
-    /// media is not open yet.
-    pub fn set_measured(&self, measured: Measured) {
-        self.update_info(|info| info.measured(measured));
+    /// Say what the file holds changes so.
+    pub(crate) fn update_info(&self, change: impl FnOnce(&mut MediaInfo) + Send + 'static) {
+        self.report(Report::Changed(Box::new(change)));
     }
 
     /// Number tracks from `next` on, as it opens.
@@ -733,128 +677,30 @@ impl Shared {
     }
 
     /// The index of a track found or added, the next free.
-    pub(super) fn number_track(&self) -> usize {
+    pub(crate) fn number_track(&self) -> usize {
         self.next_track.fetch_add(1, Ordering::Relaxed)
     }
 
-    /// Gives indices to `tracks` from other files, and adds them to the media
-    /// information.
-    ///
-    /// Returns `false` and does nothing if the media is not open yet.
-    pub fn add_tracks(&self, tracks: &mut [Track]) -> bool {
-        let mut known = self.known.lock();
-        let Some(known) = known.as_mut() else {
-            return false;
-        };
-        for track in tracks.iter_mut() {
-            track.index = self.number_track();
-        }
-        self.change_info(&mut known.info, |info| {
-            info.tracks.extend(tracks.iter().cloned());
-        });
-        true
+    /// Say `tracks`, numbered, were found beside its own.
+    pub(crate) fn found_tracks(&self, tracks: Vec<Track>) {
+        self.report(Report::Found(tracks));
     }
 
-    /// Records that the track `index` plays for `kind`, and returns the number
-    /// of this selection.
-    ///
-    /// Send the number to the decode thread with
-    /// [`Command::Select`](super::Command::Select). Returns `None` if the
-    /// media is not open yet, or if the track already plays. Subtitles are an
-    /// exception. Until [`subtitles_settled`](Self::subtitles_settled) returns
-    /// `true`, each choice of subtitles counts as a new selection.
-    pub fn select_track(&self, kind: TrackKind, index: Option<usize>) -> Option<u64> {
-        let mut known = self.known.lock();
-        let subtitles = kind == TrackKind::Subtitle && known.is_some();
-        if subtitles {
-            self.subtitles_chosen.store(true, Ordering::Relaxed);
-        }
-        let info = &mut known.as_mut()?.info;
-        if info.selected(kind) != index {
-            self.change_info(info, |info| info.select(kind, index));
-        } else if !subtitles || self.subtitles_settled() {
-            return None;
-        }
-        Some(self.picks[pick_slot(kind)].fetch_add(1, Ordering::Relaxed) + 1)
-    }
-
-    /// Note the subtitles it opens with picked.
-    pub(super) fn settle_subtitles(&self) {
-        self.subtitles_settled.store(true, Ordering::Relaxed);
-        // A test waiting for them looks again.
-        changed();
-    }
-
-    /// Returns `true` if the subtitles to show at the start are chosen.
-    ///
-    /// This can take a while, because the subtitle files beside the video must
-    /// be found first.
-    pub fn subtitles_settled(&self) -> bool {
-        self.subtitles_settled.load(Ordering::Relaxed)
-    }
-
-    /// Whether subtitles, or how they show, have been picked since it
-    /// opened, the ones showing among them.
-    pub(super) fn subtitles_picked(&self) -> bool {
-        let _known = self.known.lock();
-        self.subtitles_chosen.load(Ordering::Relaxed)
-            || self.picks[pick_slot(TrackKind::Subtitle)].load(Ordering::Relaxed) != 0
-    }
-
-    /// Records whether the current subtitles show only their forced events,
-    /// and returns the number of this selection.
-    ///
-    /// Send the number to the decode thread with
-    /// [`Command::Forced`](super::Command::Forced). Returns `None` if nothing
-    /// changes or no subtitles play.
-    pub fn select_forced(&self, alone: bool) -> Option<u64> {
-        let mut known = self.known.lock();
-        let info = (known.as_mut())
-            .map(|known| &mut known.info)
-            .filter(|info| info.subtitle_track.is_some() && info.forced_subtitles != alone)?;
-        self.change_info(info, |info| info.forced_subtitles = alone);
-        let slot = pick_slot(TrackKind::Subtitle);
-        Some(self.picks[slot].fetch_add(1, Ordering::Relaxed) + 1)
-    }
-
-    /// Returns the number of a new selection of how the current subtitles are
-    /// read.
-    ///
-    /// Send the number to the decode thread with
-    /// [`Command::Whole`](super::Command::Whole).
-    pub fn select_whole(&self) -> u64 {
-        let slot = pick_slot(TrackKind::Subtitle);
-        self.picks[slot].fetch_add(1, Ordering::Relaxed) + 1
+    /// Say the subtitles it opens with are picked.
+    pub(crate) fn settle_subtitles(&self) {
+        self.report(Report::SubtitlesSettled);
     }
 
     /// Say track `index` plays for `kind`, as the decode thread finds once
-    /// it has done pick number `pick`, unless a later one is to come: that
-    /// shows till then. Said of an earlier pick, it would hide the later,
-    /// and a pick of what it said would then go unsent.
-    pub(super) fn played(&self, kind: TrackKind, index: Option<usize>, pick: u64) {
-        let mut known = self.known.lock();
-        if self.picks[pick_slot(kind)].load(Ordering::Relaxed) != pick {
-            return;
-        }
-        if let Some(known) = known.as_mut() {
-            self.change_info(&mut known.info, |info| info.select(kind, index));
-        }
+    /// it has done pick number `pick`.
+    pub(crate) fn played(&self, kind: TrackKind, index: Option<usize>, pick: u64) {
+        self.report(Report::Played { kind, index, pick });
     }
 
     /// Say subtitle track `index` plays, its forced events `alone` or not,
-    /// as the decode thread finds once it has done pick number `pick`, as
-    /// `played` says a track.
-    pub(super) fn played_subtitles(&self, index: Option<usize>, alone: bool, pick: u64) {
-        let mut known = self.known.lock();
-        if self.picks[pick_slot(TrackKind::Subtitle)].load(Ordering::Relaxed) != pick {
-            return;
-        }
-        if let Some(known) = known.as_mut() {
-            self.change_info(&mut known.info, |info| {
-                info.subtitle_track = index;
-                info.forced_subtitles = alone && index.is_some();
-            });
-        }
+    /// as the decode thread finds once it has done pick number `pick`.
+    pub(crate) fn played_subtitles(&self, index: Option<usize>, alone: bool, pick: u64) {
+        self.report(Report::PlayedSubtitles { index, alone, pick });
     }
 
     /// Returns the reason that the media cannot play, after a decoder thread
@@ -1155,18 +1001,6 @@ impl Shared {
         self.video.lock().landed = Some((serial, time));
     }
 
-    /// Returns `true` if the media is open, and the player is where the stream
-    /// asks to start.
-    pub fn is_known(&self) -> bool {
-        let known = self.known.lock();
-        known.as_ref().is_some_and(|known| known.partway.is_none())
-    }
-
-    /// Where the stream asks to start, for the player to go there: once.
-    pub(crate) fn take_partway(&self) -> Option<Partway> {
-        self.known.lock().as_mut()?.partway.take()
-    }
-
     /// Wakes the decode thread.
     ///
     /// The player calls this after it sends a command or takes a frame. The
@@ -1214,15 +1048,6 @@ impl Shared {
     /// test.
     pub(super) fn hooks(&self) -> &Hooked {
         &self.wake.hooks
-    }
-}
-
-/// Where picks of `kind` are counted in `Shared::picks`.
-fn pick_slot(kind: TrackKind) -> usize {
-    match kind {
-        TrackKind::Video => 0,
-        TrackKind::Audio => 1,
-        TrackKind::Subtitle => 2,
     }
 }
 

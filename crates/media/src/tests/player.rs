@@ -396,7 +396,10 @@ fn a_stream_starts_where_its_master_playlist_asks_over_its_own() {
 #[test]
 fn a_stream_isnt_known_till_its_where_it_asks_to_start() {
     let mut player = opening_asking("start-known", "TIME-OFFSET=2.5,PRECISE=YES");
-    waited_till(&player, |player| player.info().is_some());
+    crate::testing::until(|| {
+        player.hear();
+        player.info().is_some()
+    });
     assert!(!player.is_known(), "at {}", player.position());
     player.tick();
     assert!(player.is_known());
@@ -1056,6 +1059,7 @@ fn held_where(
     known.open();
     held.wait_reached(1);
     searched(&player);
+    player.hear();
     (player, held)
 }
 
@@ -3206,8 +3210,9 @@ fn a_file_known_has_where_it_starts_known_and_so_its_previews() {
     fs::copy(crate::testing::fixture("clip.mp4"), &path).unwrap();
     let gate = Arc::new(crate::testing::Gate::default());
     (crate::decoder::HELD_KNOWN.lock().unwrap()).push((path.clone(), gate.clone()));
-    let player = Player::open(Source::File(path), None, stepped(false, false));
+    let mut player = Player::open(Source::File(path), None, stepped(false, false));
     gate.wait_reached(1);
+    player.hear();
     assert!(player.is_known());
     assert!(player.shared.start_offset().is_some());
     assert!(player.previews().is_some());
@@ -3231,8 +3236,9 @@ fn a_file_is_known_before_its_cover_is_looked_for() {
         let gate = Arc::new(Gate::default());
         (crate::decoder::HELD_KNOWN.lock().unwrap()).push((path.clone(), gate.clone()));
         let mixer = Mixer::detached(48_000);
-        let player = Player::open(Source::File(path), Some(mixer), stepped(false, false));
+        let mut player = Player::open(Source::File(path), Some(mixer), stepped(false, false));
         gate.wait_reached(1);
+        player.hear();
         let known = player.is_known();
         let looked = (player.shared.covers_looked_for(), player.cover_known());
         gate.open();

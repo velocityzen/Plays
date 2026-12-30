@@ -6,10 +6,12 @@ use gpui::Entity;
 use super::{Hooks, PlayerWindowView};
 use crate::block::{Block, BlockView};
 
-/// A test's hooks: what it counts.
+/// A test's hooks: what it counts, and what it has done.
 #[derive(Default)]
 pub(crate) struct Hooked {
     pub ticks: usize,
+    /// Done once its blocks tick next, right after they did.
+    pub once_ticked: Option<Box<dyn FnOnce()>>,
     pub window_moves: usize,
 }
 
@@ -17,6 +19,9 @@ impl Hooks for Hooked {
     /// Counted.
     fn ticked(&mut self) {
         self.ticks += 1;
+        if let Some(then) = self.once_ticked.take() {
+            then();
+        }
     }
 
     /// Counted.

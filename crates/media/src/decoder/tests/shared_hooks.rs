@@ -14,8 +14,6 @@ use parking_lot::Mutex;
 
 use super::{Shared, VideoFrame};
 use crate::clock::Time;
-#[cfg(test)]
-use crate::decoder::MediaInfo;
 use crate::decoder::demux::{self, Demuxer, Feed};
 use crate::decoder::hooks::Hooks;
 use crate::frame_cache::FrameCache;
@@ -40,6 +38,8 @@ pub static HELD_COVERS: std::sync::Mutex<Vec<(PathBuf, Arc<Gate>)>> =
 /// that counts.
 #[derive(Default)]
 pub(in crate::decoder) struct Hooked {
+    /// Whether its media is open, and that's said.
+    open: AtomicBool,
     /// How many times the decode thread waited, for tests to tell it
     /// sleeps.
     waits: AtomicU64,
@@ -175,6 +175,8 @@ impl Hooks for Hooked {
     }
 
     fn known(&self, source: &Source) {
+        self.open.store(true, Ordering::Relaxed);
+        crate::testing::changed();
         if let Source::File(path) = source {
             crate::external::hooks::held(&HELD_KNOWN, path);
         }
@@ -341,6 +343,12 @@ impl Hooks for Hooked {
 }
 
 impl Shared {
+    /// Whether its media is open, and that's said, taken in by its player or
+    /// not.
+    pub fn is_open(&self) -> bool {
+        self.hooks().open.load(Ordering::Relaxed)
+    }
+
     /// Hold its decode thread at `gate` as it's to say all of its sound
     /// is queued, the last of it queued.
     pub fn hold_sound_queued(&self, gate: Arc<Gate>) {
@@ -588,12 +596,6 @@ impl Shared {
         );
     }
 
-    /// The media is open, holding `info`, and starts at its beginning.
-    #[cfg(test)]
-    pub fn set_info(&self, info: MediaInfo) {
-        self.opened(info, None);
-    }
-
     /// Say the seek it's at, a skip, landed at `time`.
     pub fn land(&self, time: f64) {
         self.set_landed(self.serial(), time);
@@ -601,7 +603,7 @@ impl Shared {
 
     /// Give the file `chapters` in place of its own, once it's known.
     pub fn set_chapters(&self, chapters: Vec<crate::chapters::Chapter>) {
-        self.update_info(|info| info.chapters = chapters.into());
+        self.update_info(move |info| info.chapters = chapters.into());
     }
 
     /// Have its video shown as having alpha, once its info's known.

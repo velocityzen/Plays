@@ -6,7 +6,6 @@ use ffmpeg::util::format::sample::Type;
 use super::*;
 use crate::audio::Mixer;
 use crate::clock::Clock;
-use crate::decoder::MediaInfo;
 use crate::decoder::shared::Shared;
 use crate::testing::fixture;
 
@@ -97,6 +96,7 @@ pub(in crate::decoder) fn session(shared: &Arc<Shared>) -> Session<'_> {
         seek_frame: None,
         settled: true,
         scrub: false,
+        live: false,
         start_offset: None,
         captions_wait: false,
         leads: false,
@@ -207,11 +207,10 @@ fn its_pauses_are_queued_with_it_but_for_a_live_streams() {
     for live in [false, true] {
         let (mut decoder, source) = decoder();
         let shared = Arc::new(Shared::new(None, 1.0));
-        shared.set_info(MediaInfo {
+        let session = Session {
             live,
-            ..MediaInfo::default()
-        });
-        let session = session(&shared);
+            ..session(&shared)
+        };
         for index in 0..100 {
             decoder.decoded = if (20..60).contains(&index) {
                 silence(2400, 48_000)

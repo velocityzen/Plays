@@ -463,6 +463,7 @@ impl Prefetcher {
             seek_frame: None,
             settled: true,
             scrub: false,
+            live: false,
             start_offset: Some(around.start),
             captions_wait: false,
             leads: false,

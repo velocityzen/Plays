@@ -66,6 +66,7 @@ fn a_decoder_thread_failing_says_so_and_stops_waiting() {
     std::fs::copy(fixtures.join("clip.mp4"), &path).unwrap();
     let mut player = Player::open(Source::File(path), None, options(true, false));
     until(|| player.error().is_some());
+    player.hear();
     assert!(player.is_known(), "it had opened");
     assert!(player.error().unwrap().contains("as the test asked"));
     assert!(!player.is_buffering());
@@ -174,7 +175,10 @@ fn what_a_file_holds_is_shared_not_copied() {
         Some(Mixer::detached(48_000)),
         options(false, false),
     );
-    until(|| player.is_known());
+    until(|| {
+        player.hear();
+        player.is_known()
+    });
     let first = player.info().unwrap();
     assert!(Arc::ptr_eq(&first, &player.info().unwrap()), "copied");
     assert!(player.has_video() && player.has_audio());

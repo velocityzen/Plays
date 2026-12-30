@@ -67,7 +67,7 @@ impl Developing {
             return;
         };
         if self.said.replace(developed) != Some(developed) {
-            session.shared.update_info(|info| {
+            session.shared.update_info(move |info| {
                 if let Some(video) = &mut info.video_details {
                     video.develop_into(developed);
                 }

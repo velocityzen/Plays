@@ -1,0 +1,285 @@
+use futures::FutureExt;
+
+use subtitles::captions::Kind;
+
+use super::*;
+use crate::decoder::Shared;
+use crate::nudge::Nudge;
+
+/// What a decoder says, and what its player knows of its media, open.
+fn open() -> (Shared, Contents) {
+    let (shared, mut contents) = Contents::of(Shared::new(None, 1.0));
+    shared.opened(MediaInfo::default(), None);
+    contents.hear();
+    (shared, contents)
+}
+
+/// Whatever is said of what the file holds nudges its app's windows, which a
+/// paused or hidden player waits for to take it in: nothing is known of it
+/// before it does.
+#[test]
+fn what_the_decoder_threads_find_out_nudges_the_windows_to_take_it_in() {
+    let nudge = Nudge::default();
+    let (shared, mut contents) = Contents::of(Shared::new(None, 1.0).nudging(nudge.clone()));
+    let nudged = nudge.listen();
+    shared.opened(MediaInfo::default(), None);
+    assert!(nudged.now_or_never().is_some(), "known");
+    assert!(contents.info().is_none(), "not taken in yet");
+    assert_eq!(contents.info_now().duration, None);
+
+    let nudged = nudge.listen();
+    shared.update_info(|info| info.duration = Some(2.0));
+    assert!(nudged.now_or_never().is_some(), "changed");
+    assert_eq!(contents.info().unwrap().duration, None);
+    assert_eq!(contents.info_now().duration, Some(2.0));
+
+    let nudged = nudge.listen();
+    shared.settle_subtitles();
+    assert!(nudged.now_or_never().is_some(), "the subtitles are picked");
+    assert!(!contents.subtitles_settled());
+    contents.hear();
+    assert!(contents.subtitles_settled());
+}
+
+/// Subtitles picked and then none, quickly, twice: the decode thread, behind,
+/// says what played for each of the first picks only after the last were made.
+/// What it says of an earlier pick doesn't hide a later one, so the last, no
+/// subtitles, which it said played a moment before, is still sent, and shows.
+#[test]
+fn what_the_decode_thread_says_of_an_earlier_pick_doesnt_hide_a_later_one() {
+    let (shared, mut contents) = open();
+    // The subtitles it opens with picked.
+    shared.settle_subtitles();
+    contents.hear();
+    let kind = TrackKind::Subtitle;
+    let picked = contents.select_track(kind, Some(2)).expect("a change");
+    let none = contents.select_track(kind, None).expect("a change");
+    let again = contents.select_track(kind, Some(2)).expect("a change");
+    let shown = |contents: &mut Contents| contents.info_now().selected(kind);
+
+    shared.played(kind, Some(2), picked);
+    assert_eq!(shown(&mut contents), Some(2));
+    shared.played(kind, None, none);
+    assert_eq!(shown(&mut contents), Some(2), "as last picked");
+    let last = contents
+        .select_track(kind, None)
+        .expect("sent, though none played a moment before");
+    shared.played(kind, Some(2), again);
+    assert_eq!(shown(&mut contents), None, "as last picked");
+    shared.played(kind, None, last);
+    assert_eq!(shown(&mut contents), None);
+    assert_eq!(contents.select_track(kind, None), None, "no change");
+}
+
+/// What plays, said before a pick and taken in only after it, is late as much
+/// as if it had been said after: it's of an earlier pick.
+#[test]
+fn a_report_on_its_way_as_another_track_is_picked_doesnt_hide_that_one() {
+    for kind in [TrackKind::Video, TrackKind::Audio, TrackKind::Subtitle] {
+        let (shared, mut contents) = open();
+        let first = contents.select_track(kind, Some(1)).unwrap();
+        // Said, and not taken in yet.
+        shared.played(kind, Some(1), first);
+        let second = contents.select_track(kind, Some(2)).unwrap();
+        assert_eq!(contents.info_now().selected(kind), Some(2), "{kind:?}");
+        // It can't be played.
+        shared.played(kind, Some(1), second);
+        assert_eq!(contents.info_now().selected(kind), Some(1), "{kind:?}");
+    }
+}
+
+/// Subtitles turned off as the decode thread picks those it opens with,
+/// which it says it shows only after: the choice is sent though none were
+/// said to show, and they stay off. Once it's picked them, what shows
+/// chosen again is no change, as the same sound or picture always is.
+#[test]
+fn subtitles_chosen_as_it_picks_those_it_opens_with_are_sent_and_stay() {
+    let (shared, mut contents) = open();
+    let kind = TrackKind::Subtitle;
+    let off = contents
+        .select_track(kind, None)
+        .expect("sent while it picks its own");
+    assert_eq!(contents.select_track(TrackKind::Audio, None), None);
+    // Its own pick, said after.
+    shared.played_subtitles(Some(2), false, 0);
+    assert_eq!(contents.info_now().selected(kind), None);
+    shared.played_subtitles(None, false, off);
+    shared.settle_subtitles();
+    assert_eq!(contents.info_now().selected(kind), None);
+    assert_eq!(contents.select_track(kind, None), None, "no change");
+}
+
+/// Once it has done the last pick of a kind, it says what plays, a track
+/// that couldn't be played put back; the picks of other kinds don't wait
+/// on it, nor it on them.
+#[test]
+fn the_decode_thread_says_what_plays_once_it_has_done_the_last_pick() {
+    let (shared, mut contents) = open();
+    let audio = contents.select_track(TrackKind::Audio, Some(3)).unwrap();
+    contents.select_track(TrackKind::Subtitle, Some(4)).unwrap();
+    shared.played(TrackKind::Audio, Some(1), audio);
+    let info = contents.info_now();
+    assert_eq!(info.selected(TrackKind::Audio), Some(1), "3 can't play");
+    assert_eq!(info.selected(TrackKind::Subtitle), Some(4));
+}
+
+/// What a file holds is new info only where it changes. Said again as it
+/// is, as a decoder opened again says its video, or the decode thread
+/// what plays, it stays the info it was, which whoever holds it finds no
+/// change in. Changed, it's new info, the old left as it was for whoever
+/// reads it.
+#[test]
+fn what_a_file_holds_is_new_info_only_where_it_changes() {
+    let (shared, mut contents) = Contents::of(Shared::new(None, 1.0));
+    let info = MediaInfo {
+        has_video: true,
+        video_track: Some(0),
+        ..MediaInfo::default()
+    };
+    shared.opened(info, None);
+    let held = contents.info_now();
+
+    shared.update_info(|info| {
+        info.video_track = Some(0);
+        info.hardware = None;
+        info.alpha = false;
+    });
+    assert!(Arc::ptr_eq(&held, &contents.info_now()), "its video again");
+    shared.found_tracks(Vec::new());
+    contents.add_tracks(&[]);
+    assert!(Arc::ptr_eq(&held, &contents.info_now()), "no files found");
+    shared.played(TrackKind::Video, Some(0), 0);
+    shared.played_subtitles(None, false, 0);
+    assert!(Arc::ptr_eq(&held, &contents.info_now()), "what plays again");
+
+    shared.update_info(|info| info.alpha = true);
+    let changed = contents.info_now();
+    assert!(!Arc::ptr_eq(&held, &changed) && changed.alpha);
+    assert!(!held.alpha, "the old as it was");
+    shared.played(TrackKind::Video, None, 0);
+    let after = contents.info_now();
+    assert_eq!(after.video_track, None);
+    assert!(!Arc::ptr_eq(&changed, &after), "what plays changed");
+}
+
+/// Forced events alone are picked for the subtitles showing, in turn with
+/// picks of them: what the decode thread says of an earlier pick doesn't
+/// hide a later one, and another track picked shows whole.
+#[test]
+fn forced_events_alone_are_picked_in_turn_with_the_subtitles() {
+    let (shared, mut contents) = Contents::of(Shared::new(None, 1.0));
+    let kind = TrackKind::Subtitle;
+    assert_eq!(contents.select_forced(true), None, "not known yet");
+    shared.opened(MediaInfo::default(), None);
+    contents.hear();
+    let shown = |contents: &mut Contents| {
+        let info = contents.info_now();
+        (info.selected(kind), info.forced_subtitles)
+    };
+    assert_eq!(contents.select_forced(true), None, "none show");
+    let picked = contents.select_track(kind, Some(2)).unwrap();
+    let alone = contents.select_forced(true).expect("a change");
+    assert!(alone > picked);
+    assert_eq!(shown(&mut contents), (Some(2), true), "shown right away");
+    assert_eq!(contents.select_forced(true), None, "no change");
+    shared.played_subtitles(Some(2), false, picked);
+    assert_eq!(shown(&mut contents), (Some(2), true), "as last picked");
+    shared.played_subtitles(Some(2), true, alone);
+    assert_eq!(shown(&mut contents), (Some(2), true));
+    // Another track shows whole; the same one stays as it is.
+    contents.select_track(kind, Some(2));
+    assert_eq!(shown(&mut contents), (Some(2), true));
+    let other = contents.select_track(kind, Some(3)).unwrap();
+    assert_eq!(shown(&mut contents), (Some(3), false));
+    // A track that can't be played: the one before put back, forced.
+    shared.played_subtitles(Some(2), true, other);
+    assert_eq!(shown(&mut contents), (Some(2), true));
+    let whole = contents.select_forced(false).unwrap();
+    shared.played_subtitles(None, true, whole);
+    assert_eq!(shown(&mut contents), (None, false), "none to show alone");
+}
+
+/// Two tracks, numbered from `first`.
+fn tracks(first: usize) -> [Track; 2] {
+    [first, first + 1].map(|index| Track::captions(index, 0, Kind::Cea608))
+}
+
+/// Track `index`, of sound as loud as its tags say.
+fn sound(index: usize, loudness: Option<f32>) -> Track {
+    Track {
+        kind: TrackKind::Audio,
+        loudness,
+        ..Track::captions(index, 0, Kind::Cea608)
+    }
+}
+
+/// Tracks the user added are listed at once, those found beside the file
+/// before that, said later, ahead of them: in the order they're numbered.
+#[test]
+fn tracks_found_are_listed_in_the_order_they_are_numbered_however_late_they_are_said() {
+    let (shared, mut contents) = open();
+    let found = tracks(3);
+    let added = tracks(3 + found.len());
+    contents.add_tracks(&added);
+    assert_eq!(contents.info().unwrap().tracks, added);
+    shared.found_tracks(found.to_vec());
+    assert_eq!(contents.info_now().tracks, [found, added].concat());
+}
+
+/// Nothing said of a file, or picked, before it's open does anything; what is
+/// said once its player let go of it is lost, and does no harm.
+#[test]
+fn nothing_is_picked_or_changed_before_its_file_is_open_or_once_its_player_is_gone() {
+    let (shared, mut contents) = Contents::of(Shared::new(None, 1.0));
+    assert_eq!(contents.select_track(TrackKind::Subtitle, Some(1)), None);
+    assert_eq!(contents.pick_number(TrackKind::Subtitle), 0);
+    contents.add_tracks(&tracks(0));
+    shared.update_info(|info| info.alpha = true);
+    contents.hear();
+    assert!(contents.info().is_none());
+    shared.opened(MediaInfo::default(), None);
+    assert!(!contents.info_now().alpha);
+    drop(contents);
+    shared.update_info(|info| info.alpha = true);
+    shared.settle_subtitles();
+}
+
+/// Whoever sees what the stream holds sees where it asks to start too, till
+/// the player goes there.
+#[test]
+fn media_that_asks_to_start_partway_is_known_once_the_player_goes_there() {
+    let (shared, mut contents) = Contents::of(Shared::new(None, 1.0));
+    assert!(!contents.is_known());
+    assert!(contents.take_partway().is_none(), "not open yet");
+    shared.opened(MediaInfo::default(), Some(Partway::At(3.0)));
+    contents.hear();
+    assert!(contents.info().is_some());
+    assert!(!contents.is_known());
+    assert!(matches!(contents.take_partway(), Some(Partway::At(3.0))));
+    assert!(contents.is_known());
+    assert!(contents.take_partway().is_none(), "it is taken once");
+}
+
+/// The sound knows how loud the track that plays is, whatever of them is said
+/// or picked last.
+#[test]
+fn the_sound_is_told_how_loud_the_track_playing_is() {
+    let (shared, mut contents) = Contents::of(Shared::new(Some(48_000), 1.0));
+    let info = MediaInfo {
+        tracks: vec![sound(7, Some(-30.0)), sound(8, None)],
+        audio_track: Some(7),
+        ..MediaInfo::default()
+    };
+    shared.opened(info, None);
+    let told = || shared.audio().unwrap().loudness();
+    assert_eq!(told(), None);
+    contents.hear();
+    assert_eq!(told(), Some(-30.0));
+    contents.select_track(TrackKind::Audio, Some(8)).unwrap();
+    assert_eq!(told(), None, "not known");
+    let measured = |track, loudness| Measured { track, loudness };
+    assert!(contents.set_measured(measured(8, -9.0)));
+    assert_eq!(told(), Some(-9.0));
+    assert!(!contents.set_measured(measured(8, -20.0)), "known");
+    assert_eq!(told(), Some(-9.0));
+}

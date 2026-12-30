@@ -800,7 +800,9 @@ impl VideoDecoder {
             }
             (None, None) => {}
         }
-        session.shared.update_info(|info| info.hardware = shown);
+        session
+            .shared
+            .update_info(move |info| info.hardware = shown);
     }
 
     /// Say the size the first picture shows at, `width` x `height` as it's
@@ -814,14 +816,14 @@ impl VideoDecoder {
         if size != self.display_size() {
             session
                 .shared
-                .update_info(|info| info.video_size = Some(size));
+                .update_info(move |info| info.video_size = Some(size));
         }
     }
 
     /// Say whether the video's frames have alpha, as they change.
     fn report_alpha(&mut self, alpha: bool, session: &Session) {
         if self.reported_alpha.replace(alpha) != Some(alpha) {
-            session.shared.update_info(|info| info.alpha = alpha);
+            session.shared.update_info(move |info| info.alpha = alpha);
         }
     }
 

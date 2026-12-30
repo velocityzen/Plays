@@ -29,7 +29,7 @@ use super::hooks::Hooks as _;
 use super::ladder::{self, Ladder};
 use super::versions::{Switching, Versions, says_independent};
 use super::video::VideoDecoder;
-use super::{AV_TIME_BASE, DecodeOptions, MediaInfo, Session, Shared, guarded, timeshift};
+use super::{AV_TIME_BASE, DecodeOptions, MediaInfo, Select, Session, Shared, guarded, timeshift};
 use crate::added::{Added, AddedKind};
 use crate::certificates::Certificates;
 use crate::chapters::Chapter;
@@ -47,7 +47,7 @@ const SUBTITLE_FILES_WAIT: Duration = Duration::from_millis(50);
 /// How long the subtitles to show are picked within, the subtitle files
 /// beside it found or not, as they may be those to show: as long as a
 /// share may take to answer, though one may never.
-const PICK_WAIT: Duration = Duration::from_secs(5);
+pub(super) const PICK_WAIT: Duration = Duration::from_secs(5);
 
 /// Opens a file or stream.
 ///
@@ -304,18 +304,27 @@ pub(super) fn waits_for_files(added: &[Added]) -> bool {
 /// found, or once it's waited `PICK_WAIT` for them.
 pub(super) struct Looking {
     found: Receiver<Vec<Track>>,
-    wanted: Wanted,
+    /// Which to show: none once the user picked some, or how they show.
+    wanted: Option<Wanted>,
+    /// The tracks to pick from: its file's, and those of other files.
+    tracks: Vec<Track>,
     /// When the subtitles are picked by, found or not; none once they are.
     pick_by: Option<Instant>,
 }
 
 impl Looking {
-    /// Picking by `PICK_WAIT` after `now`.
-    pub(super) fn new(found: Receiver<Vec<Track>>, wanted: Wanted, now: Instant) -> Self {
+    /// For the tracks `found`, to pick from those and `tracks` by `pick_by`.
+    pub(super) fn new(
+        found: Receiver<Vec<Track>>,
+        wanted: Wanted,
+        tracks: Vec<Track>,
+        pick_by: Instant,
+    ) -> Self {
         Self {
             found,
-            wanted,
-            pick_by: Some(now + PICK_WAIT),
+            wanted: Some(wanted),
+            tracks,
+            pick_by: Some(pick_by),
         }
     }
 
@@ -328,6 +337,20 @@ impl Looking {
     /// Whether the subtitles to show are yet to be picked.
     pub(super) fn picking(&self) -> bool {
         self.pick_by.is_some()
+    }
+
+    /// Go by what the user did, `selects`: the subtitles picked show, and
+    /// the tracks added are there to pick from.
+    pub(super) fn note(&mut self, selects: &[Select]) {
+        for select in selects {
+            match select {
+                Select::Track(TrackKind::Subtitle, ..) | Select::Forced(..) | Select::Whole(..) => {
+                    self.wanted = None
+                }
+                Select::Track(..) => {}
+                Select::Add(tracks) => self.tracks.extend(tracks.iter().cloned()),
+            }
+        }
     }
 
     /// Add the tracks found, if they are, to those it has; and pick the
@@ -358,9 +381,12 @@ impl Looking {
         };
         let mut found = found;
         found.retain(|track| track.file.is_some());
-        if shared.add_tracks(&mut found) {
-            decoders.add(&found);
+        for track in &mut found {
+            track.index = shared.number_track();
         }
+        decoders.add(&found);
+        self.tracks.extend(found.iter().cloned());
+        shared.found_tracks(found);
         if self.picking() {
             self.pick(decoders, demuxer, shared, session);
         }
@@ -378,9 +404,8 @@ impl Looking {
     ) {
         self.pick_by = None;
         let audio = decoders.selected(TrackKind::Audio);
-        let showing = (shared.info())
-            .filter(|_| !shared.subtitles_picked())
-            .and_then(|info| self.wanted.subtitle_track(&info.tracks, audio));
+        let showing =
+            (self.wanted.take()).and_then(|wanted| wanted.subtitle_track(&self.tracks, audio));
         if let Some(Showing { index, forced }) = showing {
             shared.hooks().picking(shared.time());
             let index = Some(index);

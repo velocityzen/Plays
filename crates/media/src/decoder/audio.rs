@@ -287,7 +287,7 @@ impl AudioDecoder {
         if !samples.is_empty() {
             let mut pauses = self.pauses.hear(pts, &samples, rate);
             // A live stream comes no faster than it plays.
-            if !pauses.is_empty() && session.shared.info().is_some_and(|info| info.live) {
+            if session.live {
                 pauses.clear();
             }
             self.source.push(AudioChunk {

@@ -9,7 +9,8 @@
 //! while there is room in a queue, so the memory use stays limited.
 //!
 //! [`spawn`] starts the threads. The player sends each [`Command`] to them
-//! through a channel, and reads the results from [`Shared`].
+//! through a channel, and reads the results from [`Shared`]. What the threads
+//! find out about the media comes to the player through a channel too.
 //!
 //! # Pictures
 //!
@@ -51,6 +52,7 @@ mod media_playlist;
 mod open;
 mod prefetch;
 pub mod preview;
+mod report;
 mod segments;
 mod shared;
 mod sound_file;
@@ -85,6 +87,7 @@ pub use open::{Listed, OpenedAgain, Place, open_again, open_input};
 pub(super) use open::{best_video, chapters};
 pub use prefetch::{Around, Prefetch};
 pub use preview::{Preview, Previewed, Previewing, Thumbnail};
+pub(crate) use report::Report;
 pub(crate) use shared::FIRST_SERIAL;
 use shared::Found;
 #[cfg(any(test, feature = "testing"))]
@@ -109,9 +112,9 @@ use audio::AudioDecoder;
 use decoders::{Decoders, Follows};
 use demux::{Demuxer, Next, StopOnDrop, packet_time};
 use open::{
-    Feeding, Looking, add_files, found, interrupt, look_for_files, media_info, media_start,
-    open_audio, open_best_video, open_playing, recorder, start_demuxer, start_subtitles,
-    waits_for_files,
+    Feeding, Looking, PICK_WAIT, add_files, found, interrupt, look_for_files, media_info,
+    media_start, open_audio, open_best_video, open_playing, recorder, start_demuxer,
+    start_subtitles, waits_for_files,
 };
 use shared::Idle;
 use video::VideoDecoder;
@@ -151,12 +154,13 @@ pub enum Command {
         kind: TrackKind,
         /// The index of the track, or `None` to play no track of this kind.
         index: Option<usize>,
-        /// The number of the selection, from [`Shared::select_track`].
+        /// The number of the selection. Each selection of a kind of track gets
+        /// the next number.
         pick: u64,
     },
     /// Add the tracks of other files, such as subtitle and sound files.
     Add {
-        /// The tracks, with the indices from [`Shared::add_tracks`].
+        /// The tracks. No other track of the player has their indices.
         tracks: Vec<Track>,
     },
     /// Show only the forced events of the current subtitles, or all events.
@@ -166,7 +170,8 @@ pub enum Command {
     Forced {
         /// Whether only the forced events are shown.
         alone: bool,
-        /// The number of the selection, from [`Shared::select_forced`].
+        /// The number of the selection. Each selection of a kind of track gets
+        /// the next number.
         pick: u64,
     },
     /// Read the subtitles in the video file as a whole, or together with the
@@ -178,7 +183,8 @@ pub enum Command {
     Whole {
         /// Whether the subtitles are read as a whole.
         whole: bool,
-        /// The number of the selection, from [`Shared::select_whole`].
+        /// The number of the selection. Each selection of a kind of track gets
+        /// the next number.
         pick: u64,
     },
     /// Open the video decoder again after it was closed during a long pause.
@@ -302,7 +308,7 @@ impl MediaInfo {
 
     /// Give an audio track the loudness it was `measured` to have, unless its
     /// tags say it.
-    fn measured(&mut self, measured: Measured) {
+    pub(crate) fn measured(&mut self, measured: Measured) {
         let mut sounds = (self.tracks.iter_mut()).filter(|track| track.kind == TrackKind::Audio);
         if let Some(track) = sounds.find(|track| track.index == measured.track) {
             track.loudness.get_or_insert(measured.loudness);
@@ -472,6 +478,8 @@ struct Session<'a> {
     settled: bool,
     /// The last seek is a scrub (`SeekMode::Scrub`).
     scrub: bool,
+    /// It's a live stream, which comes no faster than it plays.
+    live: bool,
     /// Timestamp of the start of the media, subtracted from every frame.
     /// Taken from the first packet when the container doesn't say.
     start_offset: Option<f64>,
@@ -509,6 +517,7 @@ impl<'a> Session<'a> {
             seek_frame: None,
             settled: true,
             scrub: false,
+            live: false,
             start_offset: None,
             captions_wait: false,
             leads: false,
@@ -633,7 +642,10 @@ fn run(
             add_files(found, &mut tracks, &mut decoders);
             None
         }
-        looking => looking.map(|found| Looking::new(found, wanted.clone(), shared.time().now())),
+        looking => looking.map(|found| {
+            let pick_by = shared.time().now() + PICK_WAIT;
+            Looking::new(found, wanted.clone(), tracks.clone(), pick_by)
+        }),
     };
     shared.number_tracks_from(decoders.streams.len() + decoders.files.len());
 
@@ -694,6 +706,7 @@ fn run(
 
     // Before any seek, as one apart is.
     let mut session = Session {
+        live,
         start_offset,
         captions_wait: looking.is_some(),
         leads: true,
@@ -782,6 +795,7 @@ fn decode_until_stopped(
             return;
         }
         if let Some(files) = &mut looking {
+            files.note(&selects);
             if files.look(decoders, demuxer, shared, session) {
                 looking = None;
             }
@@ -1340,7 +1354,7 @@ fn list_captions(decoders: &mut Decoders, session: &Session) {
     };
     while let Some((index, kind)) = captions.number(|| session.shared.number_track()) {
         let track = Track::captions(index, captions.video, kind);
-        session.shared.update_info(|info| info.tracks.push(track));
+        session.shared.found_tracks(vec![track]);
     }
 }
 

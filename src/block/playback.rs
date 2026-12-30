@@ -956,6 +956,14 @@ impl Playback {
         }
     }
 
+    /// Takes in what the threads of the local player, and of the file that was
+    /// opened ahead, found out since the last call. Returns `true` if they
+    /// found out something.
+    pub fn hear(&mut self) -> bool {
+        let ahead = self.ahead().is_some_and(Player::hear);
+        self.player.hear() || ahead
+    }
+
     /// Advances the local player: its frame queues, the end of the file, and
     /// looping. At B of the A-B loop, playback goes back to A.
     ///
@@ -965,10 +973,11 @@ impl Playback {
     pub fn tick(&mut self) -> Tick {
         // The one opened ahead waits till it has its sound, once it's seen
         // to have no picture to show.
-        if let Some(player) = self.ahead()
-            && player.info().is_some_and(|info| !info.has_video)
-        {
-            player.tick();
+        if let Some(player) = self.ahead() {
+            player.hear();
+            if player.info().is_some_and(|info| !info.has_video) {
+                player.tick();
+            }
         }
         let tick = self.player.tick();
         self.repeat_part();

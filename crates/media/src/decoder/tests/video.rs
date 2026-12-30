@@ -5,6 +5,7 @@ use decoders::keyframe::Keyframes;
 use super::*;
 
 use crate::clock::Time;
+use crate::contents::Contents;
 use crate::decoder::MediaInfo;
 use crate::decoder::shared::Shared;
 use crate::decoder::tests::{decoding, giving_apart, stepped_shared, stepping};
@@ -58,6 +59,7 @@ pub(super) fn session(shared: &Arc<Shared>) -> Session<'_> {
         seek_frame: None,
         settled: true,
         scrub: false,
+        live: false,
         start_offset: None,
         captions_wait: false,
         leads: false,
@@ -182,7 +184,6 @@ fn of_the_frames_its_cache_refuses_the_nearest_its_playhead_is_noted() {
         (0, false, Some(0.01)),
     ] {
         let shared = Arc::new(Shared::new(None, 1.0));
-        shared.set_info(MediaInfo::default());
         // Prefetching's clock is the file's start, as it plays nothing.
         if !prefetching {
             shared.clock().set(0.29);
@@ -219,8 +220,9 @@ fn of_the_frames_its_cache_refuses_the_nearest_its_playhead_is_noted() {
 /// The times of the frames `decoder` shows of `packets`, to the end, in
 /// milliseconds, and the API the media info says decodes them.
 fn shown(decoder: &mut VideoDecoder, packets: &[Packet]) -> (Vec<i64>, Option<&'static str>) {
-    let shared = Arc::new(Shared::new(None, 1.0));
-    shared.set_info(MediaInfo::default());
+    let (shared, mut contents) = Contents::of(Shared::new(None, 1.0));
+    let shared = Arc::new(shared);
+    shared.opened(MediaInfo::default(), None);
     let session = session(&shared);
     for packet in packets {
         decoder.decode(packet, &session);
@@ -231,7 +233,7 @@ fn shown(decoder: &mut VideoDecoder, packets: &[Packet]) -> (Vec<i64>, Option<&'
         .iter()
         .map(|frame| (frame.pts * 1000.0).round() as i64)
         .collect();
-    (times, shared.info().unwrap().hardware)
+    (times, contents.info_now().hardware)
 }
 
 #[test]
@@ -241,7 +243,6 @@ fn what_showing_a_frame_again_takes_grows_from_its_keyframe_and_starts_again_at_
     let mut decoder = VideoDecoder::new(&stream, None, false).unwrap();
     assert_eq!(decoder.wake_cost(0.0), None, "none decoded");
     let shared = Arc::new(Shared::new(None, 1.0));
-    shared.set_info(MediaInfo::default());
     let session = session(&shared);
     for packet in &packets {
         decoder.decode(packet, &session);
@@ -298,7 +299,6 @@ fn what_the_decoder_holds_at_the_end_comes_as_theres_room_for_it() {
     let (stream, packets) = video(&thirty);
     let mut decoder = VideoDecoder::new(&stream, None, false).unwrap();
     let shared = Arc::new(Shared::new(None, 1.0));
-    shared.set_info(MediaInfo::default());
     let session = session(&shared);
     for packet in &packets {
         decoder.decode(packet, &session);
@@ -428,14 +428,15 @@ fn av1_decodes_on_the_gpu_where_it_can() {
 fn frames_the_gpu_leaves_to_the_cpu_are_said_to_be_decoded_in_software() {
     let (stream, _) = video(&av1_media());
     let mut decoder = VideoDecoder::new(&stream, None, false).unwrap();
-    let shared = Arc::new(Shared::new(None, 1.0));
-    shared.set_info(MediaInfo::default());
+    let (shared, mut contents) = Contents::of(Shared::new(None, 1.0));
+    let shared = Arc::new(shared);
+    shared.opened(MediaInfo::default(), None);
     let session = session(&shared);
     decoder.report_from(true, Some("VideoToolbox"), &session);
-    assert_eq!(shared.info().unwrap().hardware, Some("VideoToolbox"));
+    assert_eq!(contents.info_now().hardware, Some("VideoToolbox"));
     decoder.report_from(false, Some("VideoToolbox"), &session);
     assert_eq!(decoder.reported, Some(false));
-    assert_eq!(shared.info().unwrap().hardware, None);
+    assert_eq!(contents.info_now().hardware, None);
 }
 
 /// H.264 of open GOPs, as x264 encodes it with `--open-gop`: a keyframe
@@ -486,7 +487,6 @@ fn shown_after(
     target: Option<f64>,
 ) -> Vec<(i64, Vec<f64>)> {
     let shared = Arc::new(Shared::new(None, 1.0));
-    shared.set_info(MediaInfo::default());
     let session = Session {
         seek_target: target,
         seek_frame: None,
@@ -553,7 +553,6 @@ fn a_seek_onto_an_open_gops_keyframe_decodes_from_it_alone() {
             let gpu = decoder.decoder.hardware();
             if before > 0 {
                 let shared = Arc::new(Shared::new(None, 1.0));
-                shared.set_info(MediaInfo::default());
                 for packet in &packets[..before] {
                     decoder.decode(packet, &session(&shared));
                 }
@@ -698,7 +697,6 @@ fn scrubbed(packets: &[Packet], target: f64, leads: bool) -> Vec<(i64, bool)> {
     let (stream, all) = video(&crate::testing::fixture("clip-one-key.mp4"));
     let mut decoder = VideoDecoder::new(&stream, None, false).unwrap();
     let shared = Arc::new(Shared::new(None, 1.0));
-    shared.set_info(MediaInfo::default());
     let session = Session {
         seek_target: Some(target),
         seek_frame: None,
@@ -757,7 +755,6 @@ fn sought_through(
     packets.retain(kept);
     let mut decoder = VideoDecoder::new(&stream, None, false).unwrap();
     let shared = Arc::new(Shared::new(None, 1.0));
-    shared.set_info(MediaInfo::default());
     let session = Session {
         seek_target: Some(target),
         seek_frame: None,
@@ -802,7 +799,6 @@ fn a_seek_or_a_frame_queued_lets_go_of_the_frame_kept_short_of_the_one_before() 
     let (stream, packets) = video(&crate::testing::fixture("clip.mp4"));
     let mut decoder = VideoDecoder::new(&stream, None, false).unwrap();
     let shared = Arc::new(Shared::new(None, 1.0));
-    shared.set_info(MediaInfo::default());
     let session = Session {
         seek_target: Some(1.5),
         seek_frame: None,
@@ -843,7 +839,6 @@ fn queued_by(
     // However long decoding takes, it's due as it was.
     let start = Instant::now();
     let shared = Arc::new(Shared::on(None, 1.0, Time::stepped(start)));
-    shared.set_info(MediaInfo::default());
     if let Some(refresh) = refresh {
         shared.set_refresh_length(refresh);
     }
@@ -1052,7 +1047,6 @@ fn it_goes_on_to_a_keyframe_only_behind_the_clock_and_not_again_till_a_frame_of_
     let (stream, packets) = video(&crate::testing::fixture("clip.mp4"));
     let mut decoder = VideoDecoder::new(&stream, None, false).unwrap();
     let shared = Arc::new(Shared::new(None, 1.0));
-    shared.set_info(MediaInfo::default());
     let session = session(&shared);
     // Nothing out yet: it may.
     assert!(decoder.may_pass(0.0));
@@ -1119,7 +1113,6 @@ fn its_latency_is_what_the_last_frame_out_took_after_its_packet_went_in() {
     )
     .unwrap();
     let shared = Arc::new(Shared::new(None, 1.0));
-    shared.set_info(MediaInfo::default());
     let session = session(&shared);
     for packet in &packets[..10] {
         decoder.decode(packet, &session);
@@ -1139,7 +1132,6 @@ fn on_its_players_time_a_decode_costs_what_a_test_slowed_it_by_however_far_that_
     // the one before, at 25 a second.
     let (stream, packets) = video(&crate::testing::fixture("clip-ip.mkv"));
     let (shared, time) = stepped_shared();
-    shared.set_info(MediaInfo::default());
     let mut decoder =
         VideoDecoder::on(&stream, &decoding(None, false), Threading::One, &time).unwrap();
     let session = session(&shared);
@@ -1197,7 +1189,6 @@ const MAKING: Duration = Duration::from_millis(100);
 fn making_apart(shared: &Arc<Shared>) -> (VideoDecoder, Session<'_>) {
     let (stream, _) = video(&crate::testing::fixture("clip.mp4"));
     let decoder = VideoDecoder::new(&stream, None, false).unwrap();
-    shared.set_info(MediaInfo::default());
     shared.slow_converting(MAKING);
     let session = Session {
         converts_apart: true,

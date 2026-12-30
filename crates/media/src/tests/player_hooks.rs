@@ -119,8 +119,9 @@ impl Player {
         if !self.shared.looked_for_files() {
             return false;
         }
+        // Open, its player takes that in as its window ticks, by its time.
         let Some(info) = self.info() else {
-            return false;
+            return self.shared.is_open();
         };
         let shared = &self.shared;
         // All of it is queued: what's left plays out.
@@ -191,6 +192,16 @@ impl Player {
         self.shared.set_chapters(chapters);
     }
 
+    /// What gives the file `chapters` in place of its own, as `set_chapters`
+    /// does, whenever it's called.
+    pub fn setting_chapters(
+        &self,
+        chapters: Vec<crate::chapters::Chapter>,
+    ) -> impl FnOnce() + use<> {
+        let shared = self.shared.clone();
+        move || shared.set_chapters(chapters)
+    }
+
     /// Have it shown as video with alpha, once its info's known.
     #[cfg(target_os = "macos")]
     pub fn set_alpha(&self) {
@@ -252,7 +263,7 @@ impl Player {
 
     /// Whether its frame cache keeps the frame at `time` of its video.
     pub fn caches(&self, time: f64) -> bool {
-        let pick = self.shared.pick_number(TrackKind::Video);
+        let pick = self.contents.pick_number(TrackKind::Video);
         (self.shared.cache()).is_some_and(|cache| cache.peek(pick, time).is_some())
     }
 }

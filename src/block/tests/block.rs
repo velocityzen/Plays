@@ -708,10 +708,13 @@ fn ticked_until(
 }
 
 /// Tick `block` till it has the file it plays on to opened ahead and set to
-/// run into.
+/// run into, which it is not before that file is ready.
 fn cued(block: &Entity<Block>, cx: &mut VisualTestContext) {
     let cued = ticked_until(block, cx, |view| {
-        view.opened_ahead().is_some_and(|(_, _, cued)| cued)
+        view.opened_ahead().is_some_and(|(_, player, cued)| {
+            assert!(!cued || player.is_cued(), "not till it's ready");
+            cued
+        })
     });
     assert!(cued, "set to run into");
 }
@@ -759,11 +762,6 @@ fn a_sound_file_runs_straight_into_the_next_in_its_playlist(cx: &mut TestAppCont
 
     // Opened ahead, set to run into once it's ready, and run into.
     let block = open_in(window, &BOTH, &mut cx);
-    assert_eq!(
-        ahead(&block, &mut cx),
-        Some((next.clone(), false)),
-        "not till it's ready"
-    );
     cued(&block, &mut cx);
     assert_eq!(ahead(&block, &mut cx), Some((next.clone(), true)));
     // As loud, muted and fast as the block, as it's set.

@@ -2,13 +2,11 @@ use std::time::Duration;
 
 use super::*;
 use crate::clock::Time;
-use crate::decoder::MediaInfo;
 use crate::decoder::tests::{giving_apart, stepped_shared, stepping};
 
 /// A player's shared state, its queue started for its seek.
 fn shared() -> Arc<Shared> {
     let shared = Arc::new(Shared::new(None, 1.0));
-    shared.set_info(MediaInfo::default());
     shared.reset_queues(shared.serial());
     shared
 }
@@ -16,7 +14,6 @@ fn shared() -> Arc<Shared> {
 /// As `shared`, on a time the test steps, and the time.
 fn stepped() -> (Arc<Shared>, Time) {
     let (shared, time) = stepped_shared();
-    shared.set_info(MediaInfo::default());
     shared.reset_queues(shared.serial());
     (shared, time)
 }

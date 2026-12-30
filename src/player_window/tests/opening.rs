@@ -455,6 +455,11 @@ fn folder_of(name: &str, count: usize) -> PathBuf {
 #[gpui::test]
 fn a_folder_of_too_many_files_opens_as_a_playlist(cx: &mut TestAppContext) {
     let (few, many) = (folder_of("opening-few", 32), folder_of("opening-many", 33));
+    // The first of them plays: failing, it would say so in place of that.
+    let first = fs::read_dir(&many)
+        .unwrap()
+        .map(|file| file.unwrap().path());
+    fs::copy(fixture("clip.mp4"), first.min().unwrap()).unwrap();
     let (window, mut cx) = testing::start(cx);
     let open = |folder: &PathBuf, several, cx: &mut VisualTestContext| {
         cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.several_files = several));

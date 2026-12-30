@@ -21,6 +21,7 @@ use subtitles::Showing;
 use super::audio::Mixer;
 use super::certificates::Certificates;
 use super::clock::Time;
+use super::contents::Contents;
 use super::decoder::{
     self, Around, Command, DecodeOptions, FIRST_SERIAL, MediaInfo, Partway, Prefetch, Preview,
     Previewing, SeekMode, Shared, VideoFrame,
@@ -161,6 +162,8 @@ pub struct Player {
     /// bar, while they're on: a file's alone, as a stream isn't read
     /// twice.
     preview: Option<Preview>,
+    /// What it knows of its media.
+    contents: Contents,
     shared: Arc<Shared>,
     commands: Sender<Command>,
     mixer: Option<Arc<Mixer>>,
@@ -423,6 +426,7 @@ impl Player {
         options: PlayerOptions,
     ) -> (Self, mpsc::Receiver<Command>) {
         let volume = options.volume.clamp(0.0, MAX_VOLUME);
+        let (reports, heard) = mpsc::channel();
         // Its file's frame cache is joined on its decode thread.
         let shared = Arc::new(
             Shared::caching(
@@ -431,8 +435,10 @@ impl Player {
                 options.time.clone(),
                 Arc::new(frame_cache::Place::waiting(options.resources.files.clone())),
             )
-            .nudging(options.nudge.clone()),
+            .nudging(options.nudge.clone())
+            .reporting(reports),
         );
+        let contents = Contents::new(heard, shared.audio().cloned());
         let opened = options.time.now();
         if let (Some(mixer), Some(audio)) = (&mixer, shared.audio()) {
             audio.set_effects(options.effects);
@@ -471,6 +477,7 @@ impl Player {
             stats: Stats::new(name, opened),
             recent: Recent::default(),
             network,
+            contents,
             shared,
             commands,
             mixer,
@@ -503,9 +510,18 @@ impl Player {
         (player, receiver)
     }
 
+    /// Takes in what the decoder threads found out about the source since the
+    /// last call. Returns `true` if they found out something.
+    ///
+    /// [`tick`](Self::tick) does this too, but does not say whether there was
+    /// something. The decoder threads send a [`Nudge`] each time.
+    pub fn hear(&mut self) -> bool {
+        self.contents.hear()
+    }
+
     /// Returns what the source contains, or `None` if it is not known yet.
     pub fn info(&self) -> Option<Arc<MediaInfo>> {
-        self.shared.info()
+        self.contents.info().cloned()
     }
 
     /// Returns `true` if the contents of the source are known, and the player
@@ -514,7 +530,7 @@ impl Player {
     /// A stream can ask to start at a later position. The next
     /// [`tick`](Self::tick) moves the player there.
     pub fn is_known(&self) -> bool {
-        self.shared.is_known()
+        self.contents.is_known()
     }
 
     /// Returns `true` if the player has chosen the subtitles that it starts
@@ -523,7 +539,7 @@ impl Player {
     /// This happens after the contents are known, when the subtitle files next
     /// to the source were found.
     pub fn subtitles_settled(&self) -> bool {
-        self.shared.subtitles_settled()
+        self.contents.subtitles_settled()
     }
 
     /// Returns the pictures for positions on the seek bar, for the video track
@@ -535,20 +551,20 @@ impl Player {
         let preview = self.preview.as_ref()?;
         let info = self.info().filter(|info| info.has_video)?;
         let stream = info.selected(TrackKind::Video)?;
-        let pick = self.shared.pick_number(TrackKind::Video);
+        let pick = self.contents.pick_number(TrackKind::Video);
         Some(preview.of(stream, pick, self.shared.start_offset()?, self.duration()))
     }
 
     /// Returns `true` if the source has video. Returns `false` while the
     /// contents are not known.
     pub fn has_video(&self) -> bool {
-        self.shared.info().is_some_and(|i| i.has_video)
+        self.contents.info().is_some_and(|i| i.has_video)
     }
 
     /// Returns `true` if the source has sound. Returns `false` while the
     /// contents are not known.
     pub fn has_audio(&self) -> bool {
-        self.shared.info().is_some_and(|i| i.has_audio)
+        self.contents.info().is_some_and(|i| i.has_audio)
     }
 
     /// Returns the time until the next decoded frame is due.
@@ -705,13 +721,13 @@ impl Player {
     /// Returns `true` for a live network stream. Such a stream has no
     /// duration.
     pub fn is_live(&self) -> bool {
-        self.shared.info().is_some_and(|i| i.live)
+        self.contents.info().is_some_and(|i| i.live)
     }
 
     /// Returns `true` if the source is a live stream that can seek back. The
     /// server keeps a part of the stream, or the player records it.
     pub fn seeks_back(&self) -> bool {
-        self.shared.info().is_some_and(|i| i.seeks_back)
+        self.contents.info().is_some_and(|i| i.seeks_back)
     }
 
     /// Returns the distance between the playhead and the live edge, in
@@ -785,7 +801,7 @@ impl Player {
     /// Returns the duration in seconds. Returns `None` if it is not known, and
     /// for a live stream.
     pub fn duration(&self) -> Option<f64> {
-        self.shared.info().and_then(|i| i.duration)
+        self.contents.info().and_then(|i| i.duration)
     }
 
     /// Returns the position of the playhead in seconds.
@@ -1101,7 +1117,7 @@ impl Player {
     /// converted as its block has them.
     fn made(&self) -> Made {
         Made {
-            pick: self.shared.pick_number(TrackKind::Video),
+            pick: self.contents.pick_number(TrackKind::Video),
             look: self.decoding.tone.look(),
         }
     }
@@ -1208,7 +1224,8 @@ impl Player {
     pub fn select_track(&mut self, kind: TrackKind, index: Option<usize>) {
         // Shown in menus right away; the decoder puts it back if the
         // track can't be played.
-        let Some(pick) = self.shared.select_track(kind, index) else {
+        self.hear();
+        let Some(pick) = self.contents.select_track(kind, index) else {
             return;
         };
         self.send(Command::Select { kind, index, pick });
@@ -1229,9 +1246,12 @@ impl Player {
     /// if there is no such track. If the contents of the source are not known
     /// yet, this adds nothing and returns `None`.
     pub fn add_tracks(&mut self, mut tracks: Vec<Track>, kind: TrackKind) -> Option<usize> {
-        if !self.shared.add_tracks(&mut tracks) {
-            return None;
+        self.hear();
+        self.contents.info()?;
+        for track in &mut tracks {
+            track.index = self.shared.number_track();
         }
+        self.contents.add_tracks(&tracks);
         let first = tracks
             .iter()
             .find(|track| track.kind == kind)
@@ -1247,7 +1267,8 @@ impl Player {
     /// Returns `true` if this changed the setting. Returns `false` if it was
     /// already set, or if no subtitles are selected.
     pub fn show_forced(&mut self, alone: bool) -> bool {
-        let Some(pick) = self.shared.select_forced(alone) else {
+        self.hear();
+        let Some(pick) = self.contents.select_forced(alone) else {
             return false;
         };
         self.send(Command::Forced { alone, pick });
@@ -1423,7 +1444,7 @@ impl Player {
         let was = std::mem::replace(&mut self.subtitle_speed, speed);
         self.shared.subtitles().set_speed(speed.ratio());
         if whole(was) != whole(speed) {
-            let pick = self.shared.select_whole();
+            let pick = self.contents.select_whole();
             self.send(Command::Whole {
                 whole: whole(speed),
                 pick,
@@ -1488,7 +1509,10 @@ impl Player {
     /// file is not open yet.
     pub fn set_measured(&mut self, measured: Measured) {
         self.measured = Some(measured);
-        self.shared.set_measured(measured);
+        self.hear();
+        if self.contents.set_measured(measured) {
+            self.nudge();
+        }
     }
 
     /// Returns the loudness that was measured, now or when the file played
@@ -1558,6 +1582,7 @@ impl Player {
     /// It also starts and stops the wait for data, runs steps and skips that
     /// waited, and stops or loops at the end.
     pub fn tick(&mut self) -> Tick {
+        self.hear();
         let mut tick = Tick::default();
         let Some(info) = self.info() else {
             // Still opening, unless it failed.
@@ -1651,7 +1676,7 @@ impl Player {
     /// sought as it opened, as to where it was left. A live one is there,
     /// its time starting where it opened, behind its live edge.
     fn start_partway(&mut self) {
-        match self.shared.take_partway() {
+        match self.contents.take_partway() {
             Some(Partway::At(time)) if self.shared.serial() == FIRST_SERIAL => {
                 self.seek(Seconds(time));
             }

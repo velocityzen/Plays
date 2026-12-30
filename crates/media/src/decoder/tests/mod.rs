@@ -12,8 +12,7 @@ use super::decoders::tests::{frame_at, playing, playing_as, playing_on};
 use super::demux::{Demuxer, FILE_READ_AHEAD, Packets};
 use super::video::VideoDecoder;
 use super::{
-    DecodeOptions, MediaInfo, Rest, Seek, SeekMode, Session, Shared, StreamInfo, decode_video,
-    seek_to, waits,
+    DecodeOptions, Rest, Seek, SeekMode, Session, Shared, StreamInfo, decode_video, seek_to, waits,
 };
 use crate::certificates::Certificates;
 use crate::clock::Time;
@@ -253,6 +252,7 @@ fn a_scrub_waits_for_the_one_decoding_to_its_frame() {
         seek_frame: None,
         settled: true,
         scrub: true,
+        live: false,
         start_offset: None,
         captions_wait: false,
         leads: false,
@@ -325,7 +325,6 @@ fn a_scrub_waits_for_the_one_decoding_to_its_frame() {
 /// The session of a player `playing` set up, landed, its media known,
 /// its packets read for the seek it's at.
 fn landed<'a>(shared: &'a Arc<Shared>, demuxer: &Demuxer) -> Session<'a> {
-    shared.set_info(MediaInfo::default());
     demuxer.packets.lock().serial = shared.serial();
     Session {
         shared,
@@ -335,6 +334,7 @@ fn landed<'a>(shared: &'a Arc<Shared>, demuxer: &Demuxer) -> Session<'a> {
         seek_frame: None,
         settled: true,
         scrub: false,
+        live: false,
         start_offset: None,
         captions_wait: false,
         leads: false,
@@ -408,7 +408,6 @@ fn scrubbing_apart(shared: &Arc<Shared>) -> (Decoders, Demuxer) {
     let mut decoders = Decoders::new(&input, decoding(None, false), &Source::File(clip));
     let picture = StreamInfo::of(&input.streams().best(ffmpeg::media::Type::Video).unwrap());
     decoders.video = Some(VideoDecoder::new(&picture, None, false).unwrap());
-    shared.set_info(MediaInfo::default());
     shared.reset_queues(shared.serial());
     shared.slow_converting(MAKING);
     let demuxer = Demuxer {
@@ -430,6 +429,7 @@ fn scrub_session(shared: &Arc<Shared>) -> Session<'_> {
         seek_frame: None,
         settled: true,
         scrub: true,
+        live: false,
         start_offset: None,
         captions_wait: false,
         leads: true,

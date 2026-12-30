@@ -1,0 +1,219 @@
+//! What a player knows of its media.
+//!
+//! The decoder threads send a [`Report`] of each thing that they find out, and
+//! the player takes it in on the UI thread (`Contents::hear`).
+//!
+//! Each pick of a track has a number. The decode thread says what plays with
+//! the number of the pick that it did last. If the user picked again
+//! meanwhile, the report is late, and the later pick still shows.
+
+use std::sync::Arc;
+use std::sync::mpsc::Receiver;
+
+use super::audio::AudioSource;
+use super::decoder::{MediaInfo, Partway, Report};
+use super::loudness::Measured;
+use super::tracks::{Track, TrackKind};
+
+/// What is known once the media is open.
+struct Known {
+    /// Shared rather than copied, as the UI reads it every frame; changed
+    /// (rarely) by copying it.
+    info: Arc<MediaInfo>,
+    /// Where the stream asks to start, till the player goes there.
+    partway: Option<Partway>,
+}
+
+/// What a player knows of its media.
+pub(crate) struct Contents {
+    reports: Receiver<Report>,
+    /// Its sound, told how loud its track is.
+    audio: Option<Arc<AudioSource>>,
+    /// What its file holds, once it's open.
+    known: Option<Known>,
+    /// How many tracks of each kind (`slot`) have been picked: the last
+    /// pick's number.
+    picks: [u64; 3],
+    /// The subtitles it opens with are picked.
+    subtitles_settled: bool,
+}
+
+impl Contents {
+    /// For a player whose decoder threads send `reports`, and whose sound is
+    /// `audio`: nothing is known yet.
+    pub(crate) fn new(reports: Receiver<Report>, audio: Option<Arc<AudioSource>>) -> Self {
+        Self {
+            reports,
+            audio,
+            known: None,
+            picks: [0; 3],
+            subtitles_settled: false,
+        }
+    }
+
+    /// Take in what the decoder threads found out since: whether that was
+    /// anything.
+    pub(crate) fn hear(&mut self) -> bool {
+        let mut heard = false;
+        while let Ok(report) = self.reports.try_recv() {
+            self.take(report);
+            heard = true;
+        }
+        heard
+    }
+
+    fn take(&mut self, report: Report) {
+        match report {
+            Report::Opened(info, partway) => {
+                self.tell_loudness(&info);
+                self.known = Some(Known {
+                    info: Arc::from(info),
+                    partway,
+                });
+            }
+            Report::Changed(change) => {
+                self.change(change);
+            }
+            Report::Found(tracks) => self.add_tracks(&tracks),
+            // Said of an earlier pick, it would hide the later, and a pick of
+            // what it said would then go unsent.
+            Report::Played { kind, index, pick } => {
+                if self.pick_number(kind) == pick {
+                    self.change(|info| info.select(kind, index));
+                }
+            }
+            Report::PlayedSubtitles { index, alone, pick } => {
+                if self.pick_number(TrackKind::Subtitle) == pick {
+                    self.change(|info| {
+                        info.subtitle_track = index;
+                        info.forced_subtitles = alone && index.is_some();
+                    });
+                }
+            }
+            Report::SubtitlesSettled => self.subtitles_settled = true,
+        }
+    }
+
+    /// Change what the file holds, on a copy, as anyone may be reading it: new
+    /// info only if it changed, which is said. Said again as it was, by a
+    /// decoder opened again or by what plays, it stays the info it was, so
+    /// whoever holds that, as a block does to tell the menus, finds no change.
+    /// Nothing until it is known.
+    fn change(&mut self, change: impl FnOnce(&mut MediaInfo)) -> bool {
+        let Some(known) = &self.known else {
+            return false;
+        };
+        let mut changed = MediaInfo::clone(&known.info);
+        change(&mut changed);
+        if changed == *known.info {
+            return false;
+        }
+        self.tell_loudness(&changed);
+        if let Some(known) = &mut self.known {
+            known.info = Arc::new(changed);
+        }
+        true
+    }
+
+    /// Have the sound know how loud it is, as `info` says.
+    fn tell_loudness(&self, info: &MediaInfo) {
+        if let Some(audio) = &self.audio {
+            audio.set_loudness(info.loudness());
+        }
+    }
+
+    /// What its file holds, once it's open.
+    pub(crate) fn info(&self) -> Option<&Arc<MediaInfo>> {
+        self.known.as_ref().map(|known| &known.info)
+    }
+
+    /// Whether the media is open, and the player is where the stream asks to
+    /// start.
+    pub(crate) fn is_known(&self) -> bool {
+        (self.known.as_ref()).is_some_and(|known| known.partway.is_none())
+    }
+
+    /// Where the stream asks to start, for the player to go there: once.
+    pub(crate) fn take_partway(&mut self) -> Option<Partway> {
+        self.known.as_mut()?.partway.take()
+    }
+
+    /// Whether the subtitles it opens with are picked. That can take a while,
+    /// as the subtitle files beside the video are found first.
+    pub(crate) fn subtitles_settled(&self) -> bool {
+        self.subtitles_settled
+    }
+
+    /// The number of the last pick for `kind`, or 0 if there was none.
+    pub(crate) fn pick_number(&self, kind: TrackKind) -> u64 {
+        self.picks[slot(kind)]
+    }
+
+    /// The number of a new pick for `kind`.
+    fn pick(&mut self, kind: TrackKind) -> u64 {
+        let picks = &mut self.picks[slot(kind)];
+        *picks += 1;
+        *picks
+    }
+
+    /// Have track `index` play for `kind`: the pick's number, for the decode
+    /// thread (`Command::Select`). None if the media isn't open yet, or that
+    /// track plays already. But until the subtitles it opens with are picked,
+    /// each choice of subtitles is a new pick: those may show yet.
+    pub(crate) fn select_track(&mut self, kind: TrackKind, index: Option<usize>) -> Option<u64> {
+        let selected = self.info()?.selected(kind);
+        let settling = kind == TrackKind::Subtitle && !self.subtitles_settled;
+        if selected == index && !settling {
+            return None;
+        }
+        self.change(|info| info.select(kind, index));
+        Some(self.pick(kind))
+    }
+
+    /// Have the subtitles playing show their forced events `alone`, or all of
+    /// them: the pick's number, for the decode thread (`Command::Forced`).
+    /// None if that changes nothing, or no subtitles play.
+    pub(crate) fn select_forced(&mut self, alone: bool) -> Option<u64> {
+        self.info()?.subtitle_track?;
+        let changed = self.change(|info| info.forced_subtitles = alone);
+        changed.then(|| self.pick(TrackKind::Subtitle))
+    }
+
+    /// The number of a new pick of how the subtitles playing are read, for the
+    /// decode thread (`Command::Whole`).
+    pub(crate) fn select_whole(&mut self) -> u64 {
+        self.pick(TrackKind::Subtitle)
+    }
+
+    /// Add `tracks`, numbered, to those it has, in the order of their numbers:
+    /// the decode thread numbers some too, and says so later.
+    pub(crate) fn add_tracks(&mut self, tracks: &[Track]) {
+        self.change(|info| {
+            info.tracks.extend(tracks.iter().cloned());
+            info.tracks.sort_by_key(|track| track.index);
+        });
+    }
+
+    /// Give the track `measured` was measured of its loudness, unless its tags
+    /// say it: whether that changes anything.
+    pub(crate) fn set_measured(&mut self, measured: Measured) -> bool {
+        self.change(|info| info.measured(measured))
+    }
+}
+
+/// Where picks of `kind` are counted in `Contents::picks`.
+fn slot(kind: TrackKind) -> usize {
+    match kind {
+        TrackKind::Video => 0,
+        TrackKind::Audio => 1,
+        TrackKind::Subtitle => 2,
+    }
+}
+
+#[cfg(test)]
+#[path = "tests/contents_hooks.rs"]
+mod hooks;
+
+#[cfg(test)]
+#[path = "tests/contents.rs"]
+mod tests;

@@ -533,12 +533,16 @@ impl Decoders {
                 let decoder = VideoDecoder::timed(stream, &self.options, shared.time())?
                     .with_layers(stream, &self.streams);
                 queue = self.video_queue(&decoder);
-                shared.update_info(|info| {
-                    info.video_size = Some(decoder.display_size());
-                    info.orientation = decoder.orientation;
-                    info.frame_rate = Some(1.0 / decoder.frame_duration);
-                    info.video_codec = Some(decoder.codec_name());
-                    info.video_details = Some(VideoDetails::of(&decoder.decoder));
+                let (size, orientation) = (decoder.display_size(), decoder.orientation);
+                let frame_rate = 1.0 / decoder.frame_duration;
+                let codec = decoder.codec_name();
+                let details = VideoDetails::of(&decoder.decoder);
+                shared.update_info(move |info| {
+                    info.video_size = Some(size);
+                    info.orientation = orientation;
+                    info.frame_rate = Some(frame_rate);
+                    info.video_codec = Some(codec);
+                    info.video_details = Some(details);
                     info.hardware = None;
                     info.alpha = false;
                 });
@@ -688,11 +692,13 @@ pub(super) struct Follows {
 
 /// Say what sound `decoder` plays.
 fn say_sound(decoder: &AudioDecoder, shared: &Shared) {
-    shared.update_info(|info| {
+    let codec = decoder.codec_name();
+    let details = AudioDetails::of(&decoder.decoder);
+    shared.update_info(move |info| {
         // A sound file's, where the video has none of its own.
         info.has_audio = true;
-        info.audio_codec = Some(decoder.codec_name());
-        info.audio_details = Some(AudioDetails::of(&decoder.decoder));
+        info.audio_codec = Some(codec);
+        info.audio_details = Some(details);
     });
 }
 

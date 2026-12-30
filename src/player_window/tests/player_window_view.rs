@@ -11,6 +11,7 @@ use crate::player_window::{PlayerWindow, PlayerWindowHandle, TOOLBAR_SPACE};
 use crate::settings::{Save, Settings, ThemeMode};
 use crate::testing::{self, click, press, view_of, wait_until};
 use crate::time::Seconds;
+use media::chapters::Chapter;
 use ui::theme::Theme;
 use ui::theme::frame::{CORNER, EDGE};
 use ui::theme::layout::WINDOW_SIZE;
@@ -74,6 +75,64 @@ fn a_window_with_nothing_changing_in_it_ticks_only_once_something_does(cx: &mut 
     press(&mut cx, "space");
     assert!(ticks(&cx) > sought, "played, it ticks");
     assert_eq!(ticking(&mut cx), Ticking::Often);
+}
+
+/// What a player's threads find out is taken in at once, playing or paused,
+/// with no wait for the window's next tick by its timer: also as the window
+/// ticks, right after the block did.
+#[gpui::test]
+fn a_window_takes_in_what_its_player_finds_out_without_waiting_for_its_timer(
+    cx: &mut TestAppContext,
+) {
+    let (window, mut cx) = testing::start(cx);
+    open(window, &mut cx, &["clip.mp4"], true);
+    let block = window
+        .read_with(&cx, |player_window, _| player_window.blocks()[0].clone())
+        .unwrap();
+    let setting = |count: usize, cx: &VisualTestContext| {
+        let chapter = Chapter {
+            start: 0.0,
+            end: 1.0,
+            title: None,
+        };
+        block.read_with(cx, |block, _| {
+            (block.player()).setting_chapters(vec![chapter; count])
+        })
+    };
+    let chapters = |cx: &VisualTestContext| {
+        block.read_with(cx, |block, _| {
+            block.player().info().map(|info| info.chapters.len())
+        })
+    };
+    for (playing, count) in [(true, 1), (false, 3)] {
+        block.update(&mut cx, |block, _| match playing {
+            true => block.play(),
+            false => block.pause(),
+        });
+        // What that changed is ticked for.
+        cx.run_until_parked();
+        setting(count, &cx)();
+        assert_ne!(chapters(&cx), Some(count), "not taken in yet");
+        cx.run_until_parked();
+        assert_eq!(chapters(&cx), Some(count), "playing: {playing}");
+
+        let set = setting(count + 1, &cx);
+        window
+            .view()
+            .update(&mut cx, |view, _, _| {
+                view.hooks.once_ticked = Some(Box::new(set));
+            })
+            .unwrap();
+        // It ticks: by its timer as it plays, and nudged as it's paused.
+        cx.executor().advance_clock(TICK_OFTEN);
+        block.read_with(&cx, |block, _| block.player().nudge());
+        cx.run_until_parked();
+        assert_eq!(
+            chapters(&cx),
+            Some(count + 1),
+            "as it ticked, playing: {playing}"
+        );
+    }
 }
 
 #[gpui::test]

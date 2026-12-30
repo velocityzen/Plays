@@ -25,6 +25,16 @@ impl PlayerWindow {
         self.any_playing(cx) || self.moving_to.is_some()
     }
 
+    /// Have its blocks take in what their players found out: whether that was
+    /// anything.
+    pub(in crate::player_window) fn hear(&self, cx: &mut App) -> bool {
+        let mut heard = false;
+        for block in &self.blocks {
+            heard |= block.update(cx, |block, _| block.hear());
+        }
+        heard
+    }
+
     /// How often it ticks, to keep what's in it going while it doesn't
     /// draw: often as `busy`, now and then while a block changes by itself,
     /// and else not.

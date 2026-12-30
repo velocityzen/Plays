@@ -111,7 +111,7 @@ impl Enhanced {
         };
         let kind = kind(self.said, composer.changes_picture());
         if self.said.replace(kind) != Some(kind) {
-            session.shared.update_info(|info| {
+            session.shared.update_info(move |info| {
                 if let Some(video) = &mut info.video_details {
                     video.enhancement = Some(kind);
                 }

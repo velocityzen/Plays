@@ -83,6 +83,7 @@ pub mod canvas;
 mod certificates;
 pub mod chapters;
 pub mod clock;
+mod contents;
 pub mod decoder;
 pub mod details;
 pub mod dovi;
