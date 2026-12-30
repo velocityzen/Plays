@@ -22,6 +22,7 @@
 //! The engine does not know the windows of the app. It asks them for what only
 //! they can do through [`Windows`], which the app sets.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -45,7 +46,7 @@ use crate::hooks::Unhooked;
 use crate::settings::{AudioDevice, AudioOutputSettings, Save, Settings};
 use airplay::{Command, NowPlaying};
 use media::clock::Time;
-use media::output::{self, DeviceEvent, DeviceInfo, OpenError, Playing, Showing};
+use media::output::{self, DeviceEvent, DeviceInfo, OpenError, Playing};
 use media::{AudioOutput, Mixer};
 
 /// How often a device that isn't connected is looked for.
@@ -99,6 +100,8 @@ enum Request {
     /// The system's default output changed, and the stream with it, while
     /// routed as `generation`.
     FollowDefault(u64),
+    /// This plays through it from now on, for an AirPlay speaker to show.
+    Show(Option<NowPlaying>),
 }
 
 /// Where a device thread routed its output.
@@ -123,8 +126,9 @@ struct Output {
     /// What its players play into.
     mixer: Arc<Mixer>,
     /// What plays through it, for an AirPlay speaker it plays through to
-    /// show.
-    showing: Arc<Showing>,
+    /// show, as its thread was told. It's no news to those who watch the
+    /// engine: some of them say what plays each time they hear of any.
+    now: RefCell<Option<NowPlaying>>,
     /// Asks the thread that holds its `AudioOutput`, and opens its devices,
     /// to route it.
     device: Sender<Request>,
@@ -142,23 +146,19 @@ struct Output {
 /// made it, and opens its devices as asked: that can take longer than the
 /// UI thread can wait. Says through `events` where it routed it, and ends,
 /// the output with it, once nothing can ask it anything.
-fn device_thread(
-    mixer: Arc<Mixer>,
-    showing: Arc<Showing>,
-    requests: Receiver<Request>,
-    events: UnboundedSender<Event>,
-) {
-    let mut output = AudioOutput::with_mixer(mixer).with_showing(showing);
+fn device_thread(mixer: Arc<Mixer>, requests: Receiver<Request>, events: UnboundedSender<Event>) {
+    let mut output = AudioOutput::with_mixer(mixer);
     while let Ok(first) = requests.recv() {
-        let mut asked: Vec<Request> = std::iter::once(first).chain(requests.try_iter()).collect();
-        // A routing asked for since makes what was asked before it moot.
-        if let Some(last) = asked
-            .iter()
+        let asked: Vec<Request> = std::iter::once(first).chain(requests.try_iter()).collect();
+        // A routing asked for since makes those asked before it moot, but
+        // not what to show, which a speaker it opens shows at once.
+        let last = (asked.iter())
             .rposition(|request| matches!(request, Request::Route { .. }))
-        {
-            asked.drain(..last);
-        }
-        for request in asked {
+            .unwrap_or_default();
+        let still = |(at, request): (usize, Request)| {
+            (at >= last || matches!(request, Request::Show(_))).then_some(request)
+        };
+        for request in asked.into_iter().enumerate().filter_map(still) {
             let event = match request {
                 Request::Route {
                     wanted,
@@ -174,6 +174,10 @@ fn device_thread(
                         continue;
                     };
                     Event::FollowedTo(generation, playing.clone())
+                }
+                Request::Show(now) => {
+                    output.show(now);
+                    continue;
                 }
             };
             if events.unbounded_send(event).is_err() {
@@ -845,11 +849,10 @@ impl AudioEngine {
             return;
         };
         let main = device.is_none();
-        engine.main.showing.set(now.clone().filter(|_| main));
+        engine.main.show(now.as_ref().filter(|_| main));
         for other in engine.others() {
             let here = device.is_some_and(|device| device.id == other.device.id);
-            let showing = other.output.lock().showing.clone();
-            showing.set(now.clone().filter(|_| here));
+            (other.output.lock()).show(now.as_ref().filter(|_| here));
         }
     }
 
@@ -859,11 +862,11 @@ impl AudioEngine {
     pub fn shown(device: Option<&AudioDevice>, cx: &App) -> Option<NowPlaying> {
         let engine = cx.try_global::<Self>()?;
         let Some(device) = device else {
-            return engine.main.showing.now();
+            return engine.main.now.borrow().clone();
         };
         let other = engine.others().find(|other| other.device.id == device.id)?;
-        let showing = other.output.lock().showing.clone();
-        showing.now()
+        let output = other.output.lock();
+        output.now.borrow().clone()
     }
 
     /// Updates the list of output devices in the background.
@@ -1002,27 +1005,34 @@ impl Output {
         time: Time,
     ) -> Self {
         let mixer = output::mixer(time);
-        let showing = Arc::new(Showing::default());
         let (device, requests) = mpsc::channel();
         // Without it, routing it says so.
         std::thread::Builder::new()
             .name("audio device".into())
             .spawn({
                 let mixer = mixer.clone();
-                let showing = showing.clone();
                 let events = events.clone();
-                move || device_thread(mixer, showing, requests, events)
+                move || device_thread(mixer, requests, events)
             })
             .inspect_err(|err| log::error!("can't start an audio output: {err}"))
             .ok();
         Self {
             mixer,
-            showing,
+            now: RefCell::default(),
             device,
             route: Route::Unavailable(why.into()),
             wanted,
             generation: 0,
             watch: None,
+        }
+    }
+
+    /// Have an AirPlay speaker it plays through show that `now` plays.
+    fn show(&self, now: Option<&NowPlaying>) {
+        if self.now.borrow().as_ref() != now {
+            self.now.replace(now.cloned());
+            // Without its thread, it plays through none.
+            let _ = self.device.send(Request::Show(now.cloned()));
         }
     }
 

@@ -809,9 +809,9 @@ fn a_speaker_is_told_what_plays_through_its_output() {
         playing: true,
         ..airplay::NowPlaying::default()
     };
-    let showing = Arc::new(Showing::default());
-    showing.set(Some(song("First")));
-    let mut output = AudioOutput::with_mixer(Mixer::new(48_000)).with_showing(showing.clone());
+    let mut output = AudioOutput::with_mixer(Mixer::new(48_000));
+    output.show(Some(song("Before")));
+    output.show(Some(song("First")));
     output
         .play_to_speaker(stream, events, "airplay:old".into(), "Old".into(), |_| {})
         .expect("playing through it");
@@ -820,10 +820,10 @@ fn a_speaker_is_told_what_plays_through_its_output() {
         titles.map(str::to_owned).collect()
     };
     assert!(speaker.wait_for(|state| titles(state) == ["First"]));
-    showing.set(Some(song("Second")));
+    output.show(Some(song("Second")));
     assert!(speaker.wait_for(|state| titles(state) == ["First", "Second"]));
     // Told the same, it's told nothing, as packets go on.
-    showing.set(Some(song("Second")));
+    output.show(Some(song("Second")));
     let sent = speaker.state().packets.len();
     assert!(speaker.wait_for(|state| state.packets.len() > sent + 5));
     assert_eq!(titles(&speaker.state()), ["First", "Second"]);
@@ -899,12 +899,11 @@ fn a_speaker_that_turns_what_plays_down_plays_on() {
     let speaker = FakeReceiver::start(Kind::OldSpeaker);
     speaker.state().refuse_shown = vec!["application/x-dmap-tagged", "text/parameters"];
     let (stream, events) = connect(&speaker);
-    let showing = Arc::new(Showing::default());
-    let mut output = AudioOutput::with_mixer(Mixer::new(48_000)).with_showing(showing.clone());
+    let mut output = AudioOutput::with_mixer(Mixer::new(48_000));
     output
         .play_to_speaker(stream, events, "airplay:old".into(), "Old".into(), |_| {})
         .expect("playing through it");
-    showing.set(Some(airplay::NowPlaying {
+    output.show(Some(airplay::NowPlaying {
         title: "Song".into(),
         ..airplay::NowPlaying::default()
     }));

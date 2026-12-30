@@ -1,10 +1,12 @@
-use std::cell::RefCell;
 use std::sync::{Condvar, Mutex};
 use std::thread::ThreadId;
 
+use airplay::fake::{FakeReceiver, Kind};
 use gpui::TestAppContext;
 
 use super::*;
+use crate::cast::pairings::Pairings;
+use crate::files::Folder;
 use crate::testing::wait_until;
 
 /// Whether the devices `open_slowly` opens are ready: each waits for
@@ -220,6 +222,66 @@ fn what_plays_goes_to_the_output_it_plays_through_alone(cx: &mut TestAppContext)
         assert_eq!(AudioEngine::shown(Some(&tv), cx), None);
         drop(lease);
     });
+}
+
+/// What to show isn't dropped with a routing that a later one makes moot: the
+/// speaker opened shows what plays by then, first. Later, it's told what
+/// changes, and nothing for the same again.
+#[test]
+fn a_speaker_shows_what_was_told_before_it_was_routed_to() {
+    let speaker = FakeReceiver::start(Kind::OldSpeaker);
+    let pairings = Arc::new(Pairings::load(&Folder::app(), None));
+    let speakers = Arc::new(Speakers::with(vec![speaker.device()], pairings));
+    let id = speakers.list()[0].id.clone();
+    let devices = Arc::new(Devices {
+        local: Local {
+            list: Vec::new,
+            is_connected: |_| false,
+            open: none_there,
+            watch: drop,
+        },
+        bluetooth: Bluetooth::NONE,
+        speakers: Some(speakers),
+    });
+    let (events, _heard) = futures::channel::mpsc::unbounded();
+    let (device, requests) = mpsc::channel();
+    let mut output = Output {
+        mixer: output::mixer(Time::System),
+        now: RefCell::default(),
+        device,
+        route: Route::Unavailable("not routed yet".into()),
+        wanted: AudioOutputSettings::default(),
+        generation: 0,
+        watch: None,
+    };
+    let song = |title: &str| NowPlaying {
+        title: title.into(),
+        ..NowPlaying::default()
+    };
+    let to = |id: &str| AudioOutputSettings {
+        device: Some(AudioDevice {
+            id: id.into(),
+            name: id.into(),
+        }),
+        ..AudioOutputSettings::default()
+    };
+    // All asked for before its thread looks.
+    output.show(Some(&song("Before")));
+    output.route_to(to("elsewhere"), 1, Arc::clone(&devices));
+    output.show(Some(&song("First")));
+    output.route_to(to(&id), 2, devices);
+    let mixer = output.mixer.clone();
+    let thread = std::thread::spawn(move || device_thread(mixer, requests, events));
+    let titles = |state: &airplay::fake::State| -> Vec<String> {
+        let titles = state.shown.iter().filter_map(|shown| shown.item(b"minm"));
+        titles.map(str::to_owned).collect()
+    };
+    assert!(speaker.wait_for(|state| titles(state) == ["First"]));
+    output.show(Some(&song("First")));
+    output.show(Some(&song("Second")));
+    assert!(speaker.wait_for(|state| titles(state) == ["First", "Second"]));
+    drop(output);
+    thread.join().unwrap();
 }
 
 /// Opens no device: none is connected.
