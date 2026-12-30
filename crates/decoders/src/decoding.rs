@@ -57,6 +57,9 @@ pub trait Watch: Send + Sync {
     fn declined(&self) {}
 }
 
+/// Gets no reports.
+impl Watch for () {}
+
 /// The options of the decoding thread.
 #[derive(Clone, Copy, Debug)]
 pub struct Options {
@@ -93,6 +96,8 @@ struct State {
     /// Decoded, not yet taken.
     out: VecDeque<Out>,
     stage: Stage,
+    /// Why the thread panicked, where it did.
+    failure: Option<String>,
     /// How many times what it was given was let go of, for the thread to
     /// let go of the job it's decoding.
     generation: u64,
@@ -192,10 +197,11 @@ impl Decoding {
                 let ran = panic::catch_unwind(AssertUnwindSafe(|| {
                     run(control, &own_name, open, options, &*watch);
                 }));
-                if let Err(panic) = ran
-                    && control.state.lock().stage != Stage::Stopping
-                {
+                if let Err(panic) = ran {
                     let why = threads::panic_message(&*panic);
+                    if !control.fail(why) {
+                        return;
+                    }
                     log::error!("{own_name}: the video decoder stopped: {why}");
                     watch.failed(why);
                 }
@@ -296,6 +302,12 @@ impl Decoding {
         self.control.state.lock().stage == Stage::Gone
     }
 
+    /// Returns the message of the panic that ended the thread, or `None` if
+    /// there was no panic.
+    pub fn failure(&self) -> Option<String> {
+        self.control.state.lock().failure.clone()
+    }
+
     /// Returns a view of the thread that other threads can use.
     pub fn seen(&self) -> Seen {
         Seen(self.control.clone())
@@ -352,6 +364,16 @@ impl Control {
         }
         state.changes += 1;
         self.changed.notify_all();
+    }
+
+    /// The thread panicked, for `why`: says so, unless it was let go of.
+    fn fail(&self, why: &str) -> bool {
+        let mut state = self.state.lock();
+        let heard = state.stage != Stage::Stopping;
+        if heard {
+            state.failure = Some(why.to_owned());
+        }
+        heard
     }
 
     fn opened(&self) -> u64 {

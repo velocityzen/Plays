@@ -190,7 +190,7 @@ fn a_files_sound_run_out_runs_straight_into_the_next_heard_once() {
             (first, queued_in(&mixer, 2400, false))
         };
         first.finish(0);
-        *first.then.lock() = Some(next.clone());
+        mixer.run_into(&first, Some(next.clone()));
         let mut mix = vec![0.0; 1500 * SOURCE_CHANNELS];
         let seen = allocations(|| mixer.mix(&mut mix, 0.0, Instant::now()));
         assert_eq!(seen, 0, "the mixer allocated or freed");
@@ -221,7 +221,7 @@ fn a_files_sound_run_out_at_a_mixs_end_runs_into_the_next_from_the_next_mix() {
         let mixer = Mixer::detached(48_000);
         let first = queued_in(&mixer, 1000, true);
         let next = queued_in(&mixer, 2400, false);
-        *first.then.lock() = Some(next.clone());
+        mixer.run_into(&first, Some(next.clone()));
         if finished {
             first.finish(0);
         } else {
@@ -249,7 +249,7 @@ fn a_sound_runs_into_the_next_only_at_its_files_end_and_once_that_has_some() {
     let mut mix = vec![0.0; 1500 * SOURCE_CHANNELS];
     let first = queued_in(&mixer, 1000, true);
     let next = queued_in(&mixer, 2400, false);
-    *first.then.lock() = Some(next.clone());
+    mixer.run_into(&first, Some(next.clone()));
 
     // Run dry for now, more of its file still to come: none of the next.
     first.end(0);
@@ -284,7 +284,7 @@ fn a_sound_runs_into_the_next_only_at_its_files_end_and_once_that_has_some() {
     let first = queued_in(&mixer, 1000, true);
     let next = queued_in(&mixer, 2400, true);
     first.finish(0);
-    *first.then.lock() = Some(next.clone());
+    mixer.run_into(&first, Some(next.clone()));
     mixer.mix(&mut mix, 0.0, Instant::now());
     assert_eq!(
         [999, 1001].map(|frame| heard(&mix, frame)),
@@ -297,7 +297,7 @@ fn a_sound_runs_into_the_next_only_at_its_files_end_and_once_that_has_some() {
     let mixer = Mixer::detached(48_000);
     let first = queued_in(&mixer, 1000, true);
     let next = queued_in(&mixer, 2400, false);
-    *first.then.lock() = Some(next.clone());
+    mixer.run_into(&first, Some(next.clone()));
     first.finish(0);
     first.clear(1);
     first.serial.store(1, Ordering::Relaxed);
@@ -845,7 +845,7 @@ fn run_into_it_rings_its_decoder_or_at_a_mix_after_while_its_bell_is_taken() {
         let (next, bell) = belled_in(&mixer);
         bell.taken.store(taken, Ordering::Relaxed);
         first.finish(0);
-        *first.then.lock() = Some(next.clone());
+        mixer.run_into(&first, Some(next.clone()));
         let seen = allocations(|| mixer.mix(&mut mix, 0.0, Instant::now()));
         assert_eq!(seen, 0, "the mixer allocated or freed");
         assert_eq!(heard(&mix, 1499), 499.0, "heard all the same");
@@ -1043,7 +1043,7 @@ fn above_full_volume_a_files_last_sound_is_heard_and_the_next_straight_after() {
         let volume = if chained_next { 2.0 } else { 0.5 };
         let next = quiet_in(&mixer, 24_000, false, volume);
         first.finish(0);
-        *first.then.lock() = Some(next.clone());
+        mixer.run_into(&first, Some(next.clone()));
         let mut mix = vec![0.0; 480 * SOURCE_CHANNELS];
         let mut sound = Vec::new();
         for _ in 0..10 {
@@ -1171,7 +1171,7 @@ fn after_a_loud_file_the_next_ones_quiet_sound_comes_up_slowly() {
     let first = steady(1.0, 960, true);
     let next = steady(0.1, 48_000, false);
     first.finish(0);
-    *first.then.lock() = Some(next);
+    mixer.run_into(&first, Some(next));
     let mut mix = vec![0.0; 9600 * SOURCE_CHANNELS];
     mixer.mix(&mut mix, 0.0, Instant::now());
     let at = |frame: usize| heard(&mix, frame);
@@ -1388,17 +1388,18 @@ fn what_the_equalizer_makes_too_loud_is_limited() {
     assert_eq!(seen, 0, "the mixer allocated or freed");
 }
 
-/// The mixer doesn't wait for whoever sets the effects: it plays on with those
-/// it knows.
+/// The effects are the player's, whatever it plays next: a seek, or another
+/// rate, leaves them on.
 #[test]
-fn sound_plays_on_while_its_effects_are_held() {
+fn the_effects_stay_on_through_a_seek_and_a_change_of_rate() {
     let mixer = Mixer::detached(48_000);
     let source = quiet_in(&mixer, 4800, true, 1.0);
-    let held = source.effects.lock();
-    let mut mix = vec![0.0; 480 * SOURCE_CHANNELS];
-    mixer.mix(&mut mix, 0.0, Instant::now());
-    drop(held);
-    assert_eq!(heard(&mix, 479), quiet_at(479));
+    assert_eq!(source.effects(), Effects::default());
+    source.set_effects(NIGHT);
+    source.clear(1);
+    assert_eq!(source.effects(), NIGHT);
+    mixer.set_sample_rate(44_100);
+    assert_eq!(source.effects(), NIGHT);
 }
 
 /// Boosted sound resampled for another output is limited still.
@@ -1522,7 +1523,7 @@ fn a_file_run_into_gets_to_its_own_loudness() {
     };
     let (first, next) = (of(1000, -8.0, true), of(9600, -18.0, false));
     first.finish(0);
-    *first.then.lock() = Some(next.clone());
+    mixer.run_into(&first, Some(next.clone()));
     let mut mix = vec![0.0; 4800 * SOURCE_CHANNELS];
     let seen = allocations(|| mixer.mix(&mut mix, 0.0, Instant::now()));
     assert_eq!(seen, 0, "the mixer allocated or freed");

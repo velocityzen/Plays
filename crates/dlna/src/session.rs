@@ -143,6 +143,8 @@ struct State {
     /// How it came to its end, once it has: what's heard of it from then
     /// on changes nothing (`Inner::live`), and it's asked nothing more.
     over: Option<Over>,
+    /// Wakes the polling thread, which stops once it's gone.
+    polling: Option<clock::Sender<()>>,
 }
 
 /// Whether it was told to play, and when it was last.
@@ -222,6 +224,11 @@ impl State {
         given.then(|| uri.to_owned())
     }
 
+    /// Have it asked where it is at once.
+    fn wake(&self) {
+        wake(self.polling.as_ref());
+    }
+
     /// An event said it's doing `event`: whether that's to be asked about,
     /// as it said something else when asked, which may be newer. Once it was
     /// given something again, that it stopped or plays always is, as it does
@@ -248,14 +255,19 @@ impl State {
     }
 }
 
+/// Wake the thread that hears `polling`, if one does.
+fn wake(polling: Option<&clock::Sender<()>>) {
+    if let Some(polling) = polling {
+        let _ = polling.send(());
+    }
+}
+
 struct Inner {
     device: Device,
     state: Mutex<State>,
     events: Events<Event>,
     /// Where its events come, without the service's own part.
     callback: String,
-    /// Wakes the polling thread, which stops once it's gone.
-    polling: Mutex<Option<clock::Sender<()>>>,
     /// When it's asked where it is, and when what it says was heard, go by
     /// it.
     clock: Clock,
@@ -314,13 +326,6 @@ impl Inner {
     /// The time now, on the session's clock.
     fn now(&self) -> Instant {
         self.clock.now()
-    }
-
-    /// Have it asked where it is at once.
-    fn wake(&self) {
-        if let Some(polling) = &*lock(&self.polling) {
-            let _ = polling.send(());
-        }
     }
 
     fn rendering_control(&self) -> Result<&Service> {
@@ -493,7 +498,7 @@ impl Inner {
     /// it isn't being sent somewhere.
     fn place_again(&self, state: &mut State) {
         if state.sending == 0 && std::mem::take(&mut state.unplaced) {
-            self.wake();
+            state.wake();
         }
     }
 
@@ -651,7 +656,7 @@ impl Inner {
         state.asked = true;
         if state.doubted.is_none() {
             state.doubted = Some(state.status.state.clone());
-            self.wake();
+            state.wake();
         }
         false
     }
@@ -686,7 +691,7 @@ impl Inner {
                 let does = value("TransportState").map(TransportState::parse);
                 let doubted = (does.as_ref()).is_some_and(|does| state.doubts(does, before));
                 if doubted || before {
-                    return self.wake();
+                    return state.wake();
                 }
                 let duration = value("CurrentTrackDuration")
                     .or(value("CurrentMediaDuration"))
@@ -694,6 +699,7 @@ impl Inner {
                     .filter(|duration| *duration > 0.0);
                 let position = value("RelativeTimePosition").and_then(media::seconds);
                 let now = self.now();
+                let polling = state.polling.clone();
                 self.update_in(state, |status| {
                     if let Some(url) = playing {
                         status.playing(&url, now);
@@ -701,7 +707,7 @@ impl Inner {
                     // Asked where it is now, which events seldom say: by the
                     // time that it plays is heard of, it's being asked.
                     if does.is_some_and(|does| status.doing(does, now)) {
-                        self.wake();
+                        wake(polling.as_ref());
                     }
                     if duration.is_some() {
                         status.duration = duration;
@@ -1028,10 +1034,12 @@ impl Session {
         let (polling, wake) = clock::channel(&clock);
         let inner = Arc::new(Inner {
             device: device.clone(),
-            state: Mutex::default(),
+            state: Mutex::new(State {
+                polling: Some(polling),
+                ..State::default()
+            }),
             events,
             callback: callback(listening, &token()),
-            polling: Mutex::new(Some(polling)),
             clock,
         });
         let listener = inner.start_hearing(listener, addresses)?;
@@ -1075,8 +1083,9 @@ impl Session {
     /// renderer. `None` restores the default of one second.
     pub fn poll_every(&self, every: Option<Duration>) {
         let every = every.map(|every| every.max(Duration::from_millis(10)));
-        self.inner.state().poll_every = every;
-        self.inner.wake();
+        let mut state = self.inner.state();
+        state.poll_every = every;
+        state.wake();
     }
 
     /// Sets the current media, without starting it. Call [`play`](Self::play)
@@ -1284,9 +1293,12 @@ impl Session {
 impl Drop for Session {
     /// Leave the renderer as it is, unsubscribed.
     fn drop(&mut self) {
-        self.inner.state().over.get_or_insert(Over::Closed);
+        {
+            let mut state = self.inner.state();
+            state.over.get_or_insert(Over::Closed);
+            state.polling = None;
+        }
         let woken = self.closing.stop();
-        drop(lock(&self.inner.polling).take());
         // A renewal under way puts its subscription back when answered, so
         // the polling thread is done before they're ended.
         if let Some(poller) = self.poller.take() {

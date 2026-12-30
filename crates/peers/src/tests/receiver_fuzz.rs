@@ -73,7 +73,7 @@ fn what_anyone_sends_before_pairing_pairs_no_one(tc: TestCase) {
     drop(stream);
 
     // What it heard before this sender, it took in first.
-    let (sender, _heard) = Sender::connect(&fake.addresses(), paired, "Den", "1").unwrap();
+    let (mut sender, _heard) = Sender::connect(&fake.addresses(), paired, "Den", "1").unwrap();
     sender.status().unwrap();
     let played = fake.wait_until(|played| played.connected == 1);
     assert_eq!(played.pin, None);
@@ -160,6 +160,6 @@ fn what_a_paired_sender_says_is_answered_or_ends_its_connection(tc: TestCase) {
     for told in &fake.played().commands {
         assert_eq!(told.clone().checked().as_ref(), Ok(told));
     }
-    let (sender, _heard) = Sender::connect(&fake.addresses(), paired, "Den", "1").unwrap();
+    let (mut sender, _heard) = Sender::connect(&fake.addresses(), paired, "Den", "1").unwrap();
     sender.status().unwrap();
 }

@@ -655,10 +655,10 @@ fn run(
     if let Some(measured) = wanted.measured {
         info.measured(measured);
     }
-    // Where it starts, before it's known: its previews need both.
+    // Before it's known: its previews need both.
     shared.set_start_offset(start_offset);
-    shared.set_partway((switching.as_ref()).and_then(|switching| switching.partway));
-    shared.set_info(info);
+    let partway = (switching.as_ref()).and_then(|switching| switching.partway);
+    shared.opened(info, partway);
     shared.hooks().known(source);
     // Sound with no picture FFmpeg reads shows one in its tags that FFmpeg
     // passes over, else the one kept beside it. Video has none. Looked for

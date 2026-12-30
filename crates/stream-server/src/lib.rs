@@ -133,13 +133,9 @@ pub use sound::SoundEffects;
 pub use subtitles::SubtitleSource;
 pub use text::TextDrawing;
 
-/// FFmpeg's set-up, its network's too, once, before anything of it is
-/// used.
+/// FFmpeg's set-up, its network's too, before anything of it is used.
 fn init() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| {
-        if let Err(err) = ffmpeg_safe::init() {
-            log::warn!("FFmpeg didn't initialize: {err}");
-        }
-    });
+    if let Err(err) = ffmpeg_safe::init() {
+        log::warn!("FFmpeg didn't initialize: {err}");
+    }
 }

@@ -738,14 +738,20 @@ fn post(writing: &mut Writing, cseq: &mut u32, command: Option<Dictionary>) -> i
     writing.write_all(&message.encode())
 }
 
+/// What lets a sender in, which changes together.
+struct LettingIn {
+    /// Its pairings, and the PIN or the password it pairs with.
+    accessory: Accessory,
+    /// What HTTP Digest asks for: the code shown, or the password.
+    digest: String,
+}
+
 struct Shared {
     kind: Kind,
     /// When packets come is read off it.
     clock: Clock,
     owner: Arc<dyn Owner>,
-    accessory: Mutex<Accessory>,
-    /// What HTTP Digest asks for: the code shown, or the password.
-    digest: Mutex<String>,
+    letting_in: Mutex<LettingIn>,
     /// Whether it shows a new PIN each time it's asked to, none given.
     new_pins: bool,
     /// Set as it goes away, for its threads to end.
@@ -975,8 +981,7 @@ impl Receiver {
             kind,
             clock: config.clock,
             owner,
-            accessory: Mutex::new(accessory),
-            digest: Mutex::new(digest),
+            letting_in: Mutex::new(LettingIn { accessory, digest }),
             new_pins,
             stopping: AtomicBool::new(false),
             open: Mutex::default(),
@@ -1020,12 +1025,13 @@ impl Receiver {
     /// Returns the long-term public key, with which senders recognize the
     /// receiver.
     pub fn public_key(&self) -> [u8; 32] {
-        lock(&self.shared.accessory).identity().public()
+        lock(&self.shared.letting_in).accessory.identity().public()
     }
 
     /// Returns the senders that paired with the PIN.
     pub fn paired(&self) -> Vec<Paired> {
-        lock(&self.shared.accessory)
+        lock(&self.shared.letting_in)
+            .accessory
             .paired()
             .iter()
             .map(|controller| Paired {
@@ -1037,20 +1043,22 @@ impl Receiver {
 
     /// Removes the pairing of the sender `id`. The sender must pair again.
     pub fn forget(&self, id: &str) {
-        lock(&self.shared.accessory).forget(id);
+        lock(&self.shared.letting_in).accessory.forget(id);
     }
 
     /// Changes the PIN or the code that the receiver shows and accepts.
     pub fn show_code(&self, code: &str) {
-        code.clone_into(&mut lock(&self.shared.digest));
-        lock(&self.shared.accessory).keep_pin(code);
+        let mut letting_in = lock(&self.shared.letting_in);
+        code.clone_into(&mut letting_in.digest);
+        letting_in.accessory.keep_pin(code);
     }
 
     /// Changes the password.
     pub fn change_password(&self, password: &str) {
-        password.clone_into(&mut lock(&self.shared.digest));
+        let mut letting_in = lock(&self.shared.letting_in);
+        password.clone_into(&mut letting_in.digest);
         if self.shared.kind == Kind::Tv(Access::Password) {
-            lock(&self.shared.accessory).take_transient(password);
+            letting_in.accessory.take_transient(password);
         }
     }
 
@@ -1152,7 +1160,8 @@ impl Receiver {
 
     /// The name its addresses go by: its own, as its id makes it.
     fn host(&self) -> String {
-        let id = lock(&self.shared.accessory)
+        let id = lock(&self.shared.letting_in)
+            .accessory
             .identity()
             .id()
             .replace(':', "");
@@ -1165,8 +1174,8 @@ impl Receiver {
     /// have `_airplay._tcp`.
     pub fn services(&self, name: &str, model: &str, features: &str) -> Vec<Service> {
         let (id, public_key) = {
-            let accessory = lock(&self.shared.accessory);
-            let identity = accessory.identity();
+            let letting_in = lock(&self.shared.letting_in);
+            let identity = letting_in.accessory.identity();
             (identity.id().to_owned(), identity.public())
         };
         let kind = self.shared.kind;
@@ -1393,7 +1402,7 @@ fn asks_by_digest(shared: &Shared, request: &Received, nonce: &str, let_in: &mut
     if *let_in || !shared.kind.asks_by_digest() || request.path().starts_with("/pair-") {
         return false;
     }
-    let code = lock(&shared.digest).clone();
+    let code = lock(&shared.letting_in).digest.clone();
     let given = request
         .header("Authorization")
         .and_then(|header| header.strip_prefix("Digest "))
@@ -1446,9 +1455,11 @@ fn answer(
             }
             pair_setup(shared, request)
         }
-        ("POST", "/pair-verify") => {
-            pairing(lock(&shared.accessory).verify(verifying, &request.body))
-        }
+        ("POST", "/pair-verify") => pairing(
+            lock(&shared.letting_in)
+                .accessory
+                .verify(verifying, &request.body),
+        ),
         ("GET", "/info") => match shared.owner.info() {
             Some(info) => Reply::ok().plist(info),
             None => Reply::status(404),
@@ -1515,23 +1526,23 @@ fn new_pin() -> String {
 /// Show a PIN, as a sender pairing asks: a new one, for a TV that shows
 /// one each time, which an AirPlay 1 TV asks for by HTTP Digest too.
 fn show_pin(shared: &Shared) {
-    let mut accessory = lock(&shared.accessory);
+    let mut letting_in = lock(&shared.letting_in);
     if shared.new_pins {
         let pin = new_pin();
-        accessory.keep_pin(&pin);
+        letting_in.accessory.keep_pin(&pin);
         if shared.kind.asks_by_digest() {
-            pin.clone_into(&mut lock(&shared.digest));
+            letting_in.digest = pin;
         }
     }
-    let pin = accessory.pin().unwrap_or_default().to_owned();
-    drop(accessory);
+    let pin = letting_in.accessory.pin().unwrap_or_default().to_owned();
+    drop(letting_in);
     shared.heard(Heard::ShowPin(pin));
 }
 
 /// A pair-setup message answered, and a sender that paired with it told
 /// of, to keep.
 fn pair_setup(shared: &Shared, request: &Received) -> Reply {
-    let result = lock(&shared.accessory).setup(&request.body);
+    let result = lock(&shared.letting_in).accessory.setup(&request.body);
     if let Ok((_, Outcome::Paired(Controller { id, key }))) = &result {
         shared.heard(Heard::Paired(Paired {
             id: id.clone(),

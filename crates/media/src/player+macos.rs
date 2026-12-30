@@ -26,9 +26,6 @@ use crate::picture::{Frame, Picture};
 pub struct PlayerFeed {
     shared: Arc<Shared>,
     on_screen: Arc<Mutex<OnScreen>>,
-    /// How HDR is tone mapped, as last painted. Frames are readied to draw
-    /// under it, one thread at a time, as that tags them.
-    tone: Mutex<Option<ToneMapping>>,
     /// How many frames it's put on screen, between the player's ticks.
     /// Only tests and smoke runs count them.
     #[cfg(any(test, feature = "testing", feature = "smoke"))]
@@ -40,7 +37,6 @@ impl PlayerFeed {
         Self {
             shared,
             on_screen,
-            tone: Mutex::new(None),
             #[cfg(any(test, feature = "testing", feature = "smoke"))]
             moved_on: AtomicU64::new(0),
         }
@@ -58,21 +54,20 @@ impl PlayerFeed {
     /// HDR video is tone mapped with `tone`. The frames that are drawn after
     /// this call use `tone` too.
     pub fn for_drawing(&self, frame: &Frame, tone: ToneMapping) -> (CVPixelBuffer, SurfaceLook) {
-        let mut drawn_by = self.tone.lock();
-        *drawn_by = Some(tone);
+        self.on_screen.lock().tone = Some(tone);
         frame.for_drawing(tone)
     }
 }
 
 impl VideoFeed for PlayerFeed {
     fn frame(&self, shows_at: Option<Instant>) -> Option<VideoFrame> {
-        if let Some(at) = shows_at {
-            self.shared.note_refresh(at);
-        }
         // Let go of once nothing's locked: the decode thread waits on the
         // queue, and freeing a picture can take a while.
         let mut passed = Vec::new();
         let mut on_screen = self.on_screen.lock();
+        if let Some(length) = shows_at.and_then(|at| on_screen.refreshes.note(at)) {
+            self.shared.set_refresh_length(length);
+        }
         // A picture in memory is drawn as the window draws, and let go of
         // as it says.
         if let Some(Picture::Image(_)) = on_screen.current().map(|frame| &frame.picture) {
@@ -90,13 +85,12 @@ impl VideoFeed for PlayerFeed {
             Some(Picture::Frame(frame)) => Some(frame.clone()),
             _ => None,
         };
+        let tone = on_screen.tone;
         drop(on_screen);
         drop(passed);
         drop(gone);
         let frame = frame?;
-        // Not painted yet: not drawn.
-        let tone = self.tone.lock();
-        let (image_buffer, look) = frame.for_drawing((*tone)?);
+        let (image_buffer, look) = frame.for_drawing(tone?);
         Some(VideoFrame {
             id: frame.id(),
             image_buffer,

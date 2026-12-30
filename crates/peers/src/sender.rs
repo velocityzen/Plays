@@ -137,7 +137,6 @@ impl Pairing {
 struct Inner {
     /// To shut down, which ends the reading thread.
     stream: TcpStream,
-    writer: Mutex<Sealed<TcpStream>>,
     state: Mutex<State>,
     events: Events<Event>,
 }
@@ -168,6 +167,7 @@ enum Stage {
 /// A connection to a paired receiver, which controls one cast.
 pub struct Sender {
     inner: Arc<Inner>,
+    writer: Sealed<TcpStream>,
     reader: Option<JoinHandle<()>>,
 }
 
@@ -201,15 +201,16 @@ impl Sender {
         let keys = wire::keys(&secret);
         let reading = Sealed::new(stream.try_clone()?, keys);
         let (events, heard) = network::events::events();
+        let writer = Sealed::new(stream.try_clone()?, keys);
         let inner = Arc::new(Inner {
-            writer: Mutex::new(Sealed::new(stream.try_clone()?, keys)),
             stream,
             state: Mutex::default(),
             events,
         });
         let reader = inner.start(reading)?;
-        let sender = Self {
+        let mut sender = Self {
             inner,
+            writer,
             reader: Some(reader),
         };
         sender.ask(Opening::Hello {
@@ -225,7 +226,7 @@ impl Sender {
     ///
     /// Returns an error if the receiver refuses, does not answer in time, or
     /// is gone.
-    pub fn load(&self, load: &Load) -> Result<()> {
+    pub fn load(&mut self, load: &Load) -> Result<()> {
         self.tell(Command::Load(Box::new(load.clone())))
     }
 
@@ -235,7 +236,7 @@ impl Sender {
     ///
     /// Returns an error if the receiver refuses, does not answer in time, or
     /// is gone.
-    pub fn play(&self) -> Result<()> {
+    pub fn play(&mut self) -> Result<()> {
         self.tell(Command::Play)
     }
 
@@ -245,7 +246,7 @@ impl Sender {
     ///
     /// Returns an error if the receiver refuses, does not answer in time, or
     /// is gone.
-    pub fn pause(&self) -> Result<()> {
+    pub fn pause(&mut self) -> Result<()> {
         self.tell(Command::Pause)
     }
 
@@ -255,7 +256,7 @@ impl Sender {
     ///
     /// Returns an error if the receiver refuses, does not answer in time, or
     /// is gone.
-    pub fn seek(&self, time: f64) -> Result<()> {
+    pub fn seek(&mut self, time: f64) -> Result<()> {
         self.tell(Command::Seek { time })
     }
 
@@ -265,7 +266,7 @@ impl Sender {
     ///
     /// Returns an error if the receiver refuses, does not answer in time, or
     /// is gone.
-    pub fn set_speed(&self, speed: f64) -> Result<()> {
+    pub fn set_speed(&mut self, speed: f64) -> Result<()> {
         self.tell(Command::Speed { speed })
     }
 
@@ -276,7 +277,7 @@ impl Sender {
     ///
     /// Returns an error if the receiver refuses, does not answer in time, or
     /// is gone.
-    pub fn step(&self, forward: bool) -> Result<()> {
+    pub fn step(&mut self, forward: bool) -> Result<()> {
         self.tell(Command::Step { forward })
     }
 
@@ -287,7 +288,7 @@ impl Sender {
     ///
     /// Returns an error if the receiver refuses, does not answer in time, or
     /// is gone.
-    pub fn set_volume(&self, volume: f32, muted: bool) -> Result<()> {
+    pub fn set_volume(&mut self, volume: f32, muted: bool) -> Result<()> {
         self.tell(Command::Volume { volume, muted })
     }
 
@@ -297,7 +298,7 @@ impl Sender {
     ///
     /// Returns an error if the receiver refuses, does not answer in time, or
     /// is gone.
-    pub fn set_tracks(&self, video: Pick, audio: Pick) -> Result<()> {
+    pub fn set_tracks(&mut self, video: Pick, audio: Pick) -> Result<()> {
         self.tell(Command::Tracks { video, audio })
     }
 
@@ -307,7 +308,7 @@ impl Sender {
     ///
     /// Returns an error if the receiver refuses, does not answer in time, or
     /// is gone.
-    pub fn set_subtitles(&self, subtitles: Option<Subtitles>) -> Result<()> {
+    pub fn set_subtitles(&mut self, subtitles: Option<Subtitles>) -> Result<()> {
         self.tell(Command::Subtitles { subtitles })
     }
 
@@ -317,7 +318,7 @@ impl Sender {
     ///
     /// Returns an error if the receiver refuses, does not answer in time, or
     /// is gone.
-    pub fn set_changes(&self, changes: &Changes) -> Result<()> {
+    pub fn set_changes(&mut self, changes: &Changes) -> Result<()> {
         self.tell(Command::Changes(changes.clone()))
     }
 
@@ -330,7 +331,7 @@ impl Sender {
     ///
     /// Returns an error if the receiver refuses, does not answer in time, or
     /// is gone.
-    pub fn status(&self) -> Result<Status> {
+    pub fn status(&mut self) -> Result<Status> {
         match self.ask(Command::Status)? {
             Said::Status { status, .. } => Ok(Status {
                 speed: played_speed(status.speed),
@@ -348,17 +349,17 @@ impl Sender {
         self.close();
     }
 
-    fn tell(&self, command: Command) -> Result<()> {
+    fn tell(&mut self, command: Command) -> Result<()> {
         self.ask(command).map(drop)
     }
 
     /// Send `command`, and wait for its answer. Where that won't come, as
     /// the cast is over, how it ended was told by now.
-    fn ask(&self, command: impl Serialize) -> Result<Said> {
+    fn ask(&mut self, command: impl Serialize) -> Result<Said> {
         let inner = &self.inner;
         let (answer, answered) = mpsc::channel();
         let id = lock(&inner.state).waits(answer).ok_or(Error::Ended)?;
-        let sent = write_line(&mut *lock(&inner.writer), &Request { id, command });
+        let sent = write_line(&mut self.writer, &Request { id, command });
         let sent = match sent {
             // Closed there: how it ended is among what's yet to be read.
             Err(err) if is_closed(&err) => Ok(()),

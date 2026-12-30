@@ -11,7 +11,7 @@ use std::io::{self, Read};
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex};
 
 use ::hdr::ToneMapping;
 use ::subtitles::SubtitleStyle;
@@ -31,7 +31,7 @@ use crate::mux::OFFSET;
 use crate::plan::{self, Delivery, Pick, Plan, VideoPlan};
 use crate::playlist::{self, SubtitlesRendition, Variant};
 use crate::profile::{Container, HLS_MIME, Profile, Segments};
-use crate::subtitles::{self, Cue, Reading, SubtitleSource};
+use crate::subtitles::{self, Reading, SubtitleSource, Timing};
 use crate::text::{DrawnText, TextDrawing};
 use crate::wav::Wav;
 use crate::{Error, hvcc, segments};
@@ -374,7 +374,6 @@ impl Server {
             output,
             variants,
             playing: Mutex::default(),
-            left: Mutex::default(),
             hls_subtitles: request.profile.hls_subtitles,
             request,
             stop,
@@ -781,6 +780,16 @@ fn sound_name(container: Container) -> &'static str {
     }
 }
 
+/// The version of its video a device plays.
+#[derive(Clone, Copy)]
+struct Playing {
+    /// The one it last asked for a segment of.
+    version: usize,
+    /// The one it played before, made on a little past where it moved from
+    /// it.
+    left: Option<usize>,
+}
+
 struct CastState {
     token: String,
     /// The device it's for, the only one it's served to.
@@ -802,11 +811,8 @@ struct CastState {
     output: Output,
     /// What the master playlist says of each version of the video.
     variants: Vec<Variant>,
-    /// The version the device last asked for a segment of.
-    playing: Mutex<Option<usize>>,
-    /// The version it played before, made on a little past where it moved
-    /// from it. Locked after `playing`.
-    left: Mutex<Option<usize>>,
+    /// What the device plays, once it asked for a segment.
+    playing: Mutex<Option<Playing>>,
     /// Whether the HLS playlist lists the subtitles.
     hls_subtitles: bool,
     /// What it was asked for, to plan the media again by.
@@ -832,42 +838,6 @@ struct Subtitles {
     /// What stops reading them: set as others take their place, or the
     /// cast closes.
     stop: Arc<AtomicBool>,
-    /// The cues last delayed, delayed again only once others are read.
-    delayed: Mutex<Option<Delayed>>,
-}
-
-/// Cues delayed, and what from.
-struct Delayed {
-    /// The cues they were delayed from, held weakly: while they're read,
-    /// more are added to them in place where nothing else holds them.
-    from: Weak<Vec<Cue>>,
-    /// The delay and speed.
-    by: (f64, f64),
-    cues: Arc<Vec<Cue>>,
-}
-
-impl Subtitles {
-    /// `cues` at `speed`, then delayed `delay` seconds: as they were last,
-    /// if they're the cues delayed then, by as much.
-    fn delayed(&self, cues: Arc<Vec<Cue>>, delay: f64, speed: f64) -> Arc<Vec<Cue>> {
-        if (delay, speed) == (0.0, 1.0) {
-            return cues;
-        }
-        let mut kept = lock(&self.delayed);
-        if let Some(kept) = &*kept
-            && std::ptr::eq(kept.from.as_ptr(), Arc::as_ptr(&cues))
-            && kept.by == (delay, speed)
-        {
-            return Arc::clone(&kept.cues);
-        }
-        let delayed = Arc::new(subtitles::delayed(&cues, delay, speed));
-        *kept = Some(Delayed {
-            from: Arc::downgrade(&cues),
-            by: (delay, speed),
-            cues: Arc::clone(&delayed),
-        });
-        delayed
-    }
 }
 
 impl CastState {
@@ -980,7 +950,6 @@ impl CastState {
             language,
             reading,
             stop,
-            delayed: Mutex::default(),
         }));
     }
 
@@ -1096,7 +1065,9 @@ impl CastState {
             "init.mp4" if kind == Segments::Fmp4 && head => made(vod.made_init(), "video/mp4"),
             "init.mp4" if kind == Segments::Fmp4 => {
                 // Made where the version played is, for one moved to.
-                if let Some(played) = *lock(&self.playing)
+                if let Some(Playing {
+                    version: played, ..
+                }) = *lock(&self.playing)
                     && played != version
                 {
                     let segment = versions[played].wanted();
@@ -1124,18 +1095,20 @@ impl CastState {
     /// to is logged.
     fn plays(&self, versions: &[Arc<Vod>], version: usize, segment: usize) {
         let mut playing = lock(&self.playing);
-        let mut left = lock(&self.left);
-        let before = playing.replace(version);
-        if before != Some(version) {
-            *left = before;
-        }
+        let before = playing.map(|playing| playing.version);
+        let left = if before == Some(version) {
+            playing.and_then(|playing| playing.left)
+        } else {
+            before
+        };
+        *playing = Some(Playing { version, left });
         for (other, vod) in versions.iter().enumerate() {
             if other == version {
                 continue;
             }
             if before == Some(other) {
                 Vod::moved(vod, &versions[version], segment);
-            } else if *left != Some(other) {
+            } else if left != Some(other) {
                 vod.rest();
             }
         }
@@ -1249,20 +1222,21 @@ impl CastState {
                 None => Response::status(404),
             });
         }
-        let (delay, speed) = (self.media.subtitle_delay, self.media.subtitle_speed);
-        let delayed = |cues: Result<Arc<Vec<Cue>>, String>| match cues {
-            Ok(cues) => Ok(subtitles.delayed(cues, delay, speed)),
-            Err(err) => {
-                log::warn!("can't serve subtitles: {err}");
-                Err(Response::status(500))
-            }
+        let timing = Timing {
+            delay: self.media.subtitle_delay,
+            speed: self.media.subtitle_speed,
+        };
+        let unread = |err: String| {
+            log::warn!("can't serve subtitles: {err}");
+            Response::status(500)
         };
         const VTT: &str = "text/vtt; charset=utf-8";
         let answer = match (name, is_segment, vod) {
-            ("subs.vtt", _, _) => delayed(subtitles.reading.cues())
-                .map(|cues| Response::text(VTT, subtitles::webvtt(&cues, None, None))),
-            ("subs.srt", _, _) => delayed(subtitles.reading.cues()).map(|cues| {
-                Response::text("application/x-subrip; charset=utf-8", subtitles::srt(&cues))
+            ("subs.vtt", _, _) => (subtitles.reading.cues())
+                .map(|cues| Response::text(VTT, subtitles::webvtt(&cues, timing, None, None))),
+            ("subs.srt", _, _) => subtitles.reading.cues().map(|cues| {
+                let srt = subtitles::srt(&cues, timing);
+                Response::text("application/x-subrip; charset=utf-8", srt)
             }),
             (_, Some(segment), Some(vod)) => match vod.cuts().span(segment) {
                 Some((from, to)) => {
@@ -1271,16 +1245,19 @@ impl CastState {
                     let mpegts = ((OFFSET + start) * 90_000.0).round() as u64;
                     // Once read past its end, by their times as they're read:
                     // before their speed and delay.
-                    let read = subtitles.reading.read_past((range.1 - delay) / speed);
-                    delayed(read.map(|read| read.cues)).map(|cues| {
-                        Response::text(VTT, subtitles::webvtt(&cues, Some(range), Some(mpegts)))
+                    let read = subtitles
+                        .reading
+                        .read_past((range.1 - timing.delay) / timing.speed);
+                    read.map(|read| {
+                        let vtt = subtitles::webvtt(&read.cues, timing, Some(range), Some(mpegts));
+                        Response::text(VTT, vtt)
                     })
                 }
                 None => Ok(Response::status(404)),
             },
             _ => Ok(Response::status(404)),
         };
-        Some(answer.unwrap_or_else(|failed| failed))
+        Some(answer.unwrap_or_else(unread))
     }
 }
 

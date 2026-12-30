@@ -14,6 +14,8 @@ use parking_lot::Mutex;
 
 use super::{Shared, VideoFrame};
 use crate::clock::Time;
+#[cfg(test)]
+use crate::decoder::MediaInfo;
 use crate::decoder::demux::{self, Demuxer, Feed};
 use crate::decoder::hooks::Hooks;
 use crate::frame_cache::FrameCache;
@@ -88,8 +90,6 @@ pub(in crate::decoder) struct Hooked {
     /// How many frames it queued following another player of the file,
     /// for benchmarks.
     followed: AtomicU64,
-    /// How many times how long a refresh lasts was worked out.
-    refreshes: AtomicUsize,
     /// How many times it looked for the cover of its file.
     covers_looked_for: AtomicUsize,
     /// Its search for the files beside its file, while there's one.
@@ -235,10 +235,6 @@ impl Hooks for Hooked {
 
     fn seek_interrupts(&self) {
         self.seeks_interrupting.fetch_add(1, Ordering::Relaxed);
-    }
-
-    fn refresh_worked_out(&self) {
-        self.refreshes.fetch_add(1, Ordering::Relaxed);
     }
 
     fn decoding_takes(&self) -> Duration {
@@ -495,11 +491,6 @@ impl Shared {
         self.hooks().followed.load(Ordering::Relaxed)
     }
 
-    /// How many times how long a refresh lasts was worked out.
-    pub fn refreshes_worked_out(&self) -> usize {
-        self.hooks().refreshes.load(Ordering::Relaxed)
-    }
-
     /// Rest after `after` paused with nothing to do, letting go of the
     /// frames kept after resting `pictures_after`.
     pub fn rest_after(&self, after: Duration, pictures_after: Duration) {
@@ -595,6 +586,12 @@ impl Shared {
                 .into_iter()
                 .map(|frame| VideoFrame { serial, ..frame }),
         );
+    }
+
+    /// The media is open, holding `info`, and starts at its beginning.
+    #[cfg(test)]
+    pub fn set_info(&self, info: MediaInfo) {
+        self.opened(info, None);
     }
 
     /// Say the seek it's at, a skip, landed at `time`.

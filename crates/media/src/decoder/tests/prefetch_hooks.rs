@@ -25,19 +25,36 @@ pub(in crate::decoder) struct PrefetchHooked {
     decoded_around: Mutex<Option<Around>>,
     /// Where a test holds it as it decodes, before each packet.
     held: Mutex<Option<Arc<Gate>>>,
-    /// The change of what's wanted it waits past, with nothing to do:
-    /// set and read with what's wanted locked.
-    idle: Mutex<Option<u64>>,
+    /// What it's told, and how far it is with that.
+    telling: Mutex<Telling>,
+}
+
+/// What a player told its prefetching is wanted.
+#[derive(Default)]
+struct Telling {
+    /// The last it's told.
+    wanted: Option<Around>,
+    /// How much of what it's told its thread has yet to take in.
+    untold: usize,
+    /// Whether its thread waits to be told, with nothing to do.
+    waits: bool,
 }
 
 impl PrefetchHooks for PrefetchHooked {
-    fn wanting(&self) {
+    fn wanting(&self, around: Option<Around>) {
         WANTS.with(|wants| wants.set(wants.get() + 1));
+        let mut telling = self.telling.lock();
+        telling.wanted = around;
+        telling.untold += 1;
     }
 
-    fn idle(&self, seen: Option<u64>) {
-        *self.idle.lock() = seen;
-        if seen.is_some() {
+    fn told(&self) {
+        self.telling.lock().untold -= 1;
+    }
+
+    fn idle(&self, waits: bool) {
+        self.telling.lock().waits = waits;
+        if waits {
             crate::testing::changed();
         }
     }
@@ -67,7 +84,7 @@ impl Prefetch {
 
     /// What it fills the cache around now.
     pub fn wanted(&self) -> Option<Around> {
-        self.control.wanted().0
+        self.control.hooks.telling.lock().wanted
     }
 
     /// The playhead it last carried a task out around, to the end; none
@@ -85,8 +102,8 @@ impl Prefetch {
     /// Whether it has done all there is to do for what's wanted now, and
     /// waits for that to change.
     pub fn is_idle(&self) -> bool {
-        let wanted = self.control.wanted.lock();
-        *self.control.hooks.idle.lock() == Some(wanted.changes)
+        let telling = self.control.hooks.telling.lock();
+        telling.waits && telling.untold == 0
     }
 
     /// Hold it as it decodes, before each packet, at the gate given, till

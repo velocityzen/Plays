@@ -7,6 +7,7 @@ use network::clock::Clock;
 
 use super::*;
 use crate::profile::AudioCodec;
+use crate::subtitles::Cue;
 use crate::testing::nothing_listens_at;
 
 #[cfg(target_os = "macos")]
@@ -754,7 +755,6 @@ fn cast_as(state: &CastState, media: Arc<Media>, output: Output) -> CastState {
             hdr: None,
         }],
         playing: Mutex::default(),
-        left: Mutex::default(),
         hls_subtitles: true,
         request: state.request.clone(),
         stop: Arc::default(),
@@ -939,7 +939,6 @@ fn reading_as(
         // read, or waits on.
         reading: Reading::timed_by(read, Clock::stepped(Instant::now())),
         stop: Arc::default(),
-        delayed: Mutex::default(),
     }));
     state
 }
@@ -960,53 +959,10 @@ fn said(start: f64, end: f64, text: &str) -> (f64, Option<f64>, Vec<::subtitles:
     (start, Some(end), vec![text])
 }
 
-/// Delayed cues are kept while what they're delayed from is what's read,
-/// delayed by as much, and delayed again once more's read or by another
-/// delay; with none, they're as read. What they're delayed from isn't
-/// held, so more's added to it in place.
+/// Subtitles are read once, whatever they're timed as: each cast serves them
+/// at its own delay and speed, and those read are left as they are.
 #[test]
-fn delayed_cues_are_delayed_again_only_once_others_are_read() {
-    let subtitles = Subtitles {
-        name: "Subtitles".into(),
-        language: None,
-        reading: Reading::read_by(|_| Ok(Vec::new())),
-        stop: Arc::default(),
-        delayed: Mutex::default(),
-    };
-    let cue = |start, end| Cue {
-        start,
-        end,
-        texts: Vec::new(),
-    };
-    let mut read = Arc::new(vec![cue(1.0, 2.0)]);
-    let once = subtitles.delayed(Arc::clone(&read), 0.5, 1.0);
-    assert_eq!((once[0].start, once[0].end), (1.5, 2.5));
-    let again = subtitles.delayed(Arc::clone(&read), 0.5, 1.0);
-    assert!(Arc::ptr_eq(&again, &once), "kept");
-    assert_eq!(Arc::strong_count(&read), 1, "what they're from not held");
-
-    Arc::make_mut(&mut read).push(cue(3.0, 4.0));
-    let more = subtitles.delayed(Arc::clone(&read), 0.5, 1.0);
-    assert_eq!(more.len(), 2, "more read");
-    let earlier = subtitles.delayed(Arc::clone(&read), -1.5, 1.0);
-    assert_eq!(
-        (earlier[0].start, earlier[0].end),
-        (0.0, 0.5),
-        "another delay"
-    );
-    let sped = subtitles.delayed(Arc::clone(&read), -1.5, 2.0);
-    assert_eq!((sped[0].start, sped[0].end), (0.5, 2.5), "another speed");
-    let sped = subtitles.delayed(Arc::clone(&read), 0.0, 2.0);
-    assert_eq!((sped[0].start, sped[0].end), (2.0, 4.0), "a speed alone");
-    let none = subtitles.delayed(Arc::clone(&read), 0.0, 1.0);
-    assert!(Arc::ptr_eq(&none, &read), "none");
-    subtitles.stop.store(true, Ordering::Relaxed);
-}
-
-/// Subtitles served delayed are delayed once for as long as the same are
-/// read: the whole of them, twice, are the same, and kept.
-#[test]
-fn subtitles_served_delayed_are_delayed_once_while_the_same_are_read() {
+fn casts_of_the_same_subtitles_serve_them_each_at_its_own_delay_and_speed() {
     let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
     let cast = streamed(&server);
     let state = reading_as(&cast, (vec![0.0, 1.0], 2.0), |reading| {
@@ -1014,24 +970,24 @@ fn subtitles_served_delayed_are_delayed_once_while_the_same_are_read() {
         gathered.take(said(0.2, 0.8, "One"));
         Ok(gathered.cues())
     });
-    let delayed = cast_as(
-        &state,
-        subtitles_timed(&state, 0.5, 1.0),
-        Output::File(PathBuf::new()),
-    );
-    let subtitles = lock(&state.subtitles).clone();
-    lock(&delayed.subtitles).clone_from(&subtitles);
-    let first = served_text(&delayed, "subs.vtt");
-    assert!(first.contains("00:00:00.700 --> 00:00:01.300"), "{first}");
-    let kept = lock(&subtitles.as_ref().unwrap().delayed)
-        .as_ref()
-        .map(|kept| Arc::clone(&kept.cues));
-    assert!(kept.is_some(), "kept");
-    assert_eq!(served_text(&delayed, "subs.vtt"), first);
-    let still = lock(&subtitles.as_ref().unwrap().delayed)
-        .as_ref()
-        .map(|kept| Arc::clone(&kept.cues));
-    assert!(Arc::ptr_eq(&kept.unwrap(), &still.unwrap()), "delayed once");
+    for ((delay, speed), times) in [
+        ((0.5, 1.0), Some("00:00:00.700 --> 00:00:01.300")),
+        ((0.0, 2.0), Some("00:00:00.400 --> 00:00:01.600")),
+        ((-0.3, 1.0), Some("00:00:00.000 --> 00:00:00.500")),
+        // Over before the start.
+        ((-0.9, 1.0), None),
+    ] {
+        let media = subtitles_timed(&state, delay, speed);
+        let timed = cast_as(&state, media, Output::File(PathBuf::new()));
+        lock(&timed.subtitles).clone_from(&lock(&state.subtitles));
+        let text = served_text(&timed, "subs.vtt");
+        match times {
+            Some(times) => assert!(text.contains(times), "{text}"),
+            None => assert_eq!(text, "WEBVTT\n\n"),
+        }
+    }
+    let own = served_text(&state, "subs.vtt");
+    assert!(own.contains("00:00:00.200 --> 00:00:00.800"), "{own}");
     state.close();
 }
 
@@ -1385,13 +1341,13 @@ fn serves_each_version_and_stops_the_jobs_of_those_not_played() {
     assert_eq!(status("1/0.ts"), 200);
     assert!(!versions[0].running(), "stopped");
     assert!(versions[1].running());
-    assert_eq!(*lock(&state.playing), Some(1));
+    assert_eq!(lock(&state.playing).map(|playing| playing.version), Some(1));
     // Back to the first, which has the segment kept.
     assert_eq!(status("0.ts"), 200);
     assert!(versions[1].running(), "made on");
     let till = crate::job::OVERLAP;
     assert!(versions[1].makes_past(till - 1) && !versions[1].makes_past(till));
-    assert_eq!(*lock(&state.playing), Some(0));
+    assert_eq!(lock(&state.playing).map(|playing| playing.version), Some(0));
     state.close();
 }
 
@@ -1579,7 +1535,11 @@ fn a_device_moving_between_versions_at_each_segment_has_each_answered() {
             let answer = state.respond_vod(&versions, &name, false);
             assert_eq!(answer.status, 200, "{kind:?}: {name}");
             assert!(!sent(&answer).is_empty(), "{kind:?}: {name}");
-            assert_eq!(*lock(&state.playing), Some(version), "{kind:?}: {name}");
+            assert_eq!(
+                lock(&state.playing).map(|playing| playing.version),
+                Some(version),
+                "{kind:?}: {name}"
+            );
             let past = segment + crate::job::OVERLAP;
             assert!(!versions[1 - version].makes_past(past), "{kind:?}: {name}");
         }

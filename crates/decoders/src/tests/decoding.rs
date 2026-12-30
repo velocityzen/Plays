@@ -160,6 +160,7 @@ fn with_no_decoder_its_gone_taking_nothing() {
         left_out: false,
     }));
     assert!(!decoding.give(Job::End));
+    assert_eq!(decoding.failure(), None, "it didn't panic");
     assert!(decoding.take().is_none());
     assert!(decoding.next_out().is_none());
     assert!(decoding.is_idle());
@@ -190,6 +191,7 @@ fn one_that_panics_says_why_and_is_gone() {
     assert!(decoding.is_finished());
     let why = watch.0.lock().clone().unwrap_or_default();
     assert!(why.contains("panicking for a test"), "{why}");
+    assert_eq!(decoding.failure(), Some(why));
     assert!(decoding.is_idle(), "none waits on it");
 }
 

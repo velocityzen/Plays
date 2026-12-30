@@ -4,17 +4,16 @@
 //! into re-encoded video.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::thread;
 
-use decoders::decoding::{Decoding, Options, Watch};
+use decoders::decoding::{Decoding, Options};
 use decoders::{Decoder, Setup, Threads};
 use ffmpeg::format::context::Input;
 use ffmpeg::{Rational, codec, frame};
 use ffmpeg_next as ffmpeg;
 use ffmpeg_safe::Tags;
 use filters::{Filter, Filters};
-use network::lock;
 use subtitles::YCbCr;
 
 use crate::Error;
@@ -58,8 +57,6 @@ pub(super) struct Decode {
     /// Its decoder, decoding on a thread of its own while the frames it
     /// decoded are encoded.
     pub(super) decoding: Decoding,
-    /// Why its decoder's thread stopped, where it did.
-    pub(super) stopped: Arc<Stopped>,
     /// What's done to its frames first, where anything is: their times
     /// given in the stream's time base.
     pub(super) filter: Option<Box<Filter>>,
@@ -300,8 +297,7 @@ fn open_decode(
         .flatten();
     // Frames to compose are copied from the GPU as they're decoded.
     let in_memory = composed.is_some();
-    let (decoding, stopped) =
-        open_video_decoder(media, parameters, time_base, frame_rate, in_memory)?;
+    let decoding = open_video_decoder(media, parameters, time_base, frame_rate, in_memory)?;
     let filters = media.plan.filters;
     let filter = filters
         .any()
@@ -310,7 +306,6 @@ fn open_decode(
         input: stream,
         time_base: f64::from(time_base),
         decoding,
-        stopped,
         filter,
         by_field: filters.deinterlace,
         composed: composed.map(Box::new),
@@ -503,23 +498,11 @@ const FRAMES_AHEAD: usize = 8;
 /// decoded, at most, before the job waits for it.
 pub(super) const PACKETS_AHEAD: usize = 32;
 
-/// Keeps why a video decoder's thread stopped, where it panicked.
-#[derive(Default)]
-pub(super) struct Stopped(Mutex<Option<String>>);
-
-impl Watch for Stopped {
-    fn failed(&self, why: &str) {
-        *lock(&self.0) = Some(why.to_owned());
-    }
-}
-
-impl Stopped {
-    /// The job's error, its decoder's thread gone.
-    pub(super) fn error(&self) -> Error {
-        let why = lock(&self.0).clone();
-        let why = why.as_deref().unwrap_or("its thread ended");
-        Error::Source(format!("decoding the video stopped: {why}"))
-    }
+/// The error of a job whose video decoder's thread, `decoding`, is gone.
+pub(super) fn stopped(decoding: &Decoding) -> Error {
+    let why = decoding.failure();
+    let why = why.as_deref().unwrap_or("its thread ended");
+    Error::Source(format!("decoding the video stopped: {why}"))
 }
 
 /// A decoder of the video stream of `parameters`, its packets' times in
@@ -533,7 +516,7 @@ fn open_video_decoder(
     time_base: Rational,
     frame_rate: Option<Rational>,
     in_memory: bool,
-) -> Result<(Decoding, Arc<Stopped>), Error> {
+) -> Result<Decoding, Error> {
     let threads = thread::available_parallelism().map_or(4, |n| n.get().clamp(2, 8));
     let setup = Setup {
         time_base,
@@ -557,10 +540,8 @@ fn open_video_decoder(
         in_memory: options.in_memory || crate::encode::ON_CPU.get(),
         ..options
     };
-    let stopped = Arc::new(Stopped::default());
-    let decoding = Decoding::spawn("stream", move || Some(decoder), options, stopped.clone())
-        .map_err(|err| Error::Source(format!("can't start decoding the video: {err}")))?;
-    Ok((decoding, stopped))
+    Decoding::spawn("stream", move || Some(decoder), options, Arc::new(()))
+        .map_err(|err| Error::Source(format!("can't start decoding the video: {err}")))
 }
 
 fn open_audio_decoder(

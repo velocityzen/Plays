@@ -2,7 +2,6 @@ use futures::FutureExt;
 
 use super::*;
 use crate::audio::AudioChunk;
-use crate::tests::read_while_held;
 
 const RATE: u32 = 48_000;
 
@@ -116,7 +115,7 @@ fn sound_queued_before_a_seek_is_not_counted_after_it() {
         pauses: Vec::new(),
     });
     assert_eq!(shared.queued_audio(), 1.0);
-    let queued = || read_while_held(&audio.queue, || shared.queued_audio());
+    let queued = || audio.read_while_held(|| shared.queued_audio());
     assert_eq!(queued(), 1.0, "without the mixer's lock");
 
     shared.new_serial();
@@ -520,78 +519,11 @@ fn the_last_frame_queued_says_when_the_frames_queued_last_till() {
 }
 
 #[test]
-fn a_refresh_lasts_as_long_as_the_middle_of_those_its_frames_were_drawn_for_lately() {
+fn how_long_a_refresh_lasts_isnt_known_till_its_said() {
     let shared = Shared::new(None, 1.0);
     assert_eq!(shared.refresh_length(), None);
-    let start = Instant::now();
-    let at = |ms: f64| start + Duration::from_secs_f64(ms / 1000.0);
-    shared.note_refresh(at(0.0));
-    assert_eq!(shared.refresh_length(), None, "one alone");
-    let near =
-        |refresh: Option<f64>, ms: f64| refresh.is_some_and(|r| (r * 1000.0 - ms).abs() < 0.01);
-    // 120 Hz, a refresh missed among them, then a gap in drawing.
-    let mut time = 0.0;
-    for _ in 0..10 {
-        time += 8.333;
-        shared.note_refresh(at(time));
-    }
-    time += 16.667;
-    shared.note_refresh(at(time));
-    time += 500.0;
-    shared.note_refresh(at(time));
-    assert!(
-        near(shared.refresh_length(), 8.333),
-        "{:?}",
-        shared.refresh_length()
-    );
-    // One noted out of turn is passed over.
-    shared.note_refresh(at(time - 4.0));
-    time += 8.333;
-    shared.note_refresh(at(time));
-    assert!(
-        near(shared.refresh_length(), 8.333),
-        "{:?}",
-        shared.refresh_length()
-    );
-    // On a 60 Hz screen from then on: once most of those it knows are
-    // that screen's.
-    for _ in 0..8 {
-        time += 16.667;
-        shared.note_refresh(at(time));
-    }
-    assert!(
-        near(shared.refresh_length(), 16.667),
-        "{:?}",
-        shared.refresh_length()
-    );
-}
-
-#[test]
-fn a_gap_in_drawing_or_two_screens_refreshing_at_once_isnt_how_long_a_refresh_lasts() {
-    let shared = Shared::new(None, 1.0);
-    let start = Instant::now();
-    let at = |ms: f64| start + Duration::from_secs_f64(ms / 1000.0);
-    shared.note_refresh(at(0.0));
-    shared.note_refresh(at(500.0));
-    assert_eq!(shared.refresh_length(), None, "a gap");
-    shared.note_refresh(at(501.0));
-    assert_eq!(shared.refresh_length(), None, "two at once");
-    shared.note_refresh(at(509.333));
-    let refresh = shared.refresh_length().unwrap();
-    assert!((refresh - 0.008_333).abs() < 1e-6, "{refresh}");
-}
-
-#[test]
-fn a_refresh_noted_out_of_turn_is_passed_over_and_those_after_it_count_from_the_last() {
-    let shared = Shared::new(None, 1.0);
-    let start = Instant::now();
-    let at = |ms: f64| start + Duration::from_secs_f64(ms / 1000.0);
-    shared.note_refresh(at(0.0));
-    shared.note_refresh(at(8.333));
-    shared.note_refresh(at(4.0));
-    shared.note_refresh(at(16.667));
-    let refresh = shared.refresh_length().unwrap();
-    assert!((refresh - 0.008_333).abs() < 1e-5, "{refresh}");
+    shared.set_refresh_length(0.008_333);
+    assert_eq!(shared.refresh_length(), Some(0.008_333));
 }
 
 #[test]
@@ -850,33 +782,6 @@ fn a_wait_woken_sleeps_on_only_till_it_was_to_end() {
     assert_eq!(till, [till[0]; 4]);
 }
 
-/// How long a refresh lasts is worked out as each is noted, not each time
-/// it's read, as each frame decoded reads it: and not for one passed over.
-#[test]
-fn how_long_a_refresh_lasts_is_worked_out_as_each_is_noted_not_as_its_read() {
-    let shared = Shared::new(None, 1.0);
-    let start = Instant::now();
-    let at = |ms: f64| start + Duration::from_secs_f64(ms / 1000.0);
-    for refresh in 0..4 {
-        shared.note_refresh(at(f64::from(refresh) * 8.333));
-    }
-    assert_eq!(shared.refreshes_worked_out(), 3);
-    for _ in 0..10 {
-        let refresh = shared.refresh_length().unwrap();
-        assert!((refresh - 0.008_333).abs() < 1e-6, "{refresh}");
-    }
-    assert_eq!(shared.refreshes_worked_out(), 3, "worked out as it's read");
-    // A gap in drawing, and one noted out of turn, are passed over.
-    shared.note_refresh(at(600.0));
-    shared.note_refresh(at(590.0));
-    assert_eq!(
-        shared.refreshes_worked_out(),
-        3,
-        "worked out for one passed over"
-    );
-    assert!((shared.refresh_length().unwrap() - 0.008_333).abs() < 1e-6);
-}
-
 /// A cover a pixel wide and `height` high.
 fn cover(height: u32) -> Found {
     let image = RenderImage::new(vec![image::Frame::new(image::RgbaImage::new(1, height))]);
@@ -958,4 +863,56 @@ fn a_cover_sent_that_never_comes_leaves_none_known() {
     shared.found_cover(None);
     shared.sent_cover_came(None);
     assert_eq!(cover_of(&shared), (true, None));
+}
+
+/// Another sent while the first is waited for: whichever is here first
+/// shows, and the cover is known by then.
+#[test]
+fn a_second_cover_sent_while_one_is_waited_for_is_waited_for_too() {
+    let shared = Shared::new(None, 1.0);
+    shared.expect_sent_cover();
+    shared.found_cover(None);
+    shared.expect_sent_cover();
+    assert_eq!(cover_of(&shared), (false, None));
+    shared.sent_cover_came(Some(cover(2)));
+    assert_eq!(cover_of(&shared), (true, Some(2)));
+    shared.sent_cover_came(Some(cover(3)));
+    assert_eq!(cover_of(&shared), (true, Some(2)));
+}
+
+/// A cover not sent, or no more expected, changes nothing.
+#[test]
+fn a_cover_that_comes_with_none_expected_is_passed_over() {
+    let shared = Shared::new(None, 1.0);
+    shared.sent_cover_came(Some(cover(2)));
+    shared.found_cover(None);
+    assert_eq!(cover_of(&shared), (true, None));
+    shared.sent_cover_came(Some(cover(2)));
+    assert_eq!(cover_of(&shared), (true, None));
+}
+
+#[test]
+fn a_cover_taken_is_gone_and_one_not_known_yet_shows_all_the_same() {
+    let shared = Shared::new(None, 1.0);
+    assert!(shared.take_cover().is_none());
+    assert_eq!(cover_of(&shared), (false, None), "looked for still");
+    shared.found_cover(Some(cover(2)));
+    assert!(shared.take_cover().is_some());
+    assert_eq!(cover_of(&shared), (true, None));
+    assert!(shared.take_cover().is_none());
+}
+
+/// Whoever sees what the stream holds sees where it asks to start too, till
+/// the player goes there.
+#[test]
+fn media_that_asks_to_start_partway_is_known_once_the_player_goes_there() {
+    let shared = Shared::new(None, 1.0);
+    assert!(!shared.is_known());
+    assert!(shared.take_partway().is_none(), "not open yet");
+    shared.opened(MediaInfo::default(), Some(Partway::At(3.0)));
+    assert!(shared.info().is_some());
+    assert!(!shared.is_known());
+    assert!(matches!(shared.take_partway(), Some(Partway::At(3.0))));
+    assert!(shared.is_known());
+    assert!(shared.take_partway().is_none(), "it is taken once");
 }

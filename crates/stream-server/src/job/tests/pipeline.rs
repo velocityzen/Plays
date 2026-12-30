@@ -429,7 +429,7 @@ fn a_streams_sound_alone_is_read_from_the_segment_a_job_starts_in() {
 
 /// Decoding the picture of the fixture `name` in software, as the job
 /// decodes it on its own thread, with the packets of the picture.
-fn decoding_of(name: &str) -> (Decoding, Arc<Stopped>, Vec<Packet>) {
+fn decoding_of(name: &str) -> (Decoding, Vec<Packet>) {
     let mut input = ffmpeg_safe::input_file(&fixture(name)).unwrap();
     let stream = input.streams().best(ffmpeg::media::Type::Video).unwrap();
     let (index, parameters, time_base) = (
@@ -457,21 +457,19 @@ fn decoding_of(name: &str) -> (Decoding, Arc<Stopped>, Vec<Packet>) {
         gpu_only: false,
         playing: false,
     };
-    let stopped = Arc::new(Stopped::default());
-    let decoding =
-        Decoding::spawn("test", move || Some(decoder), options, stopped.clone()).unwrap();
-    (decoding, stopped, packets)
+    let decoding = Decoding::spawn("test", move || Some(decoder), options, Arc::new(())).unwrap();
+    (decoding, packets)
 }
 
 #[test]
 fn a_track_decoded_on_its_own_thread_gives_each_frame_in_turn_and_holds_few_packets() {
     // With frames that show after others that follow them, and without.
     for name in ["clip.mp4", "clip-ip.mkv"] {
-        let (decoding, stopped, packets) = decoding_of(name);
+        let (decoding, packets) = decoding_of(name);
         let count = packets.len();
         let mut times = Vec::new();
         for packet in packets.into_iter().map(Some).chain([None]) {
-            let frames = decoded(&decoding, &stopped, packet).unwrap();
+            let frames = decoded(&decoding, packet).unwrap();
             times.extend(frames.iter().map(|frame| frame.timestamp().unwrap()));
             assert!(decoding.waiting() < PACKETS_AHEAD, "{name}");
         }
@@ -483,30 +481,37 @@ fn a_track_decoded_on_its_own_thread_gives_each_frame_in_turn_and_holds_few_pack
 
 #[test]
 fn a_track_whose_decoder_thread_is_gone_fails_its_job() {
-    let (_, _, packets) = decoding_of("clip-ip.mkv");
+    let (_, packets) = decoding_of("clip-ip.mkv");
     let options = decoders::decoding::Options {
         max_ahead: 4,
         in_memory: true,
         gpu_only: false,
         playing: false,
     };
-    let stopped = Arc::new(Stopped::default());
-    let gone = Decoding::spawn("test", || None, options, stopped.clone()).unwrap();
+    let gone = Decoding::spawn("test", || None, options, Arc::new(())).unwrap();
     assert!(!gone.wait_until_open(), "gone at once");
     for packet in [Some(packets[0].clone()), None] {
-        let error = decoded(&gone, &stopped, packet)
-            .err()
-            .map(|err| err.to_string());
+        let error = decoded(&gone, packet).err().map(|err| err.to_string());
         let error = error.unwrap_or_default();
-        assert!(error.contains("decoding the video stopped"), "{error}");
+        assert!(
+            error.contains("decoding the video stopped: its thread ended"),
+            "{error}"
+        );
     }
 }
 
 #[test]
 fn a_track_whose_decoder_panicked_says_why() {
-    let stopped = Stopped::default();
-    decoders::decoding::Watch::failed(&stopped, "out of frames");
-    let error = stopped.error().to_string();
+    let options = decoders::decoding::Options {
+        max_ahead: 4,
+        in_memory: true,
+        gpu_only: false,
+        playing: false,
+    };
+    let open = || panic!("out of frames");
+    let decoding = Decoding::spawn("test", open, options, Arc::new(())).unwrap();
+    let error = decoded(&decoding, None).err().map(|err| err.to_string());
+    let error = error.unwrap_or_default();
     assert!(
         error.contains("decoding the video stopped: out of frames"),
         "{error}"

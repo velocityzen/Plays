@@ -11,13 +11,13 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 
 use anyhow::{Result, bail};
 use ffmpeg::Packet;
 use ffmpeg::format::context::Input;
 use ffmpeg_next as ffmpeg;
-use parking_lot::{Condvar, Mutex};
 
 use super::demux::{next_packet_of, packet_time};
 use super::hooks::{PrefetchHooked, PrefetchHooks as _, changed};
@@ -63,23 +63,17 @@ pub struct Around {
 /// value is dropped.
 pub struct Prefetch {
     control: Arc<Control>,
+    /// Tells the thread what's wanted. It ends the thread's wait as it goes.
+    wants: Sender<Option<Around>>,
 }
 
 struct Control {
-    wanted: Mutex<Wanted>,
-    changed: Condvar,
+    /// Set as the player lets go of it: gives up a read under way too.
     stop: AtomicBool,
+    /// Whether it decodes now.
+    busy: AtomicBool,
     /// What a test holds in it and counts.
     hooks: PrefetchHooked,
-}
-
-#[derive(Default)]
-struct Wanted {
-    around: Option<Around>,
-    /// Counts each change of what's wanted.
-    changes: u64,
-    /// Whether it decodes now.
-    busy: bool,
 }
 
 impl Prefetch {
@@ -95,50 +89,48 @@ impl Prefetch {
         (tone, filters): (SharedTone, SharedFilters),
     ) -> Self {
         let control = Arc::new(Control {
-            wanted: Mutex::new(Wanted::default()),
-            changed: Condvar::new(),
             stop: AtomicBool::new(false),
+            busy: AtomicBool::new(false),
             hooks: PrefetchHooked::default(),
         });
-        let thread_control = control.clone();
+        let (wants, told) = mpsc::channel();
+        let wanted = Wanted {
+            around: None,
+            told,
+            control: control.clone(),
+        };
         let spawned = thread::Builder::new()
             .name(::decoders::thread_name("prefetch", &source.name()))
             .spawn(move || {
                 tone.follow();
                 filters.follow();
-                Prefetcher::new(source, cache, options, thread_control).run();
+                Prefetcher::new(source, cache, options, wanted).run();
                 // Its cache let go of.
                 changed();
             });
         if let Err(err) = spawned {
             log::warn!("couldn't start prefetching: {err}");
         }
-        Self { control }
+        Self { control, wants }
     }
 
     /// Sets the position to fill the cache around. `None` stops the filling.
     pub fn want(&self, around: Option<Around>) {
-        self.control.hooks.wanting();
-        let mut wanted = self.control.wanted.lock();
-        if wanted.around != around {
-            wanted.around = around;
-            wanted.changes += 1;
-            self.control.changed.notify_all();
-        }
+        self.control.hooks.wanting(around);
+        // It's gone where it couldn't start.
+        let _ = self.wants.send(around);
     }
 
     /// Returns `true` if the thread decodes now.
     #[cfg(any(test, feature = "testing", debug_assertions))]
     pub fn is_busy(&self) -> bool {
-        self.control.wanted.lock().busy
+        self.control.busy.load(Ordering::Relaxed)
     }
 }
 
 impl Drop for Prefetch {
     fn drop(&mut self) {
         self.control.stop.store(true, Ordering::Relaxed);
-        let _wanted = self.control.wanted.lock();
-        self.control.changed.notify_all();
     }
 }
 
@@ -146,21 +138,37 @@ impl Control {
     fn stopped(&self) -> bool {
         self.stop.load(Ordering::Relaxed)
     }
+}
 
-    /// What's wanted now, with the count of changes so far.
-    fn wanted(&self) -> (Option<Around>, u64) {
-        let wanted = self.wanted.lock();
-        (wanted.around, wanted.changes)
+/// What the thread is told is wanted.
+struct Wanted {
+    around: Option<Around>,
+    told: Receiver<Option<Around>>,
+    control: Arc<Control>,
+}
+
+impl Wanted {
+    /// What's wanted now.
+    fn now(&mut self) -> Option<Around> {
+        while let Ok(around) = self.told.try_recv() {
+            self.take(around);
+        }
+        self.around
     }
 
-    /// Wait till what's wanted changes from change `seen`, or it stops.
-    fn wait_past(&self, seen: u64) {
-        let mut wanted = self.wanted.lock();
-        self.hooks.idle(Some(seen));
-        while wanted.changes == seen && !self.stopped() {
-            self.changed.wait(&mut wanted);
+    /// Waits till it's told what's wanted, or it stops.
+    fn wait(&mut self) {
+        self.control.hooks.idle(true);
+        let told = self.told.recv();
+        self.control.hooks.idle(false);
+        if let Ok(around) = told {
+            self.take(around);
         }
-        self.hooks.idle(None);
+    }
+
+    fn take(&mut self, around: Option<Around>) {
+        self.around = around;
+        self.control.hooks.told();
     }
 }
 
@@ -255,6 +263,7 @@ struct Prefetcher {
     name: String,
     cache: Arc<FrameCache>,
     options: DecodeOptions,
+    wanted: Wanted,
     control: Arc<Control>,
     /// The file opened, and its decoder, while there's something to do.
     work: Option<Work>,
@@ -282,18 +291,14 @@ struct Work {
 }
 
 impl Prefetcher {
-    fn new(
-        source: Source,
-        cache: Arc<FrameCache>,
-        options: DecodeOptions,
-        control: Arc<Control>,
-    ) -> Self {
+    fn new(source: Source, cache: Arc<FrameCache>, options: DecodeOptions, wanted: Wanted) -> Self {
         Self {
             name: source.name(),
             source,
             cache,
             options,
-            control,
+            control: wanted.control.clone(),
+            wanted,
             work: None,
             failed: None,
             tried: Tried::default(),
@@ -306,9 +311,8 @@ impl Prefetcher {
             if self.control.stopped() {
                 return;
             }
-            let (around, changes) = self.control.wanted();
-            let Some(around) = around else {
-                self.idle(changes);
+            let Some(around) = self.wanted.now() else {
+                self.idle();
                 continue;
             };
             if plan.as_ref().is_none_or(|plan| plan.around != around) {
@@ -323,17 +327,17 @@ impl Prefetcher {
                 };
             }
             let Some(task) = plan.next(&self.cache, &self.tried.gaps) else {
-                self.idle(changes);
+                self.idle();
                 continue;
             };
             if self.failed == Some(around.stream) || self.open(around).is_err() {
                 self.failed = Some(around.stream);
-                self.idle(changes);
+                self.idle();
                 continue;
             }
-            self.control.wanted.lock().busy = true;
-            let went = self.carry_out(task, plan, changes);
-            self.control.wanted.lock().busy = false;
+            self.control.busy.store(true, Ordering::Relaxed);
+            let went = self.carry_out(task, plan);
+            self.control.busy.store(false, Ordering::Relaxed);
             if went != Went::Stopped {
                 self.control.hooks.carried_out(around);
             }
@@ -378,12 +382,12 @@ impl Prefetcher {
         }
     }
 
-    /// Nothing to do: let go of the decoder and wait for what's wanted to
-    /// change from change `seen`.
-    fn idle(&mut self, seen: u64) {
+    /// Nothing to do: let go of the decoder and wait to be told what's
+    /// wanted.
+    fn idle(&mut self) {
         self.work = None;
         changed();
-        self.control.wait_past(seen);
+        self.wanted.wait();
     }
 
     /// Open the file and a decoder for `around`'s stream, unless they're
@@ -427,7 +431,7 @@ impl Prefetcher {
         Ok(())
     }
 
-    fn carry_out(&mut self, task: Task, plan: &Plan, changes: u64) -> Went {
+    fn carry_out(&mut self, task: Task, plan: &Plan) -> Went {
         let around = plan.around;
         let work = self.work.as_mut().expect("opened for it");
         work.decoder.pick = around.made.pick;
@@ -441,15 +445,15 @@ impl Prefetcher {
             }),
             refused: None,
         });
-        let control = &*self.control;
+        let (control, wanted) = (&*self.control, &mut self.wanted);
         // Another playhead within reach of what's filled lets it go on.
-        let gone = |range: Option<(f64, f64)>| {
+        let mut gone = |range: Option<(f64, f64)>| {
             control.hooks.decoding();
             if control.stopped() {
                 return true;
             }
-            let (now, seen) = control.wanted();
-            seen != changes
+            let now = wanted.now();
+            now != Some(around)
                 && !now.zip(range).is_some_and(|(now, (a, b))| {
                     now.made == around.made
                         && now.stream == around.stream
@@ -504,7 +508,7 @@ impl Work {
         (a, b): (f64, f64),
         around: f64,
         mut session: Session,
-        gone: impl Fn() -> bool,
+        mut gone: impl FnMut() -> bool,
     ) -> Went {
         self.decoder.reset();
         let at = target(a, session.start_offset());
@@ -552,7 +556,7 @@ impl Work {
         forward: Option<bool>,
         session: Session,
         cache: &FrameCache,
-        gone: impl Fn() -> bool,
+        gone: impl FnMut() -> bool,
         near: impl Fn(f64) -> bool,
     ) -> Went {
         let start = session.start_offset();
@@ -594,7 +598,7 @@ impl Work {
         from: f64,
         forward: Option<bool>,
         start: f64,
-        gone: impl Fn() -> bool,
+        mut gone: impl FnMut() -> bool,
     ) -> Option<Option<(Packet, f64)>> {
         let at = target(from, start);
         // Past it by more than a tick of the stream's, which the seek

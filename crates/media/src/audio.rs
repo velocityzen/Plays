@@ -38,8 +38,8 @@
 //!
 //! # Playback without gaps
 //!
-//! A source can continue with the source of the next file, which is set in
-//! [`AudioSource::then`]. The next source starts at the exact sample where the
+//! A source can continue with the source of the next file, which is set with
+//! [`Mixer::run_into`]. The next source starts at the exact sample where the
 //! first one ends, even in the middle of a mix.
 //!
 //! # Threads
@@ -182,25 +182,25 @@ enum Coming {
 }
 
 /// The decoded audio of one player that waits for playback.
-pub struct AudioQueue {
+struct AudioQueue {
     /// The decoded audio, in playback order.
     ///
     /// Chunks that were played stay at the front until the decoder removes
     /// them, so that the mixer does not have to free memory.
-    pub chunks: VecDeque<AudioChunk>,
+    chunks: VecDeque<AudioChunk>,
     /// The serial of the seek that the queued samples belong to.
-    pub serial: u64,
+    serial: u64,
     /// The number of frames in `chunks` that were not played yet.
-    pub buffered_frames: usize,
+    buffered_frames: usize,
     /// The sample rate of the mixer, in Hz. All chunks have this rate.
-    pub rate: u32,
+    rate: u32,
     /// What's heard faster or slower goes through, at the queue's rate.
     stretch: Stretch,
     /// What's heard with an effect goes through, after the stretch, and
     /// what's on its way there.
     chain: Chain,
     block: Vec<f32>,
-    /// The effects that are on, as the mixer last heard.
+    /// The effects that are on.
     effects: Effects,
     /// The loudness of the sound in LUFS, if it's known, as the mixer last
     /// heard.
@@ -218,8 +218,8 @@ pub struct AudioQueue {
 }
 
 impl AudioQueue {
-    /// Creates an empty queue with the sample rate `rate`, in Hz.
-    pub fn new(rate: u32) -> Self {
+    /// An empty queue with the sample rate `rate`, in Hz.
+    fn new(rate: u32) -> Self {
         Self {
             chunks: VecDeque::with_capacity(QUEUE_CHUNKS),
             serial: 0,
@@ -268,7 +268,7 @@ impl AudioQueue {
     ///
     /// The chunk is converted if its sample rate is not the rate of the queue.
     /// This happens if the mixer changed its rate while the chunk was decoded.
-    pub fn push(&mut self, chunk: AudioChunk) {
+    fn push(&mut self, chunk: AudioChunk) {
         let mut chunk = if chunk.rate == self.rate {
             chunk
         } else {
@@ -326,7 +326,7 @@ impl AudioQueue {
     ///
     /// This includes the audio that is inside the time stretcher, which
     /// changes the speed, and inside the effect chain.
-    pub fn buffered_seconds(&self) -> f64 {
+    fn buffered_seconds(&self) -> f64 {
         let ending = self.coming != Coming::More;
         // Of a chain that waits for more, only what it can play without it.
         let chained = if ending {
@@ -601,6 +601,8 @@ struct Published {
     seconds: AtomicU64,
     /// The rate it's queued at.
     rate: AtomicU32,
+    /// Whether its pauses are skipped, as the effects that are on say.
+    skips_silence: AtomicBool,
 }
 
 /// A decoder thread that can be woken to check for new work.
@@ -618,11 +620,8 @@ pub trait Rung: Send + Sync {
 /// The connection of one player to a mixer.
 pub struct AudioSource {
     /// The decoded audio, at the sample rate of the mixer.
-    ///
-    /// Change it only through the methods of this source. They also update the
-    /// values that [`queued`](Self::queued) and
-    /// [`sample_rate`](Self::sample_rate) return.
-    pub queue: Mutex<AudioQueue>,
+    queue: Mutex<AudioQueue>,
+    /// What it holds, said each time it changes.
     published: Published,
     /// What it tells a test: in one, each change to what's queued.
     hooks: SourceHooked,
@@ -642,9 +641,6 @@ pub struct AudioSource {
     pub volume: AtomicF32,
     /// Whether the sound of the player is muted.
     pub muted: AtomicBool,
-    /// The effects that are on. The mixer only tries this lock, and plays on
-    /// with those it knows.
-    effects: Mutex<Effects>,
     /// The loudness of the sound in LUFS, or NaN while it isn't known.
     loudness: AtomicF32,
     /// The playback speed. 1 is the normal speed.
@@ -667,12 +663,6 @@ pub struct AudioSource {
     /// the clock passes it, and does not play it. Change the value with
     /// [`set_elsewhere`](Self::set_elsewhere).
     pub elsewhere: AtomicBool,
-    /// The source of the next file, which starts without a gap when the sound
-    /// of this file ends.
-    ///
-    /// The player sets it. The next source must not play yet, and it must have
-    /// audio in its queue.
-    pub then: Mutex<Option<Arc<AudioSource>>>,
     /// Whether the mixer started this source because the previous one ended.
     ///
     /// The sound then plays, although the player of this source still waits.
@@ -699,6 +689,7 @@ impl AudioSource {
                 serial: AtomicU64::new(0),
                 seconds: AtomicU64::new(0.0_f64.to_bits()),
                 rate: AtomicU32::new(sample_rate),
+                skips_silence: AtomicBool::new(false),
             },
             hooks: SourceHooked::default(),
             serial,
@@ -708,14 +699,12 @@ impl AudioSource {
             playing: AtomicBool::new(false),
             volume: AtomicF32::new(volume),
             muted: AtomicBool::new(false),
-            effects: Mutex::default(),
             loudness: AtomicF32::new(f32::NAN),
             speed: AtomicF32::new(1.0),
             delay: AtomicF32::new(0.0),
             peak: AtomicF32::new(0.0),
             heard: Heard::default(),
             elsewhere: AtomicBool::new(false),
-            then: Mutex::new(None),
             started_by_previous: AtomicBool::new(false),
             previous_serial: AtomicU64::new(0),
             rested: AtomicBool::new(false),
@@ -761,7 +750,7 @@ impl AudioSource {
 
     /// Returns the effects that are on.
     pub fn effects(&self) -> Effects {
-        *self.effects.lock()
+        self.queue.lock().effects
     }
 
     /// Sets the effects that are on.
@@ -770,7 +759,16 @@ impl AudioSource {
     /// dialogue boost is heard with the next decoded sound, after what is
     /// queued.
     pub fn set_effects(&self, effects: Effects) {
-        *self.effects.lock() = effects;
+        let mut queue = self.queue.lock();
+        queue.effects = effects;
+        let skips = effects.skip_silence;
+        self.published.skips_silence.store(skips, Ordering::Relaxed);
+    }
+
+    /// Returns `true` if [`Effects::skip_silence`] is on. The call takes no
+    /// lock.
+    pub fn skips_silence(&self) -> bool {
+        self.published.skips_silence.load(Ordering::Relaxed)
     }
 
     /// Returns the loudness of the sound in LUFS, or `None` if it is not known.
@@ -915,9 +913,9 @@ impl AudioSource {
 
     /// Reports that all audio of the file is queued for the seek `serial`.
     ///
-    /// The queued audio plays to its end, and then the source in
-    /// [`then`](Self::then) plays. This does nothing if the queue belongs to
-    /// another seek.
+    /// The queued audio plays to its end, and then the source that this one
+    /// runs into plays ([`Mixer::run_into`]). This does nothing if the queue
+    /// belongs to another seek.
     pub fn finish(&self, serial: u64) {
         let mut queue = self.queue.lock();
         if queue.serial == serial {
@@ -957,12 +955,19 @@ fn within_reach<T>(lock: &Mutex<T>, reach: Option<Duration>) -> Option<MutexGuar
     }
 }
 
+/// A source in a mixer.
+struct Slot {
+    source: Arc<AudioSource>,
+    /// The source it runs into (`Mixer::run_into`).
+    then: Option<Arc<AudioSource>>,
+}
+
 /// Adds up the sound of all players of one output.
 ///
 /// The UI thread, the decoder threads and the audio callback share it.
 pub struct Mixer {
     sample_rate: AtomicU32,
-    sources: Mutex<Vec<Arc<AudioSource>>>,
+    sources: Mutex<Vec<Slot>>,
     /// What it tells a test, and asks of it: how long it reaches for a
     /// lock, and whether an output with nothing to hear it sleeps.
     hooks: MixerHooked,
@@ -1020,7 +1025,7 @@ impl Mixer {
 
     /// Whether a player plays into it, here or as a cast plays it.
     fn plays(&self) -> bool {
-        (self.sources.lock().iter()).any(|source| source.playing.load(Ordering::Relaxed))
+        (self.sources.lock().iter()).any(|slot| slot.source.playing.load(Ordering::Relaxed))
     }
 
     /// Sleeps until a source plays or `stop` is `true`, and returns whether it
@@ -1083,7 +1088,9 @@ impl Mixer {
     pub fn set_sample_rate(&self, rate: u32) {
         self.sample_rate.store(rate, Ordering::Release);
         // Converted with the list let go, which the mixer needs.
-        let sources = self.sources.lock().clone();
+        let sources: Vec<_> = (self.sources.lock().iter())
+            .map(|slot| slot.source.clone())
+            .collect();
         for source in sources {
             source.set_rate(rate);
         }
@@ -1101,7 +1108,7 @@ impl Mixer {
             let mut sources = self.sources.lock();
             // A change of rate meanwhile would have passed it by.
             if self.sample_rate() == rate {
-                sources.push(source);
+                sources.push(Slot { source, then: None });
                 drop(sources);
                 // It may play already.
                 self.ring();
@@ -1110,15 +1117,31 @@ impl Mixer {
         }
     }
 
-    /// Removes `source` from the mixer. Does nothing if the mixer does not
-    /// have it.
-    pub fn remove_source(&self, source: &Arc<AudioSource>) {
+    /// Removes `source` from the mixer, and returns the source that it runs
+    /// into, if there is one. Does nothing if the mixer does not have it.
+    pub fn remove_source(&self, source: &Arc<AudioSource>) -> Option<Arc<AudioSource>> {
         let removed = {
             let mut sources = self.sources.lock();
-            let at = sources.iter().position(|s| Arc::ptr_eq(s, source));
+            let at = (sources.iter()).position(|slot| Arc::ptr_eq(&slot.source, source));
             at.map(|at| sources.remove(at))
         };
-        drop(removed);
+        removed?.then
+    }
+
+    /// Sets the source of the next file, `next`, which starts without a gap
+    /// when the sound of the file of `source` ends. `None` sets none.
+    ///
+    /// `next` must be in this mixer. It must not play yet, and it must have
+    /// audio in its queue by then. Does nothing if the mixer does not have
+    /// `source`.
+    pub fn run_into(&self, source: &Arc<AudioSource>, next: Option<Arc<AudioSource>>) {
+        let before = {
+            let mut sources = self.sources.lock();
+            (sources.iter_mut())
+                .find(|slot| Arc::ptr_eq(&slot.source, source))
+                .map(|slot| std::mem::replace(&mut slot.then, next))
+        };
+        drop(before);
     }
 
     /// Returns the number of sources, for tests and the telemetry window.
@@ -1139,7 +1162,7 @@ impl Mixer {
         let Some(sources) = within_reach(&self.sources, self.reach()) else {
             return;
         };
-        for source in sources.iter() {
+        for Slot { source, then } in sources.iter() {
             // Run into by the one before it, and mixed from where that ran
             // out.
             if source.run_into_now.load(Ordering::Relaxed) {
@@ -1194,16 +1217,15 @@ impl Mixer {
             // it runs into is heard from the next mix on, run into now, as
             // its player, which sees it ran out, may stop it before then.
             let ran_out = written < mix.len() / SOURCE_CHANNELS || queue.buffered_seconds() == 0.0;
-            if ran_out && queue.coming == Coming::NoneForGood {
-                run_on(
-                    source,
-                    queue,
-                    &mut mix[written * SOURCE_CHANNELS..],
-                    self.reach(),
-                );
+            if ran_out
+                && queue.coming == Coming::NoneForGood
+                && let Some(next) = then
+            {
+                let rest = &mut mix[written * SOURCE_CHANNELS..];
+                run_on(next, queue, rest, self.reach());
             }
         }
-        for source in sources.iter() {
+        for Slot { source, .. } in sources.iter() {
             source.run_into_now.store(false, Ordering::Relaxed);
         }
     }
@@ -1214,9 +1236,6 @@ impl Mixer {
 fn play(source: &AudioSource, queue: &mut AudioQueue, mix: &mut [f32]) -> usize {
     let gain = source.gain();
     let speed = f64::from(source.speed.load());
-    if let Some(effects) = source.effects.try_lock() {
-        queue.effects = *effects;
-    }
     queue.loudness = source.loudness();
     let shape = queue.shape(gain);
     let (written, peak) = queue.play_into(mix, &shape, speed, &source.heard);
@@ -1230,18 +1249,11 @@ fn play(source: &AudioSource, queue: &mut AudioQueue, mix: &mut [f32]) -> usize 
     written
 }
 
-/// `source`'s file's sound (`ended`) ran out as far into the mix as `rest`
-/// starts: what it runs into (`AudioSource::then`), waiting, is heard from
-/// there, through the same effects with no break, and plays from then on. Not
-/// one that plays already, nor one with nothing queued yet. Locks are tried
-/// for `reach`.
-fn run_on(source: &AudioSource, ended: &mut AudioQueue, rest: &mut [f32], reach: Option<Duration>) {
-    let Some(then) = within_reach(&source.then, reach) else {
-        return;
-    };
-    let Some(next) = then.as_deref() else {
-        return;
-    };
+/// A file's sound (`ended`) ran out as far into the mix as `rest` starts:
+/// what it runs into, `next`, waiting, is heard from there, through the same
+/// effects with no break, and plays from then on. Not one that plays already,
+/// nor one with nothing queued yet. Its lock is tried for `reach`.
+fn run_on(next: &AudioSource, ended: &mut AudioQueue, rest: &mut [f32], reach: Option<Duration>) {
     if next.playing.load(Ordering::Relaxed) || next.elsewhere.load(Ordering::Relaxed) {
         return;
     }

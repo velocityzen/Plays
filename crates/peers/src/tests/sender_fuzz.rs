@@ -31,7 +31,7 @@ fn whatever_a_receiver_says_ends_a_cast_once(tc: TestCase) {
     let count = tc.draw(gs::integers::<usize>().max_value(6));
     let lines: Vec<Vec<u8>> = (0..count).map(|_| line(&tc)).collect();
     let receiver = speaking(lines);
-    let (sender, mut heard) =
+    let (mut sender, mut heard) =
         Sender::connect(&[receiver.address], &receiver.paired, "Den", "1").unwrap();
     let mut all = Vec::new();
     while let Some(event) = events::wait(&mut heard) {

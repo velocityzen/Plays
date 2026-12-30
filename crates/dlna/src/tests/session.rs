@@ -69,7 +69,6 @@ fn unpolled_by(device: Device, token: &str, clock: Clock) -> (Arc<Inner>, Receiv
         state: Mutex::default(),
         events,
         callback: format!("http://127.0.0.1:1/{token}"),
-        polling: Mutex::default(),
         clock,
     };
     (Arc::new(inner), heard)
@@ -99,7 +98,7 @@ fn an_answer_an_event_came_before_is_asked_again_at_once() {
     let fake = FakeRenderer::start(Renderer::Tv);
     let (inner, _events) = unpolled(&fake, &token());
     let (polling, wake) = clock::channel(&Clock::system());
-    *lock(&inner.polling) = Some(polling);
+    inner.state().polling = Some(polling);
     let told = inner.state().told;
     assert!(!inner.state().doubts(&TransportState::Stopped, false));
     let mut state = inner.state();
@@ -117,7 +116,7 @@ fn an_answer_from_before_it_was_told_to_pause_is_not_taken() {
     let fake = FakeRenderer::start(Renderer::Tv);
     let (inner, _events) = unpolled(&fake, &token());
     let (polling, wake) = clock::channel(&Clock::system());
-    *lock(&inner.polling) = Some(polling);
+    inner.state().polling = Some(polling);
     inner.update(|status| {
         status.doing(TransportState::Playing, inner.now());
     });
@@ -153,7 +152,7 @@ fn polled_in(
     let clock = Clock::stepped(Instant::now());
     let (polling, wake) = clock::channel(&clock);
     let (inner, _events) = unpolled_by(fake.device(), &token(), clock);
-    *lock(&inner.polling) = Some(polling);
+    inner.state().polling = Some(polling);
     {
         let mut state = fake.state();
         state.transport = before.into();

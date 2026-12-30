@@ -64,18 +64,21 @@ fn writes_the_cues_showing_as_webvtt_and_all_of_them_as_srt() {
         cue(3661.5, 3662.0, r"{\an7}late"),
     ];
     assert_eq!(
-        webvtt(&cues, None, Some(900_000)),
+        webvtt(&cues, Timing::default(), None, Some(900_000)),
         "WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:900000,LOCAL:00:00:00.000\n\n\
          00:00:00.200 --> 00:00:01.000\nA &amp; B\n<i>leaning</i>\n\n\
          01:01:01.500 --> 01:01:02.000 line:0 position:5% align:left\nlate\n\n"
     );
-    assert_eq!(webvtt(&cues, Some((1.0, 2.0)), None), "WEBVTT\n\n");
     assert_eq!(
-        webvtt(&cues, Some((0.5, 1.5)), None),
+        webvtt(&cues, Timing::default(), Some((1.0, 2.0)), None),
+        "WEBVTT\n\n"
+    );
+    assert_eq!(
+        webvtt(&cues, Timing::default(), Some((0.5, 1.5)), None),
         "WEBVTT\n\n00:00:00.200 --> 00:00:01.000\nA &amp; B\n<i>leaning</i>\n\n"
     );
     assert_eq!(
-        srt(&cues),
+        srt(&cues, Timing::default()),
         "1\n00:00:00,200 --> 00:00:01,000\nA & B\n<i>leaning</i>\n\n\
          2\n01:01:01,500 --> 01:01:02,000\nlate\n\n"
     );
@@ -461,7 +464,7 @@ fn a_webvtt_cue_goes_in_the_box_its_settings_give() {
         ]
     );
     assert_eq!(
-        webvtt(&cues, None, None),
+        webvtt(&cues, Timing::default(), None, None),
         "WEBVTT\n\n\
          00:00:00.200 --> 00:00:01.000 line:12 position:10%,line-left size:50% align:left\nUp\n\n\
          00:00:01.200 --> 00:00:01.900\nDown\n\n"
@@ -485,7 +488,7 @@ fn a_webvtt_cues_words_are_read_as_the_player_reads_them() {
         ]
     );
     assert_eq!(
-        webvtt(&cues, None, None),
+        webvtt(&cues, Timing::default(), None, None),
         "WEBVTT\n\n\
          00:00:00.200 --> 00:00:01.000\n<b>Hi</b> there\n\n\
          00:00:01.200 --> 00:00:01.900\n漢字(かんじ) &amp; <i>you</i>\n\n"
@@ -500,7 +503,7 @@ fn a_webvtt_files_style_blocks_style_its_cues_words() {
                calm\n00:01.200 --> 00:01.900\nBye\n\n";
     let cues = cues_of(written("vtt-styles", "styled.vtt", vtt));
     assert_eq!(
-        webvtt(&cues, None, None),
+        webvtt(&cues, Timing::default(), None, None),
         "WEBVTT\n\n\
          00:00:00.200 --> 00:00:01.000\n<b>Hi</b> there\n\n\
          00:00:01.200 --> 00:00:01.900\n<i>Bye</i>\n\n"
@@ -514,7 +517,7 @@ fn a_webvtt_file_of_no_blank_lines_is_cast_as_the_player_reads_it() {
                00:00.200 --> 00:00.900\nand\n00:01.200 --> 00:01.900\nBye";
     let cues = cues_of(written("vtt-no-blank-lines", "unspaced.vtt", vtt));
     assert_eq!(
-        webvtt(&cues, None, None),
+        webvtt(&cues, Timing::default(), None, None),
         "WEBVTT\n\n\
          00:00:00.200 --> 00:00:01.000\n<b><i>Hi</i></b> there\n\n\
          00:00:00.200 --> 00:00:00.900\nand\n\n\
@@ -529,7 +532,7 @@ fn a_webvtt_cue_in_a_region_is_cast_at_the_regions_bottom() {
                00:00.200 --> 00:01.000 region:low\nHi\n\n";
     let cues = cues_of(written("vtt-regions", "regions.vtt", vtt));
     assert_eq!(
-        webvtt(&cues, None, None),
+        webvtt(&cues, Timing::default(), None, None),
         "WEBVTT\n\n\
          00:00:00.200 --> 00:00:01.000 line:90%,end position:10%,line-left size:40%\nHi\n\n"
     );
@@ -545,7 +548,7 @@ fn a_ttml_file_is_read_whole_its_regions_cast_where_they_are() {
                 </body></tt>";
     let cues = cues_of(written("ttml", "file.TTML", ttml));
     assert_eq!(
-        webvtt(&cues, None, None),
+        webvtt(&cues, Timing::default(), None, None),
         "WEBVTT\n\n\
          00:00:00.200 --> 00:00:01.000 line:90%,end position:10%,line-left size:80%\n\
          Hi\nthere\n\n\
@@ -619,11 +622,11 @@ fn subtitles_ffmpeg_demuxes_but_cant_decode_are_cast_as_the_crate_reads_them() {
         )
     };
     assert_eq!(
-        webvtt(&cues_of(mp4.clone()), None, None),
+        webvtt(&cues_of(mp4.clone()), Timing::default(), None, None),
         cast("<i>Hi</i>", 2)
     );
     assert_eq!(
-        webvtt(&cues_of(mkv.clone()), None, None),
+        webvtt(&cues_of(mkv.clone()), Timing::default(), None, None),
         cast("<i>Hi</i>", 5)
     );
     // A video's own, timed on it from where it starts.
@@ -647,7 +650,10 @@ fn subtitles_ffmpeg_demuxes_but_cant_decode_are_cast_as_the_crate_reads_them() {
         None,
     )
     .unwrap();
-    assert_eq!(webvtt(&own, None, None), cast("<i>Hi</i>", 2));
+    assert_eq!(
+        webvtt(&own, Timing::default(), None, None),
+        cast("<i>Hi</i>", 2)
+    );
     // TTML's, its second track's alone.
     let srt = |name, text| {
         let cue = format!("1\n00:00:00,500 --> 00:00:01,000\n{text}\n");
@@ -666,7 +672,7 @@ fn subtitles_ffmpeg_demuxes_but_cant_decode_are_cast_as_the_crate_reads_them() {
         .expect("ffmpeg makes the test's MP4");
     assert!(made.success());
     assert_eq!(
-        webvtt(&cues_in((ttml, 1), None), None, None),
+        webvtt(&cues_in((ttml, 1), None), Timing::default(), None, None),
         "WEBVTT\n\n00:00:00.500 --> 00:00:01.000\nBye\n\n"
     );
 }
@@ -745,7 +751,7 @@ fn a_mov_text_tracks_karaoke_and_blinking_cast_a_cue_each_time_they_change_it() 
         mov_text_mp4(&mov_text_entry(0, [1, -1]), &samples),
     );
     assert_eq!(
-        webvtt(&cues_of(mp4), None, None),
+        webvtt(&cues_of(mp4), Timing::default(), None, None),
         "WEBVTT\n\n\
          00:00:00.000 --> 00:00:00.250\n<i>Hi</i> now\n\n\
          00:00:00.250 --> 00:00:00.500\n<i>Hi</i> now\n\n\
@@ -767,7 +773,7 @@ fn a_mov_text_tracks_text_box_is_cast_where_it_is_on_the_picture() {
         mov_text_mp4_on(&entry, &[(1000, sample)], ((640, 480), [0, 240, 640, 240])),
     );
     assert_eq!(
-        webvtt(&cues_of(mp4), None, None),
+        webvtt(&cues_of(mp4), Timing::default(), None, None),
         "WEBVTT\n\n\
          00:00:00.000 --> 00:00:01.000 line:50%,start position:10%,line-left size:80% align:left\n\
          Up\n\n"
@@ -896,10 +902,8 @@ fn delays_cues_keeping_them_from_before_the_start() {
     };
     let cues = [cue(1.0, 3.0), cue(5.0, 6.0)];
     let times = |delay| -> Vec<(f64, f64)> {
-        delayed(&cues, delay, 1.0)
-            .iter()
-            .map(|cue| (cue.start, cue.end))
-            .collect()
+        let timing = Timing { delay, speed: 1.0 };
+        timing.times(&cues).map(|(_, times)| times).collect()
     };
     assert_eq!(times(1.5), [(2.5, 4.5), (6.5, 7.5)]);
     // One that would start before the media does shows from its start;
@@ -917,10 +921,8 @@ fn times_cues_at_their_speed_then_their_delay() {
     };
     let cues = [cue(1.0, 3.0), cue(5.0, 6.0)];
     let times = |delay, speed| -> Vec<(f64, f64)> {
-        delayed(&cues, delay, speed)
-            .iter()
-            .map(|cue| (cue.start, cue.end))
-            .collect()
+        let timing = Timing { delay, speed };
+        timing.times(&cues).map(|(_, times)| times).collect()
     };
     assert_eq!(times(0.0, 1.25), [(1.25, 3.75), (6.25, 7.5)]);
     assert_eq!(times(-1.0, 0.5), [(0.0, 0.5), (1.5, 2.0)]);

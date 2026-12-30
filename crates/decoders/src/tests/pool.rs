@@ -104,9 +104,13 @@ fn one_kept_past_its_time_is_closed_and_none_is_kept_when_it_reuses_none() {
     drop(decoder);
     let after = Instant::now();
     assert_eq!(pool.counts(), (0, 1));
-    pool.expire(before + ttl - Duration::from_nanos(1));
+    drop(
+        pool.state
+            .lock()
+            .expired(before + ttl - Duration::from_nanos(1)),
+    );
     assert_eq!(pool.counts(), (0, 1), "kept till its time");
-    pool.expire(after + ttl);
+    drop(pool.state.lock().expired(after + ttl));
     assert_eq!(pool.counts(), (0, 0));
     let stats = pool.stats();
     assert_eq!((stats.expired, stats.closed), (1, 1));
@@ -124,7 +128,11 @@ fn one_kept_past_its_time_is_closed_and_none_is_kept_when_it_reuses_none() {
 /// before.
 fn closer_done(pool: &'static Pool) {
     let (done, wait) = mpsc::channel();
-    pool.closer().unwrap().send(Job::Mark(done)).unwrap();
+    pool.closing
+        .as_ref()
+        .unwrap()
+        .send(Job::Mark(done))
+        .unwrap();
     wait.recv().unwrap();
 }
 

@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gpui::{TestAppContext, VisualTestContext};
@@ -22,18 +22,18 @@ pub(super) fn connect(
     cx: &mut VisualTestContext,
     paired: &Paired,
     name: &str,
-) -> (Arc<Sender>, Heard<Event>) {
+) -> (Arc<Mutex<Sender>>, Heard<Event>) {
     let (paired, name, at) = (paired.clone(), name.to_owned(), at(cx));
     let (sender, events) =
         meanwhile(cx, move || Sender::connect(&[at], &paired, &name, "1.0")).expect("connected");
-    (Arc::new(sender), events)
+    (Arc::new(Mutex::new(sender)), events)
 }
 
 /// The fixture `name` loaded by `sender`, labeled `title`, cast from its
 /// block whose casts are `cast`: what plays it.
 fn load(
     cx: &mut VisualTestContext,
-    sender: &Arc<Sender>,
+    sender: &Arc<Mutex<Sender>>,
     name: &str,
     title: &str,
     cast: &str,
@@ -468,8 +468,8 @@ fn the_blocks_of_one_sender_play_in_its_window_each_driven_by_its_own(cx: &mut T
     });
 
     // Stop closes its block alone.
-    let one = Arc::try_unwrap(one).ok().expect("one sender");
-    meanwhile(&mut cx, move || one.stop());
+    let one = Arc::into_inner(one).expect("one sender");
+    meanwhile(&mut cx, move || one.into_inner().unwrap().stop());
     wait_until(&mut cx, |cx| blocks(cx, window) == 2);
     assert!(windows(&mut cx).contains(&window));
     assert!(second.read_with(&cx, |block, _| block.is_playing()));
@@ -644,7 +644,7 @@ fn a_failure_once_the_cast_is_over_is_not_told(cx: &mut TestAppContext) {
 /// they're fetched to here, once the block shows them.
 fn load_with_subtitles(
     cx: &mut VisualTestContext,
-    sender: &Arc<Sender>,
+    sender: &Arc<Mutex<Sender>>,
     title: &str,
     cast: &str,
 ) -> (Entity<Block>, PathBuf) {

@@ -1,10 +1,13 @@
+use std::sync::{Arc, Mutex};
+
 use gpui::TestAppContext;
 use hegel::TestCase;
 use hegel::generators as gs;
+use network::lock;
 use peers::{Changes, Load, Pick, Sender, State};
 
 /// An ask of a sender, on a thread of its own.
-type Asking = Box<dyn FnOnce(&Sender) -> peers::Result<()> + Send>;
+type Asking = Box<dyn FnOnce(&mut Sender) -> peers::Result<()> + Send>;
 
 use crate::receiving::tests::{app, connected, load_of, meanwhile, windows};
 
@@ -131,7 +134,7 @@ fn what_a_paired_sender_asks_in_any_order_is_done_or_refused(tc: TestCase) {
     let (_, mut cx) = app(&mut cx, true);
     let before = windows(&mut cx);
     let (sender, _events) = connected(&mut cx);
-    let sender = std::sync::Arc::new(sender);
+    let sender = Arc::new(Mutex::new(sender));
     let clip = load_of("clip.mp4");
     let mut playing = false;
     // The speed it plays at, as last told.
@@ -161,7 +164,7 @@ fn what_a_paired_sender_asks_in_any_order_is_done_or_refused(tc: TestCase) {
                     ..clip.clone()
                 };
                 let sender = sender.clone();
-                let done = meanwhile(&mut cx, move || sender.load(&load)).is_ok();
+                let done = meanwhile(&mut cx, move || lock(&sender).load(&load)).is_ok();
                 if done {
                     at_speed = speed;
                 }
@@ -170,7 +173,7 @@ fn what_a_paired_sender_asks_in_any_order_is_done_or_refused(tc: TestCase) {
             }
             Ask::Status => {
                 let sender = sender.clone();
-                let status = meanwhile(&mut cx, move || sender.status());
+                let status = meanwhile(&mut cx, move || lock(&sender).status());
                 let said = status.as_ref().ok();
                 if !playing {
                     assert_eq!(said.map(|s| s.state), Some(State::Ended));
@@ -198,7 +201,7 @@ fn what_a_paired_sender_asks_in_any_order_is_done_or_refused(tc: TestCase) {
                     _ => (Box::new(|s| s.set_changes(&Changes::default())), true),
                 };
                 let sender = sender.clone();
-                let done = meanwhile(&mut cx, move || asking(&sender)).is_ok();
+                let done = meanwhile(&mut cx, move || asking(&mut lock(&sender))).is_ok();
                 (done, right && playing)
             }
         };
@@ -222,8 +225,8 @@ fn what_a_paired_sender_asks_in_any_order_is_done_or_refused(tc: TestCase) {
         }
     }
 
-    let sender = std::sync::Arc::into_inner(sender).unwrap();
-    meanwhile(&mut cx, move || sender.stop());
+    let sender = Arc::into_inner(sender).unwrap();
+    meanwhile(&mut cx, move || sender.into_inner().unwrap().stop());
     crate::testing::wait_until(&mut cx, |cx| windows(cx) == before);
     cx.run_until_parked();
     cx.quit();
@@ -275,7 +278,7 @@ fn step(tc: &TestCase) -> Step {
 
 /// A connection, and what the model says of it.
 struct Link {
-    sender: std::sync::Arc<Sender>,
+    sender: Arc<Mutex<Sender>>,
     _events: network::events::Receiver<peers::Event>,
     /// What does as it asks, here.
     cast: gpui::WeakEntity<super::ReceivedCast>,
@@ -433,8 +436,8 @@ fn what_two_plays_cast_plays_in_its_block_and_their_window(tc: TestCase) {
             }
             Step::Stop(at) => {
                 let link = links.remove(live[at % live.len()]);
-                let sender = std::sync::Arc::into_inner(link.sender).unwrap();
-                meanwhile(&mut cx, move || sender.stop());
+                let sender = Arc::into_inner(link.sender).unwrap();
+                meanwhile(&mut cx, move || sender.into_inner().unwrap().stop());
                 if let Some(block) = link.drives {
                     blocks.retain(|h| h.block != block);
                     if !blocks.iter().any(|h| h.from == link.from) {

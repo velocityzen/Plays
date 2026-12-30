@@ -97,7 +97,7 @@ fn what_a_newer_receiver_says_is_let_go_of() {
         r#"{"said":"replaced"}"#,
         r#"{"said":"ended"}"#,
     ]));
-    let (sender, mut heard) =
+    let (mut sender, mut heard) =
         Sender::connect(&[receiver.address], &receiver.paired, "Den", "1").unwrap();
     assert_eq!(
         heard_all(&mut heard),
@@ -110,7 +110,7 @@ fn what_a_newer_receiver_says_is_let_go_of() {
 fn a_receiver_that_doesnt_speak_plays_is_gone() {
     for garbage in ["not json", r#"{"said":"ended""#, "\u{0}\u{1}"] {
         let receiver = speaking(lines(&[garbage, r#"{"said":"ended"}"#]));
-        let (sender, mut heard) =
+        let (mut sender, mut heard) =
             Sender::connect(&[receiver.address], &receiver.paired, "Den", "1").unwrap();
         assert_eq!(heard_all(&mut heard), [Event::Gone], "{garbage}");
         assert!(matches!(sender.play(), Err(Error::Ended)));
@@ -120,7 +120,7 @@ fn a_receiver_that_doesnt_speak_plays_is_gone() {
 #[test]
 fn a_receiver_that_goes_ends_what_waits_for_it() {
     let receiver = speaking(Vec::new());
-    let (sender, mut heard) =
+    let (mut sender, mut heard) =
         Sender::connect(&[receiver.address], &receiver.paired, "Den", "1").unwrap();
     assert_eq!(heard_all(&mut heard), [Event::Gone]);
     assert!(matches!(sender.status(), Err(Error::Ended)));
@@ -138,8 +138,8 @@ fn held(
     let keys = wire::keys(&[6; 32]);
     let reading = Sealed::new(stream.try_clone().unwrap(), keys);
     let (events, heard) = events::events();
+    let writer = Sealed::new(stream.try_clone().unwrap(), keys);
     let inner = Arc::new(Inner {
-        writer: Mutex::new(Sealed::new(stream.try_clone().unwrap(), keys)),
         stream,
         state: Mutex::default(),
         events,
@@ -154,6 +154,7 @@ fn held(
     let started = threads::start("reads".into(), work, ended);
     let sender = Sender {
         inner,
+        writer,
         reader: Some(started.unwrap()),
     };
     (sender, gate, heard, Sealed::new(theirs, keys.swapped()))
@@ -162,13 +163,14 @@ fn held(
 /// What `sender` says of a status asked for before `then` is done, and
 /// how the cast ended, as told by the time it says so.
 fn asked_before(
-    sender: &Sender,
+    sender: &mut Sender,
     heard: &mut Receiver<Event>,
     then: impl FnOnce(),
 ) -> (Result<Status>, Option<Event>) {
+    let inner = Arc::clone(&sender.inner);
     thread::scope(|scope| {
         let asking = scope.spawn(|| (sender.status(), heard.try_recv().ok()));
-        while lock(&sender.inner.state).waiting.is_empty() && !asking.is_finished() {
+        while lock(&inner.state).waiting.is_empty() && !asking.is_finished() {
             thread::yield_now();
         }
         then();
@@ -180,9 +182,9 @@ fn asked_before(
 /// it ended is told.
 #[test]
 fn how_it_ended_is_told_by_the_time_that_it_did_is() {
-    let (sender, gate, mut heard, mut theirs) = held(read);
+    let (mut sender, gate, mut heard, mut theirs) = held(read);
     write_line(&mut theirs, &Said::Forgot).unwrap();
-    let (status, told) = asked_before(&sender, &mut heard, || gate.send(()).unwrap());
+    let (status, told) = asked_before(&mut sender, &mut heard, || gate.send(()).unwrap());
     assert!(matches!(status, Err(Error::Ended)), "{status:?}");
     assert_eq!(told, Some(Event::Forgotten));
 }
@@ -192,11 +194,11 @@ fn how_it_ended_is_told_by_the_time_that_it_did_is() {
 /// to.
 #[test]
 fn what_cant_be_asked_any_more_waits_for_how_it_ended() {
-    let (sender, gate, mut heard, mut theirs) = held(read);
+    let (mut sender, gate, mut heard, mut theirs) = held(read);
     write_line(&mut theirs, &Said::Forgot).unwrap();
     // As once the receiver closed it.
     sender.inner.stream.shutdown(Shutdown::Write).unwrap();
-    let (status, told) = asked_before(&sender, &mut heard, || gate.send(()).unwrap());
+    let (status, told) = asked_before(&mut sender, &mut heard, || gate.send(()).unwrap());
     assert!(matches!(status, Err(Error::Ended)), "{status:?}");
     assert_eq!(told, Some(Event::Forgotten));
 }
@@ -208,12 +210,12 @@ fn what_cant_be_asked_any_more_waits_for_how_it_ended() {
 #[test]
 fn what_is_asked_as_the_cast_ends_hears_that_it_did() {
     for panics in [false, true] {
-        let (sender, gate, mut heard, _theirs) = held(move |_, reading| {
+        let (mut sender, gate, mut heard, _theirs) = held(move |_, reading| {
             drop(reading);
             assert!(!panics, "a test has it panic");
             Event::Replaced
         });
-        let (status, told) = asked_before(&sender, &mut heard, || gate.send(()).unwrap());
+        let (status, told) = asked_before(&mut sender, &mut heard, || gate.send(()).unwrap());
         assert!(matches!(status, Err(Error::Ended)), "{status:?}");
         let how = if panics { Event::Gone } else { Event::Replaced };
         assert_eq!(told, Some(how));
@@ -228,10 +230,11 @@ fn what_is_asked_as_the_cast_ends_hears_that_it_did() {
 /// the same.
 #[test]
 fn a_cast_we_end_tells_nothing_of_it() {
-    let (sender, gate, mut heard, _theirs) = held(read);
+    let (mut sender, gate, mut heard, _theirs) = held(read);
     lock(&sender.inner.state).end();
-    let (status, told) = asked_before(&sender, &mut heard, || {
-        sender.inner.stream.shutdown(Shutdown::Both).unwrap();
+    let inner = Arc::clone(&sender.inner);
+    let (status, told) = asked_before(&mut sender, &mut heard, || {
+        inner.stream.shutdown(Shutdown::Both).unwrap();
         gate.send(()).unwrap();
     });
     assert!(matches!(status, Err(Error::Ended)), "{status:?}");

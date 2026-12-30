@@ -46,16 +46,16 @@ fn mixed(frame: &frame::Audio, frames: usize, on: impl Fn(usize) -> bool) -> Arc
 
 /// The left samples `source` has queued, and whether each chunk is boosted.
 fn queued(source: &AudioSource) -> (Vec<f32>, Vec<bool>) {
-    let queue = source.queue.lock();
-    let chunks = &queue.chunks;
-    let left = chunks.iter().flat_map(|chunk| {
-        let frames = chunk.samples.chunks(SOURCE_CHANNELS);
-        frames.map(|frame| frame[0])
-    });
-    (
-        left.collect(),
-        chunks.iter().map(|chunk| chunk.boosted).collect(),
-    )
+    source.chunks(|chunks| {
+        let left = chunks.iter().flat_map(|chunk| {
+            let frames = chunk.samples.chunks(SOURCE_CHANNELS);
+            frames.map(|frame| frame[0])
+        });
+        (
+            left.collect(),
+            chunks.iter().map(|chunk| chunk.boosted).collect(),
+        )
+    })
 }
 
 #[test]

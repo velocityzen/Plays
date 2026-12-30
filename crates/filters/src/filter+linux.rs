@@ -4,7 +4,8 @@
 //! GPU and the CPU can use, filtered into a second buffer, and copied back.
 //! All filters in the process share one connection to the GPU.
 
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, OnceLock};
 
 use blade_graphics::{self as gpu, ShaderData as _};
 use ffmpeg_next::frame;
@@ -97,95 +98,108 @@ pub(crate) fn takes(_: &frame::Video) -> bool {
 /// The context every filter's GPU works in, made once.
 fn context() -> Result<Arc<gpu::Context>, String> {
     static CONTEXT: OnceLock<Result<Arc<gpu::Context>, String>> = OnceLock::new();
-    CONTEXT
-        .get_or_init(|| {
-            // SAFETY: a context of its own, with no window to present to.
-            unsafe {
-                gpu::Context::init(gpu::ContextDesc {
-                    presentation: false,
-                    validation: false,
-                    ..Default::default()
-                })
-            }
-            .map(Arc::new)
-            .map_err(|err| format!("there's no GPU: {err:?}"))
+    CONTEXT.get_or_init(new_context).clone()
+}
+
+fn new_context() -> Result<Arc<gpu::Context>, String> {
+    // SAFETY: a context of its own, with no window to present to.
+    unsafe {
+        gpu::Context::init(gpu::ContextDesc {
+            presentation: false,
+            validation: false,
+            ..Default::default()
         })
-        .clone()
+    }
+    .map(Arc::new)
+    .map_err(|err| format!("there's no GPU: {err:?}"))
+}
+
+/// A plane's buffer, destroyed as it's dropped.
+struct Buffer {
+    context: Arc<gpu::Context>,
+    buffer: gpu::Buffer,
+    size: u64,
+}
+
+impl Drop for Buffer {
+    fn drop(&mut self) {
+        // Every pass that used it was waited for.
+        self.context.destroy_buffer(self.buffer);
+    }
 }
 
 /// Buffers let go of, kept to be used again.
 struct Spare {
     context: Arc<gpu::Context>,
-    kept: Mutex<Kept>,
-}
-
-/// Those of the sizes that planes were last taken in: what's of others is
-/// a stream's that has changed its size, or what's let go of late.
-#[derive(Default)]
-struct Kept {
+    /// The sizes that planes were last taken in: a buffer of another is a
+    /// stream's that has changed its size, or was let go of late.
     sizes: Vec<u64>,
-    buffers: Vec<(u64, gpu::Buffer)>,
+    buffers: Vec<Buffer>,
+    /// Those that planes gave back since any were last taken.
+    back: Receiver<Buffer>,
+    /// Where planes give theirs back.
+    give: Sender<Buffer>,
 }
 
 impl Spare {
-    fn kept(&self) -> MutexGuard<'_, Kept> {
-        self.kept.lock().unwrap_or_else(|err| err.into_inner())
+    fn new(context: Arc<gpu::Context>) -> Self {
+        let (give, back) = mpsc::channel();
+        Self {
+            context,
+            sizes: Vec::new(),
+            buffers: Vec::new(),
+            back,
+            give,
+        }
+    }
+
+    /// Keep those given back to use again, but for any of no size in use,
+    /// and any more than enough.
+    fn gather(&mut self) {
+        for buffer in self.back.try_iter() {
+            if self.sizes.contains(&buffer.size) && self.buffers.len() < MAX_SPARE {
+                self.buffers.push(buffer);
+            }
+        }
     }
 
     /// Buffers of `sizes` bytes, a frame's planes', each a spare one or a
     /// new one; spare ones of other sizes are destroyed.
-    fn take(&self, sizes: Vec<u64>) -> Vec<(u64, gpu::Buffer)> {
-        let mut kept = self.kept();
-        for (_, buffer) in (kept.buffers).extract_if(.., |(size, _)| !sizes.contains(size)) {
-            self.context.destroy_buffer(buffer);
-        }
-        let taken = (sizes.iter())
+    fn take(&mut self, sizes: Vec<u64>) -> Vec<Buffer> {
+        self.buffers.retain(|buffer| sizes.contains(&buffer.size));
+        self.sizes = sizes;
+        self.gather();
+        (self.sizes.iter())
             .map(|&size| {
-                let spare = kept.buffers.iter().position(|(each, _)| *each == size);
-                spare.map_or_else(
-                    || (size, self.made(size)),
-                    |at| kept.buffers.swap_remove(at),
-                )
+                let spare = self.buffers.iter().position(|each| each.size == size);
+                match spare {
+                    Some(at) => self.buffers.swap_remove(at),
+                    None => made(&self.context, size),
+                }
             })
-            .collect();
-        kept.sizes = sizes;
-        taken
+            .collect()
     }
+}
 
-    fn made(&self, size: u64) -> gpu::Buffer {
-        self.context.create_buffer(gpu::BufferDesc {
+/// A new buffer of `size` bytes.
+fn made(context: &Arc<gpu::Context>, size: u64) -> Buffer {
+    Buffer {
+        context: Arc::clone(context),
+        buffer: context.create_buffer(gpu::BufferDesc {
             name: "plane",
             size: size.max(4),
             memory: gpu::Memory::Shared,
-        })
-    }
-
-    /// Keep `buffer`, of `size` bytes, to use again, or destroy it if it's
-    /// of no size in use, or enough are kept.
-    fn give(&self, size: u64, buffer: gpu::Buffer) {
-        let mut kept = self.kept();
-        if kept.sizes.contains(&size) && kept.buffers.len() < MAX_SPARE {
-            kept.buffers.push((size, buffer));
-        } else {
-            self.context.destroy_buffer(buffer);
-        }
+        }),
+        size,
     }
 }
 
-impl Drop for Spare {
-    fn drop(&mut self) {
-        let kept = self.kept.get_mut().unwrap_or_else(|err| err.into_inner());
-        for (_, buffer) in kept.buffers.drain(..) {
-            self.context.destroy_buffer(buffer);
-        }
-    }
-}
-
-/// A frame's planes on the GPU, a buffer each.
+/// A frame's planes on the GPU, a buffer each, given back as they're
+/// dropped.
 pub(crate) struct Planes {
-    buffers: Vec<(u64, gpu::Buffer)>,
+    buffers: Vec<Buffer>,
     layout: Layout,
-    spare: Arc<Spare>,
+    give: Sender<Buffer>,
 }
 
 impl Planes {
@@ -197,9 +211,9 @@ impl Planes {
 
 impl Drop for Planes {
     fn drop(&mut self) {
-        // Every pass that used them was waited for.
-        for (size, buffer) in self.buffers.drain(..) {
-            self.spare.give(size, buffer);
+        for buffer in self.buffers.drain(..) {
+            // Destroyed where what took it is gone.
+            let _ = self.give.send(buffer);
         }
     }
 }
@@ -217,7 +231,7 @@ pub(crate) struct Gpu {
     context: Arc<gpu::Context>,
     encoder: gpu::CommandEncoder,
     pipelines: Pipelines,
-    spare: Arc<Spare>,
+    spare: Spare,
 }
 
 impl Gpu {
@@ -247,11 +261,8 @@ impl Gpu {
             name: "filters",
             buffer_count: 1,
         });
-        let spare = Arc::new(Spare {
-            context: Arc::clone(&context),
-            kept: Mutex::default(),
-        });
         Ok(Self {
+            spare: Spare::new(Arc::clone(&context)),
             context,
             encoder,
             pipelines: Pipelines {
@@ -260,7 +271,6 @@ impl Gpu {
                 rows,
                 deband,
             },
-            spare,
         })
     }
 
@@ -289,8 +299,8 @@ impl Gpu {
                         &EdgeData {
                             plane: Shape::of(plane),
                             edges,
-                            source: from.buffers[at].1.into(),
-                            made: into.buffers[at].1.into(),
+                            source: from.buffers[at].buffer.into(),
+                            made: into.buffers[at].buffer.into(),
                         },
                     );
                     pipeline.dispatch(groups(plane));
@@ -323,10 +333,10 @@ impl Gpu {
                         &FieldData {
                             plane: Shape::of(plane),
                             field: field_of,
-                            before: before.buffers[at].1.into(),
-                            now: now.buffers[at].1.into(),
-                            after: after.buffers[at].1.into(),
-                            made: field.buffers[at].1.into(),
+                            before: before.buffers[at].buffer.into(),
+                            now: now.buffers[at].buffer.into(),
+                            after: after.buffers[at].buffer.into(),
+                            made: field.buffers[at].buffer.into(),
                         },
                     );
                     pipeline.dispatch(groups(plane));
@@ -351,8 +361,8 @@ impl Gpu {
                     &BandData {
                         plane: Shape::of(plane),
                         bands,
-                        source: planes.buffers[at].1.into(),
-                        made: made.buffers[at].1.into(),
+                        source: planes.buffers[at].buffer.into(),
+                        made: made.buffers[at].buffer.into(),
                     },
                 );
                 pipeline.dispatch(groups(plane));
@@ -365,8 +375,7 @@ impl Gpu {
     /// properties of `like`.
     pub fn frame(&mut self, planes: &Planes, like: &frame::Video) -> Result<frame::Video, String> {
         let mut made = layout::like(like).ok_or("no frame to copy a filtered one into")?;
-        for (index, ((_, buffer), plane)) in
-            planes.buffers.iter().zip(&planes.layout.planes).enumerate()
+        for (index, (buffer, plane)) in planes.buffers.iter().zip(&planes.layout.planes).enumerate()
         {
             let (data, stride_to) = ffmpeg_safe::plane_mut(&mut made, index)
                 .ok_or("a frame's plane couldn't be had")?;
@@ -379,7 +388,8 @@ impl Gpu {
                     .ok_or("a frame's plane is smaller than its picture")?;
                 // SAFETY: the buffer is mapped, `size(plane)` long, which
                 // holds the row; every pass writing it was waited for.
-                let bytes = unsafe { std::slice::from_raw_parts(buffer.data().add(y * from), row) };
+                let bytes =
+                    unsafe { std::slice::from_raw_parts(buffer.buffer.data().add(y * from), row) };
                 into.copy_from_slice(bytes);
             }
         }
@@ -391,8 +401,7 @@ impl Gpu {
         let layout = Layout::of(frame)
             .ok_or_else(|| format!("frames of {:?} aren't filtered", frame.format()))?;
         let planes = self.of_layout(layout);
-        for (index, ((_, buffer), plane)) in
-            planes.buffers.iter().zip(&planes.layout.planes).enumerate()
+        for (index, (buffer, plane)) in planes.buffers.iter().zip(&planes.layout.planes).enumerate()
         {
             let (data, stride_from) =
                 ffmpeg_safe::plane(frame, index).ok_or("a frame's plane couldn't be read")?;
@@ -406,7 +415,11 @@ impl Gpu {
                 // SAFETY: the buffer is mapped, `size(plane)` long, which
                 // holds the row, and no pass is using it.
                 unsafe {
-                    std::ptr::copy_nonoverlapping(bytes.as_ptr(), buffer.data().add(y * into), row);
+                    std::ptr::copy_nonoverlapping(
+                        bytes.as_ptr(),
+                        buffer.buffer.data().add(y * into),
+                        row,
+                    );
                 }
             }
         }
@@ -414,17 +427,17 @@ impl Gpu {
     }
 
     /// Buffers for the planes `layout` says.
-    fn of_layout(&self, layout: Layout) -> Planes {
+    fn of_layout(&mut self, layout: Layout) -> Planes {
         let buffers = self.spare.take(layout.planes.iter().map(size).collect());
         Planes {
             buffers,
             layout,
-            spare: Arc::clone(&self.spare),
+            give: self.spare.give.clone(),
         }
     }
 
     /// Planes like `planes`, to write.
-    fn like(&self, planes: &Planes) -> Planes {
+    fn like(&mut self, planes: &Planes) -> Planes {
         self.of_layout(planes.layout.clone())
     }
 

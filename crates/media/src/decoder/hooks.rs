@@ -100,10 +100,6 @@ pub(super) trait Hooks {
     /// A read waiting on the network gives up for a seek.
     fn seek_interrupts(&self) {}
 
-    /// How long a refresh of the screen lasts was worked out again.
-    #[cfg(any(target_os = "macos", test, feature = "testing"))]
-    fn refresh_worked_out(&self) {}
-
     /// How long decoding each of the picture's packets takes, at least.
     fn decoding_takes(&self) -> Duration {
         Duration::ZERO
@@ -183,12 +179,15 @@ pub(super) trait PreviewHooks {
 
 /// What a player's prefetching tells a test as it goes, and asks of it.
 pub(super) trait PrefetchHooks {
-    /// It's told what's wanted, by this thread.
-    fn wanting(&self) {}
+    /// It's to be told what's wanted, `around`, by this thread.
+    fn wanting(&self, _around: Option<Around>) {}
 
-    /// It waits, with nothing to do, past the change `seen` of what's
-    /// wanted; or, `None`, it waits no more.
-    fn idle(&self, _seen: Option<u64>) {}
+    /// Its thread took in what it was told is wanted.
+    fn told(&self) {}
+
+    /// It waits to be told what's wanted, with nothing to do, or waits no
+    /// more.
+    fn idle(&self, _waits: bool) {}
 
     /// Its decoder decodes on `threads` threads.
     fn decoding_on(&self, _threads: i32) {}

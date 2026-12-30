@@ -33,7 +33,7 @@ use crate::mux::{Format, Muxer, OutStream};
 use crate::seeking::{PEEK_PACKETS, keyframe_by, seek_to};
 use crate::segments::{Domain, NEAR, set_discard_all_but};
 use crate::subtitles::SubtitleSource;
-use work::{Decode, PACKETS_AHEAD, Stopped, VideoWork, Work, audio_work, video_work};
+use work::{Decode, PACKETS_AHEAD, VideoWork, Work, audio_work, stopped, video_work};
 
 /// Reads that fail partway, for the tests: a source's location, and how
 /// many packets the next job reading it gets before its reads fail as a
@@ -638,7 +638,7 @@ impl Decode {
         }
         // Each frame to encode, and when it shows in ticks of `time_base`.
         let mut frames = Vec::new();
-        let mut decoded = decoded(&self.decoding, &self.stopped, packet)?;
+        let mut decoded = decoded(&self.decoding, packet)?;
         if let Some(composed) = &mut self.composed {
             decoded = composed.compose(decoded, end, self.from);
         }
@@ -757,11 +757,7 @@ fn reference(frame: &frame::Video) -> Result<frame::Video, Error> {
 /// The frames `decoding` decoded by the time it's given `packet`, waiting
 /// only while it has `PACKETS_AHEAD` waiting; or, with `None`, all the
 /// rest, once it decoded them. An error says why it stopped, where it did.
-fn decoded(
-    decoding: &Decoding,
-    stopped: &Stopped,
-    packet: Option<Packet>,
-) -> Result<Vec<frame::Video>, Error> {
+fn decoded(decoding: &Decoding, packet: Option<Packet>) -> Result<Vec<frame::Video>, Error> {
     let mut frames = Vec::new();
     let mut keep = |out| {
         if let Decoded::Frame(frame) = out {
@@ -770,24 +766,24 @@ fn decoded(
     };
     let Some(packet) = packet else {
         if !decoding.give(Job::End) {
-            return Err(stopped.error());
+            return Err(stopped(decoding));
         }
         loop {
             match decoding.next_out() {
                 Some(Decoded::Ended) => return Ok(frames),
                 Some(out) => keep(out),
-                None => return Err(stopped.error()),
+                None => return Err(stopped(decoding)),
             }
         }
     };
     let left_out = false;
     if !decoding.give(Job::Packet { packet, left_out }) {
-        return Err(stopped.error());
+        return Err(stopped(decoding));
     }
     while decoding.waiting() >= PACKETS_AHEAD {
         match decoding.next_out() {
             Some(out) => keep(out),
-            None if decoding.is_finished() => return Err(stopped.error()),
+            None if decoding.is_finished() => return Err(stopped(decoding)),
             None => break,
         }
     }

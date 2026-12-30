@@ -198,7 +198,7 @@ fn a_sender_is_told_once_that_what_it_cast_played_to_its_end() {
     let served = stream(2);
     let clock = Clock::stepped(Instant::now());
     let mut receiving = Receiving::start(PlaysIdentity::new(), None, clock.clone());
-    let (sender, mut events) = receiving.sender("Laptop");
+    let (mut sender, mut events) = receiving.sender("Laptop");
     sender
         .load(&Load::new(served.url("video.m3u8").as_str()))
         .unwrap();
@@ -247,7 +247,7 @@ fn play_pause_and_seek_go_to_what_plays() {
     let served = stream(3);
     let clock = Clock::stepped(Instant::now());
     let mut receiving = Receiving::start(PlaysIdentity::new(), None, clock.clone());
-    let (sender, _events) = receiving.sender("Laptop");
+    let (mut sender, _events) = receiving.sender("Laptop");
     let load = Load {
         autoplay: false,
         start: 1.0,
@@ -298,7 +298,7 @@ fn play_pause_and_seek_go_to_what_plays() {
 #[test]
 fn a_stream_not_fetched_over_http_is_refused() {
     let mut receiving = Receiving::new();
-    let (sender, _events) = receiving.sender("Laptop");
+    let (mut sender, _events) = receiving.sender("Laptop");
     for url in [
         "rtsp://192.0.2.1/live",
         "srt://192.0.2.1:9000",
@@ -318,7 +318,7 @@ fn a_stream_not_fetched_over_http_is_refused() {
 fn what_is_cast_over_tls_plays() {
     let sent = Sent::start();
     let mut receiving = Receiving::new();
-    let (sender, _events) = receiving.sender("Laptop");
+    let (mut sender, _events) = receiving.sender("Laptop");
     let load = Load {
         certificate: Some(sent.certificate.clone()),
         autoplay: false,
@@ -340,7 +340,7 @@ fn a_stream_that_is_not_there_is_told_as_failed() {
     served.answer("video.m3u8", Answer::status(404));
     let mut receiving = Receiving::new();
     let paired = receiving.pair("Laptop");
-    let (sender, mut events) = receiving.connect(&paired, "Laptop");
+    let (mut sender, mut events) = receiving.connect(&paired, "Laptop");
     sender
         .load(&Load::new(served.url("video.m3u8").as_str()))
         .unwrap();
@@ -353,7 +353,7 @@ fn a_stream_that_is_not_there_is_told_as_failed() {
     let shown = receiving.until(|session| session.connections == 0 && session.playback.is_some());
     assert_eq!(shown.sender, None, "gone");
     assert!(shown.playback.unwrap().failed.is_some(), "shown");
-    let (again, _events) = receiving.connect(&paired, "Laptop");
+    let (mut again, _events) = receiving.connect(&paired, "Laptop");
     assert_eq!(again.status().unwrap(), NOTHING_PLAYS);
     assert_eq!(refused(again.play()), NOTHING);
 }
@@ -366,8 +366,8 @@ fn what_another_sender_casts_replaces_what_plays() {
     let served = stream(2);
     let url = served.url("video.m3u8");
     let mut receiving = Receiving::new();
-    let (first, mut first_events) = receiving.sender("Laptop");
-    let (second, _second_events) = receiving.sender("Phone");
+    let (mut first, mut first_events) = receiving.sender("Laptop");
+    let (mut second, _second_events) = receiving.sender("Phone");
     first.load(&Load::new(url.as_str())).unwrap();
     first.load(&Load::new(url.as_str())).unwrap();
     first.status().unwrap();
@@ -386,7 +386,7 @@ fn what_another_sender_casts_replaces_what_plays() {
 #[test]
 fn with_nothing_cast_what_is_asked_of_it_is_refused() {
     let mut receiving = Receiving::new();
-    let (sender, _events) = receiving.sender("Laptop");
+    let (mut sender, _events) = receiving.sender("Laptop");
     let asked = [
         sender.play(),
         sender.pause(),
@@ -410,7 +410,7 @@ fn with_nothing_cast_what_is_asked_of_it_is_refused() {
 fn what_a_sender_asks_of_how_it_plays_is_taken_and_shown() {
     let served = stream(2);
     let mut receiving = Receiving::new();
-    let (sender, _events) = receiving.sender("Laptop");
+    let (mut sender, _events) = receiving.sender("Laptop");
     let load = Load {
         volume: 0.5,
         muted: true,
@@ -470,9 +470,9 @@ fn a_sender_that_goes_leaves_what_it_cast_paused() {
     let served = stream(2);
     let url = served.url("video.m3u8");
     let mut receiving = Receiving::new();
-    let (sender, _events) = receiving.sender("Laptop");
+    let (mut sender, _events) = receiving.sender("Laptop");
     sender.load(&Load::new(url.as_str())).unwrap();
-    let (other, _other_events) = receiving.sender("Phone");
+    let (mut other, _other_events) = receiving.sender("Phone");
     assert_eq!(other.status().unwrap(), NOTHING_PLAYS);
     let (stopping, _stopping_events) = receiving.sender("Tablet");
     stopping.stop();
@@ -496,7 +496,7 @@ fn a_sender_that_goes_leaves_what_it_cast_paused() {
 fn stopped_nothing_plays() {
     let served = stream(2);
     let mut receiving = Receiving::new();
-    let (sender, _events) = receiving.sender("Laptop");
+    let (mut sender, _events) = receiving.sender("Laptop");
     sender
         .load(&Load::new(served.url("video.m3u8").as_str()))
         .unwrap();
@@ -544,7 +544,7 @@ fn a_sender_that_asks_to_be_forgotten_is() {
 fn stopping_it_refuses_what_is_cast() {
     let served = stream(2);
     let mut receiving = Receiving::new();
-    let (sender, _events) = receiving.sender("Laptop");
+    let (mut sender, _events) = receiving.sender("Laptop");
     receiving.plays.owner.stop();
     let load = Load::new(served.url("video.m3u8").as_str());
     assert_eq!(refused(sender.load(&load)), CLOSING);

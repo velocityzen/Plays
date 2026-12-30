@@ -54,7 +54,7 @@ const WRITE: Duration = Duration::from_secs(5);
 /// How many lines may wait to be written before the connection ends.
 const OUTBOX: usize = 64;
 /// How long the app has to answer a request.
-const ANSWER: Duration = Duration::from_secs(10);
+pub(crate) const ANSWER: Duration = Duration::from_secs(10);
 
 /// The number of wrong PINs in a row after which the receiver accepts no more
 /// pairings. The count starts again with a new [`Receiver`].
@@ -331,7 +331,7 @@ struct Shared {
     connections: Arc<Connections<Verified>>,
     incoming: Events<Incoming>,
     /// How long the app has to answer a request: `ANSWER`, but in tests.
-    answer_within: Mutex<Duration>,
+    answer_within: Duration,
     clock: Clock,
 }
 
@@ -368,14 +368,16 @@ impl Receiver {
         paired: Vec<Controller>,
         at: SocketAddr,
     ) -> Result<(Self, Heard<Incoming>)> {
-        Self::start_with_clock(identity, paired, at, Clock::system())
+        Self::start_timed(identity, paired, at, ANSWER, Clock::system())
     }
 
-    /// As `start`, timing the senders by `clock`.
-    pub(crate) fn start_with_clock(
+    /// As `start`, giving the app `answer_within` to answer each request,
+    /// and timing the senders by `clock`.
+    pub(crate) fn start_timed(
         identity: Identity,
         paired: Vec<Controller>,
         at: SocketAddr,
+        answer_within: Duration,
         clock: Clock,
     ) -> Result<(Self, Heard<Incoming>)> {
         let id = identity.id().to_owned();
@@ -385,7 +387,7 @@ impl Receiver {
             pairing: Mutex::default(),
             connections: Connections::new(LIMITS),
             incoming,
-            answer_within: Mutex::new(ANSWER),
+            answer_within,
             clock,
         });
         let serving = Arc::clone(&shared);
@@ -413,12 +415,6 @@ impl Receiver {
     /// Returns the id of the receiver.
     pub fn id(&self) -> &str {
         &self.id.0
-    }
-
-    /// Give the app `limit` to answer each request, in place of `ANSWER`.
-    #[cfg(test)]
-    pub(crate) fn answer_within(&self, limit: Duration) {
-        *lock(&self.shared.answer_within) = limit;
     }
 
     /// Returns the port of the receiver.
@@ -759,8 +755,7 @@ fn hear(
         match command.and_then(Command::checked) {
             Err(why) => writer.say_in_turn(&Said::Refused { re: id, why })?,
             Ok(command) => {
-                let limit = *lock(&shared.answer_within);
-                answer(&asks, command, id, writer, limit)?;
+                answer(&asks, command, id, writer, shared.answer_within)?;
             }
         }
         if stop {

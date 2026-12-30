@@ -27,12 +27,16 @@ use super::decoder::{
 use super::filtering::SharedFilters;
 use super::fitting::Speed;
 use super::frame_cache::{self, Found, Made};
+#[cfg(target_os = "macos")]
+use super::hdr::ToneMapping;
 use super::kept::KeptFrames;
 use super::loudness::Measured;
 use super::moving::{Go, Moving};
 use super::nudge::Nudge;
 use super::picking::Wanted;
 use super::picture::{Look, Picture, SharedTone};
+#[cfg(target_os = "macos")]
+use super::refreshes::Refreshes;
 use super::source::Source;
 use super::spectrum::{BANDS, Spectrum};
 use super::tempo::{MAX_SPEED, MIN_SPEED};
@@ -509,7 +513,7 @@ impl Player {
     /// A stream can ask to start at a later position. The next
     /// [`tick`](Self::tick) moves the player there.
     pub fn is_known(&self) -> bool {
-        self.shared.info().is_some() && !self.shared.starts_partway()
+        self.shared.is_known()
     }
 
     /// Returns `true` if the player has chosen the subtitles that it starts
@@ -757,11 +761,10 @@ impl Player {
             return;
         }
         if let Some(audio) = self.shared.audio() {
-            if let Some(old) = &self.mixer {
-                old.remove_source(audio);
-            }
+            let then = (self.mixer.as_ref()).and_then(|old| old.remove_source(audio));
             if let Some(new) = &mixer {
                 new.add_source(audio.clone());
+                new.run_into(audio, then);
             }
         }
         self.mixer = mixer;
@@ -1267,14 +1270,11 @@ impl Player {
     /// `next` must be paused and ready, see [`is_cued`](Self::is_cued). When
     /// the sound of this player ends, the mixer starts the sound of `next`. It
     /// then plays on, and you must call [`play`](Self::play) on `next`. `None`
-    /// removes the connection.
+    /// removes the connection. A player without a mixer has no connection.
     pub fn run_into(&self, next: Option<&Player>) {
-        let Some(audio) = self.shared.audio() else {
-            return;
-        };
-        let then = next.and_then(|next| next.shared.audio().cloned());
-        let before = std::mem::replace(&mut *audio.then.lock(), then);
-        drop(before);
+        if let (Some(mixer), Some(audio)) = (&self.mixer, self.shared.audio()) {
+            mixer.run_into(audio, next.and_then(|next| next.shared.audio().cloned()));
+        }
     }
 
     /// Returns `true` if another player can run into this one: the source is
@@ -1815,6 +1815,13 @@ pub(super) struct OnScreen {
     /// Frames shown between ticks: when, how late, and how many were
     /// passed over for each.
     shown: Vec<(Instant, f64, u32)>,
+    /// How HDR is tone mapped, as last painted: nothing is drawn off the
+    /// main thread before that's known.
+    #[cfg(target_os = "macos")]
+    tone: Option<ToneMapping>,
+    /// The screen refreshes its frames were drawn for lately.
+    #[cfg(target_os = "macos")]
+    refreshes: Refreshes,
 }
 
 /// How the frame on screen moves on.

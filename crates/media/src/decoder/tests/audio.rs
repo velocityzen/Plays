@@ -106,8 +106,8 @@ pub(in crate::decoder) fn session(shared: &Arc<Shared>) -> Session<'_> {
 
 /// How many frames of sound `source` has queued.
 pub(super) fn queued(source: &AudioSource) -> usize {
-    let queue = source.queue.lock();
-    let samples: usize = queue.chunks.iter().map(|chunk| chunk.samples.len()).sum();
+    let samples: usize =
+        source.chunks(|chunks| chunks.iter().map(|chunk| chunk.samples.len()).sum());
     samples / SOURCE_CHANNELS
 }
 
@@ -135,11 +135,10 @@ fn a_frame_longer_than_any_plays_is_refused_before_it_is_resampled() {
 /// than it decodes ahead, none once more is, until as much has played.
 #[test]
 fn room_for_sound_is_known_without_the_queues_lock() {
-    use crate::tests::read_while_held;
     let (decoder, source) = decoder();
     source.playing.store(true, Ordering::Relaxed);
-    let room = || read_while_held(&source.queue, || decoder.has_room());
-    let until = || read_while_held(&source.queue, || decoder.until_room()).unwrap();
+    let room = || source.read_while_held(|| decoder.has_room());
+    let until = || source.read_while_held(|| decoder.until_room()).unwrap();
     assert!(room());
     assert_eq!(until(), AUDIO_ROOM_WAIT);
     source.push(AudioChunk {
@@ -189,14 +188,15 @@ fn more_is_queued_ahead_while_pauses_are_skipped() {
 
 /// The pauses that `source` has queued, as one where they go on.
 fn pauses(source: &AudioSource) -> Vec<std::ops::Range<f64>> {
-    let queue = source.queue.lock();
     let mut all: Vec<std::ops::Range<f64>> = Vec::new();
-    for pause in queue.chunks.iter().flat_map(|chunk| &chunk.pauses) {
-        match all.last_mut() {
-            Some(last) if last.end == pause.start => last.end = pause.end,
-            _ => all.push(pause.clone()),
+    source.chunks(|chunks| {
+        for pause in chunks.iter().flat_map(|chunk| &chunk.pauses) {
+            match all.last_mut() {
+                Some(last) if last.end == pause.start => last.end = pause.end,
+                _ => all.push(pause.clone()),
+            }
         }
-    }
+    });
     all
 }
 
@@ -290,7 +290,7 @@ fn files_of_one_sound_resampled_run_into_each_other_as_one() {
     };
     let (mut first, first_shared, first_source) = file();
     let (mut next, next_shared, next_source) = file();
-    *first_source.then.lock() = Some(Arc::clone(&next_source));
+    mixer.run_into(&first_source, Some(Arc::clone(&next_source)));
     first_source.playing.store(true, Ordering::Relaxed);
     // Split partway through a frame.
     let split = 9 * 1152 + 632;

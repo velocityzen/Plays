@@ -77,7 +77,8 @@ fn a_sender_pairs_loads_plays_pauses_seeks_and_stops() {
     assert_eq!(fake.receiver().paired().len(), 1);
     assert_eq!(paired.accessory, fake.receiver().id());
 
-    let (sender, mut heard) = Sender::connect(&fake.addresses(), &paired, "Den", "1.4.0").unwrap();
+    let (mut sender, mut heard) =
+        Sender::connect(&fake.addresses(), &paired, "Den", "1.4.0").unwrap();
     assert_eq!(
         fake.wait_until(|played| played.connected == 1).senders,
         ["Den"]
@@ -159,7 +160,8 @@ fn a_sender_hears_how_its_cast_ended_there() {
         Event::Replaced,
         Event::Failed("it can't play this".into()),
     ] {
-        let (sender, mut heard) = Sender::connect(&fake.addresses(), &paired, "Den", "1").unwrap();
+        let (mut sender, mut heard) =
+            Sender::connect(&fake.addresses(), &paired, "Den", "1").unwrap();
         fake.wait_until(|played| played.connected == 1);
         fake.tell(&event);
         assert_eq!(events::wait(&mut heard).as_ref(), Some(&event));
@@ -216,7 +218,7 @@ fn a_status_of_numbers_json_hasnt_is_told_as_one_it_has() {
             speed,
         });
     });
-    let (sender, _) = Sender::connect(&[address], &paired, "Den", "1").unwrap();
+    let (mut sender, _) = Sender::connect(&[address], &paired, "Den", "1").unwrap();
     for (position, _, speed) in told {
         let expected = Status {
             state: State::Playing,
@@ -241,7 +243,7 @@ fn what_the_app_tells_after_it_answers_comes_after_the_answer() {
         tells.tell(&told);
     });
     for _ in 0..20 {
-        let (sender, mut heard) = Sender::connect(&[address], &paired, "Den", "1").unwrap();
+        let (mut sender, mut heard) = Sender::connect(&[address], &paired, "Den", "1").unwrap();
         sender
             .load(&Load::new("http://127.0.0.1:7000/film.mkv"))
             .unwrap();
@@ -272,7 +274,7 @@ fn a_sender_that_doesnt_read_is_let_go_of_and_not_waited_for() {
     assert!(!connection.tells.tell(&Event::Ended));
 
     // Another connects as before.
-    let (sender, _heard) = {
+    let (mut sender, _heard) = {
         app(heard, |asked, _| asked.done());
         Sender::connect(&[address], &paired, "Den", "1").unwrap()
     };
@@ -284,8 +286,7 @@ fn a_sender_that_doesnt_read_is_let_go_of_and_not_waited_for() {
 /// refused, isn't written: the sender hears one answer to each request.
 #[test]
 fn an_answer_given_too_late_is_not_written() {
-    let (receiver, address, heard) = receiving();
-    receiver.answer_within(Duration::ZERO);
+    let (_receiver, address, heard) = receiving_within(Duration::ZERO);
     let paired = paired_at(address, &heard);
     let (asked_of, asked) = mpsc::channel();
     let (answer_now, answering) = mpsc::channel::<()>();
@@ -352,8 +353,7 @@ fn an_answer_given_too_late_doesnt_wait_for_a_sender_that_doesnt_read() {
 /// the refusal.
 #[test]
 fn a_request_answered_as_its_time_runs_out_has_one_answer() {
-    let (receiver, address, heard) = receiving();
-    receiver.answer_within(Duration::ZERO);
+    let (_receiver, address, heard) = receiving_within(Duration::ZERO);
     let paired = paired_at(address, &heard);
     app(heard, |asked, _| asked.done());
     let mut raw = Raw::connect(address, &paired);
@@ -778,7 +778,7 @@ fn garbage_ends_the_connection_and_the_listener_goes_on() {
     assert_eq!(stream.read(&mut [0; 16]).unwrap_or(0), 0);
 
     fake.wait_until(|played| played.connected == 0);
-    let (sender, _heard) = Sender::connect(&[address], &paired, "Den", "1").unwrap();
+    let (mut sender, _heard) = Sender::connect(&[address], &paired, "Den", "1").unwrap();
     sender.status().unwrap();
     assert!(fake.played().commands.is_empty());
 }
@@ -834,7 +834,7 @@ fn a_request_the_app_lets_go_of_is_refused() {
     let pin = app.join().unwrap().unwrap();
     let paired = pairing.finish(&pin).unwrap();
     // The app's thread took the PIN and went; one that lets go of each.
-    let (sender, _) = Sender::connect(&[address], &paired, "Den", "1").unwrap();
+    let (mut sender, _) = Sender::connect(&[address], &paired, "Den", "1").unwrap();
     let Err(Error::Refused(why)) = sender.play() else {
         panic!("answered");
     };
@@ -856,8 +856,15 @@ pub(super) fn heard(mut incoming: Heard<Incoming>) -> mpsc::Receiver<Incoming> {
 
 /// A receiver no sender paired with yet, where it is, and what it hears.
 pub(super) fn receiving() -> (Receiver, SocketAddr, mpsc::Receiver<Incoming>) {
+    receiving_within(ANSWER)
+}
+
+/// As `receiving`, the app given `limit` to answer each request.
+fn receiving_within(limit: Duration) -> (Receiver, SocketAddr, mpsc::Receiver<Incoming>) {
     let identity = crate::identity([5; 32]);
-    let (receiver, incoming) = Receiver::start(identity, Vec::new(), localhost()).unwrap();
+    let clock = Clock::system();
+    let (receiver, incoming) =
+        Receiver::start_timed(identity, Vec::new(), localhost(), limit, clock).unwrap();
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, receiver.port()));
     (receiver, address, heard(incoming))
 }
@@ -969,7 +976,7 @@ fn a_speed_past_what_plays_plays_at_is_heard_as_the_nearest() {
             speed,
         });
     });
-    let (sender, _) = Sender::connect(&[address], &paired, "Den", "1").unwrap();
+    let (mut sender, _) = Sender::connect(&[address], &paired, "Den", "1").unwrap();
     for (speed, heard) in told {
         assert_eq!(sender.status().unwrap().speed, heard, "{speed}");
     }

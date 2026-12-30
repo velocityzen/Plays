@@ -221,7 +221,7 @@ impl Keeping {
     #[rule]
     fn expire(&mut self, tc: TestCase) {
         if self.kept.is_empty() {
-            self.pool.expire(Instant::now() + TTL);
+            drop(self.pool.state.lock().expired(Instant::now() + TTL));
             return;
         }
         let count = tc.draw(gs::integers::<usize>().max_value(self.kept.len()));
@@ -234,7 +234,7 @@ impl Keeping {
         if (self.kept.get(count)).is_some_and(|next| next.from + TTL <= now) {
             return;
         }
-        self.pool.expire(now);
+        drop(self.pool.state.lock().expired(now));
         self.stats.expired += count as u64;
         self.close_oldest(count, true);
     }

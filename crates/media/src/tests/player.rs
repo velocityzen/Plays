@@ -2135,11 +2135,12 @@ fn queued_whole(name: &str, mixer: &Arc<Mixer>, time: &Time) -> Player {
 
 /// All `player` has queued to be heard, as the mixer adds it in.
 fn queued_sound(player: &Player) -> Vec<f32> {
-    let queue = player.shared.audio().unwrap().queue.lock();
-    let chunks = queue.chunks.iter();
-    chunks
-        .flat_map(|chunk| chunk.samples[chunk.pos * 2..].to_vec())
-        .collect()
+    let audio = player.shared.audio().unwrap();
+    audio.chunks(|chunks| {
+        (chunks.iter())
+            .flat_map(|chunk| chunk.samples[chunk.pos * 2..].to_vec())
+            .collect()
+    })
 }
 
 /// A time that stands still till the test steps it.
@@ -2257,9 +2258,10 @@ fn heard_to_its_end(player: &mut Player, mixer: &Mixer) -> usize {
 
 /// Where the sound `player` has queued ends.
 fn sound_until(player: &Player) -> Option<f64> {
-    let queue = player.shared.audio()?.queue.lock();
-    let chunk = queue.chunks.back()?;
-    Some(chunk.pts + chunk.samples.len() as f64 / 2.0 / f64::from(chunk.rate))
+    player.shared.audio()?.chunks(|chunks| {
+        let chunk = chunks.back()?;
+        Some(chunk.pts + chunk.samples.len() as f64 / 2.0 / f64::from(chunk.rate))
+    })
 }
 
 /// A decoder that has queued as much as it may sleeps while its player

@@ -6,7 +6,7 @@
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 use gpui::RenderImage;
@@ -54,6 +54,18 @@ pub struct VideoFrame {
 struct VideoQueue {
     frames: VecDeque<VideoFrame>,
     serial: u64,
+    /// Where a skip landed (serial, time) when that isn't where it was
+    /// asked to, for the clock.
+    landed: Option<(u64, f64)>,
+}
+
+/// What is known once the media is open.
+struct Known {
+    /// Shared rather than copied, as the UI reads it every frame; changed
+    /// (rarely) by copying it.
+    info: Arc<MediaInfo>,
+    /// Where the stream asks to start, till the player goes there.
+    partway: Option<Partway>,
 }
 
 /// How long a paused player's decoder has had nothing to do before it
@@ -163,19 +175,111 @@ pub(super) struct Found {
     pub coded: Arc<[u8]>,
 }
 
-/// Where the picture is that was sent to show as the cover of a file with
-/// none of its own (`cover_file::show_sent`).
+impl Found {
+    /// As it shows, for a speaker too. That may take a while, so no lock is
+    /// held for it.
+    fn shown(self) -> Shown {
+        Shown {
+            for_speakers: for_speakers(&self.image, self.coded),
+            image: self.image,
+        }
+    }
+}
+
+/// A cover that shows, and the file of it for a speaker, where one could be
+/// made.
+struct Shown {
+    image: Arc<RenderImage>,
+    for_speakers: Option<Arc<[u8]>>,
+}
+
+/// What is known of a file's cover: its own, or the one sent for where it
+/// has none (`cover_file::show_sent`).
+enum Cover {
+    /// Its file is still looked through; and where the one sent is.
+    Looking(Sent),
+    /// Its file has none, and the one sent is on its way: that shows once
+    /// it's here.
+    Waiting,
+    /// There is none, or it was taken.
+    None,
+    Shown(Shown),
+}
+
+/// Where the cover sent is while its file is looked through.
 #[derive(Default)]
 enum Sent {
-    /// None was sent, or it's no longer of use.
+    /// None was sent, or it can't be had.
     #[default]
     None,
-    /// On its way, its file still looked through.
     Coming,
-    /// On its way, and to show once it's here: its file has none.
-    WaitedFor,
-    /// Here before its file was looked through.
-    Came(Found),
+    Came(Shown),
+}
+
+impl Default for Cover {
+    fn default() -> Self {
+        Self::Looking(Sent::None)
+    }
+}
+
+impl Cover {
+    /// Its file is looked through, and has the cover `own`, if any: that
+    /// shows, unless one does already; else the one sent, once it's here.
+    fn found(self, own: Option<Shown>) -> Self {
+        match (self, own) {
+            (Self::Shown(shown), _) | (_, Some(shown)) => Self::Shown(shown),
+            (Self::Looking(Sent::Came(sent)), None) => Self::Shown(sent),
+            (Self::Looking(Sent::Coming) | Self::Waiting, None) => Self::Waiting,
+            (Self::Looking(Sent::None) | Self::None, None) => Self::None,
+        }
+    }
+
+    /// One is sent for where it has none: whether that shows isn't known
+    /// before it's here.
+    fn sent(self) -> Self {
+        match self {
+            Self::Looking(_) => Self::Looking(Sent::Coming),
+            Self::Waiting | Self::None => Self::Waiting,
+            Self::Shown(shown) => Self::Shown(shown),
+        }
+    }
+
+    /// The one sent is here, or can't be had: it shows if it's waited for,
+    /// else is kept till its file is looked through.
+    fn came(self, sent: Option<Shown>) -> Self {
+        match self {
+            Self::Looking(Sent::Coming) => Self::Looking(sent.map_or(Sent::None, Sent::Came)),
+            Self::Waiting => sent.map_or(Self::None, Self::Shown),
+            other => other,
+        }
+    }
+
+    /// Whether what shows, if anything, is there: no other is to come.
+    fn is_known(&self) -> bool {
+        matches!(self, Self::None | Self::Shown(_))
+    }
+
+    /// The one that shows.
+    fn shown(&self) -> Option<&Shown> {
+        match self {
+            Self::Shown(shown) => Some(shown),
+            Self::Looking(_) | Self::Waiting | Self::None => None,
+        }
+    }
+
+    /// The one that shows, taken: none is left.
+    fn take(&mut self) -> Option<Shown> {
+        match std::mem::take(self) {
+            Self::Shown(shown) => {
+                *self = Self::None;
+                Some(shown)
+            }
+            other => {
+                *self = other;
+                None
+            }
+        }
+    }
 }
 
 /// The most of a cover a speaker is sent as its file holds it, in bytes:
@@ -224,21 +328,14 @@ pub struct Shared {
     /// The seek generation the UI wants; frames and samples from older
     /// generations are ignored.
     serial: Arc<AtomicU64>,
-    /// Shared rather than copied, as the UI reads it every frame; changed
-    /// (rarely) by copying it.
-    info: Mutex<Option<Arc<MediaInfo>>>,
-    error: Mutex<Option<String>>,
+    /// What its file holds, once it's open.
+    known: Mutex<Option<Known>>,
+    /// Why it can't play, as the thread that failed first said.
+    error: OnceLock<String>,
     video: Mutex<VideoQueue>,
     audio: Option<Arc<AudioSource>>,
-    /// Embedded cover art (for example in an MP3 or M4A).
-    cover: Mutex<Option<Arc<RenderImage>>>,
-    /// That cover, for a speaker to show (`speaker_cover`).
-    speaker_cover: Mutex<Option<Arc<[u8]>>>,
-    /// The one sent for where it has none, locked while what its cover is
-    /// gets known.
-    sent_cover: Mutex<Sent>,
-    /// It has looked for its cover art, found or not.
-    cover_known: AtomicBool,
+    /// Its cover art, of its tags or a file beside it, or sent.
+    cover: Mutex<Cover>,
     /// Subtitle cues decoded ahead of the playhead.
     subtitles: Mutex<CueQueue>,
     /// Set to the current serial once every frame and sample for it has been queued.
@@ -258,17 +355,12 @@ pub struct Shared {
     seek_waits: AtomicBool,
     /// The decode thread waits for the picture's next packet to be read.
     picture_waits: AtomicBool,
-    /// Where a skip landed (serial, time) when that isn't where it was
-    /// asked to, for the clock.
-    landed: Mutex<Option<(u64, f64)>>,
-    /// Where the stream asks to start, till the player goes there.
-    partway: Mutex<Option<Partway>>,
     /// Rung for the decode thread: by the player when it sends a command
     /// or takes a frame, by the demux thread when it reads, and by a
     /// stepped time as it steps.
     wake: Arc<Doorbell>,
     /// How many tracks of each kind (`pick_slot`) have been picked, the
-    /// last pick's number: changed and read with `info` locked.
+    /// last pick's number: changed and read with `known` locked.
     picks: [AtomicU64; 3],
     /// The index the next track found or added takes: after the file's
     /// streams and the subtitle files beside it, once it's open.
@@ -287,8 +379,9 @@ pub struct Shared {
     /// Where the media starts on its streams' timeline (`f64` bits), NaN
     /// till that's known: what's taken off every frame's time.
     start_offset: AtomicU64,
-    /// The screen refreshes its frames were drawn for lately.
-    refreshes: Mutex<Refreshes>,
+    /// How long a refresh of the screen its frames are drawn for lasts, in
+    /// seconds (`f64` bits), NaN till that's known.
+    refresh_length: AtomicU64,
     /// What it nudges its app's windows by as what the file holds changes.
     nudge: Nudge,
 }
@@ -312,29 +405,6 @@ impl Idle {
             Self::Busy | Self::LetGo => None,
         }
     }
-}
-
-/// How many of the refreshes its frames were drawn for lately it knows the
-/// length of.
-#[cfg(any(target_os = "macos", test, feature = "testing"))]
-const REFRESHES_KEPT: usize = 15;
-
-/// How long a refresh may last, in seconds: one between two that's longer,
-/// or shorter, is a gap in its frames being drawn, or two of a screen's.
-#[cfg(any(target_os = "macos", test, feature = "testing"))]
-const REFRESH_LENGTHS: std::ops::RangeInclusive<f64> = 0.002..=0.05;
-
-/// The screen refreshes a player's frames were drawn for lately: when the
-/// last showed, and how long each of those before it lasted.
-#[derive(Default)]
-struct Refreshes {
-    #[cfg(any(target_os = "macos", test, feature = "testing"))]
-    last: Option<Instant>,
-    #[cfg(any(target_os = "macos", test, feature = "testing"))]
-    lasted: VecDeque<f64>,
-    /// The middle of those, worked out as they change: each frame decoded
-    /// reads it.
-    middle: Option<f64>,
 }
 
 impl frame_cache::Bell for Shared {
@@ -384,14 +454,11 @@ impl Shared {
         Self {
             clock,
             serial,
-            info: Mutex::new(None),
-            error: Mutex::new(None),
+            known: Mutex::new(None),
+            error: OnceLock::new(),
             video: Mutex::new(VideoQueue::default()),
             audio,
-            cover: Mutex::new(None),
-            speaker_cover: Mutex::new(None),
-            sent_cover: Mutex::default(),
-            cover_known: AtomicBool::new(false),
+            cover: Mutex::default(),
             subtitles: Mutex::new(CueQueue::default()),
             eof_serial: AtomicU64::new(0),
             video_ended: AtomicU64::new(0),
@@ -400,8 +467,6 @@ impl Shared {
             stop: AtomicBool::new(false),
             seek_waits: AtomicBool::new(false),
             picture_waits: AtomicBool::new(false),
-            landed: Mutex::new(None),
-            partway: Mutex::new(None),
             wake,
             picks: Default::default(),
             next_track: AtomicUsize::new(0),
@@ -409,7 +474,7 @@ impl Shared {
             subtitles_chosen: AtomicBool::new(false),
             place,
             start_offset: AtomicU64::new(f64::NAN.to_bits()),
-            refreshes: Mutex::default(),
+            refresh_length: AtomicU64::new(f64::NAN.to_bits()),
             rest: Mutex::new(Rest {
                 stage: Stage::default(),
                 awake: false,
@@ -426,42 +491,18 @@ impl Shared {
         Self { nudge, ..self }
     }
 
-    /// Records that a screen refresh, for which a frame of this player is
-    /// drawn, shows at `at`.
-    ///
-    /// [`refresh_length`](Self::refresh_length) uses these times. Only macOS
+    /// Records how long a refresh of the screen lasts, in seconds. Only macOS
     /// draws by refresh.
-    #[cfg(any(target_os = "macos", test, feature = "testing"))]
-    pub fn note_refresh(&self, at: Instant) {
-        let mut refreshes = self.refreshes.lock();
-        if let Some(last) = refreshes.last
-            && let Some(lasted) = at.checked_duration_since(last)
-            && REFRESH_LENGTHS.contains(&lasted.as_secs_f64())
-        {
-            refreshes.lasted.push_back(lasted.as_secs_f64());
-            if refreshes.lasted.len() > REFRESHES_KEPT {
-                refreshes.lasted.pop_front();
-            }
-            let mut sorted = [0.0; REFRESHES_KEPT];
-            let sorted = &mut sorted[..refreshes.lasted.len()];
-            for (to, &from) in sorted.iter_mut().zip(&refreshes.lasted) {
-                *to = from;
-            }
-            sorted.sort_by(f64::total_cmp);
-            refreshes.middle = sorted.get(sorted.len() / 2).copied();
-            self.hooks().refresh_worked_out();
-        }
-        if refreshes.last.is_none_or(|last| at > last) {
-            refreshes.last = Some(at);
-        }
+    #[cfg(any(target_os = "macos", test))]
+    pub(crate) fn set_refresh_length(&self, seconds: f64) {
+        self.refresh_length
+            .store(seconds.to_bits(), Ordering::Relaxed);
     }
 
-    /// Returns how long a refresh of the screen lasts, in seconds.
-    ///
-    /// This is the median of the latest refreshes. Returns `None` until it is
-    /// known.
+    /// Returns how long a refresh of the screen lasts, in seconds, or `None`
+    /// until it is known.
     pub fn refresh_length(&self) -> Option<f64> {
-        self.refreshes.lock().middle
+        Some(f64::from_bits(self.refresh_length.load(Ordering::Relaxed))).filter(|t| !t.is_nan())
     }
 
     /// Returns `true` if the decode thread closed its video decoder during a
@@ -630,13 +671,19 @@ impl Shared {
 
     /// Returns what is known about the media, or `None` until it is open.
     pub fn info(&self) -> Option<Arc<MediaInfo>> {
-        self.info.lock().clone()
+        let known = self.known.lock();
+        known.as_ref().map(|known| known.info.clone())
     }
 
-    pub(super) fn set_info(&self, info: MediaInfo) {
-        let mut known = self.info.lock();
+    /// The media is open: say what it holds, and where the stream asks to
+    /// start, if that's not at its beginning.
+    pub(super) fn opened(&self, info: MediaInfo, partway: Option<Partway>) {
+        let mut known = self.known.lock();
         self.tell_loudness(&info);
-        *known = Some(Arc::new(info));
+        *known = Some(Known {
+            info: Arc::new(info),
+            partway,
+        });
         drop(known);
         self.nudge.nudge();
     }
@@ -644,8 +691,8 @@ impl Shared {
     /// Change what the file holds (`change_info`); nothing until it is
     /// known.
     pub(super) fn update_info(&self, change: impl FnOnce(&mut MediaInfo)) {
-        if let Some(info) = self.info.lock().as_mut() {
-            self.change_info(info, change);
+        if let Some(known) = self.known.lock().as_mut() {
+            self.change_info(&mut known.info, change);
         }
     }
 
@@ -695,14 +742,16 @@ impl Shared {
     ///
     /// Returns `false` and does nothing if the media is not open yet.
     pub fn add_tracks(&self, tracks: &mut [Track]) -> bool {
-        let mut info = self.info.lock();
-        let Some(info) = info.as_mut() else {
+        let mut known = self.known.lock();
+        let Some(known) = known.as_mut() else {
             return false;
         };
         for track in tracks.iter_mut() {
             track.index = self.number_track();
         }
-        self.change_info(info, |info| info.tracks.extend(tracks.iter().cloned()));
+        self.change_info(&mut known.info, |info| {
+            info.tracks.extend(tracks.iter().cloned());
+        });
         true
     }
 
@@ -715,12 +764,12 @@ impl Shared {
     /// exception. Until [`subtitles_settled`](Self::subtitles_settled) returns
     /// `true`, each choice of subtitles counts as a new selection.
     pub fn select_track(&self, kind: TrackKind, index: Option<usize>) -> Option<u64> {
-        let mut info = self.info.lock();
-        let subtitles = kind == TrackKind::Subtitle && info.is_some();
+        let mut known = self.known.lock();
+        let subtitles = kind == TrackKind::Subtitle && known.is_some();
         if subtitles {
             self.subtitles_chosen.store(true, Ordering::Relaxed);
         }
-        let info = info.as_mut()?;
+        let info = &mut known.as_mut()?.info;
         if info.selected(kind) != index {
             self.change_info(info, |info| info.select(kind, index));
         } else if !subtitles || self.subtitles_settled() {
@@ -747,7 +796,7 @@ impl Shared {
     /// Whether subtitles, or how they show, have been picked since it
     /// opened, the ones showing among them.
     pub(super) fn subtitles_picked(&self) -> bool {
-        let _info = self.info.lock();
+        let _known = self.known.lock();
         self.subtitles_chosen.load(Ordering::Relaxed)
             || self.picks[pick_slot(TrackKind::Subtitle)].load(Ordering::Relaxed) != 0
     }
@@ -759,9 +808,9 @@ impl Shared {
     /// [`Command::Forced`](super::Command::Forced). Returns `None` if nothing
     /// changes or no subtitles play.
     pub fn select_forced(&self, alone: bool) -> Option<u64> {
-        let mut info = self.info.lock();
-        let info = info
-            .as_mut()
+        let mut known = self.known.lock();
+        let info = (known.as_mut())
+            .map(|known| &mut known.info)
             .filter(|info| info.subtitle_track.is_some() && info.forced_subtitles != alone)?;
         self.change_info(info, |info| info.forced_subtitles = alone);
         let slot = pick_slot(TrackKind::Subtitle);
@@ -783,12 +832,12 @@ impl Shared {
     /// shows till then. Said of an earlier pick, it would hide the later,
     /// and a pick of what it said would then go unsent.
     pub(super) fn played(&self, kind: TrackKind, index: Option<usize>, pick: u64) {
-        let mut info = self.info.lock();
+        let mut known = self.known.lock();
         if self.picks[pick_slot(kind)].load(Ordering::Relaxed) != pick {
             return;
         }
-        if let Some(info) = info.as_mut() {
-            self.change_info(info, |info| info.select(kind, index));
+        if let Some(known) = known.as_mut() {
+            self.change_info(&mut known.info, |info| info.select(kind, index));
         }
     }
 
@@ -796,12 +845,12 @@ impl Shared {
     /// as the decode thread finds once it has done pick number `pick`, as
     /// `played` says a track.
     pub(super) fn played_subtitles(&self, index: Option<usize>, alone: bool, pick: u64) {
-        let mut info = self.info.lock();
+        let mut known = self.known.lock();
         if self.picks[pick_slot(TrackKind::Subtitle)].load(Ordering::Relaxed) != pick {
             return;
         }
-        if let Some(info) = info.as_mut() {
-            self.change_info(info, |info| {
+        if let Some(known) = known.as_mut() {
+            self.change_info(&mut known.info, |info| {
                 info.subtitle_track = index;
                 info.forced_subtitles = alone && index.is_some();
             });
@@ -811,17 +860,17 @@ impl Shared {
     /// Returns the reason that the media cannot play, after a decoder thread
     /// failed.
     pub fn error(&self) -> Option<String> {
-        self.error.lock().clone()
+        self.error.get().cloned()
     }
 
     /// Returns `true` if a decoder thread failed.
     pub fn has_failed(&self) -> bool {
-        self.error.lock().is_some()
+        self.error.get().is_some()
     }
 
     /// Say why it can't play, unless a thread that failed first has.
     pub(crate) fn fail(&self, why: String) {
-        self.error.lock().get_or_insert(why);
+        let _ = self.error.set(why);
     }
 
     /// Start the frame and sound queues again for the seek `serial`: what
@@ -932,84 +981,58 @@ impl Shared {
 
     /// Returns the cover art, if there is one.
     pub fn cover(&self) -> Option<Arc<RenderImage>> {
-        self.cover.lock().clone()
+        let cover = self.cover.lock();
+        cover.shown().map(|shown| shown.image.clone())
     }
 
     /// Returns `true` if the search for cover art is finished. Until then, a
     /// cover can still appear. The search starts after [`info`](Self::info) is
     /// known, so the information is always there when this is `true`.
     pub fn cover_known(&self) -> bool {
-        self.cover_known.load(Ordering::Acquire)
+        self.cover.lock().is_known()
     }
 
     /// Returns the cover art as a small JPEG or PNG file, for a speaker or a
     /// cast device.
     pub fn speaker_cover(&self) -> Option<Arc<[u8]>> {
-        self.speaker_cover.lock().clone()
+        self.cover.lock().shown()?.for_speakers.clone()
     }
 
     /// Done looking for its cover art: show `cover`, the one found, if
     /// any, unless some shows already; else the one sent for it, once
     /// that's here.
     pub(super) fn found_cover(&self, cover: Option<Found>) {
-        let mut sent = self.sent_cover.lock();
-        let cover = match (cover, std::mem::take(&mut *sent)) {
-            (Some(own), _) => Some(own),
-            (None, Sent::None) => None,
-            (None, Sent::Coming | Sent::WaitedFor) => {
-                *sent = Sent::WaitedFor;
-                return;
-            }
-            (None, Sent::Came(cover)) => Some(cover),
-        };
-        self.know_cover(cover);
+        let own = cover.filter(|_| self.cover().is_none()).map(Found::shown);
+        self.turn_cover(|cover| cover.found(own));
     }
 
     /// One is sent for where it has no cover art: whether that shows isn't
     /// known before it's here.
     pub(super) fn expect_sent_cover(&self) {
-        let mut sent = self.sent_cover.lock();
-        *sent = if !self.cover_known() {
-            Sent::Coming
-        } else if self.cover.lock().is_none() {
-            self.cover_known.store(false, Ordering::Release);
-            Sent::WaitedFor
-        } else {
-            Sent::None
-        };
+        self.turn_cover(Cover::sent);
     }
 
     /// The one sent is here, or can't be had: it shows if it's waited for,
     /// else is kept till its file has been looked through.
     pub(super) fn sent_cover_came(&self, cover: Option<Found>) {
-        let mut sent = self.sent_cover.lock();
-        match std::mem::take(&mut *sent) {
-            Sent::Coming => *sent = cover.map_or(Sent::None, Sent::Came),
-            Sent::WaitedFor => self.know_cover(cover),
-            Sent::None | Sent::Came(_) => {}
-        }
+        let sent = cover.filter(|_| self.cover().is_none()).map(Found::shown);
+        self.turn_cover(|cover| cover.came(sent));
     }
 
-    /// Show `cover`, if any, unless some shows already, and know there's no
-    /// other to come.
-    fn know_cover(&self, cover: Option<Found>) {
-        if let Some(found) = cover
-            && self.cover.lock().is_none()
-        {
-            let speaker_cover = for_speakers(&found.image, found.coded);
-            let mut shown = self.cover.lock();
-            if shown.is_none() {
-                *shown = Some(found.image);
-                *self.speaker_cover.lock() = speaker_cover;
-            }
+    /// Have what's known of its cover be what `turn` makes of it.
+    fn turn_cover(&self, turn: impl FnOnce(Cover) -> Cover) {
+        let mut cover = self.cover.lock();
+        *cover = turn(std::mem::take(&mut *cover));
+        let known = cover.is_known();
+        drop(cover);
+        if known {
+            changed();
         }
-        self.cover_known.store(true, Ordering::Release);
-        changed();
     }
 
     /// Removes the cover art and returns it, so that the caller can free it.
     pub fn take_cover(&self) -> Option<Arc<RenderImage>> {
-        self.cover.lock().take()
+        self.cover.lock().take().map(|shown| shown.image)
     }
 
     /// Locks and returns the subtitle cues around the playhead.
@@ -1120,7 +1143,7 @@ impl Shared {
     /// The position is returned only once. The player moves its clock to it.
     pub fn take_landed(&self) -> Option<f64> {
         let serial = self.serial();
-        let landed = self.landed.lock().take();
+        let landed = self.video.lock().landed.take();
         landed
             .filter(|(landed, _)| *landed == serial)
             .map(|(_, time)| time)
@@ -1129,23 +1152,19 @@ impl Shared {
     /// Say the seek `serial`, a skip, landed at `time` rather than where it
     /// was asked to.
     pub(super) fn set_landed(&self, serial: u64, time: f64) {
-        *self.landed.lock() = Some((serial, time));
+        self.video.lock().landed = Some((serial, time));
     }
 
-    /// Say where the stream asks to start, before what it holds is known.
-    pub(super) fn set_partway(&self, partway: Option<Partway>) {
-        *self.partway.lock() = partway;
-    }
-
-    /// Returns `true` if the stream asks to start at another position than its
-    /// beginning, and the player did not go there yet.
-    pub fn starts_partway(&self) -> bool {
-        self.partway.lock().is_some()
+    /// Returns `true` if the media is open, and the player is where the stream
+    /// asks to start.
+    pub fn is_known(&self) -> bool {
+        let known = self.known.lock();
+        known.as_ref().is_some_and(|known| known.partway.is_none())
     }
 
     /// Where the stream asks to start, for the player to go there: once.
     pub(crate) fn take_partway(&self) -> Option<Partway> {
-        self.partway.lock().take()
+        self.known.lock().as_mut()?.partway.take()
     }
 
     /// Wakes the decode thread.

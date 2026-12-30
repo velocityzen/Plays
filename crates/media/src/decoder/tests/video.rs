@@ -780,8 +780,7 @@ fn queued_by(
     let shared = Arc::new(Shared::on(None, 1.0, Time::stepped(start)));
     shared.set_info(MediaInfo::default());
     if let Some(refresh) = refresh {
-        shared.note_refresh(start);
-        shared.note_refresh(start + Duration::from_secs_f64(refresh));
+        shared.set_refresh_length(refresh);
     }
     shared.clock().set(at);
     shared.clock().set_rate(speed);

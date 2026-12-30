@@ -104,7 +104,7 @@ impl AudioDecoder {
     /// How much of its sound is kept queued, in seconds: as much as plays for
     /// as long at its speed, faster or not, and in its pauses.
     fn ahead(&self) -> f64 {
-        let fastest = if self.source.effects().skip_silence {
+        let fastest = if self.source.skips_silence() {
             MAX_SPEED
         } else {
             self.speed().max(1.0)

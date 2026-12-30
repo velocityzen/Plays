@@ -79,6 +79,19 @@ impl MixerHooks for MixerHooked {
 }
 
 impl AudioSource {
+    /// What `see` makes of the chunks queued, as the mixer adds them in.
+    #[cfg(test)]
+    pub(crate) fn chunks<T>(&self, see: impl FnOnce(&VecDeque<AudioChunk>) -> T) -> T {
+        see(&self.queue.lock().chunks)
+    }
+
+    /// What `read` gives, read while another thread holds the queue's lock,
+    /// which the mixer waits on: it mustn't wait on it.
+    #[cfg(test)]
+    pub(crate) fn read_while_held<T>(&self, read: impl FnOnce() -> T) -> T {
+        crate::tests::read_while_held(&self.queue, read)
+    }
+
     /// Until `seconds` of sound are queued for the seek its player wants
     /// to hear, or all there is: for a test, which mixes no sooner.
     pub fn wait_queued(&self, seconds: f64) {

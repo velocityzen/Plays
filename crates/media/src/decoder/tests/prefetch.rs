@@ -187,6 +187,38 @@ fn let_go_of_it_stops_and_lets_go_of_the_cache() {
 }
 
 #[test]
+fn let_go_of_with_nothing_to_do_its_thread_ends() {
+    let (prefetch, cache) = prefetching("clip-one-key.mp4", usize::MAX);
+    settled(&prefetch);
+    drop(prefetch);
+    until(|| Arc::strong_count(&cache) == 1);
+}
+
+/// What it's told while it decodes, it takes in before the next packet: of
+/// all that, only the last is filled.
+#[test]
+fn told_more_than_once_while_it_decodes_it_fills_around_the_last() {
+    let (prefetch, cache) = prefetching("clip-one-key.mp4", usize::MAX);
+    let held = prefetch.hold();
+    prefetch.want(Some(around(5.5, 6.0)));
+    held.wait_reached(1);
+    for time in [4.5, 3.5] {
+        let taker = 7;
+        prefetch.want(Some(Around {
+            taker,
+            ..around(time, 6.0)
+        }));
+    }
+    prefetch.want(Some(around(0.5, 0.7)));
+    assert!(!prefetch.is_idle());
+    held.open();
+    settled(&prefetch);
+    assert_eq!(prefetch.wanted(), Some(around(0.5, 0.7)));
+    assert_eq!(prefetch.decoded_around(), Some(around(0.5, 0.7)));
+    assert_eq!(cache.gaps(made(), 0.0, 0.7), []);
+}
+
+#[test]
 fn a_plan_fills_the_gap_nearest_within_a_second_then_five_then_walks() {
     let cache = FrameCache::new(usize::MAX);
     cache.open(made());

@@ -1,12 +1,13 @@
 use std::cell::RefCell;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::rc::Rc;
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use network::events::Receiver as Heard;
+use network::lock;
 use network::mdns::AdvertError;
 use peers::{Event, Load, Paired, Pick, Sender, State, Subtitles};
 
@@ -546,7 +547,7 @@ fn a_sender_forgotten_is_told_let_go_of_and_pairs_again_with_a_pin(cx: &mut Test
     let pin = pin_shown(&mut cx);
     let paired = meanwhile(&mut cx, move || pairing.finish(&pin)).unwrap();
     let kept = paired.clone();
-    let (sender, events) =
+    let (mut sender, events) =
         meanwhile(&mut cx, move || Sender::connect(&[at], &kept, "Den", "1.0")).unwrap();
     let den = vec![(paired.id.clone(), "Den".to_owned())];
     wait_until(&mut cx, |cx| cx.update(|cx| Receiving::senders(cx)) == den);
@@ -619,14 +620,14 @@ fn what_a_sender_loads_plays_in_a_new_window_in_front_as_it_asks(cx: &mut TestAp
     let (_, mut cx) = app(cx, true);
     let before = windows(&mut cx);
     let (sender, _events) = connected(&mut cx);
-    let sender = std::sync::Arc::new(sender);
+    let sender = Arc::new(Mutex::new(sender));
     let load = Load {
         start: 1.0,
         volume: 0.5,
         ..load_of("clip.mp4")
     };
     let asked = sender.clone();
-    meanwhile(&mut cx, move || asked.load(&load)).unwrap();
+    meanwhile(&mut cx, move || lock(&asked).load(&load)).unwrap();
     let (window, block) = received(&mut cx);
     assert!(!before.contains(&window), "a new window");
     let front = cx.update(|_, cx| cx.active_window().and_then(PlayerWindowHandle::of));
@@ -642,7 +643,7 @@ fn what_a_sender_loads_plays_in_a_new_window_in_front_as_it_asks(cx: &mut TestAp
 
     let status = meanwhile(&mut cx, {
         let sender = sender.clone();
-        move || sender.status()
+        move || lock(&sender).status()
     })
     .unwrap();
     assert_eq!(status.state, State::Paused);
@@ -650,14 +651,14 @@ fn what_a_sender_loads_plays_in_a_new_window_in_front_as_it_asks(cx: &mut TestAp
     assert!(status.duration.is_some_and(|d| d > 1.0), "{status:?}");
 
     let asked = sender.clone();
-    meanwhile(&mut cx, move || asked.play()).unwrap();
+    meanwhile(&mut cx, move || lock(&asked).play()).unwrap();
     assert!(block.read_with(&cx, |block, _| block.is_playing()));
     let asked = sender.clone();
-    meanwhile(&mut cx, move || asked.pause()).unwrap();
+    meanwhile(&mut cx, move || lock(&asked).pause()).unwrap();
     let asked = sender.clone();
-    meanwhile(&mut cx, move || asked.seek(0.5)).unwrap();
+    meanwhile(&mut cx, move || lock(&asked).seek(0.5)).unwrap();
     let asked = sender.clone();
-    meanwhile(&mut cx, move || asked.set_volume(0.25, true)).unwrap();
+    meanwhile(&mut cx, move || lock(&asked).set_volume(0.25, true)).unwrap();
     block.read_with(&cx, |block, _| {
         assert!(!block.is_playing());
         assert!((block.position() - 0.5).abs() < 0.1);
@@ -672,19 +673,19 @@ fn a_sender_makes_nothing_louder_than_the_maximum_volume(cx: &mut TestAppContext
     let (_, mut cx) = app(cx, true);
     cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.max_volume = 0.5));
     let (sender, _events) = connected(&mut cx);
-    let sender = std::sync::Arc::new(sender);
+    let sender = Arc::new(Mutex::new(sender));
     let load = Load {
         volume: 0.9,
         ..load_of("clip.mp4")
     };
     let asked = sender.clone();
-    meanwhile(&mut cx, move || asked.load(&load)).unwrap();
+    meanwhile(&mut cx, move || lock(&asked).load(&load)).unwrap();
     let (_, block) = received(&mut cx);
     let volume = |cx: &VisualTestContext| block.read_with(cx, |block, _| block.player().volume());
     assert_eq!(volume(&cx), 0.5);
     for (asks, plays) in [(0.2, 0.2), (2.0, 0.5)] {
         let asked = sender.clone();
-        meanwhile(&mut cx, move || asked.set_volume(asks, false)).unwrap();
+        meanwhile(&mut cx, move || lock(&asked).set_volume(asks, false)).unwrap();
         assert_eq!(volume(&cx), plays);
     }
 }
@@ -694,7 +695,7 @@ fn a_file_or_a_scheme_plays_doesnt_play_is_refused_and_opens_nothing(cx: &mut Te
     let (_, mut cx) = app(cx, true);
     let before = windows(&mut cx);
     let (sender, _events) = connected(&mut cx);
-    let sender = std::sync::Arc::new(sender);
+    let sender = Arc::new(Mutex::new(sender));
     let here = fixture("clip.mp4").display().to_string();
     for url in [
         format!("file://{here}"),
@@ -708,12 +709,12 @@ fn a_file_or_a_scheme_plays_doesnt_play_is_refused_and_opens_nothing(cx: &mut Te
             ..load_of("clip.mp4")
         };
         let asked = sender.clone();
-        let refused = meanwhile(&mut cx, move || asked.load(&load));
+        let refused = meanwhile(&mut cx, move || lock(&asked).load(&load));
         assert!(refused.is_err(), "{url}");
     }
     // Nothing loaded, nothing's played.
     let asked = sender.clone();
-    assert!(meanwhile(&mut cx, move || asked.play()).is_err());
+    assert!(meanwhile(&mut cx, move || lock(&asked).play()).is_err());
     assert_eq!(windows(&mut cx), before);
 }
 
@@ -726,7 +727,7 @@ fn stop_closes_the_window_and_closing_it_tells_the_sender(cx: &mut TestAppContex
         let paired = paired.clone();
         meanwhile(cx, move || Sender::connect(&[at], &paired, "Den", "1.0")).unwrap()
     };
-    let (sender, events) = connect(&mut cx);
+    let (mut sender, events) = connect(&mut cx);
     let load = load_of("clip.mp4");
     // Kept, so it doesn't go.
     let _sender = meanwhile(&mut cx, move || sender.load(&load).map(|()| sender)).unwrap();
@@ -742,7 +743,7 @@ fn stop_closes_the_window_and_closing_it_tells_the_sender(cx: &mut TestAppContex
     assert_eq!(event, Event::Stopped);
 
     // The cast over, it's cast again, and stopped from there.
-    let (sender, _events) = connect(&mut cx);
+    let (mut sender, _events) = connect(&mut cx);
     let load = load_of("clip.mp4");
     let sender = meanwhile(&mut cx, move || sender.load(&load).map(|()| sender)).unwrap();
     let (window, _) = received(&mut cx);
@@ -754,16 +755,16 @@ fn stop_closes_the_window_and_closing_it_tells_the_sender(cx: &mut TestAppContex
 fn another_load_plays_in_place_in_the_same_block(cx: &mut TestAppContext) {
     let (_, mut cx) = app(cx, true);
     let (sender, _events) = connected(&mut cx);
-    let sender = std::sync::Arc::new(sender);
+    let sender = Arc::new(Mutex::new(sender));
     let load = load_of("clip.mp4");
     let asked = sender.clone();
-    meanwhile(&mut cx, move || asked.load(&load)).unwrap();
+    meanwhile(&mut cx, move || lock(&asked).load(&load)).unwrap();
     let (window, first) = received(&mut cx);
     let open = windows(&mut cx);
     let load = load_of("clip-subs.mkv");
     let next = source_of(&load.url);
     let asked = sender.clone();
-    meanwhile(&mut cx, move || asked.load(&load)).unwrap();
+    meanwhile(&mut cx, move || lock(&asked).load(&load)).unwrap();
     wait_until(&mut cx, |cx| {
         found(cx).is_some_and(|(_, block)| {
             block.read_with(cx, |block, _| block.player().source() == &next)
@@ -789,9 +790,9 @@ fn turned_off_the_sender_goes_and_what_it_cast_pauses_and_stays(cx: &mut TestApp
         autoplay: true,
         ..load_of("clip.mp4")
     };
-    let sender = std::sync::Arc::new(sender);
+    let sender = Arc::new(Mutex::new(sender));
     let asked = sender.clone();
-    meanwhile(&mut cx, move || asked.load(&load)).unwrap();
+    meanwhile(&mut cx, move || lock(&asked).load(&load)).unwrap();
     let (window, block) = received(&mut cx);
     wait_until(&mut cx, |cx| {
         block.read_with(cx, |block, _| block.is_playing())
@@ -848,14 +849,15 @@ fn while_the_keychain_doesnt_give_its_key_it_says_why_and_receives_nothing(
 fn played_to_its_end_the_sender_is_told(cx: &mut TestAppContext) {
     let (_, mut cx) = app(cx, true);
     let (sender, events) = connected(&mut cx);
-    let sender = std::sync::Arc::new(sender);
+    let sender = Arc::new(Mutex::new(sender));
     let load = load_of("clip.mp4");
     let asked = sender.clone();
-    meanwhile(&mut cx, move || asked.load(&load)).unwrap();
+    meanwhile(&mut cx, move || lock(&asked).load(&load)).unwrap();
     let (window, block) = received(&mut cx);
     let end = block.read_with(&cx, |block, _| block.duration()).unwrap();
     let asked = sender.clone();
     meanwhile(&mut cx, move || {
+        let mut asked = lock(&asked);
         asked.seek(end - 0.2)?;
         asked.play()
     })
@@ -867,7 +869,7 @@ fn played_to_its_end_the_sender_is_told(cx: &mut TestAppContext) {
     let (event, events) = next_event(&mut cx, events);
     assert_eq!(event, Event::Ended);
     let asked = sender.clone();
-    let status = meanwhile(&mut cx, move || asked.status()).unwrap();
+    let status = meanwhile(&mut cx, move || lock(&asked).status()).unwrap();
     assert_eq!(status.state, State::Ended);
 
     // Told once: what it tells next is its block closed.
@@ -885,11 +887,11 @@ fn played_to_its_end_the_sender_is_told(cx: &mut TestAppContext) {
 /// What `ask` gets of `sender`, asked on a thread of its own.
 pub(super) fn ask<T: Send + 'static>(
     cx: &mut VisualTestContext,
-    sender: &std::sync::Arc<Sender>,
-    ask: impl FnOnce(&Sender) -> peers::Result<T> + Send + 'static,
+    sender: &Arc<Mutex<Sender>>,
+    ask: impl FnOnce(&mut Sender) -> peers::Result<T> + Send + 'static,
 ) -> peers::Result<T> {
     let sender = sender.clone();
-    meanwhile(cx, move || ask(&sender))
+    meanwhile(cx, move || ask(&mut lock(&sender)))
 }
 
 /// The indices of `block`'s first subtitles, of the sound it plays, and of
@@ -916,7 +918,7 @@ fn changes_tracks_and_subtitles_are_played_as_told(cx: &mut TestAppContext) {
 
     let (_, mut cx) = app(cx, true);
     let (sender, _events) = connected(&mut cx);
-    let sender = std::sync::Arc::new(sender);
+    let sender = Arc::new(Mutex::new(sender));
     let load = load_of("clip-languages.mkv");
     ask(&mut cx, &sender, move |s| s.load(&load)).unwrap();
     let (_, block) = received(&mut cx);
@@ -1021,7 +1023,7 @@ fn a_subtitle_file_beside_the_stream_is_fetched_and_shown(cx: &mut TestAppContex
 
     let (_, mut cx) = app(cx, true);
     let (sender, _events) = connected(&mut cx);
-    let sender = std::sync::Arc::new(sender);
+    let sender = Arc::new(Mutex::new(sender));
     let at = http::serve(fixture("clip.srt").parent().unwrap().to_owned(), None);
     let load = Load {
         subtitles: Some(Subtitles::File {
@@ -1055,7 +1057,7 @@ fn a_subtitle_file_beside_the_stream_is_fetched_and_shown(cx: &mut TestAppContex
 fn a_stream_at_another_scheme_plays_here_from_its_own_url(cx: &mut TestAppContext) {
     let (_, mut cx) = app(cx, true);
     let (sender, _events) = connected(&mut cx);
-    let sender = std::sync::Arc::new(sender);
+    let sender = Arc::new(Mutex::new(sender));
     let at = media::testing::tcp::serve(fixture("clip-chapters.mkv"));
     let url = format!("TCP://{at}");
     let load = Load {
@@ -1072,7 +1074,7 @@ fn a_stream_at_another_scheme_plays_here_from_its_own_url(cx: &mut TestAppContex
 fn a_stream_at_another_scheme_it_cant_reach_is_told_as_failed(cx: &mut TestAppContext) {
     let (_, mut cx) = app(cx, true);
     let (sender, events) = connected(&mut cx);
-    let sender = std::sync::Arc::new(sender);
+    let sender = Arc::new(Mutex::new(sender));
     // A port nothing listens on any more.
     let closed = std::net::TcpListener::bind("127.0.0.1:0")
         .and_then(|listener| listener.local_addr())
@@ -1089,7 +1091,7 @@ fn a_stream_at_another_scheme_it_cant_reach_is_told_as_failed(cx: &mut TestAppCo
 fn a_stream_that_cant_play_is_told_as_failed(cx: &mut TestAppContext) {
     let (_, mut cx) = app(cx, true);
     let (sender, events) = connected(&mut cx);
-    let sender = std::sync::Arc::new(sender);
+    let sender = Arc::new(Mutex::new(sender));
     let load = load_of("missing.mp4");
     ask(&mut cx, &sender, move |s| s.load(&load)).unwrap();
     told_it_failed(&mut cx, &sender, events);
@@ -1099,7 +1101,7 @@ fn a_stream_that_cant_play_is_told_as_failed(cx: &mut TestAppContext) {
 /// before it asks anything: the cast is over, so it drives nothing there.
 pub(super) fn told_it_failed(
     cx: &mut VisualTestContext,
-    sender: &std::sync::Arc<Sender>,
+    sender: &Arc<Mutex<Sender>>,
     events: Heard<Event>,
 ) {
     let mut failed = None;
@@ -1124,7 +1126,7 @@ pub(super) fn told_it_failed(
 fn another_file_played_in_its_block_ends_the_cast(cx: &mut TestAppContext) {
     let (_, mut cx) = app(cx, true);
     let (sender, events) = connected(&mut cx);
-    let sender = std::sync::Arc::new(sender);
+    let sender = Arc::new(Mutex::new(sender));
     let load = load_of("clip.mp4");
     ask(&mut cx, &sender, move |s| s.load(&load)).unwrap();
     let (_, block) = received(&mut cx);

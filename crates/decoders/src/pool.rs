@@ -21,7 +21,7 @@
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{LazyLock, Mutex as StdMutex};
+use std::sync::{Arc, LazyLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -216,6 +216,62 @@ impl State {
         self.stats.peak_open = self.stats.peak_open.max(open);
         self.stats.peak_idle = self.stats.peak_idle.max(self.idle.len());
     }
+
+    /// How long from `now` till the first decoder kept is past its time:
+    /// none while none is kept.
+    fn due_in(&self, now: Instant) -> Option<Duration> {
+        let since = self.idle.iter().map(|idle| idle.since);
+        due_in(self.policy.idle_ttl, since, now)
+    }
+
+    /// Those kept past their time at `now`, kept no longer, for the caller
+    /// to close once it let go of the lock.
+    fn expired(&mut self, now: Instant) -> Vec<Idle> {
+        let ttl = self.policy.idle_ttl;
+        let old: Vec<_> = (self.idle)
+            .extract_if(.., |idle| now.saturating_duration_since(idle.since) >= ttl)
+            .collect();
+        self.stats.expired += old.len() as u64;
+        self.stats.closed += old.len() as u64;
+        old
+    }
+}
+
+/// Start the thread that closes the decoders of the pool of `state`, which
+/// ends with the pool: what it's sent goes there.
+fn start_closing(state: &Arc<Mutex<State>>) -> Option<Sender<Job>> {
+    let (sender, receiver) = mpsc::channel();
+    let state = Arc::clone(state);
+    thread::Builder::new()
+        .name("decoder pool".into())
+        .spawn(move || close_sent(&state, &receiver))
+        .map_err(|err| log::warn!("decoders close where they're dropped: {err}"))
+        .ok()?;
+    Some(sender)
+}
+
+/// Close what's sent, and those `state` keeps past their time: waiting for
+/// what's sent while none is kept, else till the first is due.
+fn close_sent(state: &Mutex<State>, receiver: &Receiver<Job>) {
+    loop {
+        let due_in = state.lock().due_in(Instant::now());
+        let job = match due_in {
+            None => receiver
+                .recv()
+                .map_err(|mpsc::RecvError| RecvTimeoutError::Disconnected),
+            Some(wait) => receiver.recv_timeout(wait),
+        };
+        match job {
+            Ok(Job::Close(decoder)) => drop(decoder),
+            Ok(Job::Mark(done)) => {
+                let _ = done.send(());
+            }
+            Ok(Job::Look) | Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
+        let expired = state.lock().expired(Instant::now());
+        drop(expired);
+    }
 }
 
 /// What the closing thread is sent.
@@ -233,9 +289,10 @@ enum Job {
 /// Most methods need a `'static` reference, because each decoder keeps a
 /// reference to its pool. Store the pool in a `static`, or leak it.
 pub struct Pool {
-    state: Mutex<State>,
+    state: Arc<Mutex<State>>,
     admitted: Condvar,
-    closing: StdMutex<Option<Sender<Job>>>,
+    /// What the closing thread is sent; none where it couldn't start.
+    closing: Option<Sender<Job>>,
     /// Rung as a background packet starts waiting, for tests to wait on.
     #[cfg(test)]
     waits: Condvar,
@@ -266,18 +323,19 @@ impl fmt::Debug for Pool {
 impl Pool {
     /// Creates an empty pool.
     pub fn new(policy: Policy) -> Self {
+        let state = Arc::new(Mutex::new(State {
+            policy,
+            idle: Vec::new(),
+            active: 0,
+            stats: Stats::default(),
+            playing: Vec::new(),
+            background: 0,
+            waiting: 0,
+        }));
         Self {
-            state: Mutex::new(State {
-                policy,
-                idle: Vec::new(),
-                active: 0,
-                stats: Stats::default(),
-                playing: Vec::new(),
-                background: 0,
-                waiting: 0,
-            }),
+            closing: start_closing(&state),
+            state,
             admitted: Condvar::new(),
-            closing: StdMutex::new(None),
             #[cfg(test)]
             waits: Condvar::new(),
         }
@@ -346,7 +404,7 @@ impl Pool {
             self.close(idle.decoder, false, true);
         }
         let (done, wait) = mpsc::channel();
-        if let Some(sender) = self.closer()
+        if let Some(sender) = &self.closing
             && sender.send(Job::Mark(done)).is_ok()
         {
             let _ = wait.recv();
@@ -465,7 +523,7 @@ impl Pool {
 
     /// Have the closing thread look again at when those kept are due.
     fn look(&'static self) {
-        if let Some(sender) = self.closer() {
+        if let Some(sender) = &self.closing {
             let _ = sender.send(Job::Look);
         }
     }
@@ -476,7 +534,7 @@ impl Pool {
         if counted {
             self.state.lock().stats.closed += 1;
         }
-        if apart && let Some(sender) = self.closer() {
+        if apart && let Some(sender) = &self.closing {
             if let Err(mpsc::SendError(Job::Close(decoder))) = sender.send(Job::Close(decoder)) {
                 drop(decoder);
             }
@@ -489,70 +547,6 @@ impl Pool {
             state.stats.close_waits += 1;
             state.stats.close_waited += started.elapsed();
         }
-    }
-
-    /// The closing thread's way in, started for the first.
-    fn closer(&'static self) -> Option<Sender<Job>> {
-        let mut closing = self.closing.lock().unwrap_or_else(|e| e.into_inner());
-        if closing.is_none() {
-            let (sender, receiver) = mpsc::channel();
-            let spawned = thread::Builder::new()
-                .name("decoder pool".into())
-                .spawn(move || self.run_closer(receiver));
-            if spawned.is_ok() {
-                *closing = Some(sender);
-            }
-        }
-        closing.clone()
-    }
-
-    /// Close what's sent, and those kept past their time: waiting for
-    /// what's sent while none is kept, else till the first is due.
-    fn run_closer(&'static self, receiver: Receiver<Job>) {
-        loop {
-            let job = match self.due_in(Instant::now()) {
-                None => receiver
-                    .recv()
-                    .map_err(|mpsc::RecvError| RecvTimeoutError::Disconnected),
-                Some(wait) => receiver.recv_timeout(wait),
-            };
-            match job {
-                Ok(Job::Close(decoder)) => drop(decoder),
-                Ok(Job::Mark(done)) => {
-                    let _ = done.send(());
-                }
-                Ok(Job::Look) | Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return,
-            }
-            self.expire(Instant::now());
-        }
-    }
-
-    /// How long from `now` till the first decoder kept is past its time:
-    /// none while none is kept.
-    fn due_in(&self, now: Instant) -> Option<Duration> {
-        let state = self.state.lock();
-        due_in(
-            state.policy.idle_ttl,
-            state.idle.iter().map(|idle| idle.since),
-            now,
-        )
-    }
-
-    /// Close, here, those kept past their time at `now`.
-    fn expire(&self, now: Instant) {
-        let expired: Vec<_> = {
-            let mut state = self.state.lock();
-            let ttl = state.policy.idle_ttl;
-            let (old, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut state.idle)
-                .into_iter()
-                .partition(|idle| now.saturating_duration_since(idle.since) >= ttl);
-            state.idle = kept;
-            state.stats.expired += old.len() as u64;
-            state.stats.closed += old.len() as u64;
-            old
-        };
-        drop(expired);
     }
 
     /// Reports that a decoder is used for playback and decodes `pixels` pixels

@@ -104,6 +104,8 @@ pub mod playlist_file;
 pub mod pressure;
 pub mod probe;
 pub mod raw;
+#[cfg(any(target_os = "macos", test))]
+mod refreshes;
 #[cfg(test)]
 #[path = "tests/mod_samples.rs"]
 mod samples;

@@ -752,44 +752,63 @@ fn cast(text: Text) -> Option<Text> {
     Some(text)
 }
 
-/// `cues`, each at its time multiplied by `speed`, then `delay` seconds
-/// after that (negative: before); those that would be over before the
-/// start go.
-pub(crate) fn delayed(cues: &[Cue], delay: f64, speed: f64) -> Vec<Cue> {
-    let time = |time: f64| time * speed + delay;
-    cues.iter()
-        .filter(|cue| time(cue.end) > 0.0)
-        .map(|cue| Cue {
-            start: time(cue.start).max(0.0),
-            end: time(cue.end),
-            ..cue.clone()
-        })
-        .collect()
+/// When cues show: at their time multiplied by `speed`, then `delay` seconds
+/// after that (negative: before).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Timing {
+    pub(crate) delay: f64,
+    pub(crate) speed: f64,
+}
+
+impl Default for Timing {
+    /// As they're read.
+    fn default() -> Self {
+        Self {
+            delay: 0.0,
+            speed: 1.0,
+        }
+    }
+}
+
+impl Timing {
+    /// `cues` with when each shows; those that would be over before the
+    /// start go.
+    fn times(self, cues: &[Cue]) -> impl Iterator<Item = (&Cue, (f64, f64))> {
+        let time = move |time: f64| time * self.speed + self.delay;
+        (cues.iter())
+            .map(move |cue| (cue, (time(cue.start).max(0.0), time(cue.end))))
+            .filter(|(_, (_, end))| *end > 0.0)
+    }
 }
 
 /// Returns WebVTT of the cues that show in `range`, which is a start and an end
-/// in seconds. `None` takes all cues.
+/// in seconds, with their `timing` applied. `None` takes all cues.
 ///
 /// For HLS, `mpegts` is the timestamp of the media, in units of 1/90,000 of a
 /// second, that belongs to the time 0 of the cues.
-pub(crate) fn webvtt(cues: &[Cue], range: Option<(f64, f64)>, mpegts: Option<u64>) -> String {
+pub(crate) fn webvtt(
+    cues: &[Cue],
+    timing: Timing,
+    range: Option<(f64, f64)>,
+    mpegts: Option<u64>,
+) -> String {
     let mut out = String::new();
     webvtt::write_header(&mut out, mpegts);
-    for cue in cues {
+    for (cue, (start, end)) in timing.times(cues) {
         if let Some((from, to)) = range
-            && (cue.end <= from || cue.start >= to)
+            && (end <= from || start >= to)
         {
             continue;
         }
-        webvtt::write_cue(&mut out, (cue.start, cue.end), &cue.texts);
+        webvtt::write_cue(&mut out, (start, end), &cue.texts);
     }
     out
 }
 
-pub(crate) fn srt(cues: &[Cue]) -> String {
+pub(crate) fn srt(cues: &[Cue], timing: Timing) -> String {
     let mut out = String::new();
-    for (number, cue) in cues.iter().enumerate() {
-        srt::write_cue(&mut out, number + 1, (cue.start, cue.end), &cue.texts);
+    for (number, (cue, times)) in timing.times(cues).enumerate() {
+        srt::write_cue(&mut out, number + 1, times, &cue.texts);
     }
     out
 }

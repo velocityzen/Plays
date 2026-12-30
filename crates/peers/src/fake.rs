@@ -15,7 +15,7 @@ use network::sync::{Changing, Watched};
 
 use crate::capabilities::Capabilities;
 use crate::message::{Command, Event, Load, State, Status};
-use crate::receiver::{Asked, Connection, Incoming, Receiver, Tells};
+use crate::receiver::{ANSWER, Asked, Connection, Incoming, Receiver, Tells};
 use crate::{Controller, Paired, Peer, identity, pair};
 
 /// The state of the test receiver, and what it was told.
@@ -93,7 +93,7 @@ impl Fake {
         let at = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
         let own = identity(rand::random());
         let (receiver, incoming) =
-            Receiver::start_with_clock(own, Vec::new(), at, clock).expect("a fake receiver");
+            Receiver::start_timed(own, Vec::new(), at, ANSWER, clock).expect("a fake receiver");
         let played = Arc::new(Watched::new(Played::default()));
         let tells = Arc::new(Mutex::new(Vec::new()));
         let thread = thread::Builder::new()

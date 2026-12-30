@@ -38,15 +38,14 @@ fn held(rate: u32) -> f64 {
 /// The times the chunks `source` has queued start at, and whether each is
 /// silence, and how long, in frames.
 fn chunks(source: &AudioSource) -> Vec<(f64, bool, usize)> {
-    let queue = source.queue.lock();
-    queue
-        .chunks
-        .iter()
-        .map(|chunk| {
-            let silent = chunk.samples.iter().all(|sample| *sample == 0.0);
-            (chunk.pts, silent, chunk.samples.len() / SOURCE_CHANNELS)
-        })
-        .collect()
+    source.chunks(|chunks| {
+        (chunks.iter())
+            .map(|chunk| {
+                let silent = chunk.samples.iter().all(|sample| *sample == 0.0);
+                (chunk.pts, silent, chunk.samples.len() / SOURCE_CHANNELS)
+            })
+            .collect()
+    })
 }
 
 #[hegel::test]
