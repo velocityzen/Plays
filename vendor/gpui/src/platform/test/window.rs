@@ -49,6 +49,8 @@ pub(crate) struct TestWindowState {
     // minimized.
     moves: usize,
     minimized: bool,
+    // Plays: where on the screen its mouse events last had the mouse.
+    mouse: Option<Point<Pixels>>,
     // Plays: its look, light till a test changes it, and what's told when
     // it does.
     appearance: WindowAppearance,
@@ -121,6 +123,7 @@ impl TestWindow {
             resized_from: Vec::new(),
             moves: 0,
             minimized: false,
+            mouse: None,
             appearance: WindowAppearance::Light,
             appearance_changed_callback: None,
             behind_regions: Vec::new(),
@@ -261,6 +264,10 @@ impl TestWindow {
 
     pub fn simulate_input(&mut self, event: PlatformInput) -> bool {
         let mut lock = self.0.lock();
+        // Plays
+        if let Some(position) = mouse_in(&event) {
+            lock.mouse = Some(lock.bounds.origin + position);
+        }
         let Some(mut callback) = lock.input_callback.take() else {
             return false;
         };
@@ -268,6 +275,18 @@ impl TestWindow {
         let result = callback(event);
         self.0.lock().input_callback = Some(callback);
         !result.propagate
+    }
+}
+
+/// Plays: where in the window `event` has the mouse, if it says.
+fn mouse_in(event: &PlatformInput) -> Option<Point<Pixels>> {
+    match event {
+        PlatformInput::MouseMove(event) => Some(event.position),
+        PlatformInput::MouseDown(event) => Some(event.position),
+        PlatformInput::MouseUp(event) => Some(event.position),
+        PlatformInput::MouseExited(event) => Some(event.position),
+        PlatformInput::ScrollWheel(event) => Some(event.position),
+        _ => None,
     }
 }
 
@@ -306,8 +325,11 @@ impl PlatformWindow for TestWindow {
         Some(self.0.lock().display.clone())
     }
 
+    // Plays: from where the window is now.
     fn mouse_position(&self) -> Point<Pixels> {
-        Point::default()
+        let lock = self.0.lock();
+        lock.mouse
+            .map_or_else(Point::default, |mouse| mouse - lock.bounds.origin)
     }
 
     fn modifiers(&self) -> crate::Modifiers {

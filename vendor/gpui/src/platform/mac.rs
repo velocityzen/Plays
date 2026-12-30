@@ -44,6 +44,7 @@ mod text_system;
 mod alone;
 // Plays
 mod editing_keys;
+mod hidden_cursor;
 mod menu_actions;
 mod platform;
 // Plays

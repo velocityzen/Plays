@@ -7,6 +7,7 @@ use super::{
 };
 // Plays
 use super::editing_keys;
+use super::hidden_cursor::HiddenCursor;
 use super::menu_actions::{MenuActions, MenuKind, Tags};
 use super::status_item::{Front, NativeStatusItem};
 use crate::{
@@ -99,6 +100,11 @@ unsafe fn build_classes() {
             decl.add_method(
                 sel!(nextEventMatchingMask:untilDate:inMode:dequeue:),
                 next_event as extern "C" fn(&mut Object, Sel, u64, id, id, BOOL) -> id,
+            );
+            // Plays: the pointer hidden until the mouse moves.
+            decl.add_method(
+                sel!(sendEvent:),
+                send_event as extern "C" fn(&mut Object, Sel, id),
             );
             decl.register()
         }
@@ -240,6 +246,8 @@ pub(crate) struct MacPlatformState {
     /// Plays: whether open and save dialogs float above other apps'
     /// windows.
     prompts_on_top: bool,
+    /// Plays: the pointer, hidden until the mouse moves.
+    hidden_cursor: HiddenCursor,
 }
 
 impl Default for MacPlatform {
@@ -307,6 +315,7 @@ impl MacPlatform {
             menus: None,
             keyboard_mapper,
             prompts_on_top: false,
+            hidden_cursor: HiddenCursor::default(),
         }))
     }
 
@@ -1173,10 +1182,12 @@ impl Platform for MacPlatform {
     /// in macOS's [NSCursor](https://developer.apple.com/documentation/appkit/nscursor).
     fn set_cursor_style(&self, style: CursorStyle) {
         unsafe {
+            // Plays: hidden through clicks too.
             if style == CursorStyle::None {
-                let _: () = msg_send![class!(NSCursor), setHiddenUntilMouseMoves:YES];
+                self.0.lock().hidden_cursor.hide();
                 return;
             }
+            self.0.lock().hidden_cursor.show();
 
             let new_cursor: id = match style {
                 CursorStyle::Arrow => msg_send![class!(NSCursor), arrowCursor],
@@ -1575,6 +1586,19 @@ unsafe fn get_mac_platform(object: &mut Object) -> &MacPlatform {
     }
 }
 
+/// Plays: hide the pointer again if it is hidden, as AppKit asks what it is:
+/// whether it is.
+pub(super) unsafe fn keep_pointer_hidden() -> bool {
+    unsafe {
+        let app: id = msg_send![APP_CLASS, sharedApplication];
+        let platform: *mut c_void = *(*app).get_ivar(MAC_PLATFORM_IVAR);
+        // None once the app has quit.
+        (platform as *const MacPlatform)
+            .as_ref()
+            .is_some_and(|platform| platform.0.lock().hidden_cursor.keep())
+    }
+}
+
 extern "C" fn will_finish_launching(_this: &mut Object, _: Sel, _: id) {
     unsafe {
         let user_defaults: id = msg_send![class!(NSUserDefaults), standardUserDefaults];
@@ -1859,6 +1883,16 @@ extern "C" fn next_event(
                 return event;
             }
         }
+    }
+}
+
+/// Plays: AppKit makes the pointer an arrow as the mouse seems to enter or
+/// leave a part of a window, though it's the window that changes, as it does
+/// leaving full screen. So one that's hidden is hidden again after.
+extern "C" fn send_event(this: &mut Object, _: Sel, event: id) {
+    unsafe {
+        let _: () = msg_send![super(this, class!(NSApplication)), sendEvent: event];
+        keep_pointer_hidden();
     }
 }
 

@@ -1,5 +1,6 @@
 //! Plays: a window following the mouse, as `start_window_move` asks,
-//! and what that does to the mouse's presses and releases (see PLAYS.md).
+//! and what that does to the mouse's presses and releases; and one that
+//! changes under a mouse at rest (see PLAYS.md).
 
 use crate::{App, MouseButton, MouseUpEvent, PlatformInput, Window};
 
@@ -64,6 +65,15 @@ impl Window {
         }
         if matches!(event, PlatformInput::MouseDown(_)) {
             self.press_moved_window = false;
+        }
+    }
+
+    /// The window was moved or resized: find where in it the mouse is now,
+    /// or how far off it. macOS says nothing of that till the mouse moves,
+    /// where X11 and Wayland say the mouse left it, or came in.
+    pub(super) fn find_mouse(&mut self) {
+        if cfg!(target_os = "macos") {
+            self.mouse_position = self.platform_window.mouse_position();
         }
     }
 }

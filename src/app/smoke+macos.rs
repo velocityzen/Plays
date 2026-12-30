@@ -9,9 +9,11 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol};
 use objc2::{MainThreadMarker, class, msg_send};
 use objc2_app_kit::{
-    NSApplication, NSBackingStoreType, NSEvent, NSEventModifierFlags, NSEventType, NSMenu,
-    NSNormalWindowLevel, NSResponder, NSWindow, NSWindowNumberListOptions, NSWindowStyleMask,
+    NSApplication, NSBackingStoreType, NSCursor, NSEvent, NSEventModifierFlags, NSEventType,
+    NSMenu, NSNormalWindowLevel, NSResponder, NSScreen, NSWindow, NSWindowNumberListOptions,
+    NSWindowStyleMask,
 };
+use objc2_core_graphics::CGWarpMouseCursorPosition;
 use objc2_foundation::{NSPoint, NSRange, NSRect, NSSize, NSString};
 
 use ui::appkit::ns_window;
@@ -147,6 +149,95 @@ pub fn drag(window: &Window, from: (f64, f64), by: (f64, f64)) {
         send(NSEventType::LeftMouseDragged, moves);
     }
     send(NSEventType::LeftMouseUp, MOVES);
+}
+
+/// Returns `true` if the pointer of the app is an empty picture, which macOS
+/// draws as nothing.
+pub fn pointer_hidden() -> bool {
+    let size = NSCursor::currentCursor().image().size();
+    (size.width, size.height) == (1., 1.)
+}
+
+/// Puts the pointer on the screen back where it was when dropped.
+pub struct PointerPutBack(NSPoint);
+
+impl PointerPutBack {
+    /// Keeps the current position of the pointer.
+    pub fn new() -> Self {
+        Self(NSEvent::mouseLocation())
+    }
+}
+
+impl Drop for PointerPutBack {
+    fn drop(&mut self) {
+        put_pointer(self.0);
+    }
+}
+
+/// Puts the pointer at `at`, in AppKit's terms: from the bottom left corner
+/// of the first screen, where the call counts from its top left corner.
+fn put_pointer(at: NSPoint) {
+    let screens = MainThreadMarker::new().map(NSScreen::screens);
+    if let Some(first) = screens.and_then(|screens| screens.firstObject()) {
+        let top = first.frame().size.height;
+        CGWarpMouseCursorPosition(NSPoint::new(at.x, top - at.y));
+    }
+}
+
+/// Moves the pointer on the screen to the middle of `window`, and tells the
+/// window.
+pub fn rest_pointer(window: &Window) {
+    if let Some(native) = ns_window(window) {
+        let frame = native.frame();
+        put_pointer(NSPoint::new(
+            frame.origin.x + frame.size.width / 2.,
+            frame.origin.y + frame.size.height / 2.,
+        ));
+        nudge_pointer(window);
+    }
+}
+
+/// Sends a move of the mouse to `window`. The pointer on the screen does not
+/// move.
+pub fn nudge_pointer(window: &Window) {
+    send_mouse(window, &[(NSEventType::MouseMoved, 0)]);
+}
+
+/// Sends a double click to `window`, at the position of the pointer.
+pub fn double_click(window: &Window) {
+    send_mouse(
+        window,
+        &[
+            (NSEventType::LeftMouseDown, 1),
+            (NSEventType::LeftMouseUp, 1),
+            (NSEventType::LeftMouseDown, 2),
+            (NSEventType::LeftMouseUp, 2),
+        ],
+    );
+}
+
+/// Sends mouse events to `window`, at the position of the pointer: the kind
+/// of each, and which click in a row it is.
+fn send_mouse(window: &Window, events: &[(NSEventType, isize)]) {
+    let Some((mtm, window)) = MainThreadMarker::new().zip(ns_window(window)) else {
+        return;
+    };
+    for &(kind, clicks) in events {
+        let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+            kind,
+            window.mouseLocationOutsideOfEventStream(),
+            NSEventModifierFlags::empty(),
+            0.,
+            window.windowNumber(),
+            None,
+            0,
+            clicks,
+            1.,
+        );
+        if let Some(event) = event {
+            NSApplication::sharedApplication(mtm).postEvent_atStart(&event, false);
+        }
+    }
 }
 
 /// A native window of macOS with a focused text field.

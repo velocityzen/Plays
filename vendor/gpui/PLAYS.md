@@ -1182,6 +1182,22 @@ say neither.
 the app is in the middle of one, where `update` panics. macOS calls Plays for
 AppleScript at any time, also while a menu is open that gpui waits for.
 
+`src/platform/mac/hidden_cursor.rs`, hooked into `mac/platform.rs` and
+`mac/window.rs`: a hidden pointer (`CursorStyle::None`) stays hidden until
+the mouse moves, or a window of the app loses the keys. macOS showed it
+again at each press and release (`setHiddenUntilMouseMoves:`), till the next
+draw hid it. The pointer is made an empty one too, so there is nothing to
+show. AppKit sets the arrow by itself as a window changes under the mouse,
+so the application makes the pointer empty again after each event
+(`sendEvent:`), and a window's view answers `cursorUpdate:` the same way.
+
+`src/window/moving.rs`, hooked into `src/window.rs`, and
+`src/platform/test/window.rs`: on macOS, a window that is moved or resized
+asks where the mouse is now (`find_mouse`), as macOS says nothing of it till
+the mouse moves. So the pointer shows once the window has shrunk away from
+it. A test window keeps the mouse where the last event had it on the screen
+(`mouse_position`).
+
 The tone mapping and the Dolby Vision reshaping are Plays' `crates/hdr`'s,
 without FFmpeg: its curves, fitted to the screen, and its shaders' prelude,
 whose tests check it against the CPU, which Plays uses for software

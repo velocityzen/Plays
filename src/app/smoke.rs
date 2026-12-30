@@ -19,9 +19,9 @@ use std::process::Command;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-#[cfg(target_os = "macos")]
-use gpui::Point;
 use gpui::{AnyWindowHandle, App, AsyncApp, Entity, Global, Keystroke, Pixels, Size, px, size};
+#[cfg(target_os = "macos")]
+use gpui::{Point, Window};
 use serde_json::Value;
 
 use crate::api;
@@ -175,11 +175,15 @@ pub enum Scenario {
     /// Goes to full screen and back with "Match refresh rate" on. The screen
     /// must fit the video there, and have its own rate again afterward.
     RefreshRate,
+    /// Goes to full screen and back with double clicks while the pointer is
+    /// hidden. The pointer must stay hidden until the mouse moves. This run
+    /// moves the pointer on the screen, and puts it back. macOS only.
+    Pointer,
 }
 
 impl Scenario {
     /// All scenarios, in the order in which `plays --smoke list` prints them.
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 23] = [
         Self::FirstOpen,
         Self::Several,
         Self::Close,
@@ -202,6 +206,7 @@ impl Scenario {
         Self::TrafficLights,
         Self::Locked,
         Self::RefreshRate,
+        Self::Pointer,
     ];
 
     /// Returns the name of the scenario on the command line.
@@ -229,6 +234,7 @@ impl Scenario {
             Self::TrafficLights => "traffic-lights",
             Self::Locked => "locked",
             Self::RefreshRate => "refresh-rate",
+            Self::Pointer => "pointer",
         }
     }
 
@@ -456,6 +462,8 @@ pub fn start(scenario: Scenario, cx: &mut App) {
             Scenario::TrafficLights => traffic_lights(cx).await,
             #[cfg(target_os = "macos")]
             Scenario::Locked => locked(cx).await,
+            #[cfg(target_os = "macos")]
+            Scenario::Pointer => pointer(cx).await,
             #[cfg(not(target_os = "macos"))]
             Scenario::HelpMenu
             | Scenario::DockMenu
@@ -463,7 +471,8 @@ pub fn start(scenario: Scenario, cx: &mut App) {
             | Scenario::HeldUp
             | Scenario::AddDialogs
             | Scenario::TrafficLights
-            | Scenario::Locked => Ok(()),
+            | Scenario::Locked
+            | Scenario::Pointer => Ok(()),
         };
         finish(scenario, started, result)
     })
@@ -1228,6 +1237,75 @@ async fn locked(cx: &mut AsyncApp) -> Result<(), String> {
         before = after;
     }
     Ok(())
+}
+
+/// The pointer, hidden as the mouse rests on a video, stays so through the
+/// double clicks that take the window to full screen and back, looked at
+/// every few milliseconds, and shows as the mouse moves.
+#[cfg(target_os = "macos")]
+async fn pointer(cx: &mut AsyncApp) -> Result<(), String> {
+    open(cx, &["clip.mp4"]).await?;
+    settle(cx).await?;
+    // The pointer is the app's only while it has the keys.
+    cx.update(|cx| cx.activate(true))
+        .map_err(|_| "the app went away")?;
+    wait_for(cx, "the window to have the keys", |cx| {
+        in_front(cx).is_ok_and(|window| {
+            window
+                .update(cx, |_, window, _| window.is_window_active())
+                .unwrap_or(false)
+        })
+    })
+    .await?;
+    let put_back = system::PointerPutBack::new();
+    in_window(cx, system::rest_pointer)?;
+    wait_for(cx, "the pointer to hide", |_| system::pointer_hidden()).await?;
+    for full_screen in [true, false] {
+        let way = if full_screen {
+            "to full screen"
+        } else {
+            "back"
+        };
+        let before = in_window(cx, |window| window.viewport_size())?;
+        in_window(cx, system::double_click)?;
+        // On its way, there, and until macOS is done with the zoom, which
+        // the next click must wait for.
+        let mut arrived = None;
+        let started = Instant::now();
+        while arrived.is_none_or(|at: Instant| at.elapsed() < WATCH) {
+            if started.elapsed() > WAIT {
+                return Err(format!("the window didn't go {way}"));
+            }
+            sleep(cx, TIMING).await;
+            if !system::pointer_hidden() {
+                let after = started.elapsed();
+                return Err(format!(
+                    "the pointer showed on the way {way}, after {after:?}"
+                ));
+            }
+            let there = in_window(cx, |window| {
+                window.is_fullscreen() == full_screen && window.viewport_size() != before
+            })?;
+            if there && arrived.is_none() {
+                arrived = Some(Instant::now());
+            }
+        }
+    }
+    in_window(cx, system::nudge_pointer)?;
+    wait_for(cx, "the pointer to show", |_| !system::pointer_hidden()).await?;
+    drop(put_back);
+    Ok(())
+}
+
+/// What `ask` says of the window in front.
+#[cfg(target_os = "macos")]
+fn in_window<T>(cx: &mut AsyncApp, ask: impl FnOnce(&Window) -> T) -> Result<T, String> {
+    cx.update(|cx| {
+        in_front(cx)?
+            .update(cx, |_, window, _| ask(window))
+            .map_err(|_| "the window went away".to_string())
+    })
+    .map_err(|_| "the app went away")?
 }
 
 /// Each dialog that adds to a block, a file of tracks or files to its

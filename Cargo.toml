@@ -178,6 +178,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSColor",
     "NSColorSpace",
     "NSControl",
+    "NSCursor",
     "NSEvent",
     "NSGraphics",
     "NSGraphicsContext",
@@ -223,6 +224,7 @@ objc2-core-graphics = { version = "0.3", default-features = false, features = [
     "CGDisplayConfiguration",
     "CGError",
     "CGImage",
+    "CGRemoteOperation",
 ] }
 objc2-core-media = { version = "0.3", default-features = false, features = [
     "std",

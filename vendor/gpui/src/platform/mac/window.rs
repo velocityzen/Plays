@@ -177,6 +177,11 @@ unsafe fn build_classes() {
                     sel!(mouseExited:),
                     handle_view_event as extern "C" fn(&Object, Sel, id),
                 );
+                // Plays
+                decl.add_method(
+                    sel!(cursorUpdate:),
+                    cursor_update as extern "C" fn(&Object, Sel, id),
+                );
                 decl.add_method(
                     sel!(mouseDragged:),
                     handle_view_event as extern "C" fn(&Object, Sel, id),
@@ -2739,6 +2744,16 @@ extern "C" fn view_did_change_effective_appearance(this: &Object, _: Sel) {
 // of it, though the press was on a button there.
 extern "C" fn mouse_down_can_move_window(this: &Object, _: Sel) -> BOOL {
     unsafe { *this.get_ivar::<BOOL>(MOVED_BY_TITLE_BAR_IVAR) }
+}
+
+// Plays: AppKit has the view say what the pointer is as the window changes
+// under it, going to full screen say, and makes it an arrow if it doesn't.
+extern "C" fn cursor_update(this: &Object, _: Sel, event: id) {
+    unsafe {
+        if !super::platform::keep_pointer_hidden() {
+            let _: () = msg_send![super(this, class!(NSView)), cursorUpdate: event];
+        }
+    }
 }
 
 extern "C" fn accepts_first_mouse(this: &Object, _: Sel, _: id) -> BOOL {

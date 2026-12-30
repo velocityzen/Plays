@@ -503,7 +503,7 @@ impl BlockView {
         // A resting mouse counts as gone, unless it rests on the bars.
         let layout = self.layout;
         let mouse_in_window = layout.mouse_in_window && (!layout.mouse_idle || self.over_bars());
-        let hide_pointer = self.hides_pointer(pinned);
+        let hide_pointer = self.hides_pointer(block, cx);
         // One that has started and then stalls, as it plays; opening has
         // its own message. Paused, stepping a frame say, nothing waits.
         let stalled = !casting
@@ -798,22 +798,29 @@ impl BlockView {
         }
     }
 
-    /// Whether the header and controls show wherever the mouse is: always,
-    /// as Settings says, or while something on them is in use, it has gone
-    /// wrong, or its window is being resized. Otherwise they follow the
-    /// mouse, playing or not.
+    /// Whether the header and controls show wherever the mouse is: as they
+    /// are `kept`, or while its window is being resized. Otherwise they
+    /// follow the mouse, playing or not.
     fn pinned(&self, block: &Block, cx: &App) -> bool {
+        self.kept(block, cx) || self.layout.resizing
+    }
+
+    /// Whether the header and controls are there for the mouse to use,
+    /// wherever it is: always, as Settings says, or while something on them
+    /// is in use, or it has gone wrong.
+    fn kept(&self, block: &Block, cx: &App) -> bool {
         cx.global::<Settings>().controls == ControlsVisibility::Always
             || self.controls.in_use(cx)
             || block.player().error().is_some()
-            || self.layout.resizing
     }
 
     /// Whether the pointer hides over the block: the mouse rests in the
-    /// window, off the bars, as they aren't `pinned`, until it moves.
-    fn hides_pointer(&self, pinned: bool) -> bool {
+    /// window, off the bars, as they aren't `kept`, until it moves. The
+    /// bars that show as the window is resized don't bring it back: going
+    /// to full screen, it would flicker.
+    fn hides_pointer(&self, block: &Block, cx: &App) -> bool {
         let layout = self.layout;
-        layout.mouse_in_window && layout.mouse_idle && !self.over_bars() && !pinned
+        layout.mouse_in_window && layout.mouse_idle && !self.over_bars() && !self.kept(block, cx)
     }
 
     /// What the picture shows on, filling the block: a double click on it

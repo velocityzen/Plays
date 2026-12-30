@@ -1,13 +1,13 @@
 use std::time::Duration;
 
 use gpui::{
-    Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseUpEvent, Pixels, Point,
-    TestAppContext, VisualTestContext, point, px, size,
+    CursorStyle, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseUpEvent, Pixels,
+    Point, Size, TestAppContext, VisualTestContext, point, px, size,
 };
 
 use super::open;
 use crate::api::{self, Invocation};
-use crate::settings::{PanelLook, Save, Settings};
+use crate::settings::{ControlsVisibility, PanelLook, Save, Settings};
 use crate::testing::{self, find};
 use ui::double_click;
 use ui::theme::motion::MOUSE_IDLE;
@@ -257,4 +257,72 @@ fn a_click_on_the_picture_hides_the_pointer_once_no_second_click_follows(cx: &mu
         "moved after the click, still shown"
     );
     assert_eq!(controls_shown(&mut cx), 1., "with the bars");
+}
+
+/// The window resized to `size`, as it is going to full screen and back,
+/// and drawn.
+fn resize(cx: &mut VisualTestContext, to: Size<Pixels>) {
+    cx.simulate_resize(to);
+    cx.run_until_parked();
+}
+
+/// The pointer that shows where the mouse is.
+fn pointer(cx: &mut VisualTestContext) -> Option<CursorStyle> {
+    cx.update(|window, _| window.hovered_cursor_style())
+}
+
+#[gpui::test]
+fn a_double_click_with_the_pointer_hidden_goes_full_screen_and_back_with_it_hidden(
+    cx: &mut TestAppContext,
+) {
+    let (mut cx, middle, _) = mouse_on_a_block(cx);
+    let windowed = cx.update(|window, _| window.viewport_size());
+    let full = size(windowed.width * 2., windowed.height * 2.);
+    let hidden = Some(CursorStyle::None);
+    wait(&mut cx, MOUSE_IDLE * 2);
+    for (way, goes_full_screen, to) in [("in", true, full), ("out", false, windowed)] {
+        assert_eq!(pointer(&mut cx), hidden, "{way}: the mouse rests");
+        assert_eq!(controls_shown(&mut cx), 0., "{way}: so do the bars");
+        click(&mut cx, middle, 1);
+        assert_eq!(pointer(&mut cx), hidden, "{way}: the first click");
+        click(&mut cx, middle, 2);
+        assert_eq!(pointer(&mut cx), hidden, "{way}: the second");
+        let full_screen = cx.update(|window, _| window.is_fullscreen());
+        assert_eq!(full_screen, goes_full_screen, "{way}");
+        resize(&mut cx, to);
+        assert_eq!(pointer(&mut cx), hidden, "{way}: the window resized");
+        assert_eq!(controls_shown(&mut cx), 1., "{way}: the bars show it");
+        wait(&mut cx, MOUSE_IDLE * 2);
+    }
+
+    cx.simulate_mouse_move(middle + point(px(1.), px(0.)), None, Modifiers::none());
+    cx.run_until_parked();
+    assert_ne!(pointer(&mut cx), hidden, "shown as the mouse moves");
+    assert_eq!(controls_shown(&mut cx), 1., "with the bars");
+}
+
+#[gpui::test]
+fn a_hidden_pointer_shows_off_a_window_that_shrinks_from_under_it(cx: &mut TestAppContext) {
+    let (mut cx, _, _) = mouse_on_a_block(cx);
+    let full = cx.update(|window, _| window.viewport_size());
+    let corner = point(full.width - px(20.), full.height / 2.);
+    cx.simulate_mouse_move(corner, None, Modifiers::none());
+    wait(&mut cx, MOUSE_IDLE * 2);
+    assert_eq!(pointer(&mut cx), Some(CursorStyle::None), "the mouse rests");
+    resize(&mut cx, size(full.width / 2., full.height / 2.));
+    assert_eq!(pointer(&mut cx), None, "off the window");
+}
+
+#[gpui::test]
+fn a_pointer_at_rest_shows_where_the_bars_stay(cx: &mut TestAppContext) {
+    let (mut cx, middle, _) = mouse_on_a_block(cx);
+    cx.update(|_, cx| {
+        Settings::update(cx, Save::Later, |s| s.controls = ControlsVisibility::Always)
+    });
+    wait(&mut cx, MOUSE_IDLE * 2);
+    click(&mut cx, middle, 1);
+    click(&mut cx, middle, 2);
+    let windowed = cx.update(|window, _| window.viewport_size());
+    resize(&mut cx, size(windowed.width * 2., windowed.height * 2.));
+    assert_ne!(pointer(&mut cx), Some(CursorStyle::None));
 }

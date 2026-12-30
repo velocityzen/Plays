@@ -66,6 +66,6 @@ impl BlockView {
 
     /// Whether the pointer hides over the block now.
     pub fn pointer_hidden(&self, cx: &App) -> bool {
-        self.hides_pointer(self.pinned(self.block.read(cx), cx))
+        self.hides_pointer(self.block.read(cx), cx)
     }
 }

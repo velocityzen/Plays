@@ -196,3 +196,30 @@ fn with_no_move_the_mouse_is_heard_as_it_is(cx: &mut TestAppContext) {
         ]
     );
 }
+
+/// The mouse rests on the screen as the window goes elsewhere under it, so
+/// it's elsewhere in the window, or off it. macOS doesn't say so.
+#[cfg(target_os = "macos")]
+#[crate::test]
+fn a_mouse_at_rest_is_found_where_the_window_went_from_under_it(cx: &mut TestAppContext) {
+    let (mut cx, _, _) = listening(cx);
+    cx.simulate_mouse_move(at(50., 60.), None, Modifiers::default());
+    let moved = |cx: &mut VisualTestContext, x: f32, y: f32| {
+        cx.update(|window, _| {
+            let mut bounds = window.bounds();
+            bounds.origin += at(x, y);
+            window.set_frame(bounds);
+        });
+        // Told of it, at the size it has.
+        let size = cx.update(|window, _| window.viewport_size());
+        cx.simulate_resize(size);
+        cx.update(|window, _| window.mouse_position())
+    };
+    assert_eq!(moved(&mut cx, 0., 0.), at(50., 60.), "the window as it was");
+    assert_eq!(moved(&mut cx, 20., 10.), at(30., 50.), "moved");
+    assert_eq!(moved(&mut cx, 100., 0.), at(-70., 50.), "moved off it");
+
+    // The mouse says where it is itself, too.
+    cx.simulate_mouse_move(at(5., 6.), None, Modifiers::default());
+    assert_eq!(moved(&mut cx, 0., 0.), at(5., 6.));
+}
