@@ -208,6 +208,10 @@ Rules for tests:
 - Describe one state with one enum, not with several booleans.
   `crates/test-flags` counts the booleans under each lock, and fails if a
   number is different from its list `booleans`.
+- Give the state of a library crate to its caller. `crates/test-flags` counts
+  the locks and the statics with changing state in each file of the library
+  crates. It fails if a number is different from its lists `locks` and
+  `statics`.
 
 Repeated and random tests:
 

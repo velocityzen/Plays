@@ -197,7 +197,7 @@ Plays is a Cargo workspace, with its crates in `crates/`.
 | `completions` | Shell completion scripts |
 | `test-skipped` | Skips tests that need something this computer does not have |
 | `test-timers` | Counts the timers in test files, so that nobody adds one |
-| `test-flags` | Counts the atomics next to a lock, and the booleans under one lock, so that nobody adds one |
+| `test-flags` | Counts the atomics next to a lock, the booleans under one lock, and the locks and changing statics of the library crates, so that nobody adds one |
 | `test-hooks` | Hooks that work only in tests: events, counts, gates that stop work, and test folders |
 | `media` | The playback engine: decoder threads (`decoder/`), the audio mixer and its outputs, clocks, framing, speeds, and media for tests |
 | `ui` | Generic components, the theme, fonts, the text field, Markdown, the window frame, the component gallery, and helpers for window tests |

@@ -1,0 +1,19 @@
+# The files of the library crates with statics that hold changing state, each
+# with how many. A count only goes down, and a line goes once its file has
+# none. crates/test-flags/src/statics.rs says what is counted.
+crates/airplay/src/ptp.rs 1
+crates/decoders/src/lib.rs 1
+crates/decoders/src/pool.rs 1
+crates/ffmpeg-safe/src/pinned.rs 1
+crates/hdr/src/gamut.rs 1
+crates/media/src/decoder/pool.rs 1
+crates/media/src/filtering.rs 1
+crates/media/src/frame_cache.rs 1
+crates/media/src/picture.rs 3
+crates/peers/src/browser.rs 1
+crates/stream-server/src/encode.rs 1
+crates/stream-server/src/playlist.rs 1
+
+# The preview that plays in this Quick Look extension: macOS makes the
+# controllers, so nothing above them can hold it.
+crates/quick-look/src/controller+macos.rs 1

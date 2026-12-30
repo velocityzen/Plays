@@ -128,6 +128,62 @@ fn plays_code_is_read_not_its_tests() {
 }
 
 #[test]
+fn a_library_is_a_crates_code_not_a_programs() {
+    for path in ["crates/media/src/output.rs", "crates/ui/src/a/b.rs"] {
+        assert!(is_in_library(path), "{path}");
+    }
+    for path in [
+        "src/cast/link.rs",
+        "crates/playcast/src/plays.rs",
+        "crates/dlna/examples/dlna.rs",
+        "crates/dlna/build.rs",
+        "crates/dlna/src/fake.rs",
+        "crates/dlna/src/tests/browser.rs",
+        "crates/test-hooks/src/lib.rs",
+    ] {
+        assert!(!is_in_library(path), "{path}");
+    }
+}
+
+#[test]
+fn what_only_tests_have_is_left_out_and_the_rest_stays_where_it_is() {
+    let kept = "fn a() {}\n";
+    for only in [
+        "#[cfg(test)]\nuse std::sync::{Arc, Mutex};\n",
+        "#[cfg(test)]\n#[path = \"tests/a.rs\"]\nmod tests;\n",
+        "#[cfg(test)] #[derive(Default)] pub struct A<T: Fn() -> u8, U>(T, U);\n",
+        "#[cfg(all(test, target_os = \"macos\"))]\nfn b<T>(a: [u8; 2]) -> A<T, T> { if a < b { c } }\n",
+        "#[cfg(any(test, feature = \"testing\", feature = \"fake\",))]\nimpl A { /* é } */ }\n",
+    ] {
+        let code = shipped(&format!("{kept}{only}{kept}"));
+        assert_eq!(
+            code.trim_end().matches(kept.trim_end()).count(),
+            2,
+            "{only}"
+        );
+        assert_eq!(code.split_whitespace().count(), 6, "{only}: {code}");
+        assert_eq!(code.len(), kept.len() * 2 + only.len(), "{only}");
+        assert_eq!(code.matches('\n').count(), 2 + only.matches('\n').count());
+    }
+    // The last of a list ends with the bracket it's in.
+    assert_eq!(
+        shipped("f(a, #[cfg(test)] b)")
+            .split_whitespace()
+            .collect::<String>(),
+        "f(a,)"
+    );
+    for ships in [
+        "#[cfg(not(test))] fn b() {}",
+        "#[cfg(any(test, feature = \"receiver\"))] fn b() {}",
+        "#[cfg(any(test, debug_assertions))] fn b() {}",
+        "#[cfg(all(unix, not(any(test, feature = \"testing\"))))] fn b() {}",
+        "#[cfg(latest)] fn b() {}",
+    ] {
+        assert!(shipped(ships).contains("fn b() {}"), "{ships}");
+    }
+}
+
+#[test]
 fn no_file_has_more_flags_beside_a_lock_than_listed_nor_fewer() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let allowed = LIST.allowed(include_str!("../../allowed")).unwrap();

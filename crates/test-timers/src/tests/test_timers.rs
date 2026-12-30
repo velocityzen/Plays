@@ -154,6 +154,17 @@ fn a_string_left_open_or_a_comment_ends_with_the_file() {
 }
 
 #[test]
+fn what_is_blanked_keeps_the_place_of_the_rest() {
+    let text = "a // é → b\nlet c = \"ü\n\"; 'ß' d";
+    let code = blanked(text);
+    assert_eq!(code.split_whitespace().collect::<String>(), "aletc=;d");
+    assert_eq!(code.len(), text.len());
+    for left in ["let c", "; ", " d"] {
+        assert_eq!(code.find(left), text.find(left), "{left}");
+    }
+}
+
+#[test]
 fn code_after_a_string_or_a_character_is_read_again() {
     assert_eq!(found(r#"let a = "\""; sleep(1)"#), [(1, Kind::Sleep)]);
     assert_eq!(found(r#"let a = r"C:\"; sleep(1)"#), [(1, Kind::Sleep)]);

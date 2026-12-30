@@ -18,9 +18,9 @@ use std::io;
 use std::ops::Range;
 use std::path::Path;
 
-use test_timers::{List, blanked};
+use test_timers::List;
 
-use crate::{Found, LOCKS, field, is_ident, names, places, scan_for};
+use crate::{Found, LOCKS, field, is_ident, is_read, line, names, places, scan_in, shipped};
 
 /// The list of files that still have several boolean fields under one lock.
 pub const LIST: List = List {
@@ -35,7 +35,7 @@ pub const LIST: List = List {
 /// The first line has the number 1. Structs with only one boolean field are
 /// not included.
 pub fn booleans(text: &str) -> Found {
-    let code = blanked(text);
+    let code = shipped(text);
     let guarded: String = LOCKS
         .iter()
         .flat_map(|lock| places(&code, lock).map(move |at| at + lock.len()))
@@ -53,7 +53,7 @@ pub fn booleans(text: &str) -> Found {
         })
         .filter(|fields: &Vec<_>| fields.len() > 1)
         .flatten()
-        .map(|(at, name)| (code[..at].matches('\n').count() + 1, name.to_owned()))
+        .map(|(at, name)| (line(&code, at), name.to_owned()))
         .collect()
 }
 
@@ -94,7 +94,7 @@ fn unshared(kept: &str) -> String {
 
 /// Each struct in `code` whose fields have names: its name, and where they
 /// are.
-fn structs(code: &str) -> impl Iterator<Item = (&str, Range<usize>)> {
+pub(crate) fn structs(code: &str) -> impl Iterator<Item = (&str, Range<usize>)> {
     places(code, "struct").filter_map(|at| {
         let after = code[at + "struct".len()..].trim_start();
         let name = &after[..after.find(|c| !is_ident(c))?];
@@ -115,7 +115,7 @@ fn structs(code: &str) -> impl Iterator<Item = (&str, Range<usize>)> {
 /// Returns an error if a folder or a file cannot be read, or if a file is not
 /// UTF-8 text.
 pub fn scan(root: &Path) -> io::Result<BTreeMap<String, Found>> {
-    scan_for(root, booleans)
+    scan_in(root, is_read, booleans)
 }
 
 #[cfg(test)]

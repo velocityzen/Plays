@@ -2,7 +2,7 @@
 name = "test-flags"
 version = "0.1.0"
 edition = "2024"
-description = "The flags kept beside a lock where threads are started, and the booleans side by side under one: each counted, so that no file gains one"
+description = "The flags kept beside a lock where threads are started, the booleans side by side under one, and the locks and changing statics of the library crates: each counted, so that no file gains one"
 license = "MIT"
 publish = false
 

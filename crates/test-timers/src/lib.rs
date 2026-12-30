@@ -16,6 +16,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
+use std::iter;
 use std::path::Path;
 
 /// The list of test files that still have timers.
@@ -93,7 +94,8 @@ pub fn timers(text: &str) -> Vec<Timer> {
 /// Returns the source code `text` with spaces in place of comments, strings
 /// and character literals.
 ///
-/// The line breaks stay, so the remaining code keeps its line numbers.
+/// The line breaks stay, and each byte becomes one space. The remaining code
+/// therefore keeps its line numbers and its byte offsets.
 pub fn blanked(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut code = String::with_capacity(text.len());
@@ -117,8 +119,10 @@ pub fn blanked(text: &str) -> String {
             continue;
         };
         let end = end.min(chars.len());
-        let blank = |&c: &char| if c == '\n' { c } else { ' ' };
-        code.extend(chars[at..end].iter().map(blank));
+        for &c in &chars[at..end] {
+            let blank = if c == '\n' { c } else { ' ' };
+            code.extend(iter::repeat_n(blank, c.len_utf8()));
+        }
         at = end;
     }
     code
