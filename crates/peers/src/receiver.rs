@@ -15,7 +15,7 @@ use std::fmt;
 use std::io::{self, Write as _};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpStream};
 use std::sync::mpsc::{self, SyncSender, TrySendError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -296,9 +296,10 @@ fn sendable(status: Status) -> Status {
 struct Answer {
     re: u64,
     writer: Writer,
-    /// Whether it was answered: by the app, or as refused, as the app didn't
-    /// answer in time.
-    answered: Arc<Mutex<bool>>,
+    /// Set once, by whoever answers it: the app, or the connection, which
+    /// refuses it as the app didn't answer in time. Only who set it writes,
+    /// so the app doesn't wait while the connection does.
+    answered: Arc<OnceLock<()>>,
     /// Tells the connection it was answered, and whether that's written.
     written: mpsc::Sender<bool>,
 }
@@ -306,14 +307,9 @@ struct Answer {
 impl Answer {
     /// Have `said` written to the sender, where it wasn't answered.
     fn give(self, said: &Said) {
-        let mut answered = lock(&self.answered);
-        if *answered {
-            return;
+        if self.answered.set(()).is_ok() {
+            let _ = self.written.send(self.writer.say(said));
         }
-        *answered = true;
-        let written = self.writer.say(said);
-        drop(answered);
-        let _ = self.written.send(written);
     }
 }
 
@@ -799,7 +795,7 @@ fn answer(
     writer: &Writer,
     limit: Duration,
 ) -> Result<()> {
-    let answered = Arc::new(Mutex::new(false));
+    let answered = Arc::new(OnceLock::new());
     let (written, heard) = mpsc::channel();
     let asked = Asked {
         command,
@@ -817,13 +813,10 @@ fn answer(
             Err(_) => "it didn't answer",
         },
     };
-    let mut refused = lock(&answered);
-    if *refused {
+    if answered.set(()).is_err() {
         // The app answered as its time ran out.
-        drop(refused);
         return wrote(heard.recv().unwrap_or(false));
     }
-    *refused = true;
     let said = Said::Refused {
         re: id,
         why: why.into(),

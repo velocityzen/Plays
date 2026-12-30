@@ -1,5 +1,5 @@
 use std::io::{self, Read, Write};
-use std::net::{Ipv4Addr, TcpStream};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
 
 use network::events;
 use pairing::{Setup, Verify};
@@ -310,6 +310,63 @@ fn an_answer_given_too_late_is_not_written() {
     done.recv().unwrap();
     raw.send(b"{\"id\":2,\"do\":\"dance\"}\n").unwrap();
     assert!(matches!(raw.said(), Some(Said::Refused { re: 2, .. })));
+}
+
+/// An answer the app gives too late returns at once, though the refusal
+/// the request had instead waits for room, as the sender doesn't read what
+/// it's told. The refusal is written once there's room, and alone.
+#[test]
+fn an_answer_given_too_late_doesnt_wait_for_a_sender_that_doesnt_read() {
+    let listener = TcpListener::bind(localhost()).unwrap();
+    let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    // Room for one line, which nothing writes yet.
+    let (lines, outbox) = mpsc::sync_channel(1);
+    let writer = Writer {
+        lines,
+        stream: Arc::new(stream),
+    };
+    let written = || match outbox.try_recv() {
+        Ok(Line::Write(line)) => Some(serde_json::from_slice::<Said>(&line).unwrap()),
+        _ => None,
+    };
+    assert!(writer.say(&Said::Ended));
+    let (asks, mut asked) = events::events();
+    std::thread::scope(|scope| {
+        let answering = scope.spawn(|| answer(&asks, Command::Play, 1, &writer, Duration::ZERO));
+        let late = events::wait(&mut asked).unwrap();
+        late.answer.answered.wait();
+        late.done();
+        assert!(!answering.is_finished(), "waits for room");
+        assert_eq!(written(), Some(Said::Ended));
+        answering.join().unwrap().unwrap();
+    });
+    let refused = Said::Refused {
+        re: 1,
+        why: "it didn't answer".into(),
+    };
+    assert_eq!(written(), Some(refused));
+    assert_eq!(written(), None, "one answer");
+}
+
+/// Answered as its time runs out, a request has one answer: the app's, or
+/// the refusal.
+#[test]
+fn a_request_answered_as_its_time_runs_out_has_one_answer() {
+    let (receiver, address, heard) = receiving();
+    receiver.answer_within(Duration::ZERO);
+    let paired = paired_at(address, &heard);
+    app(heard, |asked, _| asked.done());
+    let mut raw = Raw::connect(address, &paired);
+    raw.hello();
+    for id in 1..=200 {
+        raw.send(format!("{{\"id\":{id},\"do\":\"play\"}}\n").as_bytes())
+            .unwrap();
+        let said = raw.said();
+        assert!(
+            matches!(said, Some(Said::Done { re } | Said::Refused { re, .. }) if re == id),
+            "{id}: {said:?}"
+        );
+    }
 }
 
 /// Paired with the receiver at `address`, which `heard` hears.
