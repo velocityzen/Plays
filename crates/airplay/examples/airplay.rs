@@ -186,10 +186,13 @@ fn tone(name: &str, volume: f32) -> Result<()> {
             [sample, sample]
         })
         .collect();
-    for chunk in tone.chunks(1024) {
+    // Silence after it, till all of it is heard: only a write sends the
+    // speaker again what it lost.
+    let rest = stream.latency() + Duration::from_millis(500);
+    let silence = vec![0.0; (rest.as_secs_f64() * f64::from(rate)) as usize * 2];
+    for chunk in tone.chunks(1024).chain(silence.chunks(1024)) {
         stream.write(chunk)?;
     }
-    thread::sleep(stream.latency() + Duration::from_millis(500));
     stream.set_volume(before, false)?;
     stream.stop();
     Ok(())

@@ -19,13 +19,12 @@
 use std::collections::VecDeque;
 use std::io::{ErrorKind, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream, UdpSocket};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use network::clock::Clock;
 use network::events::Receiver;
-use network::lock;
 use plist::{Dictionary, Value};
 
 use crate::codec::{Encoder, Encoders, Format, Sound};
@@ -48,6 +47,9 @@ pub(crate) fn latency(rate: u32) -> u32 {
 
 /// The packets kept to send again.
 const BACKLOG: usize = 1000;
+/// The most requests for lost packets that are answered before each packet:
+/// a speaker that asks without end isn't to hold up its own sound.
+const MAX_ASKED: usize = 16;
 /// The room for sound in a realtime packet that carries earlier frames: a
 /// usual MTU, less the headers of IPv6 and UDP, the packet's own, and the
 /// seal's tag and nonce.
@@ -66,9 +68,6 @@ const DATA_LOOK: Duration = Duration::from_millis(100);
 /// The lowest volume in dB, and silence.
 const MIN_DB: f32 = -30.0;
 const MUTED_DB: f32 = -144.0;
-
-/// Packets sent, by sequence number: one after another, the oldest first.
-type Backlog = Arc<Mutex<VecDeque<(u16, Vec<u8>)>>>;
 
 /// How the packets go.
 #[derive(Clone)]
@@ -172,10 +171,12 @@ enum Transport {
     Realtime {
         data: UdpSocket,
         /// Ours, for sync packets out and resend requests in.
-        control_socket: Arc<UdpSocket>,
+        control_socket: UdpSocket,
         receiver_control: SocketAddr,
         since_sync: u64,
-        backlog: Backlog,
+        /// The last packets sent, by sequence number: one after another,
+        /// the oldest first.
+        backlog: VecDeque<(u16, Vec<u8>)>,
     },
     /// Each over TCP after its length, as it's due, the speaker told when
     /// to play them on its PTP clock, which is followed while it plays.
@@ -640,6 +641,10 @@ impl AudioStream {
     /// the next call. If the speaker leaves the volume to the sender, the
     /// samples are scaled first.
     ///
+    /// This method also sends the packets again that the speaker lost and asks
+    /// for. Between two calls, the speaker does not get them. Write silence in
+    /// a pause and after the end, until the speaker has played everything.
+    ///
     /// # Errors
     ///
     /// Returns an error if a sample cannot be encoded, or if the speaker is
@@ -691,6 +696,7 @@ impl AudioStream {
                 since_sync,
                 backlog,
             } => {
+                send_again(control_socket, backlog, receiver_control.ip());
                 if first || *since_sync >= u64::from(rate) {
                     let sync = rtp::sync(
                         first,
@@ -703,17 +709,17 @@ impl AudioStream {
                 }
                 // Before this one, so a speaker that lost it has it as this
                 // one comes; not one from before a flush.
-                if self.redundancy == Redundancy::Repeated && !first {
-                    let before = lock(backlog).back().map(|(_, packet)| packet.clone());
-                    before.map(|before| data.send(&before)).transpose()?;
+                if self.redundancy == Redundancy::Repeated
+                    && !first
+                    && let Some((_, before)) = backlog.back()
+                {
+                    data.send(before)?;
                 }
                 data.send(&packet)?;
-                let mut backlog = lock(backlog);
                 if backlog.len() == BACKLOG {
                     backlog.pop_front();
                 }
                 backlog.push_back((self.seq as u16, packet));
-                drop(backlog);
                 *since_sync += n;
                 self.seq = (self.seq + 1) & u32::from(u16::MAX);
             }
@@ -1071,6 +1077,26 @@ fn taken(sent: Result<()>) -> Result<bool> {
     }
 }
 
+/// Answer what the speaker at `receiver` asked for on `socket` by now, out of
+/// `backlog`.
+fn send_again(socket: &UdpSocket, backlog: &VecDeque<(u16, Vec<u8>)>, receiver: IpAddr) {
+    // Waited for, a request would hold up the packet that's due.
+    if socket.set_nonblocking(true).is_err() {
+        return;
+    }
+    let mut buffer = [0; 64];
+    for _ in 0..MAX_ASKED {
+        let Ok((n, from)) = socket.recv_from(&mut buffer) else {
+            break;
+        };
+        for packet in resends_for(backlog, receiver, from, &buffer[..n]) {
+            // One that doesn't go is lost once more, and asked for again.
+            let _ = socket.send_to(&packet, from);
+        }
+    }
+    let _ = socket.set_nonblocking(false);
+}
+
 /// The packets to send again for a resend request from `from`: none to
 /// anyone but the receiver, and of those it asks for, the ones still kept,
 /// in the order asked. Each is found by how far it is from the oldest kept,
@@ -1120,7 +1146,7 @@ fn realtime(
     format: Format,
 ) -> std::result::Result<(Transport, u32), Attempt> {
     let local = control.connection().local;
-    let control_socket = Arc::new(UdpSocket::bind((local, 0))?);
+    let control_socket = UdpSocket::bind((local, 0))?;
     let control_port = control_socket.local_addr()?.port();
     let (data_port, receiver_control_port, output_latency) = match encryption {
         Encryption::Sealed(key) => {
@@ -1140,29 +1166,12 @@ fn realtime(
     let data = UdpSocket::bind((local, 0))?;
     data.connect((remote, data_port))?;
 
-    let backlog = Backlog::default();
-    let resends = Arc::clone(&control_socket);
-    let kept = Arc::clone(&backlog);
-    control.spawn("airplay resends", move |stop| {
-        let _ = resends.set_read_timeout(Some(Duration::from_millis(100)));
-        let mut buffer = [0; 64];
-        while !stop.stopped() {
-            let Ok((n, from)) = resends.recv_from(&mut buffer) else {
-                continue;
-            };
-            // Copied out, so the lock isn't held while they're sent.
-            let packets = resends_for(&lock(&kept), remote, from, &buffer[..n]);
-            for packet in packets {
-                let _ = resends.send_to(&packet, from);
-            }
-        }
-    })?;
     let transport = Transport::Realtime {
         data,
         control_socket,
         receiver_control: SocketAddr::new(remote, receiver_control_port),
         since_sync: 0,
-        backlog,
+        backlog: VecDeque::new(),
     };
     Ok((transport, output_latency))
 }
@@ -1382,6 +1391,10 @@ fn announce_and_setup(
         .unwrap_or(0);
     Ok((port("server_port")?, port("control_port")?, latency))
 }
+
+#[cfg(test)]
+#[path = "tests/audio_hooks.rs"]
+mod hooks;
 
 #[cfg(test)]
 #[path = "tests/audio.rs"]

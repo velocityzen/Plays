@@ -87,6 +87,34 @@ fn only_the_receiver_is_sent_packets_again() {
     assert!(resends_for(&kept, RECEIVER.into(), from_receiver(), b"nonsense").is_empty());
 }
 
+/// However much is asked at once, as by a speaker gone wrong, only so much
+/// is answered before its next packet goes.
+#[test]
+fn a_speaker_that_asks_without_end_does_not_hold_up_its_sound() {
+    let [ours, speaker, other] =
+        std::array::from_fn(|_| UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap());
+    let request = rtp::receiver::resend_request(102, 1);
+    let mut buffer = [0; 64];
+    for _ in 0..3 * MAX_ASKED {
+        speaker
+            .send_to(&request, ours.local_addr().unwrap())
+            .unwrap();
+    }
+    // Once what's sent after them is here, so are they.
+    speaker
+        .send_to(b"last", other.local_addr().unwrap())
+        .unwrap();
+    other.recv_from(&mut buffer).unwrap();
+
+    send_again(&ours, &backlog(100, 10), Ipv4Addr::LOCALHOST.into());
+    ours.send_to(b"end", speaker.local_addr().unwrap()).unwrap();
+    let answers = std::iter::from_fn(|| {
+        let (n, _) = speaker.recv_from(&mut buffer).unwrap();
+        (&buffer[..n] != b"end").then(|| buffer[..n].to_vec())
+    });
+    assert_eq!(seqs(&answers.collect::<Vec<_>>()), [102; MAX_ASKED]);
+}
+
 #[test]
 fn a_request_for_every_packet_gets_at_most_those_kept_in_order() {
     let kept = backlog(64_000, BACKLOG as u16);
@@ -761,11 +789,12 @@ fn a_homepod_gets_the_frames_before_in_each_packet() {
     assert_eq!(heard, tone(10));
     let second = packets[1].1.seq;
     fake.ask_again(second, 2);
-    let again = [second, second.wrapping_add(1)];
-    assert!(fake.wait_for(|state| state.resent == again));
+    stream.wait_till_asked();
 
     stream.flush().unwrap();
     write_as_due(&mut stream, &clock, &tone(2));
+    let again = [second, second.wrapping_add(1)];
+    assert!(fake.wait_for(|state| state.resent == again));
     assert!(fake.wait_for(|state| state.packets.len() == 12));
     assert_eq!(carried(&came(&fake))[10..], [0, 1]);
     assert!(fake.state().repeated.is_empty(), "each came once");

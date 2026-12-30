@@ -434,17 +434,6 @@ impl Control {
         }
     }
 
-    /// Runs `work` on a thread that stops with the session.
-    pub fn spawn(
-        &mut self,
-        name: &str,
-        work: impl FnOnce(Arc<Stop>) + Send + 'static,
-    ) -> Result<()> {
-        let stop = Arc::clone(&self.stop);
-        self.threads.push(spawn(name, move || work(stop))?);
-        Ok(())
-    }
-
     /// Tell the session's threads to stop, waking those waiting on its
     /// clock: a stepped one, in tests, is woken to see it.
     fn halt(&self) {

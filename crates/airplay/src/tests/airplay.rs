@@ -1094,6 +1094,7 @@ fn a_speaker_missing_packets_gets_them_again() {
         clock.clone(),
     )
     .unwrap();
+    let start = clock.now();
     write_due(&mut stream, &clock, &sound(4 * FRAMES_PER_PACKET));
     assert!(fake.wait_for(|state| state.packets.len() == 4));
     let seqs: Vec<u16> = fake
@@ -1103,6 +1104,9 @@ fn a_speaker_missing_packets_gets_them_again() {
         .map(|packet| packet.seq)
         .collect();
     fake.ask_again(seqs[1], 2);
+    stream.wait_till_asked();
+    step_to(&clock, due(start, 4));
+    stream.write(&sound(FRAMES_PER_PACKET)).unwrap();
     assert!(fake.wait_for(|state| state.resent == seqs[1..3]));
 }
 
@@ -2083,6 +2087,7 @@ fn an_airplay_1_speaker_that_takes_only_encrypted_sound_gets_it_so() {
     // Taken apart with the key the ANNOUNCE gave, the packets are the
     // sound: sent plain, or under another key, they wouldn't be.
     let sound = sound(4 * FRAMES_PER_PACKET);
+    let start = clock.now();
     write_due(&mut stream, &clock, &sound);
     assert!(fake.wait_for(|state| state.packets.len() == 4));
     assert_eq!(fake.state().samples(), sound);
@@ -2093,6 +2098,11 @@ fn an_airplay_1_speaker_that_takes_only_encrypted_sound_gets_it_so() {
         .map(|packet| packet.seq)
         .collect();
     fake.ask_again(seqs[1], 2);
+    stream.wait_till_asked();
+    step_to(&clock, due(start, 4));
+    stream
+        .write(&sound[..FRAMES_PER_PACKET * CHANNELS])
+        .unwrap();
     assert!(fake.wait_for(|state| state.resent == seqs[1..3]));
 
     let state = fake.state();

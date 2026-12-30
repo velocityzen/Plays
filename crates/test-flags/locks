@@ -3,7 +3,6 @@
 # crates/test-flags/src/locks.rs says what is counted. A lock that stays is
 # one that a thread of the crate shares with its caller or with another
 # thread.
-crates/airplay/src/audio.rs 1
 crates/airplay/src/ptp.rs 1
 crates/airplay/src/receiver.rs 5
 crates/airplay/src/remote.rs 1
