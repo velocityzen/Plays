@@ -37,7 +37,7 @@ pub use message::{
 };
 pub use network::Devices;
 pub use pairing::{Controller, Identity, Paired};
-pub use receiver::{Asked, Connection, Incoming, Receiver, Tells};
+pub use receiver::{Asked, Connection, Incoming, Receiver, Senders, Tells};
 pub use sender::{Pairing, Sender, forget, pair};
 pub use wire::MAX_LINE;
 

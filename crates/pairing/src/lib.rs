@@ -58,7 +58,7 @@ pub mod tlv8;
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use subtle::ConstantTimeEq;
 
-pub use accessory::{Accessory, Controller, Identity, Outcome, Verifying};
+pub use accessory::{Accessory, Controller, Identity, Outcome, PinSetup, Verifying};
 pub use controller::{Paired, Setup, Verify};
 pub use error::{Error, Result};
 

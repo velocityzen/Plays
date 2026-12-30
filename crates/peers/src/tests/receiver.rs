@@ -6,7 +6,7 @@ use pairing::{Setup, Verify};
 
 use super::*;
 use crate::Paired;
-use crate::fake::{Fake, paired_with};
+use crate::fake::{Fake, Remembered, paired_with};
 use crate::message::{Changes, Load, Pick, State, Subtitles};
 use crate::sender::{Sender, forget, pair};
 use crate::wire::{Kind, MAX_LINE, expect, keys, write_frame};
@@ -62,6 +62,11 @@ impl Raw {
     }
 }
 
+/// No senders paired yet.
+fn unpaired() -> Arc<Remembered> {
+    Arc::default()
+}
+
 fn localhost() -> SocketAddr {
     SocketAddr::from((Ipv4Addr::LOCALHOST, 0))
 }
@@ -74,7 +79,7 @@ fn a_sender_pairs_loads_plays_pauses_seeks_and_stops() {
         let played = fake.wait_until(|played| played.pin.is_none() && played.paired.len() == 1);
         assert_eq!(played.paired[0].id, paired.id);
     }
-    assert_eq!(fake.receiver().paired().len(), 1);
+    assert_eq!(fake.paired().len(), 1);
     assert_eq!(paired.accessory, fake.receiver().id());
 
     let (mut sender, mut heard) =
@@ -191,10 +196,10 @@ fn a_wrong_pin_is_spent_and_the_next_try_shows_another() {
             .paired
             .is_empty()
     );
-    assert!(fake.receiver().paired().is_empty());
+    assert!(fake.paired().is_empty());
 
     let paired = paired_with(&fake);
-    assert_eq!(fake.receiver().paired()[0].id, paired.id);
+    assert_eq!(fake.paired()[0].id, paired.id);
 }
 
 /// A status of numbers that JSON hasn't is told with a position of 0, no
@@ -415,7 +420,7 @@ fn a_pin_right_after_wrong_ones_pairs_and_starts_them_over() {
             wrong_pin(&fake);
         }
         paired_with(&fake);
-        assert_eq!(fake.receiver().paired().len(), round);
+        assert_eq!(fake.paired().len(), round);
     }
 }
 
@@ -433,8 +438,8 @@ fn after_so_many_wrong_pins_it_pairs_no_more() {
         "{refused:?}"
     );
     assert!(fake.played().pin.is_none(), "a PIN shown");
-    assert!(!lock(&fake.receiver().shared.accessory).has_pin());
-    assert!(fake.receiver().paired().is_empty());
+    assert!(!lock(&fake.receiver().shared.pairing).pins.has_pin());
+    assert!(fake.paired().is_empty());
 }
 
 #[test]
@@ -448,7 +453,7 @@ fn one_sender_pairs_at_a_time() {
     ));
     // Refused, the other doesn't spend the PIN.
     let paired = first.finish(&pin).unwrap();
-    assert_eq!(fake.receiver().paired()[0].id, paired.id);
+    assert_eq!(fake.paired()[0].id, paired.id);
     // Heard once its PIN's shown no more: the next is another.
     fake.wait_until(|played| played.paired.len() == 1);
 
@@ -457,9 +462,12 @@ fn one_sender_pairs_at_a_time() {
     fake.pin();
     drop(gone);
     fake.wait_until(|played| played.pin.is_none());
-    assert!(!lock(&fake.receiver().shared.accessory).has_pin(), "held");
+    assert!(
+        !lock(&fake.receiver().shared.pairing).pins.has_pin(),
+        "held"
+    );
     paired_with(&fake);
-    assert_eq!(fake.receiver().paired().len(), 2);
+    assert_eq!(fake.paired().len(), 2);
 }
 
 /// Turned down by the user, it ends, and no one is shown a PIN for a while:
@@ -475,7 +483,7 @@ fn a_pairing_turned_down_ends_and_the_next_waits() {
         clock.step(Duration::from_secs(1));
     };
     turn_down(&fake);
-    assert!(fake.receiver().paired().is_empty());
+    assert!(fake.paired().is_empty());
     waits(AFTER_CANCEL);
     turn_down(&fake);
     waits(AFTER_CANCEL * 2);
@@ -483,7 +491,7 @@ fn a_pairing_turned_down_ends_and_the_next_waits() {
     turn_down(&fake);
     waits(AFTER_CANCEL);
     paired_with(&fake);
-    assert_eq!(fake.receiver().paired().len(), 2);
+    assert_eq!(fake.paired().len(), 2);
 }
 
 /// Ask to pair with `fake`, which turns it down, its PIN right or not.
@@ -567,7 +575,7 @@ fn a_sender_not_paired_gets_only_pairing() {
         accessory: identity.id().to_owned(),
         accessory_key: identity.public(),
     };
-    let (receiver, mut incoming) = Receiver::start(identity, Vec::new(), localhost()).unwrap();
+    let (receiver, mut incoming) = Receiver::start(identity, unpaired(), localhost()).unwrap();
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, receiver.port()));
     assert!(matches!(
         Sender::connect(&[address], &stranger, "Stranger", "1"),
@@ -650,7 +658,40 @@ fn a_sender_that_stays_unverified_is_let_go_of_in_time() {
     let pin = fake.pin();
     clock.step(TYPING - Duration::from_secs(1));
     pairing.finish(&pin).unwrap();
-    assert_eq!(fake.receiver().paired().len(), 1);
+    assert_eq!(fake.paired().len(), 1);
+}
+
+/// The app has who paired before the sender hears that it did: it may
+/// connect at once, though the app has yet to read what happened.
+#[test]
+fn a_sender_connects_as_soon_as_it_is_paired() {
+    let senders = unpaired();
+    let kept = Arc::clone(&senders) as Arc<dyn Senders>;
+    let (receiver, mut incoming) =
+        Receiver::start(crate::identity([5; 32]), kept, localhost()).unwrap();
+    let address = [SocketAddr::from((Ipv4Addr::LOCALHOST, receiver.port()))];
+    let pairing = pair(&address, "Den").unwrap();
+    let Some(Incoming::Pin { pin, .. }) = events::wait(&mut incoming) else {
+        panic!("no PIN shown");
+    };
+    let paired = pairing.finish(&pin).unwrap();
+    assert_eq!(senders.all().len(), 1);
+    let (_sender, mut heard) = Sender::connect(&address, &paired, "Den", "1").unwrap();
+
+    // Forgotten, it's told so, and another's key under its id isn't its.
+    assert!(receiver.forget(&paired.id));
+    assert_eq!(events::wait(&mut heard), Some(Event::Forgotten));
+    senders.keep(
+        &Controller {
+            id: paired.id.clone(),
+            key: [1; 32],
+        },
+        None,
+    );
+    assert!(matches!(
+        Sender::connect(&address, &paired, "Den", "1"),
+        Err(Error::Pairing(pairing::Error::Forgotten(_)))
+    ));
 }
 
 #[test]
@@ -667,7 +708,7 @@ fn a_sender_forgotten_is_told_let_go_of_and_refused() {
         Err(Error::Pairing(pairing::Error::Forgotten(_)))
     ));
     assert!(!fake.receiver().forget(&paired.id));
-    assert!(fake.receiver().paired().is_empty());
+    assert!(fake.paired().is_empty());
 }
 
 #[test]
@@ -679,7 +720,7 @@ fn a_sender_asking_to_be_forgotten_is_and_its_casts_end() {
     forget(&fake.addresses(), &paired).unwrap();
     // Forgotten before it says so, and the app told before it's told what
     // comes after, as a pairing.
-    assert!(fake.receiver().paired().is_empty());
+    assert!(fake.paired().is_empty());
     assert_eq!(events::wait(&mut heard), Some(Event::Forgotten));
     let pairing = pair(&fake.addresses(), "Den").unwrap();
     let played = fake.wait_until(|played| played.pin.is_some());
@@ -718,7 +759,7 @@ fn a_sender_that_cant_prove_who_it_is_isnt_forgotten() {
     ] {
         assert!(forget(&fake.addresses(), &unproven).is_err());
     }
-    let kept: Vec<_> = fake.receiver().paired().into_iter().map(|c| c.id).collect();
+    let kept: Vec<_> = fake.paired().into_iter().map(|c| c.id).collect();
     assert_eq!(kept, [paired.id.clone(), other.id.clone()]);
     assert!(fake.played().forgotten.is_empty());
     assert!(Sender::connect(&fake.addresses(), &paired, "Den", "1").is_ok());
@@ -810,7 +851,7 @@ fn what_isnt_known_or_checked_is_refused_and_the_connection_goes_on() {
 #[test]
 fn a_request_the_app_lets_go_of_is_refused() {
     let fake_identity = crate::identity([5; 32]);
-    let (receiver, mut incoming) = Receiver::start(fake_identity, Vec::new(), localhost()).unwrap();
+    let (receiver, mut incoming) = Receiver::start(fake_identity, unpaired(), localhost()).unwrap();
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, receiver.port()));
     let app = std::thread::spawn(move || {
         let mut pin = None;
@@ -864,7 +905,7 @@ fn receiving_within(limit: Duration) -> (Receiver, SocketAddr, mpsc::Receiver<In
     let identity = crate::identity([5; 32]);
     let clock = Clock::system();
     let (receiver, incoming) =
-        Receiver::start_timed(identity, Vec::new(), localhost(), limit, clock).unwrap();
+        Receiver::start_timed(identity, unpaired(), localhost(), limit, clock).unwrap();
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, receiver.port()));
     (receiver, address, heard(incoming))
 }

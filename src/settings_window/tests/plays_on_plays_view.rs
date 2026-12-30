@@ -1,7 +1,7 @@
 use gpui::{TestAppContext, VisualTestContext};
 use pairing::Controller;
 use peers::fake::{Fake, paired_with};
-use peers::{Capabilities, Codec};
+use peers::{Capabilities, Codec, Senders};
 
 use super::*;
 use crate::cast::fake::FakeTarget;
@@ -260,10 +260,7 @@ fn a_plays_paired_with_is_forgotten_there_too_and_asks_for_its_pin_again(cx: &mu
     testing::scroll_to(&mut settings, "forget-plays-Den");
     click(&mut settings, "forget-plays-Den");
     assert!(pairings.paired(&id).is_none(), "it asks for its PIN again");
-    assert!(
-        fake.receiver().paired().is_empty(),
-        "forgot this one there too"
-    );
+    assert!(fake.paired().is_empty(), "forgot this one there too");
     let played = fake.wait_until(|played| !played.forgotten.is_empty());
     assert_eq!(played.forgotten, [this]);
     drop(played);

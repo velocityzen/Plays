@@ -104,6 +104,18 @@ struct Pin {
     kept: bool,
 }
 
+/// The PIN of an accessory, and the state of its one pair-setup.
+///
+/// Use it instead of an [`Accessory`] if you store the paired controllers
+/// yourself. [`Identity::verify`] then answers pair-verify.
+#[derive(Default)]
+pub struct PinSetup {
+    pin: Option<Pin>,
+    /// The PIN of transient pairing, where it's taken.
+    transient: Option<String>,
+    setup: Option<Underway>,
+}
+
 /// A pair-setup under way.
 struct Underway {
     server: srp::Server,
@@ -126,10 +138,7 @@ pub struct Verifying {
 pub struct Accessory {
     identity: Identity,
     paired: Vec<Controller>,
-    pin: Option<Pin>,
-    /// The PIN of transient pairing, where it's taken.
-    transient: Option<String>,
-    setup: Option<Underway>,
+    pins: PinSetup,
 }
 
 impl Accessory {
@@ -142,9 +151,7 @@ impl Accessory {
         Self {
             identity,
             paired,
-            pin: None,
-            transient: None,
-            setup: None,
+            pins: PinSetup::default(),
         }
     }
 
@@ -168,6 +175,75 @@ impl Accessory {
         self.paired.len() != before
     }
 
+    /// Accepts `pin` for one attempt at pair-setup, as
+    /// [`PinSetup::offer_pin`] does.
+    pub fn offer_pin(&mut self, pin: &str) {
+        self.pins.offer_pin(pin);
+    }
+
+    /// Accepts `pin` for any number of attempts, like a TV that always shows
+    /// the same PIN.
+    pub fn keep_pin(&mut self, pin: &str) {
+        self.pins.keep_pin(pin);
+    }
+
+    /// Removes the PIN. The accessory refuses pair-setup until it gets another
+    /// one.
+    pub fn withdraw_pin(&mut self) {
+        self.pins.withdraw_pin();
+    }
+
+    /// Returns `true` if the accessory has a PIN for pair-setup.
+    pub fn has_pin(&self) -> bool {
+        self.pins.has_pin()
+    }
+
+    /// Returns the current PIN for pair-setup, if there is one.
+    pub fn pin(&self) -> Option<&str> {
+        self.pins.pin()
+    }
+
+    /// Accepts `pin` for transient pair-setup. This can be a password or a PIN
+    /// that everyone knows.
+    pub fn take_transient(&mut self, pin: &str) {
+        self.pins.take_transient(pin);
+    }
+
+    /// Handles a pair-setup message, and returns the answer to send.
+    ///
+    /// A wrong PIN is not an error here. The answer tells the controller about
+    /// it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the message cannot be read. The state does not
+    /// change in that case.
+    pub fn setup(&mut self, message: &[u8]) -> Result<(Vec<u8>, Outcome)> {
+        let done = self.pins.setup(&self.identity, message)?;
+        if let Outcome::Paired(controller) = &done.1 {
+            self.paired.retain(|paired| paired.id != controller.id);
+            self.paired.push(controller.clone());
+        }
+        Ok(done)
+    }
+
+    /// Handles a pair-verify message, and returns the answer to send.
+    ///
+    /// Pass the same `verifying` value for all messages of one connection.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the message cannot be read. The state does not
+    /// change in that case.
+    pub fn verify(&self, verifying: &mut Verifying, message: &[u8]) -> Result<(Vec<u8>, Outcome)> {
+        self.identity.verify(verifying, message, |id| {
+            let paired = self.paired.iter().find(|paired| paired.id == id);
+            paired.map(|paired| paired.key)
+        })
+    }
+}
+
+impl PinSetup {
     /// Accepts `pin` for one attempt at pair-setup.
     ///
     /// The PIN is not valid after the attempt, whether it succeeds or fails. A
@@ -213,13 +289,6 @@ impl Accessory {
         self.transient = Some(pin.to_owned());
     }
 
-    fn refuse(state: u8, code: u8) -> Vec<u8> {
-        Tlv::new()
-            .byte(Tag::State, state)
-            .byte(Tag::Error, code)
-            .encode()
-    }
-
     /// Handles a pair-setup message, and returns the answer to send.
     ///
     /// A wrong PIN is not an error here. The answer tells the controller about
@@ -229,12 +298,12 @@ impl Accessory {
     ///
     /// Returns an error if the message cannot be read. The state does not
     /// change in that case.
-    pub fn setup(&mut self, message: &[u8]) -> Result<(Vec<u8>, Outcome)> {
+    pub fn setup(&mut self, identity: &Identity, message: &[u8]) -> Result<(Vec<u8>, Outcome)> {
         let tlv = Tlv::decode(message)?;
         match tlv.state() {
             Some(1) => Ok(self.setup_m1(&tlv)),
             Some(3) => self.setup_m3(&tlv),
-            Some(5) => self.setup_m5(&tlv),
+            Some(5) => self.setup_m5(identity, &tlv),
             state => Err(Error::protocol(format!("pair-setup step {state:?}"))),
         }
     }
@@ -253,7 +322,7 @@ impl Accessory {
         };
         let Some(pin) = pin else {
             self.setup = None;
-            return (Self::refuse(2, code::UNAVAILABLE), Outcome::Going);
+            return (refuse(2, code::UNAVAILABLE), Outcome::Going);
         };
         let salt: [u8; 16] = rand::random();
         let server = srp::Server::new::<Sha512>(
@@ -295,7 +364,7 @@ impl Accessory {
             Ok(session) if proves(proof, &session.proof) => session,
             _ => {
                 self.setup = None;
-                return Ok((Self::refuse(4, code::AUTHENTICATION), Outcome::Going));
+                return Ok((refuse(4, code::AUTHENTICATION), Outcome::Going));
             }
         };
         let reply = Tlv::new()
@@ -320,7 +389,7 @@ impl Accessory {
     }
 
     /// M6, for M5: the controller's long-term key taken, and ours given.
-    fn setup_m5(&mut self, tlv: &Tlv) -> Result<(Vec<u8>, Outcome)> {
+    fn setup_m5(&mut self, identity: &Identity, tlv: &Tlv) -> Result<(Vec<u8>, Outcome)> {
         let key = self
             .setup
             .as_ref()
@@ -338,19 +407,16 @@ impl Accessory {
         // Whatever comes now ends this pair-setup.
         self.setup = None;
         let Some(controller) = opened.ok().and_then(|inner| controller_of(&key, &inner)) else {
-            return Ok((Self::refuse(6, code::AUTHENTICATION), Outcome::Going));
+            return Ok((refuse(6, code::AUTHENTICATION), Outcome::Going));
         };
-        self.paired.retain(|paired| paired.id != controller.id);
-        self.paired.push(controller.clone());
-
         let x = crypto::derive(
             &key,
             "Pair-Setup-Accessory-Sign-Salt",
             "Pair-Setup-Accessory-Sign-Info",
         );
-        let ours = self.identity.public();
-        let id = self.identity.id.as_bytes();
-        let signature = self.identity.signing.sign(&[&x[..], id, &ours].concat());
+        let ours = identity.public();
+        let id = identity.id.as_bytes();
+        let signature = identity.signing.sign(&[&x[..], id, &ours].concat());
         let inner = Tlv::new()
             .with(Tag::Identifier, id)
             .with(Tag::PublicKey, ours)
@@ -365,20 +431,36 @@ impl Accessory {
             .encode();
         Ok((reply, Outcome::Paired(controller)))
     }
+}
 
+fn refuse(state: u8, code: u8) -> Vec<u8> {
+    Tlv::new()
+        .byte(Tag::State, state)
+        .byte(Tag::Error, code)
+        .encode()
+}
+
+impl Identity {
     /// Handles a pair-verify message, and returns the answer to send.
     ///
     /// Pass the same `verifying` value for all messages of one connection.
+    /// `key` returns the long-term public key of the controller with the given
+    /// id, or `None` if it is not paired.
     ///
     /// # Errors
     ///
     /// Returns an error if the message cannot be read. The state does not
     /// change in that case.
-    pub fn verify(&self, verifying: &mut Verifying, message: &[u8]) -> Result<(Vec<u8>, Outcome)> {
+    pub fn verify(
+        &self,
+        verifying: &mut Verifying,
+        message: &[u8],
+        key: impl FnOnce(&str) -> Option<[u8; 32]>,
+    ) -> Result<(Vec<u8>, Outcome)> {
         let tlv = Tlv::decode(message)?;
         match tlv.state() {
             Some(1) => self.verify_m1(verifying, &tlv),
-            Some(3) => Ok(self.verify_m3(verifying, &tlv)),
+            Some(3) => Ok(verify_m3(verifying, &tlv, key)),
             state => Err(Error::protocol(format!("pair-verify step {state:?}"))),
         }
     }
@@ -389,11 +471,8 @@ impl Accessory {
         let secret = StaticSecret::from(rand::random::<[u8; 32]>());
         let ours = PublicKey::from(&secret).to_bytes();
         let shared = secret.diffie_hellman(&PublicKey::from(theirs)).to_bytes();
-        let id = self.identity.id.as_bytes();
-        let signature = self
-            .identity
-            .signing
-            .sign(&[&ours[..], id, &theirs].concat());
+        let id = self.id.as_bytes();
+        let signature = (self.signing).sign(&[&ours[..], id, &theirs].concat());
         let inner = Tlv::new()
             .with(Tag::Identifier, id)
             .with(Tag::Signature, signature.to_bytes())
@@ -414,48 +493,48 @@ impl Accessory {
         verifying.keys = Some((ours, theirs, shared));
         Ok((reply, Outcome::Going))
     }
+}
 
-    /// M4, for M3: the secret, where the controller proves it's one paired
-    /// with; refused otherwise.
-    fn verify_m3(&self, verifying: &mut Verifying, tlv: &Tlv) -> (Vec<u8>, Outcome) {
-        let refused = (Self::refuse(4, code::AUTHENTICATION), Outcome::Going);
-        let Some((ours, theirs, shared)) = verifying.keys.take() else {
-            return refused;
-        };
-        let key = crypto::derive(
-            &shared,
-            "Pair-Verify-Encrypt-Salt",
-            "Pair-Verify-Encrypt-Info",
-        );
-        let inner = tlv
-            .need(Tag::EncryptedData)
-            .and_then(|sealed| crypto::open(&key, message_nonce("PV-Msg03"), &[], sealed))
-            .and_then(|inner| Tlv::decode(&inner));
-        let Ok(inner) = inner else {
-            return refused;
-        };
-        let (Ok(id), Ok(signature)) = (inner.need(Tag::Identifier), inner.need(Tag::Signature))
-        else {
-            return refused;
-        };
-        let proven = self
-            .paired
-            .iter()
-            .find(|paired| paired.id.as_bytes() == id)
-            .filter(|paired| {
-                verify_signature(&paired.key, &[&theirs[..], id, &ours].concat(), signature).is_ok()
-            });
-        let Some(controller) = proven else {
-            return refused;
-        };
-        (
+/// M4, for M3: the secret, where the controller proves it's one paired
+/// with, by its `key`; refused otherwise.
+fn verify_m3(
+    verifying: &mut Verifying,
+    tlv: &Tlv,
+    key: impl FnOnce(&str) -> Option<[u8; 32]>,
+) -> (Vec<u8>, Outcome) {
+    match proven(verifying, tlv, key) {
+        Some((secret, controller)) => (
             Tlv::new().byte(Tag::State, 4).encode(),
             Outcome::Secret {
-                secret: shared.to_vec(),
-                controller: Some(controller.id.clone()),
+                secret,
+                controller: Some(controller),
             },
-        )
+        ),
+        None => (refuse(4, code::AUTHENTICATION), Outcome::Going),
     }
+}
+
+/// The secret and the id of the controller whose signature in M3 the `key`
+/// it's paired by proves.
+fn proven(
+    verifying: &mut Verifying,
+    tlv: &Tlv,
+    key: impl FnOnce(&str) -> Option<[u8; 32]>,
+) -> Option<(Vec<u8>, String)> {
+    let (ours, theirs, shared) = verifying.keys.take()?;
+    let sealing = crypto::derive(
+        &shared,
+        "Pair-Verify-Encrypt-Salt",
+        "Pair-Verify-Encrypt-Info",
+    );
+    let sealed = tlv.need(Tag::EncryptedData).ok()?;
+    let inner = crypto::open(&sealing, message_nonce("PV-Msg03"), &[], sealed).ok()?;
+    let inner = Tlv::decode(&inner).ok()?;
+    let id = str::from_utf8(inner.need(Tag::Identifier).ok()?).ok()?;
+    let signature = inner.need(Tag::Signature).ok()?;
+    let signed = [&theirs[..], id.as_bytes(), &ours].concat();
+    verify_signature(&key(id)?, &signed, signature).ok()?;
+    Some((shared.to_vec(), id.to_owned()))
 }
 
 /// The controller M5's sealed part names, where its signature, made with

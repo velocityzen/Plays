@@ -80,14 +80,20 @@ impl<T> Queue<T> {
 /// Ends the events with the last of their senders.
 struct Source<T>(Arc<Queue<T>>);
 
-impl<T> Drop for Source<T> {
-    fn drop(&mut self) {
+impl<T> Source<T> {
+    fn end(&self) {
         let reader = {
             let mut waiting = self.0.lock();
             waiting.sending = Sending::Ended;
             waiting.reader.take()
         };
         wake(reader);
+    }
+}
+
+impl<T> Drop for Source<T> {
+    fn drop(&mut self) {
+        self.end();
     }
 }
 
@@ -190,7 +196,14 @@ impl<T> Events<T> {
         true
     }
 
-    /// Returns `true` if the last event was sent.
+    /// Ends the events without a last one. Events that wait are still
+    /// received, and all that is sent later is discarded.
+    pub fn end(&self) {
+        self.0.end();
+    }
+
+    /// Returns `true` if the last event was sent, or if the events were
+    /// [ended](Self::end).
     pub fn ended(&self) -> bool {
         (self.0.0).lock().sending == Sending::Ended
     }

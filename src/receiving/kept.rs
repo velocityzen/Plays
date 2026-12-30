@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use pairing::hex::{hex, unhex};
 use parking_lot::Mutex;
-use peers::{Controller, Identity};
+use peers::{Controller, Identity, Senders};
 use serde::{Deserialize, Serialize};
 
 use crate::cast::pairings::Keys;
@@ -141,6 +141,7 @@ impl Kept {
     }
 
     /// Returns the paired senders and their public keys, sorted by id.
+    #[cfg(test)]
     pub fn senders(&self) -> Vec<Controller> {
         let saved = self.saved.lock();
         saved
@@ -177,21 +178,6 @@ impl Kept {
         named
     }
 
-    /// Stores a sender that just paired. `name` is the name that it gave, if
-    /// any.
-    pub fn keep(&self, sender: &Controller, name: Option<&str>) {
-        let mut saved = self.saved.lock();
-        let key = hex(&sender.key);
-        saved.senders.insert(
-            sender.id.clone(),
-            Sender {
-                key,
-                name: name.unwrap_or_default().to_owned(),
-            },
-        );
-        self.save(&saved);
-    }
-
     /// Stores `name` as the name of the sender `id`, which just connected. An
     /// unknown sender is ignored.
     pub fn set_sender_name(&self, id: &str, name: &str) {
@@ -205,19 +191,38 @@ impl Kept {
         }
     }
 
-    /// Removes the sender `id`, which must then pair again with a PIN. Returns
-    /// `true` if it was paired.
-    pub fn forget(&self, id: &str) -> bool {
+    fn save(&self, saved: &Saved) {
+        files::save_json(self.file.as_deref(), saved, self.saver.as_ref());
+    }
+}
+
+impl Senders for Kept {
+    fn key(&self, id: &str) -> Option<[u8; 32]> {
+        let saved = self.saved.lock();
+        seed(&saved.senders.get(id)?.key)
+    }
+
+    fn keep(&self, sender: &Controller, name: Option<&str>) {
+        let mut saved = self.saved.lock();
+        let key = hex(&sender.key);
+        saved.senders.insert(
+            sender.id.clone(),
+            Sender {
+                key,
+                name: name.unwrap_or_default().to_owned(),
+            },
+        );
+        self.save(&saved);
+    }
+
+    /// It must then pair again with a PIN.
+    fn forget(&self, id: &str) -> bool {
         let mut saved = self.saved.lock();
         let forgot = saved.senders.remove(id).is_some();
         if forgot {
             self.save(&saved);
         }
         forgot
-    }
-
-    fn save(&self, saved: &Saved) {
-        files::save_json(self.file.as_deref(), saved, self.saver.as_ref());
     }
 }
 

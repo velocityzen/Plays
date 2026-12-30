@@ -26,7 +26,7 @@ use network::listening::{Connections, Limits, Listening, Taken};
 use network::lock;
 use pairing::channel::{Keys, Sealed};
 use pairing::tlv8::{Tag, Tlv};
-use pairing::{Accessory, Controller, Identity, Outcome, Verifying};
+use pairing::{Controller, Identity, Outcome, PinSetup, Verifying};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -77,6 +77,22 @@ const BACKOFF: u8 = 3;
 const MAX_TRIES: u8 = 5;
 const BUSY: u8 = 7;
 
+/// The senders that a receiver is paired with, which the application stores.
+///
+/// The receiver calls these methods on the threads of its connections.
+pub trait Senders: Send + Sync {
+    /// Returns the public key of the sender `id`, or `None` if it is not
+    /// paired.
+    fn key(&self, id: &str) -> Option<[u8; 32]>;
+
+    /// Stores a sender that just paired, in place of an earlier pairing with
+    /// the same id. `name` is the name that it gave, if any.
+    fn keep(&self, sender: &Controller, name: Option<&str>);
+
+    /// Removes the sender `id`. Returns `false` if it was not paired.
+    fn forget(&self, id: &str) -> bool;
+}
+
 /// Something that a receiver reports to the application.
 pub enum Incoming {
     /// A sender asks to pair. Show `pin` until [`PinDone`](Self::PinDone).
@@ -87,8 +103,7 @@ pub enum Incoming {
     /// The PIN is not valid anymore, so hide it. It was used, or the sender is
     /// gone.
     PinDone,
-    /// A sender is now paired. Store it, and pass it to the next
-    /// [`Receiver::start`].
+    /// A sender is now paired, and [`Senders`] has it.
     Paired {
         /// The id and the public key of the sender.
         sender: Controller,
@@ -97,8 +112,8 @@ pub enum Incoming {
     },
     /// A paired sender connected.
     Connected(Connection),
-    /// The paired sender with the id `sender` asked to be removed. Delete what
-    /// you stored about it.
+    /// The paired sender with the id `sender` asked to be removed, and
+    /// [`Senders`] does not have it anymore.
     Forgot { sender: String },
 }
 
@@ -325,7 +340,8 @@ impl fmt::Debug for Asked {
 type Verified = Option<(String, Writer)>;
 
 struct Shared {
-    accessory: Mutex<Accessory>,
+    identity: Identity,
+    senders: Arc<dyn Senders>,
     pairing: Mutex<Pairing>,
     connections: Arc<Connections<Verified>>,
     incoming: Events<Incoming>,
@@ -338,15 +354,14 @@ struct Shared {
 pub struct Receiver {
     shared: Arc<Shared>,
     listening: Listening<Verified>,
-    id: String,
 }
 
 impl Receiver {
     /// Starts to accept connections at the address `at`.
     ///
-    /// Create the `identity` with [`identity`](crate::identity), and pass the
-    /// senders that paired earlier as `paired`. The returned channel reports
-    /// what happens.
+    /// Create the `identity` with [`identity`](crate::identity). The receiver
+    /// accepts the `senders`, and stores there who pairs with it. The returned
+    /// channel reports what happens.
     ///
     /// # Errors
     ///
@@ -354,25 +369,25 @@ impl Receiver {
     /// start.
     pub fn start(
         identity: Identity,
-        paired: Vec<Controller>,
+        senders: Arc<dyn Senders>,
         at: SocketAddr,
     ) -> Result<(Self, Heard<Incoming>)> {
-        Self::start_timed(identity, paired, at, ANSWER, Clock::system())
+        Self::start_timed(identity, senders, at, ANSWER, Clock::system())
     }
 
     /// As `start`, giving the app `answer_within` to answer each request,
     /// and timing the senders by `clock`.
     pub(crate) fn start_timed(
         identity: Identity,
-        paired: Vec<Controller>,
+        senders: Arc<dyn Senders>,
         at: SocketAddr,
         answer_within: Duration,
         clock: Clock,
     ) -> Result<(Self, Heard<Incoming>)> {
-        let id = identity.id().to_owned();
         let (incoming, heard) = network::events::events();
         let shared = Arc::new(Shared {
-            accessory: Mutex::new(Accessory::new(identity, paired)),
+            identity,
+            senders,
             pairing: Mutex::default(),
             connections: Connections::new(LIMITS),
             incoming,
@@ -392,17 +407,12 @@ impl Receiver {
                 serving.release(taken.number());
             },
         )?;
-        let receiver = Self {
-            shared,
-            listening,
-            id,
-        };
-        Ok((receiver, heard))
+        Ok((Self { shared, listening }, heard))
     }
 
     /// Returns the id of the receiver.
     pub fn id(&self) -> &str {
-        &self.id
+        self.shared.identity.id()
     }
 
     /// Returns the port of the receiver.
@@ -410,12 +420,8 @@ impl Receiver {
         self.listening.address().port()
     }
 
-    /// Returns the paired senders, with the oldest first.
-    pub fn paired(&self) -> Vec<Controller> {
-        lock(&self.shared.accessory).paired().to_vec()
-    }
-
-    /// Removes the pairing with the sender `id`, and closes its connections.
+    /// Removes the pairing with the sender `id`, also from its [`Senders`],
+    /// and closes its connections.
     ///
     /// A connected sender gets [`Event::Forgotten`]. All other senders get
     /// [`pairing::Error::Forgotten`] when they connect again. Returns `false`
@@ -467,7 +473,8 @@ fn converse(shared: &Shared, taken: &Taken<Verified>) -> Result<()> {
                 }
             }
             Kind::Verify => {
-                let (reply, outcome) = lock(&shared.accessory).verify(&mut verifying, &message)?;
+                let key = |sender: &str| shared.senders.key(sender);
+                let (reply, outcome) = (shared.identity).verify(&mut verifying, &message, key)?;
                 write_frame(&mut plain, Kind::Verify, &reply)?;
                 if let Outcome::Secret {
                     secret,
@@ -542,6 +549,8 @@ fn longer(first: Duration, times: u32) -> Duration {
 /// The senders pairing.
 #[derive(Default)]
 struct Pairing {
+    /// The PIN shown, and how far pairing by it is.
+    pins: PinSetup,
     /// The pair-setup that has the PIN.
     asking: Option<Asking>,
     /// The wrong PINs since a pairing was last done (`MAX_WRONG_PINS`).
@@ -590,7 +599,7 @@ impl Shared {
             }
             (Some(1), None) => {
                 let pin = format!("{:04}", rand::random_range(0..10_000));
-                lock(&self.accessory).offer_pin(&pin);
+                pairing.pins.offer_pin(&pin);
                 let name = said_name(&tlv);
                 pairing.asking = Some(Asking {
                     number,
@@ -605,7 +614,7 @@ impl Shared {
             }
             _ => {}
         }
-        let (reply, outcome) = lock(&self.accessory).setup(message)?;
+        let (reply, outcome) = pairing.pins.setup(&self.identity, message)?;
         if step == Some(3) {
             // Tried, right or wrong: the PIN is spent.
             self.incoming.send(Incoming::PinDone);
@@ -623,6 +632,8 @@ impl Shared {
             pairing.wrong = 0;
             pairing.waits = Waits::default();
             let name = asked.and_then(|asking| asking.name);
+            // Before it hears so: it may connect at once.
+            self.senders.keep(&sender, name.as_deref());
             self.incoming.send(Incoming::Paired { sender, name });
         }
         Ok(reply)
@@ -632,9 +643,8 @@ impl Shared {
     fn release(&self, number: u64) {
         let mut pairing = lock(&self.pairing);
         if let Some(asking) = pairing.asking.take_if(|asking| asking.number == number) {
-            let mut accessory = lock(&self.accessory);
-            let shown = accessory.has_pin();
-            accessory.withdraw_pin();
+            let shown = pairing.pins.has_pin();
+            pairing.pins.withdraw_pin();
             if shown {
                 if !asking.cancelled {
                     pairing.waits.left(asking.from, self.clock.now());
@@ -647,7 +657,7 @@ impl Shared {
     /// Take the sender paired as `id` no more, and end its connections,
     /// telling it so on each: whether it was paired.
     fn forget(&self, id: &str) -> bool {
-        let forgot = lock(&self.accessory).forget(id);
+        let forgot = self.senders.forget(id);
         for open in self.connections.open().values() {
             if let Some((_, writer)) = open.of.as_ref().filter(|(sender, _)| sender == id) {
                 // Gone already, it hears nothing.
@@ -656,14 +666,6 @@ impl Shared {
             }
         }
         forgot
-    }
-
-    /// Whether `sender` is paired with.
-    fn knows(&self, sender: &str) -> bool {
-        lock(&self.accessory)
-            .paired()
-            .iter()
-            .any(|controller| controller.id == sender)
     }
 }
 
@@ -725,7 +727,7 @@ fn hear(
     if let Some(open) = shared.connections.open().get_mut(&number) {
         open.of = Some((sender.clone(), writer.clone()));
     }
-    if !shared.knows(&sender) {
+    if shared.senders.key(&sender).is_none() {
         return Ok(());
     }
     writer.say_in_turn(&Said::Done { re: id })?;

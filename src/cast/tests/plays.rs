@@ -164,7 +164,7 @@ fn a_plays_forgotten_here_is_asked_to_forget_this_one_too(cx: &mut TestAppContex
     cx.update(|cx| forget(&device.id, cx));
     assert!(pairings.receivers().is_empty());
     // Told at once, as here it's told on this thread.
-    assert!(fake.receiver().paired().is_empty());
+    assert!(fake.paired().is_empty());
     let played = fake.wait_until(|played| !played.forgotten.is_empty());
     assert_eq!(played.forgotten, [this]);
     drop(played);
@@ -191,7 +191,7 @@ fn a_plays_forgotten_here_is_forgotten_whether_or_not_it_hears(cx: &mut TestAppC
     cx.update(|cx| forget(&device.id, cx));
     assert!(pairings.receivers().is_empty());
     assert!(unfound.played().forgotten.is_empty(), "told, not found");
-    assert_eq!(unfound.receiver().paired().len(), 1);
+    assert_eq!(unfound.paired().len(), 1);
 }
 
 #[gpui::test]

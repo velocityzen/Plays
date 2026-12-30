@@ -34,8 +34,7 @@ crates/media/src/player.rs 1
 crates/network/src/events.rs 1
 crates/network/src/listening.rs 1
 crates/network/src/sync.rs 4
-crates/peers/src/receiver.rs 2
-crates/peers/src/sender.rs 1
+crates/peers/src/receiver.rs 1
 crates/roon/src/channel.rs 1
 crates/roon/src/client.rs 1
 crates/roon/src/session.rs 1

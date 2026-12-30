@@ -4,18 +4,15 @@
 //! cast. A request waits for its answer. Another thread reads from the
 //! connection and reports events through a channel.
 
-use std::collections::HashMap;
 use std::io;
-use std::mem;
 use std::net::{Shutdown, SocketAddr, TcpStream};
-use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Mutex};
+use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use network::connect_first;
 use network::events::{Events, Receiver};
-use network::{connect_first, lock};
-use pairing::channel::Sealed;
+use pairing::channel::{Keys, Sealed};
 use pairing::tlv8::{Tag, Tlv};
 use pairing::{Paired, Setup, Verify};
 use serde::Serialize;
@@ -32,6 +29,11 @@ use crate::wire::{self, Kind, Lines, expect, write_frame, write_line};
 const CONNECT: Duration = Duration::from_secs(5);
 /// How long it has to answer.
 const ANSWER: Duration = Duration::from_secs(10);
+
+/// The most answers kept for whoever asks, after which nothing more is read
+/// till one does. One request waits at a time, so any more are to requests
+/// given up on, or that nobody made.
+const MAX_ANSWERS: usize = 4;
 
 /// What a pairing message's error code says of a receiver refusing.
 const MAX_TRIES: u8 = 5;
@@ -134,40 +136,17 @@ impl Pairing {
     }
 }
 
-struct Inner {
-    /// To shut down, which ends the reading thread.
-    stream: TcpStream,
-    state: Mutex<State>,
-    events: Events<Event>,
-}
-
-/// What those who ask and the thread that reads the answers go by.
-#[derive(Default)]
-struct State {
-    /// The number of the last request.
-    last: u64,
-    /// Requests waiting for their answers: none once nothing reads them.
-    waiting: HashMap<u64, mpsc::Sender<Said>>,
-    stage: Stage,
-}
-
-/// How far a cast is.
-#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
-enum Stage {
-    /// A thread reads what the receiver says: requests wait for their
-    /// answers.
-    #[default]
-    On,
-    /// As `On`, but we are ending it, so it ending isn't news.
-    Ending,
-    /// Nothing reads it any more: said by the thread's end alone.
-    Over,
-}
-
 /// A connection to a paired receiver, which controls one cast.
 pub struct Sender {
-    inner: Arc<Inner>,
+    /// To shut down, which ends the reading thread.
+    stream: TcpStream,
     writer: Sealed<TcpStream>,
+    /// The number of the last request.
+    last: u64,
+    /// The receiver's answers, from the reading thread: none come once it
+    /// has ended, by when how the cast ended is told.
+    answers: mpsc::Receiver<Said>,
+    events: Events<Event>,
     reader: Option<JoinHandle<()>>,
 }
 
@@ -200,23 +179,44 @@ impl Sender {
         stream.set_read_timeout(None)?;
         let keys = wire::keys(&secret);
         let reading = Sealed::new(stream.try_clone()?, keys);
-        let (events, heard) = network::events::events();
-        let writer = Sealed::new(stream.try_clone()?, keys);
-        let inner = Arc::new(Inner {
-            stream,
-            state: Mutex::default(),
-            events,
-        });
-        let reader = inner.start(reading)?;
-        let mut sender = Self {
-            inner,
-            writer,
-            reader: Some(reader),
-        };
+        let (mut sender, heard) = Self::start(stream, keys, |telling| read(telling, reading))?;
         sender.ask(Opening::Hello {
             name: name.to_owned(),
             version: version.to_owned(),
         })?;
+        Ok((sender, heard))
+    }
+
+    /// Have a thread do `reads`, which tells what the receiver says over
+    /// `stream`, sealed with `keys`, and says how the cast ended.
+    fn start(
+        stream: TcpStream,
+        keys: Keys,
+        reads: impl FnOnce(&Telling) -> Event + Send + 'static,
+    ) -> Result<(Self, Receiver<Event>)> {
+        let (events, heard) = network::events::events();
+        let (answer, answers) = mpsc::sync_channel(MAX_ANSWERS);
+        let telling = Telling {
+            answer,
+            events: events.clone(),
+        };
+        let (last, over) = (telling.clone(), stream.try_clone()?);
+        let reader = threads::start(
+            "plays sender".into(),
+            move || reads(&telling),
+            move |ended| {
+                last.over(ended);
+                let _ = over.shutdown(Shutdown::Both);
+            },
+        )?;
+        let sender = Self {
+            writer: Sealed::new(stream.try_clone()?, keys),
+            stream,
+            last: 0,
+            answers,
+            events,
+            reader: Some(reader),
+        };
         Ok((sender, heard))
     }
 
@@ -344,7 +344,7 @@ impl Sender {
     /// Stops playback and ends the cast.
     pub fn stop(mut self) {
         // The receiver lets the connection go as it stops: no news here.
-        lock(&self.inner.state).end();
+        self.events.end();
         let _ = self.tell(Command::Stop);
         self.close();
     }
@@ -356,28 +356,33 @@ impl Sender {
     /// Send `command`, and wait for its answer. Where that won't come, as
     /// the cast is over, how it ended was told by now.
     fn ask(&mut self, command: impl Serialize) -> Result<Said> {
-        let inner = &self.inner;
-        let (answer, answered) = mpsc::channel();
-        let id = lock(&inner.state).waits(answer).ok_or(Error::Ended)?;
-        let sent = write_line(&mut self.writer, &Request { id, command });
-        let sent = match sent {
+        // To requests given up on.
+        self.answers.try_iter().for_each(drop);
+        self.last += 1;
+        let id = self.last;
+        match write_line(&mut self.writer, &Request { id, command }) {
             // Closed there: how it ended is among what's yet to be read.
-            Err(err) if is_closed(&err) => Ok(()),
-            sent => sent,
-        };
-        let said = sent.map(|()| answered.recv_timeout(ANSWER));
-        lock(&inner.state).waiting.remove(&id);
-        match said? {
-            Ok(Said::Refused { why, .. }) => Err(Error::Refused(why)),
-            Ok(said) => Ok(said),
-            Err(RecvTimeoutError::Timeout) => Err(Error::Timeout),
-            Err(RecvTimeoutError::Disconnected) => Err(Error::Ended),
+            Err(err) if !is_closed(&err) => return Err(err.into()),
+            _ => {}
+        }
+        let until = Instant::now() + ANSWER;
+        loop {
+            let left = until.saturating_duration_since(Instant::now());
+            match self.answers.recv_timeout(left) {
+                Ok(said) if said.answers() != Some(id) => {}
+                Ok(Said::Refused { why, .. }) => return Err(Error::Refused(why)),
+                Ok(said) => return Ok(said),
+                Err(RecvTimeoutError::Timeout) => return Err(Error::Timeout),
+                Err(RecvTimeoutError::Disconnected) => return Err(Error::Ended),
+            }
         }
     }
 
     fn close(&mut self) {
-        lock(&self.inner.state).end();
-        let _ = self.inner.stream.shutdown(Shutdown::Both);
+        self.events.end();
+        // None is waited for, so the thread isn't left waiting to say one.
+        self.answers = mpsc::channel().1;
+        let _ = self.stream.shutdown(Shutdown::Both);
         if let Some(reader) = self.reader.take() {
             let _ = reader.join();
         }
@@ -401,59 +406,30 @@ fn verify(stream: &mut TcpStream, paired: &Paired) -> Result<[u8; 32]> {
     Ok(verify.m4(&m4)?)
 }
 
-impl State {
-    /// We are ending the cast, unless it's over.
-    fn end(&mut self) {
-        if self.stage == Stage::On {
-            self.stage = Stage::Ending;
-        }
-    }
-
-    /// Have the next request wait for its `answer`: its number, or none
-    /// where nothing reads answers any more.
-    fn waits(&mut self, answer: mpsc::Sender<Said>) -> Option<u64> {
-        (self.stage != Stage::Over).then(|| {
-            self.last += 1;
-            self.waiting.insert(self.last, answer);
-            self.last
-        })
-    }
+/// Where the reading thread says what it reads: answers to who asked, and
+/// what happens as events.
+#[derive(Clone)]
+struct Telling {
+    answer: SyncSender<Said>,
+    events: Events<Event>,
 }
 
-impl Inner {
-    /// Start the thread that reads what the receiver says over `reading`.
-    fn start(self: &Arc<Self>, reading: Sealed<TcpStream>) -> io::Result<JoinHandle<()>> {
-        let (inner, over) = (Arc::clone(self), Arc::clone(self));
-        threads::start(
-            "plays sender".into(),
-            move || read(&inner, reading),
-            move |ended| over.ended(ended),
-        )
-    }
-
+impl Telling {
     /// Nothing reads what the receiver says any more. How the cast ended is
-    /// told, unless we ended it, in the same step as those waiting are let
-    /// go of and no other may wait: whoever is told that it's over finds
-    /// out how.
-    fn ended(&self, ended: Ended<Event>) {
-        let mut state = lock(&self.state);
-        let news = mem::replace(&mut state.stage, Stage::Over) == Stage::On;
-        let over = ended.how().unwrap_or_else(|said| {
+    /// told, unless we ended it, before who asks finds that no answers come:
+    /// whoever is told that it's over finds out how.
+    fn over(self, ended: Ended<Event>) {
+        let how = ended.how().unwrap_or_else(|said| {
             log::error!("reading what a Plays cast to says stopped: {said}");
             Event::Gone
         });
-        if news {
-            self.events.last(over);
-        }
-        state.waiting.clear();
-        drop(state);
-        let _ = self.stream.shutdown(Shutdown::Both);
+        self.events.last(how);
     }
 }
 
-/// Read what the receiver says till the connection ends: answers to those
-/// waiting, and what happens over the channel. How it ended.
-fn read(inner: &Inner, reading: Sealed<TcpStream>) -> Event {
+/// Read what the receiver says till the connection ends, telling it with
+/// `telling`. How it ended.
+fn read(telling: &Telling, reading: Sealed<TcpStream>) -> Event {
     let mut lines = Lines::new(reading);
     loop {
         let line = match lines.next() {
@@ -472,21 +448,17 @@ fn read(inner: &Inner, reading: Sealed<TcpStream>) -> Event {
                 return Event::Gone;
             }
         };
-        if let Some(re) = said.answers() {
-            if let Some(waiting) = lock(&inner.state).waiting.remove(&re) {
-                let _ = waiting.send(said);
-            }
-            continue;
-        }
         match said {
+            Said::Done { .. } | Said::Status { .. } | Said::Refused { .. } => {
+                let _ = telling.answer.send(said);
+            }
             Said::Ended => {
-                inner.events.send(Event::Ended);
+                telling.events.send(Event::Ended);
             }
             Said::Stopped => return Event::Stopped,
             Said::Replaced => return Event::Replaced,
             Said::Failed { why } => return Event::Failed(why),
             Said::Forgot => return Event::Forgotten,
-            Said::Done { .. } | Said::Status { .. } | Said::Refused { .. } => {}
         }
     }
 }

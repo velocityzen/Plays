@@ -28,7 +28,7 @@ use std::sync::Arc;
 use futures::StreamExt;
 use gpui::{App, AppContext, Global, Task, WindowHandle};
 use network::mdns::{Advertised, Service};
-use peers::{Capabilities, Codec, Identity, Incoming};
+use peers::{Capabilities, Codec, Identity, Incoming, Senders};
 
 #[cfg(test)]
 pub use advert::nowhere;
@@ -158,7 +158,7 @@ impl Receiving {
     fn started(identity: Identity, decodes: BTreeSet<Codec>, cx: &mut App) {
         let told = capabilities::now(&decodes, cx);
         cx.global_mut::<Self>().decodes = Some(decodes);
-        let senders = cx.global::<Self>().kept.senders();
+        let senders = Arc::clone(&cx.global::<Self>().kept) as Arc<dyn Senders>;
         let at = SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0));
         let (receiver, mut heard) = match peers::Receiver::start(identity, senders, at) {
             Ok(started) => started,
@@ -255,18 +255,14 @@ impl Receiving {
                 cx.global_mut::<Self>().pin = PinView::open_window(pin, from, cx);
             }
             Incoming::PinDone => Self::close_pin(cx),
-            // Through `global_mut`, so what shows the senders shows them
-            // again.
-            Incoming::Paired { sender, name } => {
-                cx.global_mut::<Self>().kept.keep(&sender, name.as_deref());
+            // Kept by now: what shows the senders shows them again.
+            Incoming::Paired { .. } | Incoming::Forgot { .. } => {
+                cx.global_mut::<Self>();
             }
             Incoming::Connected(connection) => {
                 let kept = &cx.global_mut::<Self>().kept;
                 kept.set_sender_name(&connection.sender, &connection.name);
                 ReceivedCast::start(connection, cx);
-            }
-            Incoming::Forgot { sender } => {
-                cx.global_mut::<Self>().kept.forget(&sender);
             }
         }
     }
@@ -281,10 +277,10 @@ impl Receiving {
     /// pair again with a PIN.
     pub fn forget_sender(id: &str, cx: &mut App) {
         let receiving = cx.global_mut::<Self>();
-        receiving.kept.forget(id);
-        if let State::On(on) = &receiving.state {
-            on.receiver.forget(id);
-        }
+        match &receiving.state {
+            State::On(on) => on.receiver.forget(id),
+            _ => receiving.kept.forget(id),
+        };
     }
 
     /// Returns what the announcement says that this Plays can do, or `None` if

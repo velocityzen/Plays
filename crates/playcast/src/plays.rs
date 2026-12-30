@@ -23,8 +23,8 @@ use network::events::Receiver as Heard;
 use network::lock;
 use network::mdns::{Advert, AdvertError, Advertised, Service};
 use peers::{
-    Asked, Capabilities, Command, Connection, Controller, Event, Incoming, Load, Receiver, State,
-    Status, Tells,
+    Asked, Capabilities, Command, Connection, Controller, Event, Incoming, Load, Receiver, Senders,
+    State, Status, Tells,
 };
 use url::Url;
 
@@ -87,20 +87,7 @@ impl Plays {
         rate: u32,
         clock: Clock,
     ) -> io::Result<Self> {
-        let paired = identity
-            .senders
-            .iter()
-            .map(|(sender, _)| sender.clone())
-            .collect();
-        let (receiver, heard) = Receiver::start(
-            peers::identity(identity.secret),
-            paired,
-            SocketAddr::new(at, 0),
-        )
-        .map_err(|err| match err {
-            peers::Error::Io(err) => err,
-            err => io::Error::other(err.to_string()),
-        })?;
+        let secret = identity.secret;
         let owner = Arc::new(Emulated {
             folder,
             identity: Mutex::new(identity),
@@ -112,6 +99,15 @@ impl Plays {
             cast: Mutex::default(),
             connections: AtomicU64::new(0),
         });
+        let (receiver, heard) = Receiver::start(
+            peers::identity(secret),
+            Arc::clone(&owner) as Arc<dyn Senders>,
+            SocketAddr::new(at, 0),
+        )
+        .map_err(|err| match err {
+            peers::Error::Io(err) => err,
+            err => io::Error::other(err.to_string()),
+        })?;
         thread::Builder::new()
             .name("plays receiver".into())
             .spawn({
@@ -205,7 +201,6 @@ impl Plays {
     /// A connected sender is told about it. The sender must pair again.
     pub fn forget(&self, id: &str) {
         self.receiver.forget(id);
-        self.owner.keep(|identity| forget(identity, id));
     }
 }
 
@@ -217,9 +212,33 @@ impl Drop for Plays {
     }
 }
 
-/// The sender `id` let go of.
-fn forget(identity: &mut PlaysIdentity, id: &str) {
+/// The sender `id` let go of: whether it was paired.
+fn forget(identity: &mut PlaysIdentity, id: &str) -> bool {
+    let before = identity.senders.len();
     identity.senders.retain(|(sender, _)| sender.id != id);
+    identity.senders.len() != before
+}
+
+impl Senders for Emulated {
+    fn key(&self, id: &str) -> Option<[u8; 32]> {
+        let identity = lock(&self.identity);
+        let paired = (identity.senders.iter()).find(|(sender, _)| sender.id == id);
+        paired.map(|(sender, _)| sender.key)
+    }
+
+    /// In place of where it paired before.
+    fn keep(&self, sender: &Controller, name: Option<&str>) {
+        log::info!("paired with {}", sender.id);
+        self.change(|identity| {
+            forget(identity, &sender.id);
+            let name = name.map(str::to_owned);
+            identity.senders.push((sender.clone(), name));
+        });
+    }
+
+    fn forget(&self, id: &str) -> bool {
+        self.change(|identity| forget(identity, id))
+    }
 }
 
 /// The receiving Plays, as its threads share it: what it heard goes to
@@ -281,14 +300,15 @@ impl Emulated {
 
     /// Change who it is with `change`, and keep it: kept as it's changed,
     /// so who it is, as it's read, is what's kept.
-    fn keep(&self, change: impl FnOnce(&mut PlaysIdentity)) {
+    fn change<T>(&self, change: impl FnOnce(&mut PlaysIdentity) -> T) -> T {
         let mut identity = self.identity.lock().unwrap_or_else(PoisonError::into_inner);
-        change(&mut identity);
+        let changed = change(&mut identity);
         if let Some(folder) = &self.folder
             && let Err(err) = kept::keep_plays_identity(folder, &identity)
         {
             log::warn!("could not keep who paired with PlayCast: {err}");
         }
+        changed
     }
 
     /// Take in what the receiver hears, till it stops.
@@ -307,7 +327,8 @@ impl Emulated {
                     session.pin = None;
                     session.pairing = None;
                 }),
-                Incoming::Paired { sender, name } => self.paired(sender, name),
+                // The window lists who paired again.
+                Incoming::Paired { .. } => self.session.change(|_| ()),
                 Incoming::Connected(connection) => {
                     let owner = Arc::clone(&self);
                     let serving = thread::Builder::new()
@@ -319,23 +340,10 @@ impl Emulated {
                 }
                 Incoming::Forgot { sender } => {
                     log::info!("forgot {sender}, as it asked");
-                    self.keep(|identity| forget(identity, &sender));
                     self.session.change(|_| ());
                 }
             }
         }
-    }
-
-    /// Keep `sender`, paired, by `name`: in place of where it paired
-    /// before.
-    fn paired(&self, sender: Controller, name: Option<String>) {
-        log::info!("paired with {}", sender.id);
-        self.keep(|identity| {
-            forget(identity, &sender.id);
-            identity.senders.push((sender, name));
-        });
-        // The window lists who paired again.
-        self.session.change(|_| ());
     }
 
     /// Answer what `connection`'s sender asks, till it goes.
@@ -353,7 +361,7 @@ impl Emulated {
                 paired.id == sender && said.as_deref() != Some(name.as_str())
             });
         if renamed {
-            self.keep(|identity| {
+            self.change(|identity| {
                 for (paired, said) in &mut identity.senders {
                     if paired.id == sender {
                         *said = Some(name.clone());

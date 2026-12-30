@@ -176,3 +176,25 @@ fn waiting_for_one_lets_go_of_those_before_it_and_ends_with_them() {
     assert_eq!(wait_for(&mut receiver, |&n| n > 6), None);
     assert_eq!(read(&mut receiver), [0; 0], "all let go of");
 }
+
+/// Ended without a last event, what waits is still heard, and nothing sent
+/// after.
+#[test]
+fn events_ended_without_a_last_one_are_heard_to_the_end() {
+    let (events, mut heard) = events();
+    assert!(events.send(1));
+    let other = events.clone();
+    events.end();
+    assert!(events.ended() && other.ended());
+    assert!(!other.send(2) && !other.last(3));
+    assert_eq!(wait(&mut heard), Some(1));
+    assert_eq!(wait(&mut heard), None);
+
+    // Who waits hears of the end.
+    let (events, mut heard) = super::events::<u8>();
+    std::thread::scope(|scope| {
+        let waits = scope.spawn(|| wait(&mut heard));
+        events.end();
+        assert_eq!(waits.join().unwrap(), None);
+    });
+}

@@ -149,8 +149,8 @@ fn a_sender_paired_again_is_kept_as_it_paired_last() {
         key: [key; 32],
     };
     let owner = &receiving.plays.owner;
-    owner.paired(sender(1), Some("Laptop".into()));
-    owner.paired(sender(2), None);
+    owner.keep(&sender(1), Some("Laptop"));
+    owner.keep(&sender(2), None);
     let again = vec![(sender(2), None)];
     assert_eq!(receiving.plays.identity().senders, again);
     assert_eq!(kept::plays_identity(&folder).senders, again, "kept");

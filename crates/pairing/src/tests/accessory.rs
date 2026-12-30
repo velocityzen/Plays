@@ -156,6 +156,53 @@ fn an_accessory_made_again_from_what_it_kept_verifies_those_it_paired() {
     assert!(matches!(err, Error::Unproven(_)), "another key: {err}");
 }
 
+/// One that keeps who it's paired with itself pairs and verifies without
+/// an accessory: by the key it has for the id a controller names, looked
+/// up once that's proven to be said by whoever it speaks with.
+#[test]
+fn a_controller_verifies_by_the_key_its_id_is_looked_up_by() {
+    let identity = Identity::new("receiver");
+    let mut pins = PinSetup::default();
+    pins.offer_pin("2468");
+    let mut setup = Setup::new("2468");
+    let (m2, _) = pins.setup(&identity, &setup.m1()).unwrap();
+    let (m4, _) = pins.setup(&identity, &setup.m3(&m2).unwrap()).unwrap();
+    setup.m4(&m4).unwrap();
+    let (m6, outcome) = pins.setup(&identity, &setup.m5().unwrap()).unwrap();
+    let paired = setup.m6(&m6).unwrap();
+    let Outcome::Paired(controller) = outcome else {
+        panic!("not paired: {outcome:?}");
+    };
+    assert!(!pins.has_pin(), "spent");
+
+    let verify = |key: Option<[u8; 32]>| {
+        let mut asked = Vec::new();
+        let mut look = |id: &str| {
+            asked.push(id.to_owned());
+            key
+        };
+        let mut verify = Verify::new(&paired);
+        let mut verifying = Verifying::default();
+        let (m2, _) = identity
+            .verify(&mut verifying, &verify.m1(), &mut look)
+            .unwrap();
+        let (m4, _) = identity
+            .verify(&mut verifying, &verify.m3(&m2).unwrap(), &mut look)
+            .unwrap();
+        (verify.m4(&m4).map(drop), asked)
+    };
+    let named = vec![paired.id.clone()];
+    assert_eq!(verify(Some(controller.key)), (Ok(()), named.clone()));
+    let (forgotten, asked) = verify(None);
+    assert!(
+        matches!(forgotten, Err(Error::Forgotten(_))),
+        "{forgotten:?}"
+    );
+    assert_eq!(asked, named, "asked for once");
+    let (anothers, _) = verify(Some(Identity::new("another").public()));
+    assert!(matches!(anothers, Err(Error::Forgotten(_))), "{anothers:?}");
+}
+
 /// Each connection verifies on its own, however their steps interleave.
 #[test]
 fn two_connections_verify_at_once() {

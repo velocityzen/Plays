@@ -15,7 +15,7 @@ use network::sync::{Changing, Watched};
 
 use crate::capabilities::Capabilities;
 use crate::message::{Command, Event, Load, State, Status};
-use crate::receiver::{ANSWER, Asked, Connection, Incoming, Receiver, Tells};
+use crate::receiver::{ANSWER, Asked, Connection, Incoming, Receiver, Senders, Tells};
 use crate::{Controller, Paired, Peer, identity, pair};
 
 /// The state of the test receiver, and what it was told.
@@ -63,11 +63,43 @@ impl Default for Played {
     }
 }
 
+/// Paired senders, kept only while a test runs, with the oldest first.
+#[derive(Default)]
+pub struct Remembered(Mutex<Vec<Controller>>);
+
+impl Remembered {
+    /// Returns the paired senders.
+    pub fn all(&self) -> Vec<Controller> {
+        lock(&self.0).clone()
+    }
+}
+
+impl Senders for Remembered {
+    fn key(&self, id: &str) -> Option<[u8; 32]> {
+        let paired = lock(&self.0);
+        let sender = paired.iter().find(|sender| sender.id == id);
+        sender.map(|sender| sender.key)
+    }
+
+    fn keep(&self, sender: &Controller, _: Option<&str>) {
+        self.forget(&sender.id);
+        lock(&self.0).push(sender.clone());
+    }
+
+    fn forget(&self, id: &str) -> bool {
+        let mut paired = lock(&self.0);
+        let before = paired.len();
+        paired.retain(|sender| sender.id != id);
+        paired.len() != before
+    }
+}
+
 /// A receiver for tests.
 ///
 /// The receiver stops when this value is dropped.
 pub struct Fake {
     receiver: Option<Receiver>,
+    senders: Arc<Remembered>,
     played: Arc<Watched<Played>>,
     tells: Arc<Mutex<Vec<Tells>>>,
     thread: Option<JoinHandle<()>>,
@@ -92,8 +124,10 @@ impl Fake {
     pub fn start_with_clock(clock: Clock) -> Self {
         let at = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
         let own = identity(rand::random());
+        let senders = Arc::new(Remembered::default());
+        let kept = Arc::clone(&senders) as Arc<dyn Senders>;
         let (receiver, incoming) =
-            Receiver::start_timed(own, Vec::new(), at, ANSWER, clock).expect("a fake receiver");
+            Receiver::start_timed(own, kept, at, ANSWER, clock).expect("a fake receiver");
         let played = Arc::new(Watched::new(Played::default()));
         let tells = Arc::new(Mutex::new(Vec::new()));
         let thread = thread::Builder::new()
@@ -105,6 +139,7 @@ impl Fake {
             .expect("a thread for a fake receiver");
         Self {
             receiver: Some(receiver),
+            senders,
             played,
             tells,
             thread: Some(thread),
@@ -116,6 +151,12 @@ impl Fake {
         self.receiver
             .as_ref()
             .expect("a receiver till it's dropped")
+    }
+
+    /// Returns the senders that the receiver is paired with now, with the
+    /// oldest first.
+    pub fn paired(&self) -> Vec<Controller> {
+        self.senders.all()
     }
 
     /// Returns the addresses of the receiver.
