@@ -364,6 +364,8 @@ impl Session {
             }
             Heard::Told(told) => self.told(told),
             Heard::EventsClosed => self.sender = None,
+            // Its sender's name came first, with what set it up.
+            Heard::Replaced => self.stop(),
             _ => {}
         }
     }

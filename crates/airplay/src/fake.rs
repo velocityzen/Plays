@@ -438,6 +438,10 @@ impl Owner for Fake {
                         }
                     }
                     Heard::EventsClosed => state.events_closed = true,
+                    Heard::Replaced => {
+                        state.queue.clear();
+                        state.playback = Dictionary::new();
+                    }
                     Heard::Sound { timestamp, packet } => {
                         drop(state);
                         let held = |state: &State| state.sound_held && !state.gone;

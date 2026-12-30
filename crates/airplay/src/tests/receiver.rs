@@ -12,7 +12,9 @@ use super::*;
 use crate::browser::{Browser, Found};
 use crate::device::{Device, Pairing};
 use crate::message::Reader;
-use crate::{AudioStream, Credentials, Error, PasswordPairing, PinPairing, Sender, VideoSession};
+use crate::{
+    AudioStream, Credentials, Error, Event, PasswordPairing, PinPairing, Sender, VideoSession,
+};
 
 /// Where the tests' mDNS goes, which no device on the network hears.
 const TESTS_PORT: u16 = 5455;
@@ -133,6 +135,51 @@ fn ask_info(stream: &mut TcpStream) -> Option<u16> {
     stream.write_all(request).ok()?;
     let answer = Reader::default().read(stream).ok()??;
     Some(answer.status())
+}
+
+/// Ask `request`, its first line and headers, with `body` on `stream`, and
+/// read the answer: none once it's closed.
+fn ask(stream: &mut TcpStream, request: &str, body: &str) -> Option<Message> {
+    let request = format!("{request}\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+    stream.write_all(request.as_bytes()).ok()?;
+    Reader::default().read(stream).ok()?
+}
+
+/// Announce sound in `format` on `stream`, as an AirPlay 1 sender does.
+fn announce_in(stream: &mut TcpStream, format: Format) {
+    let (rtpmap, fmtp) = format.sdp().unwrap();
+    let sdp = format!("a=rtpmap:96 {rtpmap}\r\na=fmtp:96{fmtp}\r\n");
+    let answer = ask(stream, "ANNOUNCE rtsp://127.0.0.1/1 RTSP/1.0", &sdp);
+    assert_eq!(answer.map(|answer| answer.status()), Some(200));
+}
+
+/// Set up what's announced on `stream`: the port its sound goes to.
+fn set_up(stream: &mut TcpStream) -> u16 {
+    let setup = "SETUP rtsp://127.0.0.1/1 RTSP/1.0\r\nTransport: RTP/AVP/UDP;unicast;mode=record";
+    let answer = ask(stream, setup, "").expect("an answer");
+    let ports = answer.header("Transport").expect("its ports");
+    let port = ports
+        .split(';')
+        .find_map(|part| part.strip_prefix("server_port="));
+    port.expect("the port for sound").parse().unwrap()
+}
+
+/// Send the packet of PCM numbered `seq` to `port`.
+fn send_sound(port: u16, seq: u16) {
+    let mut packet = crate::rtp::audio_header(false, seq, 352, 7).to_vec();
+    packet.extend(Format::PCM.encode(&[0.5; 4]));
+    let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    socket
+        .send_to(&packet, (Ipv4Addr::LOCALHOST, port))
+        .unwrap();
+}
+
+/// The packet of sound `heard` is of.
+fn sound(heard: &Heard) -> Option<&Packet> {
+    match heard {
+        Heard::Sound { packet, .. } => Some(packet),
+        _ => None,
+    }
 }
 
 /// Wait till as many of its threads as `count` wait on what comes.
@@ -462,6 +509,122 @@ fn stopping_wakes_every_thread_waiting_on_what_comes() {
     }
 }
 
+/// An AirPlay 1 sender's sound is taken as it announced it itself, though
+/// another announced its own after it: which takes nothing over till it's
+/// set up.
+#[test]
+fn sound_is_taken_as_its_own_sender_announced_it() {
+    let (receiver, kept) = start(Kind::OldSpeaker, "");
+    let mut first = TcpStream::connect(receiver.address()).unwrap();
+    let mut second = TcpStream::connect(receiver.address()).unwrap();
+    announce_in(&mut first, Format::PCM);
+    announce_in(&mut second, Format::AAC_LC);
+    send_sound(set_up(&mut first), 1);
+    kept.waits_to_hear(|heard| sound(heard).is_some());
+    let format = |heard: &Heard| sound(heard).map(|packet| packet.format);
+    assert_eq!(kept.0.lock().iter().find_map(format), Some(Format::PCM));
+}
+
+/// An AirPlay 1 sender that sets up its sound takes over from the one
+/// before: that one's connection is closed, the ports its sound went to
+/// are let go of, and it can't take over again.
+#[test]
+fn an_airplay_1_sender_takes_over_from_the_one_before() {
+    let (receiver, kept) = start(Kind::OldSpeaker, "");
+    let mut first = TcpStream::connect(receiver.address()).unwrap();
+    announce_in(&mut first, Format::PCM);
+    let before = set_up(&mut first);
+    let mut second = TcpStream::connect(receiver.address()).unwrap();
+    announce_in(&mut second, Format::PCM);
+    assert!(!kept.heard(|heard| matches!(heard, Heard::Replaced)));
+    let after = set_up(&mut second);
+    assert!(
+        ask(&mut first, "OPTIONS * RTSP/1.0", "").is_none(),
+        "closed"
+    );
+    assert!(kept.heard(|heard| matches!(heard, Heard::Replaced)));
+    assert!(!receiver.shared.begin(1), "closed, it takes nothing over");
+
+    // Its listener, and the second's sockets for sound and control packets.
+    wait_for_waiting(&receiver, 3);
+    send_sound(before, 1);
+    send_sound(after, 2);
+    kept.waits_to_hear(|heard| sound(heard).is_some());
+    let seqs: Vec<_> = kept
+        .0
+        .lock()
+        .iter()
+        .filter_map(sound)
+        .map(|packet| packet.seq)
+        .collect();
+    assert_eq!(seqs, [2]);
+    let answer = ask(&mut second, "OPTIONS * RTSP/1.0", "").expect("goes on");
+    assert_eq!(answer.status(), 200);
+}
+
+/// A sender that sets up a session with a TV takes over from the one
+/// before, which hears it's gone. What the TV says goes to the sender that
+/// took over, and the clock it asks is that one's.
+#[test]
+fn a_sender_takes_over_a_tv_from_the_one_before() {
+    for (kind, model) in [
+        (Kind::Tv(Access::Open), TV),
+        (Kind::OldTv(Access::Open), OLD_TV),
+    ] {
+        let (receiver, kept) = start(kind, "");
+        let device = device(&receiver, model);
+        let connect = || VideoSession::connect(&device, None, &sender()).unwrap();
+        let (mut first, mut first_events) = connect();
+        kept.waits_to_hear(|heard| matches!(heard, Heard::EventAnswer { first: true, .. }));
+        let (mut second, mut second_events) = connect();
+        assert!(first.pause().is_err(), "{kind:?}: closed");
+        assert_eq!(
+            wait_for(&mut first_events, |event| *event == Event::Gone),
+            Some(Event::Gone),
+            "{kind:?}"
+        );
+        drop(first);
+        second.pause().unwrap();
+        assert!(receiver.has_clock(), "{kind:?}: the second's");
+        receiver.say(Dictionary::new());
+        kept.waits_to_hear(|heard| matches!(heard, Heard::EventAnswer { first: false, .. }));
+        let replaced = |heard: &&Heard| matches!(heard, Heard::Replaced);
+        assert_eq!(kept.0.lock().iter().filter(replaced).count(), 1);
+        // Told as the second set up, and nothing of the first's after.
+        assert!(!kept.heard(|heard| matches!(heard, Heard::EventsClosed)));
+
+        receiver.end_session();
+        assert_eq!(
+            wait_for(&mut second_events, |event| *event == Event::Gone),
+            Some(Event::Gone),
+            "{kind:?}"
+        );
+    }
+}
+
+/// A sender that sets up no session takes nothing over: one that asks
+/// what the TV is, asks for a PIN, or is refused the format it wants.
+#[test]
+fn a_sender_that_sets_nothing_up_takes_nothing_over() {
+    let (receiver, kept) = start(Kind::OldTv(Access::Open), "");
+    let device = device(&receiver, OLD_TV);
+    let (mut playing, _events) = VideoSession::connect(&device, None, &sender()).unwrap();
+    let mut other = TcpStream::connect(receiver.address()).unwrap();
+    assert_eq!(ask_info(&mut other), Some(404));
+    let status = |answer: Option<Message>| answer.map(|answer| answer.status());
+    let pin = ask(&mut other, "POST /pair-pin-start HTTP/1.1", "");
+    assert_eq!(status(pin), Some(200));
+    let unknown = "<plist><dict><key>streams</key><array><dict>\
+                   <key>type</key><integer>96</integer>\
+                   <key>audioFormat</key><integer>3</integer>\
+                   </dict></array></dict></plist>";
+    let refused = ask(&mut other, "SETUP rtsp://127.0.0.1/1 RTSP/1.0", unknown);
+    assert_eq!(status(refused), Some(415));
+    playing.pause().unwrap();
+    assert!(!kept.heard(|heard| matches!(heard, Heard::Replaced)));
+    playing.stop();
+}
+
 /// An AirPlay 1 speaker is announced on `_raop._tcp` alone, as the
 /// AirPort Express is, saying how it takes sound: plain, and played to so;
 /// or only encrypted, with RSA.
@@ -488,13 +651,9 @@ fn an_airplay_1_speaker_is_announced_as_it_takes_sound() {
     let (mut stream, _events) = AudioStream::connect(&device, None, &sender()).unwrap();
     let packet = vec![7.0 / 32_768.0; crate::rtp::FRAMES_PER_PACKET * crate::rtp::CHANNELS];
     stream.write(&packet).unwrap();
-    let sound = |heard: &Heard| match heard {
-        Heard::Sound { packet, .. } => Some(packet.samples.clone()),
-        _ => None,
-    };
-    kept.0
-        .wait_until(|heard| heard.iter().any(|heard| sound(heard).is_some()));
-    assert_eq!(kept.0.lock().iter().find_map(sound), Some(packet));
+    kept.waits_to_hear(|heard| sound(heard).is_some());
+    let samples = |heard: &Heard| sound(heard).map(|packet| packet.samples.clone());
+    assert_eq!(kept.0.lock().iter().find_map(samples), Some(packet));
     stream.stop();
 }
 

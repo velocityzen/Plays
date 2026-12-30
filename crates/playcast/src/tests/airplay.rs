@@ -318,6 +318,36 @@ fn a_sender_casts_and_it_plays_what_it_fetches() {
     }
 }
 
+/// What another sender casts plays in place of what plays: the one before
+/// is let go of, and nothing it cast is left.
+#[test]
+fn what_another_sender_casts_replaces_what_plays() {
+    let served = stream(10, &Answer::media(100_000));
+    let url = served.url("video.m3u8");
+    for device in [Device::AppleTv4k, Device::AppleTv3] {
+        let mut playing = Playing::start(device, Arc::new(Network::new(Speed::Unlimited)));
+        let mut first = connect(&playing.airplay, None).unwrap();
+        first.play(url.as_str(), 12.0, Some(20.0), true).unwrap();
+        playing.until(plays);
+        let phone = Sender::new("Phone");
+        let (mut second, _events) =
+            VideoSession::connect(&found(&playing.airplay), None, &phone).unwrap();
+        let shown = playing.shown.get();
+        assert_eq!(shown.playing(), None, "{device:?}");
+        assert_eq!(shown.playback, None, "{device:?}");
+        assert!(first.pause().is_err(), "{device:?}: let go of");
+
+        second.play(url.as_str(), 4.0, Some(20.0), true).unwrap();
+        let played = playing.until(plays);
+        assert!(played.position(Instant::now()) < 12.0, "{device:?}");
+        let shown = playing.shown.get();
+        assert_eq!(shown.queue.len(), 1, "{device:?}");
+        let sender = shown.sender.unwrap_or_default();
+        assert!(sender.starts_with("Phone"), "{device:?}: {sender}");
+        second.stop();
+    }
+}
+
 /// Paused, it says it's paused; at its end, that it ended.
 #[test]
 fn paused_it_says_so_and_at_its_end_that_it_ended() {

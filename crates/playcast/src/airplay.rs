@@ -380,13 +380,16 @@ impl Owner for Emulated {
                 });
             }
             Heard::Told(told) => log::info!("told {told:?}"),
+            Heard::Replaced => log::info!("another sender took over"),
             _ => {}
         }
         if is_shown(&heard) {
             self.session.change(|session| session.heard(&heard));
         }
-        if let Heard::Told(told) = &heard {
-            self.act(told);
+        match &heard {
+            Heard::Told(told) => self.act(told),
+            Heard::Replaced => self.stop(),
+            _ => {}
         }
     }
 
