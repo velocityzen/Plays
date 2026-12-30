@@ -32,7 +32,7 @@ pub struct Clock {
 
 /// A clock a test steps: where it's stepped to, how many threads wait on
 /// it, how many of them have looked at it since it was last stepped or
-/// woken, and how many times it has been.
+/// woken, how many times it has been, and how many waits on it ended.
 #[cfg(any(test, feature = "testing"))]
 #[derive(Debug)]
 struct Stepped {
@@ -40,6 +40,7 @@ struct Stepped {
     waiting: usize,
     looked: usize,
     woken: u64,
+    ended: usize,
     /// How many deadlines have been started on it.
     deadlines: usize,
 }
@@ -125,6 +126,7 @@ impl Clock {
             waiting: 0,
             looked: 0,
             woken: 0,
+            ended: 0,
             deadlines: 0,
         };
         Self {
@@ -201,6 +203,7 @@ fn wait(stepped: &Watched<Stepped>, mut ready: impl FnMut(&Stepped) -> bool) {
             let mut state = stepped.lock();
             if ready(&state) {
                 state.waiting -= waits;
+                state.ended += waits;
                 return;
             }
             state.waiting += 1 - waits;
@@ -370,27 +373,28 @@ impl<T> Receiver<T> {
 
 /// The next message on `receiver`, waited for till `until` on a clock a
 /// test steps, which a message sent, or the last sender going, wakes: for
-/// as long as it takes, with none.
+/// as long as it takes, with none. It looks for one under the clock's lock,
+/// in one wait, so it's counted among those waiting as it looks again; and
+/// what's sent after it looked wakes it.
 #[cfg(any(test, feature = "testing"))]
 fn recv_stepped<T>(
     receiver: &mpsc::Receiver<T>,
     stepped: &Watched<Stepped>,
     until: Option<Instant>,
 ) -> Result<T, RecvTimeoutError> {
-    let over = |state: &Stepped| until.is_some_and(|until| state.at >= until);
-    loop {
-        // Read before it looks: what's sent after wakes it.
-        let woken = stepped.lock().woken;
-        match receiver.try_recv() {
-            Ok(message) => return Ok(message),
-            Err(TryRecvError::Disconnected) => return Err(RecvTimeoutError::Disconnected),
-            Err(TryRecvError::Empty) if over(&stepped.lock()) => {
-                return Err(RecvTimeoutError::Timeout);
-            }
-            Err(TryRecvError::Empty) => {}
+    let mut received = Err(RecvTimeoutError::Timeout);
+    wait(stepped, |state| match receiver.try_recv() {
+        Ok(message) => {
+            received = Ok(message);
+            true
         }
-        wait(stepped, |state| over(state) || state.woken != woken);
-    }
+        Err(TryRecvError::Disconnected) => {
+            received = Err(RecvTimeoutError::Disconnected);
+            true
+        }
+        Err(TryRecvError::Empty) => until.is_some_and(|until| state.at >= until),
+    });
+    received
 }
 
 /// Wakes those waiting on a clock a test steps, as a message is sent, and

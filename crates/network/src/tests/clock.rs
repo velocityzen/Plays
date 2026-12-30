@@ -169,6 +169,27 @@ fn a_receiver_waiting_on_a_stepped_clock_gives_up_once_stepped_as_far() {
     assert_eq!(waiting.join().unwrap(), Err(RecvTimeoutError::Timeout));
 }
 
+/// A receiver stepped short of where its wait ends, or woken with nothing
+/// sent, looks again in the one wait it's in: it counts among those waiting
+/// all the while, so whoever counts them right after a step finds it.
+#[test]
+fn a_receiver_that_looks_again_is_counted_waiting_all_the_while() {
+    let clock = Clock::stepped(Instant::now());
+    let (sender, receiver) = channel(&clock);
+    let waiting = std::thread::spawn(move || receiver.recv_within(LONG));
+    let ended = || clock.stepped.as_ref().unwrap().lock().ended;
+    clock.until_waiting(1);
+    clock.step(Duration::from_millis(1));
+    clock.until_waiting(1);
+    assert_eq!(ended(), 0, "stepped");
+    clock.wake();
+    clock.until_waiting(1);
+    assert_eq!(ended(), 0, "woken");
+    sender.send(5).unwrap();
+    assert_eq!(waiting.join().unwrap(), Ok(5));
+    assert_eq!(ended(), 1, "once it has what was sent");
+}
+
 /// A wait from a time read before goes as far past that time: stepped
 /// there since, it gives up at once; short of it, it waits on, and takes
 /// what's sent.
