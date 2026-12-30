@@ -14,8 +14,8 @@
 //!    itself, so it must be able to reach the address.
 //!
 //! All calls block. They run on the thread of the caller, or on threads that
-//! the crate starts. Browsers and sessions report what happens through
-//! channels.
+//! the crate starts. Browsers and clients report what happens through
+//! channels, and a session is a stream of the events that it reports.
 //!
 //! Roon can play its own music on the same zones. For this reason, a session
 //! controls a zone only while a track of that session plays there.
@@ -25,7 +25,7 @@
 //! ```no_run
 //! use std::time::Duration;
 //!
-//! use roon::{Client, Extension, Media, Server};
+//! use roon::{Client, ClientEvent, Extension, Media, Server, Standing};
 //!
 //! /// Plays a song on the first zone of a server that a `Browser` found.
 //! fn play(server: Server) -> roon::Result<()> {
@@ -35,14 +35,19 @@
 //!         version: "1.0.0".into(),
 //!         publisher: "Example".into(),
 //!     };
-//!     // Store the token, so that the user enables the extension only once.
-//!     let keep = |token: &str| println!("token: {token}");
-//!     let changed = || println!("the zones changed");
-//!     let client = Client::start(server, extension, None, keep, changed)?;
+//!     let (client, mut events) = Client::start(server, extension, None)?;
 //!     client.wait_until_enabled(Duration::from_secs(120))?;
+//!     let mut zones = Vec::new();
+//!     while let Ok(event) = events.try_recv() {
+//!         match event {
+//!             // Store it, so that the user enables the extension only once.
+//!             ClientEvent::Token(token) => println!("token: {token}"),
+//!             ClientEvent::Standing(Standing::Enabled(now)) => zones = now,
+//!             ClientEvent::Standing(_) => {}
+//!         }
+//!     }
 //!
-//!     let zone = &client.zones()[0];
-//!     let (session, _events) = client.start_session(&zone.id)?;
+//!     let mut session = client.start_session(&zones[0].id)?;
 //!     let song = Media {
 //!         url: "http://192.168.1.20:8000/song.flac".into(),
 //!         title: "Song".into(),
@@ -75,7 +80,7 @@ mod websocket;
 mod zones;
 
 pub use browser::{Browser, Found};
-pub use client::{Client, Extension, Standing};
+pub use client::{Client, ClientEvent, Extension, Standing};
 pub use error::{Error, Result};
 pub use network::Devices;
 /// The clock that browsers and clients use to measure time. A test can use a

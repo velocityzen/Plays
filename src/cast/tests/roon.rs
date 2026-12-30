@@ -7,6 +7,7 @@ use serde_json::Value;
 use super::*;
 use crate::cast::target::Cover;
 use crate::files::Folder;
+use crate::testing;
 
 /// Servers kept nowhere but here.
 fn servers() -> Arc<RoonServers> {
@@ -24,9 +25,13 @@ fn let_in(fake: &FakeServer) -> RoonTarget {
     let servers = servers();
     servers.keep(&fake.server().id, "Fake Server", TOKEN);
     let target = target_with(fake, &servers);
-    subscribed(fake, 1);
-    target.catch_up();
+    testing::until(|| target.is_let_in());
     target
+}
+
+/// Once `target` offers `wanted`, and nothing else.
+fn offers(target: &RoonTarget, wanted: &[&str]) {
+    testing::until(|| names(target) == wanted);
 }
 
 /// Once `fake` was asked for its zones `times` times.
@@ -152,11 +157,24 @@ fn a_server_is_a_device_till_plays_is_enabled_there_then_its_zones_are() {
     assert_eq!(asked(&fake, "register", "email"), [""]);
 
     fake.enable();
-    subscribed(&fake, 1);
-    target.catch_up();
-    assert_eq!(names(&target), ["Living Room"]);
+    offers(&target, &["Living Room"]);
     let id = &fake.server().id;
     assert_eq!(servers.token(id).as_deref(), Some(TOKEN));
+}
+
+/// One that's no longer let in, as when the user takes Plays out of Roon's
+/// settings, is to be asked again.
+#[test]
+fn a_server_that_lets_plays_in_no_more_is_a_device_again() {
+    let fake = FakeServer::start();
+    let servers = servers();
+    servers.keep(&fake.server().id, "Fake Server", "a token it gave up on");
+    let target = target_with(&fake, &servers);
+    offers(&target, &["Fake Server"]);
+    let refused = target.connect(&target.devices()[0]).err();
+    assert_eq!(refused, Some(Error::NotEnabled));
+    fake.enable();
+    offers(&target, &["Living Room"]);
 }
 
 #[test]
@@ -169,8 +187,7 @@ fn a_server_enabled_before_is_connected_to_as_its_found() {
         zone("attic", "Attic", "o1", 10.0),
         zone("den", "Den", "o2", 10.0),
     ]);
-    target.catch_up();
-    assert_eq!(names(&target), ["Attic", "Den"]);
+    offers(&target, &["Attic", "Den"]);
 }
 
 #[test]
@@ -193,7 +210,8 @@ fn a_server_not_found_any_more_stays_while_its_connected() {
     let mut session = session_on(&target);
     fake.drop_connection();
     assert_eq!(over(&mut *session), Error::Gone);
-    assert!(names(&target).is_empty(), "nor is it to be enabled");
+    // Nor is it to be enabled.
+    offers(&target, &[]);
     target.clients.take(Found::Removed(fake.server()));
     assert!(target.clients.known().is_empty());
 }
@@ -210,8 +228,7 @@ fn a_server_that_moves_is_connected_to_where_it_is() {
     subscribed(&now, 1);
     assert!(before.wait_for(|state| state.ended == 1), "let go of there");
     target.clients.take(Found::Changed(moved));
-    target.catch_up();
-    assert_eq!(names(&target), ["Living Room"]);
+    offers(&target, &["Living Room"]);
     assert_eq!(now.state().asked("register").len(), 1, "once");
 }
 
@@ -221,7 +238,7 @@ fn a_zone_or_a_server_thats_gone_isnt_cast_to() {
     let target = let_in(&fake);
     let device = target.devices().remove(0);
     fake.set_zones(Vec::new());
-    target.catch_up();
+    offers(&target, &[]);
     assert_eq!(target.connect(&device).err(), Some(Error::Gone));
     fake.go_away();
     fake.drop_connection();

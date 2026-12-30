@@ -3,7 +3,8 @@
 //!
 //! It contains the handshake that changes an HTTP connection into a WebSocket,
 //! and the frames that carry messages. The size of a received message has a
-//! limit.
+//! limit. Reading a frame can stop at any byte and continue later, so it also
+//! works with a connection that never waits.
 
 use std::io::{self, Read, Write};
 
@@ -197,12 +198,25 @@ impl Frames {
         }
     }
 
-    /// What comes next: `None` once the stream ends between frames.
+    /// What comes next: `None` once the stream ends between frames. After a
+    /// read that failed, it goes on where it was.
     pub(crate) fn next(&mut self, stream: &mut impl Read) -> io::Result<Option<Incoming>> {
         loop {
-            let Some(frame) = self.frame(stream)? else {
-                return Ok(None);
-            };
+            if let Some(incoming) = self.take()? {
+                return Ok(Some(incoming));
+            }
+            if !self.fill(stream)? {
+                return match self.buffer.is_empty() {
+                    true => Ok(None),
+                    false => Err(io::ErrorKind::UnexpectedEof.into()),
+                };
+            }
+        }
+    }
+
+    /// What's next of what was read: `None` where that isn't all there yet.
+    fn take(&mut self) -> io::Result<Option<Incoming>> {
+        while let Some(frame) = self.frame()? {
             let control = frame.kind & 0x8 != 0;
             if control && (!frame.last || frame.payload.len() > MAX_CONTROL) {
                 return Err(invalid("a control frame too long"));
@@ -231,14 +245,14 @@ impl Frames {
                 _ => return Err(invalid("a frame of no known kind")),
             }
         }
+        Ok(None)
     }
 
-    /// The next frame: `None` once the stream ends before any of it.
-    fn frame(&mut self, stream: &mut impl Read) -> io::Result<Option<Frame>> {
-        if self.buffer.is_empty() && !self.fill(stream)? {
+    /// The next frame of what was read, once all of it is there.
+    fn frame(&mut self) -> io::Result<Option<Frame>> {
+        let Some((&[first, second], rest)) = self.buffer.split_first_chunk() else {
             return Ok(None);
-        }
-        let [first, second] = self.take(stream)?;
+        };
         if first & 0x70 != 0 {
             return Err(invalid("a frame extended"));
         }
@@ -247,50 +261,40 @@ impl Frames {
         if masked == (self.end == End::Client) {
             return Err(invalid("a frame masked as this end's are"));
         }
-        let length = match second & 0x7f {
-            126 => u16::from_be_bytes(self.take(stream)?).into(),
-            127 => u64::from_be_bytes(self.take(stream)?),
-            length => length.into(),
+        let (length, rest) = match second & 0x7f {
+            126 => match rest.split_first_chunk() {
+                Some((length, rest)) => (u16::from_be_bytes(*length).into(), rest),
+                None => return Ok(None),
+            },
+            127 => match rest.split_first_chunk() {
+                Some((length, rest)) => (u64::from_be_bytes(*length), rest),
+                None => return Ok(None),
+            },
+            length => (length.into(), rest),
         };
         let length = usize::try_from(length)
             .ok()
             .filter(|length| *length <= MAX_MESSAGE)
             .ok_or_else(|| invalid("a message too long"))?;
-        let mask = match masked {
-            true => Some(self.take(stream)?),
-            false => None,
+        let (mask, rest) = match rest.split_first_chunk() {
+            _ if !masked => (None, rest),
+            Some((mask, rest)) => (Some(*mask), rest),
+            None => return Ok(None),
         };
-        self.wait_for(stream, length)?;
-        let mut payload: Vec<u8> = self.buffer.drain(..length).collect();
-        if let Some(mask) = mask {
-            payload = unmasked(&payload, mask).collect();
-        }
-        Ok(Some(Frame {
+        let Some(payload) = rest.get(..length) else {
+            return Ok(None);
+        };
+        let frame = Frame {
             last: first & 0x80 != 0,
             kind: first & 0x0f,
-            payload,
-        }))
-    }
-
-    /// The next `N` bytes.
-    fn take<const N: usize>(&mut self, stream: &mut impl Read) -> io::Result<[u8; N]> {
-        self.wait_for(stream, N)?;
-        let mut taken = [0; N];
-        for (to, byte) in taken.iter_mut().zip(self.buffer.drain(..N)) {
-            *to = byte;
-        }
-        Ok(taken)
-    }
-
-    /// Read till `length` bytes are there: the stream ending first is an
-    /// error.
-    fn wait_for(&mut self, stream: &mut impl Read, length: usize) -> io::Result<()> {
-        while self.buffer.len() < length {
-            if !self.fill(stream)? {
-                return Err(io::ErrorKind::UnexpectedEof.into());
-            }
-        }
-        Ok(())
+            payload: match mask {
+                Some(mask) => unmasked(payload, mask).collect(),
+                None => payload.to_vec(),
+            },
+        };
+        let left = rest.len() - length;
+        self.buffer.drain(..self.buffer.len() - left);
+        Ok(Some(frame))
     }
 
     /// Read more: false at the end of the stream.

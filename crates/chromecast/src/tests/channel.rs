@@ -279,9 +279,9 @@ fn a_channel_paused_sends_and_reads_nothing() {
     let (outgoing, mut channel, _) =
         Channel::connect_with_clock(&[address], &clock).expect("a connection");
     outgoing.send(&ping()).unwrap();
-    // For no time at all, and till it's rung.
+    // For no time at all, and till it's nudged.
     assert!(channel.pause(clock.now()).unwrap());
-    outgoing.ring();
+    outgoing.nudge();
     assert!(channel.pause(clock.now() + WRITE_TIMEOUT).unwrap());
     assert_eq!(channel.plain, b"");
     assert_eq!(next(&mut channel), Ok(Came::Message(ping())));

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use ::roon::{Browser, Clock};
 
-use super::{Bell, Clients, RoonTarget};
+use super::{Bell, Clients, Connected, RoonTarget};
 use crate::cast::RoonServers;
 
 impl RoonTarget {
@@ -30,11 +30,17 @@ impl RoonTarget {
         Self::with(browser, found, clients).expect("a thread to connect on")
     }
 
-    /// Back once it has heard all that the servers it's enabled in said.
+    /// Back once its sessions were passed all that the servers it's enabled
+    /// in said.
     pub fn catch_up(&self) {
-        for client in self.clients.known() {
+        for connected in self.clients.known() {
             // They answer in turn.
-            let _ = client.start_session("no such zone");
+            let _ = connected.client.start_session("no such zone");
         }
+    }
+
+    /// Whether a server let it in, and it knows its zones.
+    pub fn is_let_in(&self) -> bool {
+        self.clients.known().iter().any(Connected::is_enabled)
     }
 }

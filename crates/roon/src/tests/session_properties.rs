@@ -8,18 +8,9 @@ use super::*;
 /// nothing comes after the end.
 #[hegel::test]
 fn a_session_only_goes_on_whatever_the_server_says(tc: TestCase) {
-    let (events, mut said) = network::events::events();
-    let heard = Heard {
-        kept: Mutex::new(Kept {
-            stage: Stage::On("session".into()),
-            status: None,
-            next: None,
-            given: 0,
-        }),
-        events,
-    };
-    heard.kept().go_on(1);
-    heard.kept().next = Some(2);
+    let mut kept = Kept::new("session".into());
+    kept.go_on(1);
+    kept.next = Some(2);
     let names = [
         "Playing",
         "Paused",
@@ -33,7 +24,7 @@ fn a_session_only_goes_on_whatever_the_server_says(tc: TestCase) {
         "ZoneLost",
         "Nonsense",
     ];
-    let mut before = heard.kept().status.unwrap();
+    let mut before = kept.status.unwrap();
     for _ in 0..tc.draw(gs::integers::<usize>().max_value(12)) {
         let name = tc.draw(gs::sampled_from(names.to_vec()));
         let answer = Answer {
@@ -43,23 +34,21 @@ fn a_session_only_goes_on_whatever_the_server_says(tc: TestCase) {
                 "seek_position_ms": tc.draw(gs::optional(gs::integers::<i64>())),
             }),
             last: tc.draw(gs::booleans()),
+            at: Instant::now(),
         };
-        heard.track(
+        kept.take(Heard::Track(
             tc.draw(gs::sampled_from(vec![1, 2, 3])),
-            &answer,
-            Instant::now(),
-        );
-        let kept = heard.kept();
+            answer,
+        ));
         let now = kept.status.unwrap();
         assert!(now.track >= before.track && now.track <= 2);
         assert_ne!(kept.next, Some(now.track));
         before = now;
     }
-    let is_over = matches!(heard.kept().stage, Stage::Over(_));
     let mut ends = 0;
-    while let Ok(event) = said.try_recv() {
+    for event in &kept.news {
         assert_eq!(ends, 0, "nothing comes after the end");
         ends += usize::from(matches!(event, Event::Ended(_)));
     }
-    assert_eq!(ends == 1, is_over);
+    assert_eq!(ends == 1, matches!(kept.stage, Stage::Over(_)));
 }

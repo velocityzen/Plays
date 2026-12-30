@@ -6,7 +6,6 @@
 //! the matching key, and the certificate then identifies the device. A write
 //! that takes too long closes the connection.
 
-use std::collections::VecDeque;
 use std::fmt;
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -15,7 +14,7 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use network::clock::Clock;
-use network::duplex::{Bell, Duplex};
+use network::duplex::{Connection as Tcp, Orders, Outbox, Poller};
 use network::http::Deadline;
 use rustls::client::Resumption;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
@@ -154,10 +153,7 @@ fn client_config() -> io::Result<Arc<ClientConfig>> {
 /// The other end of a connection's sends: what's given to it is sent, in
 /// order, by the thread that has the [`Channel`].
 #[derive(Clone)]
-pub(crate) struct Outgoing {
-    given: mpsc::Sender<Given>,
-    bell: Bell,
-}
+pub(crate) struct Outgoing(Orders<Given>);
 
 /// What a channel is given to do.
 enum Given {
@@ -176,24 +172,18 @@ impl Outgoing {
 
     /// Give a message to send as it's framed.
     pub(crate) fn send_frame(&self, frame: Vec<u8>) -> io::Result<()> {
-        self.give(Given::Frame(frame))
+        self.0.give(Given::Frame(frame))
     }
 
     /// Say goodbye and close the connection, once what was given before is
     /// sent, which ends the reading.
     pub fn close(&self) {
-        let _ = self.give(Given::Close);
+        let _ = self.0.give(Given::Close);
     }
 
     /// Have the thread look again at all it does.
-    pub fn ring(&self) {
-        self.bell.ring();
-    }
-
-    fn give(&self, given: Given) -> io::Result<()> {
-        (self.given.send(given)).map_err(|_| io::Error::from(io::ErrorKind::NotConnected))?;
-        self.bell.ring();
-        Ok(())
+    pub fn nudge(&self) {
+        self.0.nudge();
     }
 }
 
@@ -201,22 +191,14 @@ impl Outgoing {
 /// sends what [`Outgoing`] is given, while it's in here.
 pub(crate) struct Channel {
     tls: Connection,
-    tcp: Duplex,
+    tcp: Tcp,
+    poller: Poller,
     given: mpsc::Receiver<Given>,
-    /// What was given and isn't sealed yet, as it waits for `sending`.
-    unsent: VecDeque<Given>,
-    sending: Option<Sending>,
+    /// What the device has yet to take, sealed.
+    outbox: Outbox,
     /// What's been read and not yet made into messages.
     plain: Vec<u8>,
     stage: Stage,
-}
-
-/// A message being sent, sealed.
-struct Sending {
-    /// What of it the other side has yet to take.
-    records: Vec<u8>,
-    /// Since when, by the clock.
-    since: Instant,
 }
 
 /// How far a connection is.
@@ -285,27 +267,23 @@ impl Channel {
             Err(err) if err.kind() == io::ErrorKind::WouldBlock => Stage::Open,
             Err(err) => return Err(err),
         };
-        let tcp = Duplex::new(tcp, clock)?;
-        let (giving, given) = mpsc::channel();
-        let outgoing = Outgoing {
-            given: giving,
-            bell: tcp.bell(),
-        };
+        let poller = Poller::new(clock)?;
+        let (orders, given) = poller.orders();
         let channel = Self {
             tls,
-            tcp,
+            tcp: poller.watch(tcp)?,
+            poller,
             given,
-            unsent: VecDeque::new(),
-            sending: None,
+            outbox: Outbox::new(WRITE_TIMEOUT),
             plain,
             stage,
         };
-        Ok((outgoing, channel))
+        Ok((Outgoing(orders), channel))
     }
 
     /// The clock that what it waits for is timed by.
     pub fn clock(&self) -> &Clock {
-        self.tcp.clock()
+        self.poller.clock()
     }
 
     /// The next message, waited for till `until`, or for as long as it
@@ -317,15 +295,13 @@ impl Channel {
             if let Some(message) = proto::take(&mut self.plain)? {
                 return Ok(Came::Message(message));
             }
-            if self.stage != Stage::Closed {
-                self.write()?;
-            }
+            self.write()?;
             if self.stage == Stage::Closed {
                 return Ok(Came::Closed);
             }
             // One that takes nothing of what it's told is listened to no
             // more till it does, so what waits for it has an end.
-            let listens = self.stage == Stage::Open && self.unsent.len() < MAX_UNSENT;
+            let listens = self.stage == Stage::Open && self.outbox.len() < MAX_UNSENT;
             if listens && self.read()? {
                 continue;
             }
@@ -357,11 +333,9 @@ impl Channel {
     }
 
     /// Send what's given, reading nothing, till `until`, or till it's given
-    /// more or its bell is rung: false once the connection is closed.
+    /// more or nudged: false once the connection is closed.
     pub fn pause(&mut self, until: Instant) -> io::Result<bool> {
-        if self.stage != Stage::Closed {
-            self.write()?;
-        }
+        self.write()?;
         if self.stage == Stage::Closed {
             return Ok(false);
         }
@@ -372,98 +346,81 @@ impl Channel {
     /// Say goodbye and close the connection, once what was given before is
     /// sent.
     pub fn close(mut self) {
-        let closed = loop {
-            self.unsent.extend(self.given.try_iter());
-            if self.stage == Stage::Open {
-                self.unsent.push_back(Given::Close);
-            }
-            match self.write() {
-                Ok(()) if self.stage != Stage::Closed => {}
-                closed => break closed,
-            }
-            if let Err(err) = self.wait(None) {
-                break Err(err);
-            }
-        };
-        if let Err(err) = closed {
+        if let Err(err) = self.leave() {
             log::debug!("chromecast: closing the connection: {err}");
         }
     }
 
-    /// Wait for the other side to say or take more, for the bell, or for
+    fn leave(&mut self) -> io::Result<()> {
+        self.write()?;
+        self.say_goodbye()?;
+        loop {
+            self.write()?;
+            if self.stage == Stage::Closed {
+                return Ok(());
+            }
+            self.wait(None)?;
+        }
+    }
+
+    /// Wait for the other side to say or take more, for what's given, or for
     /// `until`; or for as long as a write may take, if one is under way.
     fn wait(&mut self, until: Option<Instant>) -> io::Result<()> {
-        let gives_up = (self.sending.as_ref()).map(|sending| sending.since + WRITE_TIMEOUT);
-        self.tcp.wait(until.into_iter().chain(gives_up).min())
+        let gives_up = self.outbox.deadline();
+        self.poller.wait(until.into_iter().chain(gives_up).min())
     }
 
     /// Send what's given, for as long as the other side takes it: `TimedOut`
-    /// once it has taken nothing whole for as long as a write may wait.
+    /// once it hasn't taken a message for as long as a write may wait.
     fn write(&mut self) -> io::Result<()> {
-        self.unsent.extend(self.given.try_iter());
-        loop {
-            if let Some(sending) = &mut self.sending {
-                match self.tcp.write(&sending.records) {
-                    Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
-                    Ok(n) => {
-                        sending.records.drain(..n);
-                        if sending.records.is_empty() {
-                            self.sending = None;
-                        }
-                    }
-                    Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
-                    Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
-                        if self.tcp.clock().now() < sending.since + WRITE_TIMEOUT {
-                            return Ok(());
-                        }
-                        log::info!("chromecast: the device took nothing for {WRITE_TIMEOUT:?}");
-                        return Err(io::ErrorKind::TimedOut.into());
-                    }
-                    Err(err) => return Err(err),
-                }
-                continue;
-            }
-            if self.stage == Stage::Leaving {
-                let _ = self.tcp.shutdown();
-                self.stage = Stage::Closed;
-                return Ok(());
-            }
-            match self.unsent.pop_front() {
-                Some(Given::Frame(frame)) => {
-                    let mut rest = frame.as_slice();
-                    while !rest.is_empty() {
-                        // As much as TLS holds at once.
-                        let n = self.tls.writer().write(rest)?;
-                        if n == 0 {
-                            return Err(io::ErrorKind::WriteZero.into());
-                        }
-                        rest = &rest[n..];
-                        self.seal()?;
-                    }
-                }
-                Some(Given::Close) => {
-                    self.tls.send_close_notify();
-                    self.seal()?;
-                    self.stage = Stage::Leaving;
-                }
-                None => return Ok(()),
+        while self.stage == Stage::Open
+            && let Ok(given) = self.given.try_recv()
+        {
+            match given {
+                Given::Frame(frame) => self.seal(&frame)?,
+                Given::Close => self.say_goodbye()?,
             }
         }
-    }
-
-    /// Have what TLS has to send sent next, as records.
-    fn seal(&mut self) -> io::Result<()> {
-        if !self.tls.wants_write() {
+        if self.stage == Stage::Closed {
             return Ok(());
         }
-        let since = self.clock().now();
-        let sending = self.sending.get_or_insert_with(|| Sending {
-            records: Vec::new(),
-            since,
-        });
-        while self.tls.wants_write() {
-            self.tls.write_tls(&mut sending.records)?;
+        let now = self.clock().now();
+        self.outbox.flush(&mut self.tcp, now)?;
+        if self.stage == Stage::Leaving && self.outbox.is_empty() {
+            let _ = self.tcp.shutdown();
+            self.stage = Stage::Closed;
         }
+        Ok(())
+    }
+
+    /// Have it sent that nothing more is, unless that's said already.
+    fn say_goodbye(&mut self) -> io::Result<()> {
+        if self.stage == Stage::Open {
+            self.tls.send_close_notify();
+            self.seal(&[])?;
+            self.stage = Stage::Leaving;
+        }
+        Ok(())
+    }
+
+    /// Have `frame` sent, behind what TLS has to send itself.
+    fn seal(&mut self, frame: &[u8]) -> io::Result<()> {
+        let mut records = Vec::new();
+        let mut rest = frame;
+        loop {
+            while self.tls.wants_write() {
+                self.tls.write_tls(&mut records)?;
+            }
+            if rest.is_empty() {
+                break;
+            }
+            // As much as TLS holds at once.
+            match self.tls.writer().write(rest)? {
+                0 => return Err(io::ErrorKind::WriteZero.into()),
+                n => rest = &rest[n..],
+            }
+        }
+        self.outbox.push(records);
         Ok(())
     }
 
@@ -502,7 +459,7 @@ impl Channel {
         }
         // What TLS answers itself, rarely anything, behind what's being
         // sent.
-        self.seal()?;
+        self.seal(&[])?;
         Ok(true)
     }
 }

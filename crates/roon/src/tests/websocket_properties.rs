@@ -3,15 +3,34 @@ use hegel::generators as gs;
 
 use super::*;
 
-/// Reads at most so many bytes at a time, as a network gives them.
-struct Trickle<'a>(&'a [u8], usize);
+/// Reads at most so many bytes at a time, as a network gives them, and has
+/// nothing there yet every other time.
+struct Trickle<'a> {
+    bytes: &'a [u8],
+    most: usize,
+    is_there: bool,
+}
 
 impl Read for Trickle<'_> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let some = self.0.len().min(self.1);
-        let read = (&self.0[..some]).read(buf)?;
-        self.0 = &self.0[read..];
+        self.is_there = !self.is_there;
+        if !self.is_there {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
+        let some = self.bytes.len().min(self.most);
+        let read = (&self.bytes[..some]).read(buf)?;
+        self.bytes = &self.bytes[read..];
         Ok(read)
+    }
+}
+
+/// What `frames` has next, asked again for as long as it isn't there.
+fn next(frames: &mut Frames, stream: &mut Trickle<'_>) -> Option<Incoming> {
+    loop {
+        match frames.next(stream) {
+            Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
+            next => return next.unwrap(),
+        }
     }
 }
 
@@ -44,11 +63,14 @@ fn messages_come_whole_however_theyre_split(tc: TestCase) {
         }
         messages.push(Incoming::Message(message));
     }
-    let step = tc.draw(gs::integers::<usize>().min_value(1).max_value(5_000));
-    let mut stream = Trickle(&bytes, step);
+    let mut stream = Trickle {
+        bytes: &bytes,
+        most: tc.draw(gs::integers::<usize>().min_value(1).max_value(5_000)),
+        is_there: false,
+    };
     let mut frames = Frames::new(end, Vec::new());
     for message in messages {
-        assert_eq!(frames.next(&mut stream).unwrap(), Some(message));
+        assert_eq!(next(&mut frames, &mut stream), Some(message));
     }
-    assert_eq!(frames.next(&mut stream).unwrap(), None);
+    assert_eq!(next(&mut frames, &mut stream), None);
 }

@@ -17,6 +17,8 @@ fake = ["network/testing"]
 [dependencies]
 # A WebSocket's key, and the answer to it.
 base64 = "0.23"
+# A session is a stream of its events.
+futures-core = { workspace = true }
 if-addrs = { workspace = true }
 log = { workspace = true }
 network = { workspace = true }
@@ -25,8 +27,6 @@ serde_json = { workspace = true }
 sha1 = "0.10"
 # Multicast on a chosen interface.
 socket2 = { workspace = true, features = ["all"] }
-# How a client's threads say that they ended.
-threads = { workspace = true }
 
 [dev-dependencies]
 # The property and fuzz tests; `HEGEL_DEFAULT_PROFILE=fuzz` runs the

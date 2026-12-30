@@ -471,7 +471,7 @@ impl Session {
     /// Take in `message`, which the device said, and give back what it says.
     fn take(&mut self, message: &CastMessage) -> Value {
         // There's room for another.
-        self.outgoing.ring();
+        self.outgoing.nudge();
         let payload = message.payload();
         if let Some(why) = self.state.take(message, &payload) {
             self.over(why);

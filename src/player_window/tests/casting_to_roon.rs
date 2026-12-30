@@ -36,7 +36,7 @@ fn start(
     let casting = Casting::local(vec![Arc::clone(&target) as _]);
     cx.update(|_, cx| cx.set_global(casting));
     if enabled {
-        learn_zones(&mut cx, fake, &target);
+        learn_zones(&mut cx, &target);
     }
     cx.update(|_, cx| Casting::refresh(cx));
     open(window, &mut cx, &[file], true);
@@ -48,10 +48,10 @@ fn servers(cx: &mut VisualTestContext) -> Arc<RoonServers> {
     cx.update(|_, cx| Arc::clone(&cx.global::<AppRoonServers>().0))
 }
 
-/// Once `target` was told the zones of `fake`, the app looks again.
-fn learn_zones(cx: &mut VisualTestContext, fake: &FakeServer, target: &RoonTarget) {
-    assert!(fake.wait_for(|state| !state.asked("subscribe_zones").is_empty()));
-    target.catch_up();
+/// Once `target` was told the zones of its server, the app looks again.
+fn learn_zones(cx: &mut VisualTestContext, target: &RoonTarget) {
+    // Not with `wait`: the app's time stands still, or its controls hide.
+    testing::until(|| target.is_let_in());
     cx.update(|_, cx| Casting::refresh(cx));
 }
 
@@ -115,7 +115,7 @@ fn a_server_found_asks_to_be_enabled_then_its_outputs_are_in_the_menu(cx: &mut T
     );
 
     fake.enable();
-    learn_zones(&mut cx, &fake, &target);
+    learn_zones(&mut cx, &target);
     assert_eq!(found(&mut cx), ["Living Room"]);
     assert!(servers(&mut cx).knows(&fake.server().id), "from now on");
     cast(&mut cx, &fake);

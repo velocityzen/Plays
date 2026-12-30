@@ -159,10 +159,6 @@ impl Zones {
         self.0.get(id)
     }
 
-    pub(crate) fn clear(&mut self) {
-        self.0.clear();
-    }
-
     /// Each, by name.
     pub(crate) fn all(&self) -> Vec<Zone> {
         let mut zones: Vec<Zone> = self.0.values().cloned().collect();

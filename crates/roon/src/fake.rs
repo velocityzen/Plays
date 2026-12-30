@@ -4,20 +4,22 @@
 //! request. It plays no sound. A test tells it when a track starts, moves or
 //! ends.
 
+use std::io;
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
 
 use network::clock::Clock;
+use network::duplex::{Orders, Poller};
 use network::listening::{Connections, Limits, Listening, Taken};
 use network::sync::{Changing, Stop, Watched};
 use serde_json::{Value, json};
 
-use crate::channel::{Channel, Reading};
+use crate::channel::{Came, Channel};
 use crate::moo::{Message, Verb};
 use crate::sood::{self, Server};
-use crate::websocket::Outgoing;
+use crate::websocket;
 
 /// The token that the server gives to an extension.
 pub const TOKEN: &str = "fake-token";
@@ -57,6 +59,20 @@ pub enum Manners {
     Refuses,
 }
 
+/// What the server is to say, for the thread that has the connection.
+enum Say {
+    Message(Message),
+    Ping,
+    /// Close the connection, once all before is sent.
+    Close,
+}
+
+/// The connection that the server talks to, by its number.
+struct Outgoing {
+    number: usize,
+    says: Orders<Say>,
+}
+
 /// The state of the server and the requests that it received.
 pub struct State {
     /// The requests that the server received, in order.
@@ -79,7 +95,9 @@ pub struct State {
     pub queries: usize,
     /// The number of connections that are closed.
     pub ended: usize,
-    channel: Option<Arc<Channel>>,
+    /// How many there were.
+    accepted: usize,
+    connection: Option<Outgoing>,
     /// The requests answered as things change.
     register: Option<u64>,
     subscribed: Option<u64>,
@@ -96,18 +114,18 @@ impl State {
             .collect()
     }
 
-    fn send(&self, message: &Message) {
-        if let Some(channel) = &self.channel {
-            let _ = channel.send(message);
+    fn send(&self, say: Say) {
+        if let Some(connection) = &self.connection {
+            let _ = connection.says.give(say);
         }
     }
 
     fn say(&self, id: u64, name: &str, body: Value) {
-        self.send(&Message::new(Verb::Continue, name, id, body));
+        self.send(Say::Message(Message::new(Verb::Continue, name, id, body)));
     }
 
     fn finish(&self, id: u64, name: &str) {
-        self.send(&Message::complete(id, name, Value::Null));
+        self.send(Say::Message(Message::complete(id, name, Value::Null)));
     }
 
     /// Let the extension in, if it's enabled and asks to be.
@@ -291,7 +309,8 @@ impl FakeServer {
             length: 60_000,
             queries: 0,
             ended: 0,
-            channel: None,
+            accepted: 0,
+            connection: None,
             register: None,
             subscribed: None,
             session: None,
@@ -466,14 +485,12 @@ impl FakeServer {
     /// Sends the request `name` to the extension.
     pub fn ask(&self, name: &str) {
         let state = self.state();
-        state.send(&Message::request(7, name, Value::Null));
+        state.send(Say::Message(Message::request(7, name, Value::Null)));
     }
 
     /// Sends a WebSocket ping to the extension.
     pub fn ping(&self) {
-        if let Some(channel) = &self.state().channel {
-            let _ = channel.write(Outgoing::Ping(b"there?"));
-        }
+        self.state().send(Say::Ping);
     }
 
     /// Removes the server from the network. It closes its connection and
@@ -484,10 +501,9 @@ impl FakeServer {
 
     /// Closes the connection, as a server does when it restarts.
     pub fn drop_connection(&self) {
-        let channel = self.state().channel.take();
-        if let Some(channel) = channel {
-            channel.close();
-        }
+        let mut state = self.state();
+        state.send(Say::Close);
+        state.connection = None;
     }
 }
 
@@ -521,17 +537,27 @@ fn answer_queries(socket: &UdpSocket, server: &Server, pretend: &Pretend, stop: 
 
 /// Serve one connection till it ends.
 fn serve(pretend: &Pretend, taken: &Taken) {
-    let accepted = taken.stream.try_clone().and_then(Channel::accept);
-    let Ok((channel, mut reading)) = accepted else {
+    let Ok(mut poller) = Poller::new(&Clock::system()) else {
         return;
     };
-    pretend.lock().channel = Some(Arc::clone(&channel));
-    hear(pretend, &mut reading);
+    let accepted = (taken.stream.try_clone()).and_then(|stream| Channel::accept(stream, &poller));
+    let Ok(mut channel) = accepted else {
+        return;
+    };
+    let (says, said) = poller.orders();
+    let number = {
+        let mut state = pretend.lock();
+        state.accepted += 1;
+        let number = state.accepted;
+        state.connection = Some(Outgoing { number, says });
+        number
+    };
+    let _ = talk(pretend, &mut channel, &said, &mut poller);
+    drop(channel);
     let mut state = pretend.lock();
     state.ended += 1;
-    let is_it = (state.channel.as_ref()).is_none_or(|now| Arc::ptr_eq(now, &channel));
-    if is_it {
-        state.channel = None;
+    if (state.connection.as_ref()).is_none_or(|now| now.number == number) {
+        state.connection = None;
         state.register = None;
         state.subscribed = None;
         state.session = None;
@@ -540,23 +566,57 @@ fn serve(pretend: &Pretend, taken: &Taken) {
     }
 }
 
-fn hear(pretend: &Pretend, reading: &mut Reading) {
-    while let Ok(Some(message)) = reading.next() {
-        let mut state = pretend.lock();
-        let name = message.name.rsplit('/').next().unwrap_or_default();
-        let asked = Asked {
-            name: name.to_owned(),
-            body: message.body,
-        };
-        state.asked.push(asked.clone());
-        if message.verb != Verb::Request {
-            continue;
+/// Send what's `said` over `channel`, and answer what comes, till either
+/// end closes it.
+fn talk(
+    pretend: &Pretend,
+    channel: &mut Channel,
+    said: &mpsc::Receiver<Say>,
+    poller: &mut Poller,
+) -> io::Result<()> {
+    let mut closes = false;
+    loop {
+        while let Ok(say) = said.try_recv() {
+            match say {
+                Say::Message(message) => channel.send(&message),
+                Say::Ping => channel.write(websocket::Outgoing::Ping(b"there?")),
+                Say::Close => closes = true,
+            }
         }
-        if state.manners == Manners::Silent {
-            state.unanswered.push((message.id, asked));
+        let now = poller.clock().now();
+        if closes {
+            if channel.flush(now)? {
+                return Ok(());
+            }
         } else {
-            state.answer(message.id, &asked);
+            match channel.next(now)? {
+                Came::Message(message) => {
+                    hear(pretend, message);
+                    continue;
+                }
+                Came::Closed => return Ok(()),
+                Came::Nothing => {}
+            }
         }
+        poller.wait(channel.deadline())?;
+    }
+}
+
+fn hear(pretend: &Pretend, message: Message) {
+    let mut state = pretend.lock();
+    let name = message.name.rsplit('/').next().unwrap_or_default();
+    let asked = Asked {
+        name: name.to_owned(),
+        body: message.body,
+    };
+    state.asked.push(asked.clone());
+    if message.verb != Verb::Request {
+        return;
+    }
+    if state.manners == Manners::Silent {
+        state.unanswered.push((message.id, asked));
+    } else {
+        state.answer(message.id, &asked);
     }
 }
 

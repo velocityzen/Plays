@@ -19,7 +19,9 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use roon::{Browser, Client, Event, Extension, Found, Media, Session, State};
+use roon::{
+    Browser, Client, ClientEvent, Event, Extension, Found, Media, Session, Standing, State, Zone,
+};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -38,8 +40,8 @@ fn main() {
     }
 }
 
-/// A client of the first server found, once it's enabled.
-fn client() -> Result<Client> {
+/// A client of the first server found, once it's enabled, and its zones.
+fn client() -> Result<(Client, Vec<Zone>)> {
     let (_browser, mut found) = Browser::start()?;
     let deadline = Instant::now() + Duration::from_secs(5);
     let server = loop {
@@ -59,22 +61,26 @@ fn client() -> Result<Client> {
         publisher: "An example".into(),
     };
     let token = std::env::var("ROON_TOKEN").ok();
-    let keep = |token: &str| println!("ROON_TOKEN={token}");
-    let client = Client::start(server, extension, token, keep, || {})?;
+    let (client, mut events) = Client::start(server, extension, token)?;
     if client.wait_until_enabled(Duration::from_secs(3)).is_err() {
         println!("enable \"Roon crate\" in Roon: Settings, Extensions");
         client.wait_until_enabled(Duration::from_secs(120))?;
     }
-    // Its zones come right after.
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while client.zones().is_empty() && Instant::now() < deadline {
-        thread::sleep(Duration::from_millis(100));
+    // Told by the time that it's enabled.
+    let mut zones = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        match event {
+            ClientEvent::Token(token) => println!("ROON_TOKEN={token}"),
+            ClientEvent::Standing(Standing::Enabled(now)) => zones = now,
+            ClientEvent::Standing(_) => {}
+        }
     }
-    Ok(client)
+    Ok((client, zones))
 }
 
 fn list() -> Result<()> {
-    for zone in client()?.zones() {
+    let (_client, zones) = client()?;
+    for zone in zones {
         println!("{:?}", zone.name);
         for output in zone.outputs {
             println!("  {:?}: {:?}", output.name, output.volume);
@@ -94,7 +100,7 @@ fn media(url: &str) -> Media {
 }
 
 /// Do what was typed: whether it's to go on.
-fn told(session: &Session, line: &str) -> Result<bool> {
+fn told(session: &mut Session, line: &str) -> Result<bool> {
     let (what, with) = line.split_once(' ').unwrap_or((line, ""));
     match what {
         "pause" => println!("paused: {}", session.pause()?),
@@ -109,10 +115,9 @@ fn told(session: &Session, line: &str) -> Result<bool> {
 }
 
 fn play(name: &str, url: &str, next: Option<&str>) -> Result<()> {
-    let client = client()?;
-    let zones = client.zones();
+    let (client, zones) = client()?;
     let zone = (zones.iter().find(|zone| zone.name == name)).ok_or("no zone called that")?;
-    let (session, mut events) = client.start_session(&zone.id)?;
+    let mut session = client.start_session(&zone.id)?;
     let mut last = session.play(&media(url), 0.0)?;
     if let Some(next) = next {
         last = session.set_next(Some(&media(next)))?.unwrap_or(last);
@@ -133,14 +138,14 @@ fn play(name: &str, url: &str, next: Option<&str>) -> Result<()> {
     'playing: while started.elapsed() < Duration::from_secs(120) {
         match typed.recv_timeout(Duration::from_millis(100)) {
             Ok(line) => {
-                if !told(&session, line.trim())? {
+                if !told(&mut session, line.trim())? {
                     break;
                 }
             }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => thread::sleep(Duration::from_millis(100)),
         }
-        while let Ok(event) = events.try_recv() {
+        while let Some(event) = session.hear() {
             match event {
                 Event::Status(now) => {
                     println!(

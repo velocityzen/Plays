@@ -16,12 +16,15 @@
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::io;
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use ::roon::{Browser, Client, Clock, Extension, Found, Media, Output, Scale, Server, Standing};
-use ::roon::{Event, State as TrackState, Track};
+use ::roon::{
+    Browser, Client, ClientEvent, Clock, Event, Extension, Found, Media, Output, Scale, Server,
+    Standing, State as TrackState, Track, Zone,
+};
 use futures::executor::block_on;
 use network::Devices;
 use network::events::Receiver;
@@ -31,7 +34,7 @@ use stream_server::{AudioCodec, Container, Profile};
 use super::listed::Bell;
 use super::loudness::Loudness;
 use super::roon_servers::RoonServers;
-use super::session::{Core, Remote, Told};
+use super::session::{Core, Remote};
 use super::spawner::Spawner;
 use super::target::{
     Device, Error, Load, Protocol, Session, Shows, State, Status, Subtitles, Target,
@@ -71,7 +74,32 @@ fn profile() -> Profile {
 #[derive(Default)]
 struct Near {
     found: Devices<Server>,
-    connected: HashMap<String, Client>,
+    connected: HashMap<String, Connected>,
+}
+
+/// A client of a server, and how it stands with it by now.
+#[derive(Clone)]
+struct Connected {
+    client: Client,
+    standing: Arc<Mutex<Standing>>,
+}
+
+impl Connected {
+    /// Its zones, where Plays is enabled.
+    fn zones(&self) -> Vec<Zone> {
+        match &*self.standing.lock() {
+            Standing::Enabled(zones) => zones.clone(),
+            Standing::Away | Standing::Asking => Vec::new(),
+        }
+    }
+
+    fn is_away(&self) -> bool {
+        matches!(*self.standing.lock(), Standing::Away)
+    }
+
+    fn is_enabled(&self) -> bool {
+        matches!(*self.standing.lock(), Standing::Enabled(_))
+    }
 }
 
 /// What Plays has to do with the servers near.
@@ -98,31 +126,54 @@ impl Clients {
         // Read first, as the keychain may ask the user.
         let token = self.servers.token(&server.id);
         let mut near = self.near.lock();
-        if let Some(client) = near.connected.get(&server.id)
+        if let Some(Connected { client, .. }) = near.connected.get(&server.id)
             && client.server().address == server.address
         {
             return Ok(client.clone());
         }
-        let (servers, id, name) = (
-            Arc::clone(&self.servers),
-            server.id.clone(),
-            server.name.clone(),
-        );
-        let keep = move |token: &str| servers.keep(&id, &name, token);
-        let bell = self.bell.clone();
-        let client = Client::start_with_clock(
-            server.clone(),
-            extension(),
-            token,
-            keep,
-            move || bell.ring(),
-            self.clock.clone(),
-        )
-        .map_err(|err| Error::Failed(err.to_string()))?;
-        let before = near.connected.insert(server.id.clone(), client.clone());
+        let (client, events) =
+            Client::start_with_clock(server.clone(), extension(), token, self.clock.clone())
+                .map_err(|err| Error::Failed(err.to_string()))?;
+        let standing = Arc::new(Mutex::new(Standing::Away));
+        self.follow(server, events, &standing)
+            .map_err(|err| Error::Failed(err.to_string()))?;
+        let connected = Connected {
+            client: client.clone(),
+            standing,
+        };
+        let before = near.connected.insert(server.id.clone(), connected);
         drop(near);
         let_go(before);
         Ok(client)
+    }
+
+    /// Keep `standing` as `events` say of `server`, and its token, till its
+    /// client is let go of. The keychain may ask the user as that's kept, so
+    /// it's done on a thread of its own.
+    fn follow(
+        &self,
+        server: &Server,
+        mut events: Receiver<ClientEvent>,
+        standing: &Arc<Mutex<Standing>>,
+    ) -> io::Result<()> {
+        let (id, name) = (server.id.clone(), server.name.clone());
+        let (servers, standing) = (Arc::clone(&self.servers), Arc::clone(standing));
+        let bell = self.bell.clone();
+        thread::Builder::new()
+            .name("roon server".into())
+            .spawn(move || {
+                while let Some(event) = block_on(events.recv()) {
+                    match event {
+                        ClientEvent::Token(token) => servers.keep(&id, &name, &token),
+                        ClientEvent::Standing(now) => {
+                            *standing.lock() = now;
+                            bell.ring();
+                        }
+                    }
+                    changed();
+                }
+            })
+            .map(drop)
     }
 
     /// Take a server as found, changed or gone.
@@ -139,8 +190,7 @@ impl Clients {
             Found::Removed(server) => {
                 // One that only didn't answer a search is there still.
                 let mut near = self.near.lock();
-                let gone = (near.connected.get(&server.id))
-                    .is_some_and(|client| client.standing() == Standing::Away);
+                let gone = (near.connected.get(&server.id)).is_some_and(Connected::is_away);
                 let gone = gone.then(|| near.connected.remove(&server.id)).flatten();
                 drop(near);
                 let_go(gone);
@@ -153,13 +203,11 @@ impl Clients {
 
     /// The clients of the servers that aren't forgotten; the others are let
     /// go of.
-    fn known(&self) -> Vec<Client> {
+    fn known(&self) -> Vec<Connected> {
         let mut near = self.near.lock();
-        let forgotten: Vec<Client> = (near.connected)
-            .extract_if(|id, client| {
-                client.standing() == Standing::Enabled && !self.servers.knows(id)
-            })
-            .map(|(_, client)| client)
+        let forgotten: Vec<Connected> = (near.connected)
+            .extract_if(|id, connected| connected.is_enabled() && !self.servers.knows(id))
+            .map(|(_, connected)| connected)
             .collect();
         let known = near.connected.values().cloned().collect();
         drop(near);
@@ -170,8 +218,8 @@ impl Clients {
 
 /// Let go of `clients` away from the windows, as each waits for its thread
 /// to end.
-fn let_go(clients: impl IntoIterator<Item = Client>) {
-    let clients: Vec<Client> = clients.into_iter().collect();
+fn let_go(clients: impl IntoIterator<Item = Connected>) {
+    let clients: Vec<Connected> = clients.into_iter().collect();
     if clients.is_empty() {
         return;
     }
@@ -258,35 +306,43 @@ impl Target for RoonTarget {
             address: server.address,
         };
         let clients = self.clients.known();
-        let standing = |server: &Server| {
-            let of = |client: &&Client| client.server().id == server.id;
-            clients.iter().find(of).map(Client::standing)
+        // One that Plays isn't enabled in, to be asked. One that's away and
+        // let it in before is offered as its zones once it's back.
+        let is_to_be_asked = |server: &&Server| {
+            let of = |connected: &&Connected| connected.client.server().id == server.id;
+            match clients.iter().find(of) {
+                None => true,
+                Some(connected) if connected.is_away() => !self.clients.servers.knows(&server.id),
+                Some(connected) => !connected.is_enabled(),
+            }
         };
-        // One that Plays isn't enabled in, to be asked.
         let mut devices: Vec<Device> = (self.clients.near.lock().found.iter())
-            .filter(|server| matches!(standing(server), None | Some(Standing::Asking)))
+            .filter(is_to_be_asked)
             .map(|server| device(server.id.clone(), server.name.clone(), server))
             .collect();
-        for client in &clients {
-            if client.standing() == Standing::Enabled {
-                let zones = client.zones().into_iter();
-                devices.extend(zones.map(|zone| device(zone.id, zone.name, client.server())));
-            }
+        for connected in &clients {
+            let zones = connected.zones().into_iter();
+            let server = connected.client.server();
+            devices.extend(zones.map(|zone| device(zone.id, zone.name, server)));
         }
         devices
     }
 
     fn connect(&self, device: &Device) -> Result<Box<dyn Session>, Error> {
         let mut clients = self.clients.known().into_iter();
-        let Some(client) = clients.find(|client| client.zone(&device.id).is_some()) else {
+        let has_it = |zone: &Zone| zone.id == device.id;
+        let Some(connected) = clients.find(|connected| connected.zones().iter().any(has_it)) else {
             return Err(self.ask_to_enable(&device.id));
         };
-        let session = client.start_session(&device.id).map_err(|err| match err {
-            ::roon::Error::Unreachable => Error::Gone,
-            err => Error::Failed(err.to_string()),
-        })?;
+        let session = connected
+            .client
+            .start_session(&device.id)
+            .map_err(|err| match err {
+                ::roon::Error::Unreachable => Error::Gone,
+                err => Error::Failed(err.to_string()),
+            })?;
         Ok(Box::new(RoonSession {
-            core: Core::new(Told::new(session)),
+            core: Core::new(session),
             song: None,
             given: Given::Yet { from: 0.0 },
             next: None,
@@ -298,7 +354,7 @@ impl Target for RoonTarget {
     }
 }
 
-impl Remote for Told<::roon::Session, Event> {
+impl Remote for ::roon::Session {
     type Error = ::roon::Error;
 
     fn ended(event: &Event) -> Option<Error> {
@@ -317,7 +373,7 @@ impl Remote for Told<::roon::Session, Event> {
     }
 
     fn end(self) {
-        self.into_session().stop();
+        self.stop();
     }
 }
 
@@ -367,7 +423,7 @@ struct Next {
 }
 
 struct RoonSession {
-    core: Core<Told<::roon::Session, Event>>,
+    core: Core<::roon::Session>,
     song: Option<Song>,
     given: Given,
     next: Option<Next>,
@@ -390,7 +446,7 @@ impl RoonSession {
         while self.core.heard().is_some() {}
         let remote = self.core.remote().ok()?;
         let status = remote.status();
-        for (output, scale) in turned(&remote.outputs()) {
+        for (output, scale) in turned(remote.outputs()) {
             let (level, muted) = (scale.level(), output.volume.is_some_and(|v| v.muted));
             match self.loudness.entry(output.id.clone()) {
                 Entry::Occupied(mut kept) => kept.get_mut().heard(level, muted),
@@ -447,7 +503,7 @@ impl RoonSession {
     }
 
     fn mute(&mut self, muted: bool) -> Result<(), Error> {
-        for output in self.core.remote()?.outputs() {
+        for output in self.core.remote()?.outputs().to_vec() {
             if let Some(loudness) = self.loudness.get_mut(&output.id)
                 && loudness.mute(muted)
             {
@@ -541,7 +597,7 @@ impl Session for RoonSession {
         self.hear();
         self.mute(muted)?;
         self.block = volume;
-        let outputs = self.core.remote()?.outputs();
+        let outputs = self.core.remote()?.outputs().to_vec();
         for (output, scale) in turned(&outputs) {
             let to = |level: f32| Scale {
                 value: scale.value_at(level),

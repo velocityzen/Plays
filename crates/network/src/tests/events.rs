@@ -275,3 +275,40 @@ fn a_wait_till_a_time_wakes_who_waited_before_it() {
     assert!(events.send(1));
     assert_eq!(woken.0.load(Ordering::Relaxed), 2);
 }
+
+/// Those outdated go wherever they wait, and the new one is the last, so
+/// what came between them is still in order. There's room again for as many.
+#[test]
+fn an_event_takes_the_place_of_those_it_outdates() {
+    let (events, mut receiver) = events();
+    let is_small = |event: &usize| *event < 10;
+    for event in [1, 20, 2, 30] {
+        assert!(events.send(event));
+    }
+    assert!(events.replace(3, is_small));
+    assert_eq!(read(&mut receiver), [20, 30, 3]);
+
+    for event in 0..MAX_WAITING {
+        assert!(events.send(100 + event));
+    }
+    assert!(!events.replace(4, is_small), "none is outdated");
+    assert!(events.replace(5, |event| *event == 100));
+    let left = read(&mut receiver);
+    assert_eq!((left.len(), left.last()), (MAX_WAITING, Some(&5)));
+    drop(receiver);
+    assert!(!events.replace(6, is_small), "nothing reads it");
+}
+
+/// Its sender learns that nothing more is taken, and what was sent before is
+/// still there to be read, after which nothing comes.
+#[test]
+fn closed_it_takes_no_more_and_whats_there_is_still_read() {
+    let (events, mut receiver) = events();
+    assert!(events.send(1));
+    receiver.close();
+    assert!(!events.send(2));
+    assert!(!events.last(3));
+    assert_eq!(wait(&mut receiver), Some(1));
+    assert_eq!(wait(&mut receiver), None);
+    assert_eq!(receiver.try_recv(), Err(TryRecvError::Disconnected));
+}

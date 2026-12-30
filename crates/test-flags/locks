@@ -33,9 +33,6 @@ crates/network/src/events.rs 1
 crates/network/src/listening.rs 1
 crates/network/src/sync.rs 4
 crates/peers/src/receiver.rs 1
-crates/roon/src/channel.rs 1
-crates/roon/src/client.rs 1
-crates/roon/src/session.rs 1
 crates/stream-server/src/encode.rs 1
 crates/stream-server/src/job/live.rs 2
 crates/stream-server/src/job/stream.rs 2

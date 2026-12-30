@@ -1,12 +1,14 @@
 //! A channel for events, with a limit on the memory that it uses.
 //!
-//! A device can send more events than the program reads. There are three ways
+//! A device can send more events than the program reads. There are four ways
 //! to send an event:
 //!
 //! - [`Events::send`] discards the event while too many wait.
 //! - [`Events::tell`] is for [`News`], which carries state. News never gets
 //!   lost. News about a thing joins the news about the same thing that still
 //!   waits, so a slow reader does not use more and more memory.
+//! - [`Events::replace`] removes the events that the new one makes useless, and
+//!   then does the same as `send`.
 //! - [`Events::last`] sends the last event, which says how the source ended. It
 //!   always arrives.
 
@@ -47,7 +49,7 @@ pub trait News: Sized {
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Sending {
     Open,
-    /// The receiver is gone, so nothing sent is kept.
+    /// The receiver is closed or gone, so nothing sent is kept.
     Unheard,
     /// The last event was sent, or nothing is left to send any.
     Ended,
@@ -186,6 +188,28 @@ impl<T> Events<T> {
         })
     }
 
+    /// Sends `event` in place of the waiting events for which `is_outdated`
+    /// returns `true`.
+    ///
+    /// Use it for an event that makes older ones useless, such as a new
+    /// position. Unlike [`tell`](Self::tell), this keeps the order of events
+    /// about different things, because `event` always goes last.
+    ///
+    /// Returns `false` if the event was discarded, for the same reasons as
+    /// [`send`](Self::send).
+    pub fn replace(&self, event: T, is_outdated: impl Fn(&T) -> bool) -> bool {
+        let mut outdated = VecDeque::new();
+        self.add(|events| {
+            let (old, kept) = std::mem::take(events).into_iter().partition(is_outdated);
+            (outdated, *events) = (old, kept);
+            if events.len() >= MAX_WAITING {
+                return Some(event);
+            }
+            events.push_back(event);
+            None
+        })
+    }
+
     /// Sends `event` as the last event, no matter how many events wait.
     ///
     /// Returns `false` if a last event was already sent, or if the receiver is
@@ -241,7 +265,7 @@ impl<T> Receiver<T> {
         let mut waiting = self.0.lock();
         match waiting.events.pop_front() {
             Some(event) => Ok(event),
-            None if waiting.sending == Sending::Ended => Err(TryRecvError::Disconnected),
+            None if waiting.sending != Sending::Open => Err(TryRecvError::Disconnected),
             None => Err(TryRecvError::Empty),
         }
     }
@@ -280,11 +304,20 @@ impl<T> Receiver<T> {
         next
     }
 
+    /// Closes the channel. What is sent from now on is discarded, and the
+    /// sender learns this. Events that wait can still be received.
+    pub fn close(&mut self) {
+        let mut waiting = self.0.lock();
+        if waiting.sending == Sending::Open {
+            waiting.sending = Sending::Unheard;
+        }
+    }
+
     fn poll(&mut self, context: &Context<'_>) -> Poll<Option<T>> {
         let mut waiting = self.0.lock();
         match waiting.events.pop_front() {
             Some(event) => Poll::Ready(Some(event)),
-            None if waiting.sending == Sending::Ended => Poll::Ready(None),
+            None if waiting.sending != Sending::Open => Poll::Ready(None),
             None => {
                 waiting.reader = Some(context.waker().clone());
                 Poll::Pending
@@ -304,11 +337,9 @@ impl<T> Stream for Receiver<T> {
 impl<T> Drop for Receiver<T> {
     fn drop(&mut self) {
         // Let go of with the lock given back, as an event may hold a sender.
+        self.close();
         let _unread = {
             let mut waiting = self.0.lock();
-            if waiting.sending == Sending::Open {
-                waiting.sending = Sending::Unheard;
-            }
             waiting.reader = None;
             std::mem::take(&mut waiting.events)
         };

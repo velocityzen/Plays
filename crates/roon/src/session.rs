@@ -4,17 +4,22 @@
 //! the session ends, the zone returns to Roon's own music. Commands to a zone
 //! act on anything that it plays. For this reason, a session pauses, resumes
 //! and seeks only while its own track plays there.
+//!
+//! The thread of the client passes on what the server says about the session.
+//! The session has the state, and changes it when its owner asks for an event
+//! or gives a command.
 
-use std::sync::mpsc::RecvTimeoutError;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::collections::VecDeque;
+use std::pin::Pin;
+use std::sync::mpsc::{RecvTimeoutError, TryRecvError};
+use std::task::{Context, Poll, Waker, ready};
 use std::time::Instant;
 
-use network::clock;
-use network::events::{Events, Receiver};
-use network::lock;
+use futures_core::Stream;
+use network::events::{Events, MAX_WAITING, Receiver, events};
 use serde_json::{Value, json};
 
-use crate::client::{ANSWER, Answer, Asker, Client};
+use crate::client::{ANSWER, Answer, Asker, Client, Listener};
 use crate::error::{Error, Result};
 use crate::zones::Output;
 
@@ -131,16 +136,26 @@ pub enum Ended {
     Stopped,
 }
 
+/// What the client's thread passes on to a session.
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) enum Heard {
+    /// Of the session itself.
+    Session(Answer),
+    Track(Track, Answer),
+    /// The outputs of its zone, as they are now.
+    Outputs(Vec<Output>),
+}
+
 /// How far a session is.
+#[derive(Clone, PartialEq, Eq, Debug)]
 enum Stage {
-    /// Asked for: who waits for it is told how that went.
-    Beginning(clock::Sender<Result<()>>),
     /// Begun, as the server names it.
     On(String),
     /// Over here; begun there still, where the server hasn't ended it.
     Over(Option<String>),
 }
 
+/// What a session has heard and given.
 struct Kept {
     stage: Stage,
     /// The last track given to play now, or gone on to.
@@ -149,31 +164,47 @@ struct Kept {
     next: Option<Track>,
     /// How many tracks were given.
     given: Track,
-}
-
-/// What a session heard, which the client's reading thread tells it.
-pub(crate) struct Heard {
-    kept: Mutex<Kept>,
-    events: Events<Event>,
+    outputs: Vec<Output>,
+    /// What's yet to be told.
+    news: VecDeque<Event>,
 }
 
 impl Kept {
-    /// Over, for the server to be told so where it isn't.
-    fn over(&mut self) {
-        let session = match &mut self.stage {
-            Stage::On(session) => Some(std::mem::take(session)),
-            Stage::Over(session) => session.take(),
-            Stage::Beginning(_) => None,
-        };
-        self.stage = Stage::Over(session);
+    /// Of a session that the server names `session`.
+    fn new(session: String) -> Self {
+        Self {
+            stage: Stage::On(session),
+            status: None,
+            next: None,
+            given: 0,
+            outputs: Vec::new(),
+            news: VecDeque::new(),
+        }
     }
 
     /// The session as the server names it, while it's on.
     fn on(&self) -> Result<&str> {
         match &self.stage {
             Stage::On(session) => Ok(session),
-            Stage::Beginning(_) | Stage::Over(_) => Err(Error::Ended),
+            Stage::Over(_) => Err(Error::Ended),
         }
+    }
+
+    /// Over, for the server to be told so where it isn't: what it names it.
+    fn over(&mut self) -> Option<String> {
+        match std::mem::replace(&mut self.stage, Stage::Over(None)) {
+            Stage::On(session) => Some(session),
+            Stage::Over(session) => session,
+        }
+    }
+
+    /// It ended, for this reason: told once, unless it was ended here.
+    fn end(&mut self, why: Ended) {
+        if matches!(self.stage, Stage::On(_)) {
+            log::info!("roon: the session ended: {why:?}");
+            self.news.push_back(Event::Ended(why));
+        }
+        self.stage = Stage::Over(self.over());
     }
 
     /// Go on to `track`, which it was given to play next.
@@ -187,74 +218,35 @@ impl Kept {
             length: None,
         });
     }
-}
 
-impl Heard {
-    fn kept(&self) -> MutexGuard<'_, Kept> {
-        lock(&self.kept)
-    }
-
-    /// It's over, for this reason: told once, unless it was ended here.
-    fn end(&self, kept: &mut Kept, why: Ended) {
-        if matches!(kept.stage, Stage::On(_)) {
-            log::info!("roon: the session ended: {why:?}");
-            self.events.last(Event::Ended(why));
-        }
-        kept.over();
-    }
-
-    /// The server is gone.
-    pub(crate) fn gone(&self) {
-        let mut kept = self.kept();
-        self.end(&mut kept, Ended::Gone);
-        kept.stage = Stage::Over(None);
-    }
-
-    /// Take what the server says of the session. Its name there, where
-    /// it's begun but nobody waits for it any more, so it's to be ended.
-    pub(crate) fn session(&self, answer: &Answer) -> Option<String> {
-        let mut kept = self.kept();
-        if answer.name == "SessionBegan" {
-            let session = answer.body["session_id"].as_str()?.to_owned();
-            if let Stage::Beginning(waits) = &kept.stage
-                && waits.send(Ok(())).is_ok()
-            {
-                kept.stage = Stage::On(session);
-                return None;
+    fn take(&mut self, heard: Heard) {
+        match heard {
+            Heard::Session(answer) if answer.last => {
+                self.end(match answer.name.as_str() {
+                    "SessionEnded" => Ended::Stopped,
+                    _ => Ended::Gone,
+                });
+                // So it is there.
+                self.stage = Stage::Over(None);
             }
-            return Some(session);
+            Heard::Session(_) => {}
+            Heard::Track(track, answer) => self.track(track, &answer),
+            Heard::Outputs(outputs) => self.outputs = outputs,
         }
-        if !answer.last {
-            return None;
-        }
-        if let Stage::Beginning(waits) = &kept.stage {
-            let _ = waits.send(Err(Error::Refused {
-                request: BEGIN.to_owned(),
-                said: answer.name.clone(),
-            }));
-        }
-        let why = match answer.name.as_str() {
-            "SessionEnded" => Ended::Stopped,
-            _ => Ended::Gone,
-        };
-        self.end(&mut kept, why);
-        kept.stage = Stage::Over(None);
-        None
     }
 
-    /// Take what the server says of `track`, at `now`.
-    pub(crate) fn track(&self, track: Track, answer: &Answer, now: Instant) {
-        let mut kept = self.kept();
-        if kept.next == Some(track) {
+    /// Take what the server says of `track`.
+    fn track(&mut self, track: Track, answer: &Answer) {
+        if self.next == Some(track) {
             match answer.name.as_str() {
-                "Playing" => kept.go_on(track),
+                "Playing" => self.go_on(track),
                 // Not taken: it ends with what it plays.
-                _ if answer.last => kept.next = None,
+                _ if answer.last => self.next = None,
                 _ => {}
             }
         }
-        let next = kept.next;
-        let Some(status) = kept.status.as_mut().filter(|status| status.track == track) else {
+        let next = self.next;
+        let Some(status) = self.status.as_mut().filter(|status| status.track == track) else {
             return;
         };
         let before = *status;
@@ -262,7 +254,7 @@ impl Heard {
             "Playing" | "Unpaused" => {
                 if status.state == State::Paused {
                     // From where it was, till it says.
-                    status.at = Some(now);
+                    status.at = Some(answer.at);
                 }
                 status.state = State::Playing;
                 let length = answer.body["length_ms"].as_f64().filter(|ms| *ms > 0.0);
@@ -273,12 +265,12 @@ impl Heard {
             "Time" if status.state != State::Loading => {
                 if let Some(ms) = answer.body["seek_position_ms"].as_f64() {
                     status.position = ms / 1000.0;
-                    status.at = Some(now);
+                    status.at = Some(answer.at);
                 }
             }
             "OnToNext" if next.is_some() => {
                 if let Some(next) = next {
-                    kept.go_on(next);
+                    self.go_on(next);
                 }
             }
             "EndedNaturally" | "OnToNext" => {
@@ -286,94 +278,162 @@ impl Heard {
                 status.position = status.length.unwrap_or(status.position);
                 status.at = None;
             }
-            "ZoneLost" | "SessionNotFound" => return self.end(&mut kept, Ended::Gone),
+            "ZoneLost" | "SessionNotFound" => return self.end(Ended::Gone),
             // Cleared by something other than what was given since, which
             // it would be of no more.
-            "StoppedUser" | "Cleared" => return self.end(&mut kept, Ended::Stopped),
+            "StoppedUser" | "Cleared" => return self.end(Ended::Stopped),
             // `MediaError`, or it wasn't taken.
             _ if answer.last => status.state = State::Failed,
             _ => {}
         }
-        if let Some(status) = kept.status
+        if let Some(status) = self.status
             && status != before
-            && matches!(kept.stage, Stage::On(_))
+            && matches!(self.stage, Stage::On(_))
         {
-            self.events.send(Event::Status(status));
+            // The oldest are of the least use.
+            if self.news.len() >= MAX_WAITING {
+                self.news.pop_front();
+            }
+            self.news.push_back(Event::Status(status));
         }
     }
 }
 
 /// A session on a zone. The session ends when this value is dropped.
+///
+/// A session is a [`Stream`] of its [events](Event). It takes in what the
+/// server said only when you ask for an event or give a command, so ask for
+/// events regularly. A session that you do not ask for a long time ends.
 pub struct Session {
     client: Client,
     zone: String,
-    heard: Arc<Heard>,
+    /// What the client's thread passes on what it hears of a track by.
+    passes: Events<Heard>,
+    heard: Receiver<Heard>,
+    kept: Kept,
+}
+
+/// What the server names the session that it began, if it says so in `heard`.
+fn began(heard: &Heard) -> Option<String> {
+    match heard {
+        Heard::Session(answer) => answer.began(),
+        Heard::Track(..) | Heard::Outputs(_) => None,
+    }
 }
 
 impl Session {
-    pub(crate) fn begin(client: Client, zone: &str) -> Result<(Self, Receiver<Event>)> {
-        let (waits, begun) = clock::channel(&client.inner().clock);
-        let (events, receiver) = network::events::events();
-        let heard = Arc::new(Heard {
-            kept: Mutex::new(Kept {
-                stage: Stage::Beginning(waits),
-                status: None,
-                next: None,
-                given: 0,
-            }),
-            events,
-        });
-        let session = Self {
-            client,
-            zone: zone.to_owned(),
-            heard: Arc::clone(&heard),
-        };
+    pub(crate) fn begin(client: Client, zone: &str) -> Result<Self> {
+        let (passes, mut heard) = events();
+        let until = client.clock().now() + ANSWER;
         let asked = json!({
             "zone_id": zone,
-            "display_name": session.client.name(),
+            "display_name": client.name(),
             "icon_url": "",
             "controls": {"is_previous_allowed": false, "is_next_allowed": false},
         });
-        let inner = session.client.inner();
-        inner.ask(BEGIN, asked, Asker::Session(heard))?;
-        match begun.recv_within(ANSWER) {
-            Ok(begun) => begun?,
-            Err(RecvTimeoutError::Timeout) => return Err(Error::Timeout(BEGIN.to_owned())),
-            Err(RecvTimeoutError::Disconnected) => return Err(Error::Unreachable),
+        let listener = Listener::new(zone, passes.clone());
+        client.ask(BEGIN, asked, Asker::Session(listener))?;
+        let mut outputs = Vec::new();
+        let why = loop {
+            match heard.recv_until(until, client.clock()) {
+                Ok(said) if let Some(session) = began(&said) => {
+                    let mut kept = Kept::new(session);
+                    kept.outputs = outputs;
+                    return Ok(Self {
+                        client,
+                        zone: zone.to_owned(),
+                        passes,
+                        heard,
+                        kept,
+                    });
+                }
+                Ok(Heard::Session(answer)) if answer.last => {
+                    break Error::Refused {
+                        request: BEGIN.to_owned(),
+                        said: answer.name,
+                    };
+                }
+                Ok(Heard::Outputs(now)) => outputs = now,
+                Ok(_) => {}
+                Err(RecvTimeoutError::Timeout) => break Error::Timeout(BEGIN.to_owned()),
+                Err(RecvTimeoutError::Disconnected) => break Error::Unreachable,
+            }
+        };
+        // One that began just now is ended, as nobody has it. The client's
+        // thread ends one that begins from here on.
+        heard.close();
+        while let Ok(said) = heard.try_recv() {
+            if let Some(session) = began(&said) {
+                client.ask(END, json!({"session_id": session}), Asker::None)?;
+            }
         }
-        Ok((session, receiver))
+        Err(why)
+    }
+
+    /// Returns the next event, or `None` if there is none now. This does not
+    /// wait for one.
+    ///
+    /// The session as a [`Stream`] gives the same events, and wakes a task when
+    /// there is another.
+    pub fn hear(&mut self) -> Option<Event> {
+        match self.poll_event(&mut Context::from_waker(Waker::noop())) {
+            Poll::Ready(event) => event,
+            Poll::Pending => None,
+        }
+    }
+
+    fn poll_event(&mut self, context: &mut Context<'_>) -> Poll<Option<Event>> {
+        loop {
+            if let Some(event) = self.kept.news.pop_front() {
+                return Poll::Ready(Some(event));
+            }
+            if matches!(self.kept.stage, Stage::Over(_)) {
+                return Poll::Ready(None);
+            }
+            match ready!(Pin::new(&mut self.heard).poll_next(context)) {
+                Some(heard) => self.kept.take(heard),
+                None => self.kept.end(Ended::Gone),
+            }
+        }
+    }
+
+    /// Take in all that the server said by now.
+    fn catch_up(&mut self) {
+        loop {
+            match self.heard.try_recv() {
+                Ok(heard) => self.kept.take(heard),
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => return self.kept.end(Ended::Gone),
+            }
+        }
     }
 
     /// Have the server play `media` in `slot`, from `start` seconds.
-    fn give(&self, media: &Media, slot: &str, start: f64) -> Result<Track> {
-        let (track, asked) = {
-            let mut kept = self.heard.kept();
-            let session = kept.on()?.to_owned();
-            kept.given += 1;
-            let track = kept.given;
-            if slot == "queue" {
-                kept.next = Some(track);
-            } else {
-                kept.go_on(track);
-                if let Some(status) = &mut kept.status {
-                    status.position = start;
-                }
+    fn give(&mut self, media: &Media, slot: &str, start: f64) -> Result<Track> {
+        let session = self.kept.on()?.to_owned();
+        self.kept.given += 1;
+        let track = self.kept.given;
+        if slot == "queue" {
+            self.kept.next = Some(track);
+        } else {
+            self.kept.go_on(track);
+            if let Some(status) = &mut self.kept.status {
+                status.position = start;
             }
-            let mut asked = json!({
-                "session_id": session,
-                "track_id": track.to_string(),
-                "type": "track",
-                "slot": slot,
-                "media_url": media.url,
-                "info": media.info(),
-            });
-            if start > 0.0 {
-                asked["seek_position_ms"] = ((start * 1000.0).round() as u64).into();
-            }
-            (track, asked)
-        };
-        let asker = Asker::Track(Arc::clone(&self.heard), track);
-        self.client.inner().ask(PLAY, asked, asker)?;
+        }
+        let mut asked = json!({
+            "session_id": session,
+            "track_id": track.to_string(),
+            "type": "track",
+            "slot": slot,
+            "media_url": media.url,
+            "info": media.info(),
+        });
+        if start > 0.0 {
+            asked["seek_position_ms"] = ((start * 1000.0).round() as u64).into();
+        }
+        let asker = Asker::Track(self.passes.clone(), track);
+        self.client.ask(PLAY, asked, asker)?;
         Ok(track)
     }
 
@@ -387,7 +447,7 @@ impl Session {
     ///
     /// Returns an error if the session is over, or if the server cannot be
     /// reached or refuses.
-    pub fn play(&self, media: &Media, start: f64) -> Result<Track> {
+    pub fn play(&mut self, media: &Media, start: f64) -> Result<Track> {
         self.set_next(None)?;
         self.give(media, "play", start)
     }
@@ -401,15 +461,12 @@ impl Session {
     ///
     /// Returns an error if the session is over, or if the server cannot be
     /// reached or refuses.
-    pub fn set_next(&self, next: Option<&Media>) -> Result<Option<Track>> {
-        let cleared = {
-            let mut kept = self.heard.kept();
-            let session = kept.on()?.to_owned();
-            kept.next.take().map(|_| session)
-        };
-        if let Some(session) = cleared {
+    pub fn set_next(&mut self, next: Option<&Media>) -> Result<Option<Track>> {
+        self.catch_up();
+        let session = self.kept.on()?.to_owned();
+        if self.kept.next.take().is_some() {
             let asked = json!({"session_id": session, "slots": ["queue"]});
-            self.client.inner().request(CLEAR, asked, "Success")?;
+            self.client.request(CLEAR, asked, "Success")?;
         }
         next.map(|next| self.give(next, "queue", 0.0)).transpose()
     }
@@ -417,20 +474,19 @@ impl Session {
     /// Whether our track plays on the zone, or is paused there, as one of
     /// `states`: else it isn't told anything, as it would do it to Roon's
     /// own music.
-    fn is_ours(&self, states: &[State]) -> Result<bool> {
-        let kept = self.heard.kept();
-        kept.on()?;
-        Ok(kept
-            .status
-            .is_some_and(|status| states.contains(&status.state)))
+    fn is_ours(&mut self, states: &[State]) -> Result<bool> {
+        self.catch_up();
+        self.kept.on()?;
+        let status = self.kept.status;
+        Ok(status.is_some_and(|status| states.contains(&status.state)))
     }
 
-    fn control(&self, control: &str, when: State) -> Result<bool> {
+    fn control(&mut self, control: &str, when: State) -> Result<bool> {
         if !self.is_ours(&[when])? {
             return Ok(false);
         }
         let asked = json!({"zone_or_output_id": self.zone, "control": control});
-        (self.client.inner().request(CONTROL, asked, "Success")).map(|()| true)
+        (self.client.request(CONTROL, asked, "Success")).map(|()| true)
     }
 
     /// Pauses the current track.
@@ -442,7 +498,7 @@ impl Session {
     ///
     /// Returns an error if the session is over, or if the server cannot be
     /// reached or refuses.
-    pub fn pause(&self) -> Result<bool> {
+    pub fn pause(&mut self) -> Result<bool> {
         self.control("pause", State::Playing)
     }
 
@@ -455,7 +511,7 @@ impl Session {
     ///
     /// Returns an error if the session is over, or if the server cannot be
     /// reached or refuses.
-    pub fn resume(&self) -> Result<bool> {
+    pub fn resume(&mut self) -> Result<bool> {
         self.control("play", State::Paused)
     }
 
@@ -469,7 +525,7 @@ impl Session {
     ///
     /// Returns an error if the session is over, or if the server cannot be
     /// reached or refuses.
-    pub fn seek(&self, position: f64) -> Result<bool> {
+    pub fn seek(&mut self, position: f64) -> Result<bool> {
         if !self.is_ours(&[State::Playing, State::Paused])? {
             return Ok(false);
         }
@@ -479,25 +535,26 @@ impl Session {
             "how": "absolute",
             "seconds": number(position),
         });
-        self.client.inner().request(SEEK, asked, "Success")?;
+        self.client.request(SEEK, asked, "Success")?;
         // What it said till it answered was of before.
-        if let Some(status) = &mut self.heard.kept().status {
+        self.catch_up();
+        if let Some(status) = &mut self.kept.status {
             status.position = position;
             status.at = None;
         }
         Ok(true)
     }
 
-    /// Returns the progress of the current track, or `None` if the session has
-    /// not played a track.
+    /// Returns the progress of the current track, as of the last event or
+    /// command. Returns `None` if the session has not played a track.
     pub fn status(&self) -> Option<Status> {
-        self.heard.kept().status
+        self.kept.status
     }
 
-    /// Returns the outputs of the zone, with their current volume.
-    pub fn outputs(&self) -> Vec<Output> {
-        let zone = self.client.inner().zone(&self.zone);
-        zone.map(|zone| zone.outputs).unwrap_or_default()
+    /// Returns the outputs of the zone, with their volume, as of the last event
+    /// or command.
+    pub fn outputs(&self) -> &[Output] {
+        &self.kept.outputs
     }
 
     /// Sets the volume of the output with the id `output`.
@@ -509,10 +566,9 @@ impl Session {
     ///
     /// Returns an error if the session is over, or if the server cannot be
     /// reached or refuses.
-    pub fn set_volume(&self, output: &str, value: f64) -> Result<()> {
-        self.heard.kept().on()?;
+    pub fn set_volume(&mut self, output: &str, value: f64) -> Result<()> {
         let asked = json!({"output_id": output, "how": "absolute", "value": number(value)});
-        self.client.inner().request(VOLUME, asked, "Success")
+        self.turn(VOLUME, asked)
     }
 
     /// Mutes or unmutes the output with the id `output`.
@@ -521,43 +577,52 @@ impl Session {
     ///
     /// Returns an error if the session is over, or if the server cannot be
     /// reached or refuses.
-    pub fn set_muted(&self, output: &str, muted: bool) -> Result<()> {
-        self.heard.kept().on()?;
+    pub fn set_muted(&mut self, output: &str, muted: bool) -> Result<()> {
         let how = if muted { "mute" } else { "unmute" };
-        let asked = json!({"output_id": output, "how": how});
-        self.client.inner().request(MUTE, asked, "Success")
+        self.turn(MUTE, json!({"output_id": output, "how": how}))
+    }
+
+    fn turn(&mut self, request: &'static str, asked: Value) -> Result<()> {
+        self.catch_up();
+        self.kept.on()?;
+        self.client.request(request, asked, "Success")
     }
 
     /// The session here over: what the server is to be told to end, if it
     /// hasn't.
-    fn over(&self) -> Option<Value> {
-        let mut kept = self.heard.kept();
-        kept.over();
-        match &mut kept.stage {
-            Stage::Over(session) => (session.take()).map(|id| json!({"session_id": id})),
-            Stage::Beginning(_) | Stage::On(_) => None,
-        }
+    fn over(&mut self) -> Option<Value> {
+        self.catch_up();
+        let session = self.kept.over()?;
+        Some(json!({"session_id": session}))
     }
 
     /// Stops playback and ends the session, then waits for the server to
     /// confirm.
     ///
     /// To end a session without the wait, drop it.
-    pub fn stop(self) {
+    pub fn stop(mut self) {
         let Some(session) = self.over() else {
             return;
         };
-        let ended = self.client.inner().request(END, session, "SessionEnded");
+        let ended = self.client.request(END, session, "SessionEnded");
         if let Err(err) = ended {
             log::debug!("roon: ending the session: {err}");
         }
     }
 }
 
+impl Stream for Session {
+    type Item = Event;
+
+    fn poll_next(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Option<Event>> {
+        self.get_mut().poll_event(context)
+    }
+}
+
 impl Drop for Session {
     fn drop(&mut self) {
         if let Some(session) = self.over() {
-            let _ = self.client.inner().ask(END, session, Asker::None);
+            let _ = self.client.ask(END, session, Asker::None);
         }
     }
 }
