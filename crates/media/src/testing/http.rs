@@ -181,20 +181,26 @@ fn respond_unsized(
 ///
 /// Panics if the server cannot start.
 pub fn serve_whole(dir: PathBuf) -> (SocketAddr, Asked) {
+    serve_whole_breaking_off(dir, 0)
+}
+
+/// Serves the files in the same way as [`serve_whole`], but the first `breaks`
+/// responses break off in the middle.
+pub fn serve_whole_breaking_off(dir: PathBuf, breaks: usize) -> (SocketAddr, Asked) {
     let gate = Arc::new(Gate::default());
     gate.open();
-    serve_whole_till(dir, gate)
+    serve_whole_till(dir, gate, breaks)
 }
 
 /// Serves the files in the same way as [`serve_whole`], but each response
 /// stops in the middle until you open the returned gate.
 pub fn serve_whole_stalling(dir: PathBuf) -> (SocketAddr, Asked, Arc<Gate>) {
     let gate = Arc::new(Gate::default());
-    let (addr, asked) = serve_whole_till(dir, gate.clone());
+    let (addr, asked) = serve_whole_till(dir, gate.clone(), 0);
     (addr, asked, gate)
 }
 
-fn serve_whole_till(dir: PathBuf, gate: Arc<Gate>) -> (SocketAddr, Asked) {
+fn serve_whole_till(dir: PathBuf, gate: Arc<Gate>, breaks: usize) -> (SocketAddr, Asked) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     let asked = Asked::default();
@@ -203,7 +209,7 @@ fn serve_whole_till(dir: PathBuf, gate: Arc<Gate>) -> (SocketAddr, Asked) {
         for stream in listener.incoming().flatten() {
             let (dir, noting, gate) = (dir.clone(), noting.clone(), gate.clone());
             // Its client may go before it's all sent.
-            std::thread::spawn(move || respond_whole(stream, &dir, &noting, &gate).ok());
+            std::thread::spawn(move || respond_whole(stream, &dir, &noting, &gate, breaks).ok());
         }
     });
     (addr, asked)
@@ -214,12 +220,17 @@ fn respond_whole(
     dir: &Path,
     asked: &Asked,
     gate: &Gate,
+    breaks: usize,
 ) -> std::io::Result<()> {
     let mut lines = BufReader::new(stream.try_clone()?).lines();
     let request = lines.next().transpose()?.unwrap_or_default();
     while lines.next().transpose()?.is_some_and(|l| !l.is_empty()) {}
     let path = request.split_whitespace().nth(1).unwrap_or("/");
-    asked.lock().unwrap().push(path.to_owned());
+    let asked = {
+        let mut asked = asked.lock().unwrap();
+        asked.push(path.to_owned());
+        asked.len()
+    };
     let body = std::fs::read(dir.join(path.trim_start_matches('/')))?;
     let length = body.len();
     write!(
@@ -229,7 +240,10 @@ fn respond_whole(
     let (first, rest) = body.split_at(length / 2);
     stream.write_all(first)?;
     gate.pass();
-    stream.write_all(rest)
+    if asked > breaks {
+        stream.write_all(rest)?;
+    }
+    Ok(())
 }
 
 /// Serves `file` at each path, and accepts byte ranges, but the first response

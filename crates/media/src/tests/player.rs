@@ -679,6 +679,18 @@ fn a_file_whose_server_sends_it_only_whole_is_sought_in() {
     }
 }
 
+/// It comes again from its start each time.
+#[test]
+fn a_file_sent_only_whole_plays_on_where_it_broke_off() {
+    let film = film();
+    let folder = film.parent().unwrap().to_owned();
+    let (addr, asked) = http::serve_whole_breaking_off(folder, 1);
+    let (mut player, mixer) = playing_film(&film, addr);
+    let heard = played_out(&mut player, &mixer);
+    assert!((heard - 4.0).abs() < 0.1, "heard {heard} s");
+    assert_eq!(asked.lock().unwrap().len(), 2);
+}
+
 /// A read given up could not go on, and the file would come again from its
 /// start.
 #[test]

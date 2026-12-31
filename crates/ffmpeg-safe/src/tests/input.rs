@@ -17,6 +17,7 @@ use super::{
     FILE_PROTOCOLS, NETWORK_PROTOCOLS, can_seek, forget_length, input_file, input_file_with,
     input_stream, network_options, read_error, read_only, read_packet,
 };
+use crate::connection::{RECONNECT, option};
 use crate::tag;
 
 /// A fixture of the workspace's.
@@ -616,7 +617,7 @@ fn a_read_that_broke_off_is_told_from_the_end_of_the_file() {
 }
 
 /// The URL of the fixture `name` on a server that answers one request, with
-/// the headers `says`, and says no length.
+/// the headers `says`, and says no length but there.
 fn served_unsized(name: &str, says: &str) -> String {
     let body = fs::read(fixture(name)).unwrap();
     let head = format!("HTTP/1.1 200 OK\r\n{says}Connection: close\r\n\r\n");
@@ -667,6 +668,26 @@ fn a_file_can_seek_unless_its_server_sends_it_only_whole() {
         let url = served_unsized("clip-subs.mkv", says);
         let input = input_stream(&url, None, || false).unwrap();
         assert_eq!(can_seek(&input), can, "{says:?}");
+    }
+}
+
+/// Else it would take the start of the file for what follows.
+#[test]
+fn ffmpeg_connects_again_only_for_a_file_that_it_can_go_on_in() {
+    let length = fs::metadata(fixture("clip-subs.mkv")).unwrap().len();
+    let length = format!("Content-Length: {length}\r\n");
+    let ranges = "Accept-Ranges: bytes\r\n";
+    for (says, again) in [
+        (format!("{length}{ranges}"), "true"),
+        (length, "false"),
+        (ranges.to_owned(), "false"),
+        (String::new(), "false"),
+    ] {
+        let url = served_unsized("clip-subs.mkv", &says);
+        let input = input_stream(&url, None, || false).unwrap();
+        // SAFETY: the input is open, and so is its reader.
+        let set = unsafe { option((*input.as_ptr()).pb, RECONNECT) };
+        assert_eq!(set.as_deref(), Some(again), "{says:?}");
     }
 }
 

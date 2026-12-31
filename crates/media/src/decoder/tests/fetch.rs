@@ -121,6 +121,22 @@ fn a_file_of_a_length_broken_off_for_good_isnt_whole() {
     server.join().unwrap();
 }
 
+/// Its start, which its server sends again, isn't taken for the rest of it.
+#[test]
+fn a_file_sent_only_whole_and_broken_off_isnt_whole() {
+    let dir = folder("whole-broken-off", &bytes(LONG));
+    let (address, asked) = http::serve_whole_breaking_off(dir, 1);
+    let url = format!("http://{address}/file");
+    let options = ffmpeg_safe::network_options();
+    let got = fetch(&url, None, options, LIMIT, || false);
+    assert!(
+        got.is_err(),
+        "it got {:?} bytes",
+        got.map(|got| got.map(|it| it.body.len()))
+    );
+    assert_eq!(asked.lock().unwrap().len(), 1);
+}
+
 /// The key and the IV `encrypted` is encrypted with, as FFmpeg's options.
 pub const KEY: [(&str, &str); 2] = [
     ("key", "2b7e151628aed2a6abf7158809cf4f3c"),

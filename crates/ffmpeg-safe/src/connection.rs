@@ -107,10 +107,12 @@ impl<S: Fn() -> bool> Connection<S> {
             _pinned: pinned,
             _stop: stop,
         };
-        if connection.size().is_none() {
-            connection.sized = false;
-            // SAFETY: the connection is open.
-            unsafe { set_option(context, RECONNECT, c"0") };
+        connection.sized = connection.size().is_some();
+        // SAFETY: the connection is open.
+        unsafe {
+            if !goes_on(context) {
+                set_option(context, RECONNECT, c"0");
+            }
         }
         Ok(connection)
     }
@@ -190,6 +192,26 @@ impl<S> Drop for Connection<S> {
         // as already closed.
         unsafe { ffi::avio_closep(&raw mut self.context) };
     }
+}
+
+/// Whether `reader` reads a response that does not say how many bytes it has.
+///
+/// # Safety
+/// `reader` is open, or null as for a format that opens its own connections.
+pub(crate) unsafe fn is_unsized(reader: *mut ffi::AVIOContext) -> bool {
+    // SAFETY: as the caller promises.
+    !reader.is_null() && unsafe { ffi::avio_size(reader) } < 0
+}
+
+/// Whether FFmpeg, connecting again for `reader`, goes on from where it was:
+/// not where the server does not say how many bytes there are, or sends them
+/// only from the first.
+///
+/// # Safety
+/// `reader` is open, or null as for a format that opens its own connections.
+pub(crate) unsafe fn goes_on(reader: *mut ffi::AVIOContext) -> bool {
+    // SAFETY: as the caller promises.
+    reader.is_null() || unsafe { !is_unsized(reader) && (*reader).seekable != 0 }
 }
 
 /// Set the option `name` of the protocol that `context` reads to `value`, if

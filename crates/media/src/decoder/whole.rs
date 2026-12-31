@@ -4,10 +4,12 @@
 //! do not say so, and read on from where they are. This reader notes the
 //! keyframes that it reads, and keeps the newest packets in memory, so that a
 //! seek near the playhead needs no server. For an older place, it opens the
-//! file again and reads on to it.
+//! file again and reads on to it. It does the same to go on from where the
+//! connection broke off.
 
 use std::collections::VecDeque;
 use std::thread;
+use std::time::Duration;
 
 use ffmpeg::Packet;
 use ffmpeg::format::context::Input;
@@ -24,6 +26,13 @@ use super::timeshift::{Key, MAX_KEYS, Stream};
 const MAX_KEPT: usize = 96 * 1024 * 1024;
 /// What a packet kept takes beside its data, about: many are smaller.
 const PACKET_COST: usize = 256;
+/// How long each try to open a file that broke off again waits first, till
+/// more of it comes than before: as FFmpeg does for other files.
+const TRIES: [Duration; 3] = [
+    Duration::ZERO,
+    Duration::from_secs(1),
+    Duration::from_secs(3),
+];
 
 /// The file, its packets counted from its start: the same each time it's
 /// opened.
@@ -40,7 +49,9 @@ pub(super) struct Whole<F, S> {
     first: usize,
     bytes: usize,
     max_kept: usize,
-    /// The packet to read next.
+    tries: [Duration; 3],
+    /// The packet to read next. It's past those kept where reading on to it
+    /// gave up.
     at: usize,
     /// The keyframes of what has been read, in the file's order.
     keys: Vec<Key>,
@@ -52,8 +63,8 @@ pub(super) struct Whole<F, S> {
     seen: usize,
     /// Whether these are of the whole file.
     seen_all: bool,
-    /// Whether the input gives no more, though its file has.
-    broken: bool,
+    /// What broke the input off, which gives no more though its file has.
+    broken: Option<ffmpeg::Error>,
 }
 
 impl<F, S> Whole<F, S>
@@ -79,13 +90,14 @@ where
             first: 0,
             bytes: 0,
             max_kept: MAX_KEPT,
+            tries: TRIES,
             at: 0,
             keys: Vec::new(),
             noted: vec![None; streams.len()],
             latest: vec![f64::NEG_INFINITY; streams.len()],
             seen: 0,
             seen_all: false,
-            broken: false,
+            broken: None,
             streams,
         }
     }
@@ -98,12 +110,13 @@ where
     /// Read the input's next packet, and keep it. The oldest kept go for it,
     /// but not the one to read next, nor those after it.
     fn pull(&mut self) -> Result<(), ffmpeg::Error> {
-        let packet = ffmpeg_safe::read_packet(&mut self.input).inspect_err(|err| match err {
-            ffmpeg::Error::Eof => self.seen_all = true,
-            ffmpeg::Error::InvalidData => {}
-            err if is_early(err) => {}
-            _ => self.broken = true,
-        })?;
+        let read = ffmpeg_safe::read_packet(&mut self.input);
+        if let Some(err) = ffmpeg_safe::read_error(&self.input).filter(|err| !is_early(err)) {
+            // What still comes may be cut short, or out of its order.
+            self.broken = Some(err);
+            return Err(err);
+        }
+        let packet = read.inspect_err(|err| self.seen_all |= *err == ffmpeg::Error::Eof)?;
         self.note(&packet);
         self.bytes += packet.size() + PACKET_COST;
         self.kept.push_back(packet);
@@ -154,23 +167,51 @@ where
         }
         self.input = again;
         self.kept.clear();
-        (self.first, self.bytes, self.at) = (0, 0, 0);
-        self.broken = false;
+        (self.first, self.bytes) = (0, 0);
+        self.broken = None;
         Ok(())
     }
 
-    /// Read on for a seek until `done`, or to the end of the file. Nothing
-    /// before is to be read next any more.
+    /// Wait for `wait`, or till a seek under way should give up.
+    fn pause(&self, wait: Duration) -> Result<(), ffmpeg::Error> {
+        let mut waited = Duration::ZERO;
+        while waited < wait && !(self.stop)() {
+            thread::sleep(READ_AGAIN_WAIT);
+            waited += READ_AGAIN_WAIT;
+        }
+        if (self.stop)() {
+            return Err(ffmpeg::Error::Exit);
+        }
+        Ok(())
+    }
+
+    /// Read on until `done`, or to the end of the file. Nothing before is to
+    /// be read next any more. Where the file breaks off, it's opened again and
+    /// read on in, up to as many times as `tries` with no more of it each.
     fn read_until(&mut self, done: impl Fn(&Self) -> bool) -> Result<(), ffmpeg::Error> {
         let mut damaged = 0;
+        let (mut tried, mut seen) = (0, self.seen);
         while !done(self) {
             if (self.stop)() {
                 return Err(ffmpeg::Error::Exit);
             }
-            self.at = self.end();
+            if let Some(err) = self.broken {
+                if self.seen > seen {
+                    (tried, seen) = (0, self.seen);
+                }
+                let wait = *self.tries.get(tried).ok_or(err)?;
+                tried += 1;
+                log::info!("the file broke off, and is opened again: {err}");
+                self.pause(wait)?;
+                // One that fails is tried again too: its server may be back.
+                self.restart().ok();
+                continue;
+            }
+            self.at = self.at.max(self.end());
             match self.pull() {
                 Ok(()) => damaged = 0,
                 Err(ffmpeg::Error::Eof) => break,
+                Err(_) if self.broken.is_some() => {}
                 Err(err) if is_early(&err) => thread::sleep(READ_AGAIN_WAIT),
                 Err(ffmpeg::Error::InvalidData) if damaged < MAX_DAMAGED => damaged += 1,
                 Err(err) => return Err(err),
@@ -182,11 +223,8 @@ where
     /// Read on until what has been read of the file is `enough`, or all of
     /// it has been.
     fn see(&mut self, enough: impl Fn(&Self) -> bool) -> Result<(), ffmpeg::Error> {
-        if self.seen_all || enough(self) {
+        if self.seen_all {
             return Ok(());
-        }
-        if self.broken {
-            self.restart()?;
         }
         self.read_until(enough)
     }
@@ -194,15 +232,15 @@ where
     /// Read next from the packet `at`, which has been read before, if not
     /// since the file was opened again.
     fn go_to(&mut self, at: usize) -> Result<(), ffmpeg::Error> {
-        if at < self.first || (at >= self.end() && self.broken) {
+        if at < self.first {
             self.restart()?;
         }
+        self.at = at;
         self.read_until(|whole| whole.end() > at)?;
         if self.end() <= at {
             // The server has less of it now.
             return Err(ffmpeg::Error::Eof);
         }
-        self.at = at;
         Ok(())
     }
 
@@ -223,13 +261,14 @@ where
     S: Fn() -> bool,
 {
     fn read(&mut self) -> Result<Packet, ffmpeg::Error> {
-        if self.at == self.end() {
-            if self.broken {
-                // Said before, and sought since: it goes on if it can.
-                self.go_to(self.at)?;
-            } else {
-                self.pull()?;
-            }
+        if self.at == self.end() && self.broken.is_none() {
+            self.pull().or_else(|err| match self.broken {
+                Some(_) => Ok(()),
+                None => Err(err),
+            })?;
+        }
+        if self.at >= self.end() {
+            self.go_to(self.at)?;
         }
         let packet = self.kept[self.at - self.first].clone();
         self.at += 1;

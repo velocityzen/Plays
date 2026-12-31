@@ -221,16 +221,8 @@ fn a_file_whose_read_was_given_up_is_opened_again_to_read_on() {
     let keyed = keyed(&input);
     let mut whole = Whole::new(input, || open(Arc::default()), || false, keyed);
     given_up.store(true, Ordering::Relaxed);
-    // What FFmpeg has of it comes first.
-    let err = loop {
-        if let Err(err) = whole.read() {
-            break err;
-        }
-    };
-    assert_ne!(err, ffmpeg::Error::Eof);
-    whole.seek_before(micros(3.2), None).unwrap();
-    let first = rest(&mut whole)[0];
-    assert!((2.2..=3.2).contains(&first.1) && first.2, "{first:?}");
+    let all = rest(&mut film_keeping(MAX_KEPT, &Arc::default()));
+    assert_eq!(rest(&mut whole), all);
     assert_eq!(asked.lock().unwrap().len(), 2);
 }
 
@@ -246,26 +238,165 @@ impl Read for BreaksOff {
     }
 }
 
+/// The first `share` of the file at `path`, from 0 to 1, after which it
+/// breaks off.
+fn broken_off(path: &Path, share: f64) -> anyhow::Result<Input> {
+    let mut bytes = fs::read(path)?;
+    bytes.truncate((bytes.len() as f64 * share) as usize);
+    let io = StreamIo::from_read(BreaksOff(Cursor::new(bytes)))?;
+    Ok(ffmpeg::format::input_from_stream(io, None, None)?)
+}
+
+/// The film in the formats that servers send most, each with what cuts the
+/// last packet short in its own way.
+fn films() -> [PathBuf; 3] {
+    let stream = stream_media().join("stream.ts");
+    let args = ["-i", stream.to_str().unwrap(), "-c", "copy"];
+    let front = [&args[..], &["-movflags", "+faststart"]].concat();
+    [film(), made::media("whole.mp4", &front), stream]
+}
+
+/// A packet's stream, time, whether it's a keyframe, and its data.
+type Data = (usize, Option<i64>, bool, Vec<u8>);
+
+/// All that `feed` still reads, and the error it ends with.
+fn data(feed: &mut impl Feed) -> (Vec<Data>, ffmpeg::Error) {
+    let mut read = Vec::new();
+    loop {
+        match feed.read() {
+            Ok(packet) => read.push((
+                packet.stream(),
+                packet.dts(),
+                packet.is_key(),
+                packet.data().unwrap_or_default().to_vec(),
+            )),
+            Err(err) => return (read, err),
+        }
+    }
+}
+
 #[test]
-fn a_file_that_broke_off_is_opened_again_for_what_did_not_come() {
+fn a_file_that_breaks_off_is_read_on_in_opened_again() {
+    for film in films() {
+        let input = opened(&film).unwrap();
+        let streams = keyed(&input);
+        let whole = data(&mut Whole::new(input, || opened(&film), || false, streams));
+        // Further each time, and more times than it's tried with no more.
+        let shares = [0.4, 0.5, 0.6, 0.7, 0.8, 1.0];
+        // A packet at a time, then all at once for a seek.
+        for sought in [false, true] {
+            let again = AtomicUsize::new(0);
+            let input = broken_off(&film, 0.3).unwrap();
+            let streams = keyed(&input);
+            let reopen = || match shares[again.fetch_add(1, Ordering::Relaxed)] {
+                1.0 => opened(&film),
+                share => broken_off(&film, share),
+            };
+            let mut broken = Whole::new(input, reopen, || false, streams);
+            if sought {
+                broken.seek_before(micros(60.0), None).unwrap();
+                let from = data(&mut broken);
+                assert!(!from.0.is_empty() && whole.0.ends_with(&from.0));
+            } else {
+                broken.max_kept = 0;
+                assert!(data(&mut broken) == whole, "{film:?}");
+            }
+            assert_eq!(again.load(Ordering::Relaxed), shares.len(), "{film:?}");
+        }
+    }
+}
+
+#[test]
+fn a_file_that_breaks_off_at_the_same_place_each_time_ends_there() {
     let film = film();
     let all = rest(&mut film_keeping(MAX_KEPT, &Arc::default()));
-    let mut half = fs::read(&film).unwrap();
-    half.truncate(half.len() / 2);
-    let io = StreamIo::from_read(BreaksOff(Cursor::new(half))).unwrap();
-    let input = ffmpeg::format::input_from_stream(io, None, None).unwrap();
-    let keyed = keyed(&input);
-    let mut whole = Whole::new(input, || opened(&film), || false, keyed);
-    let mut came = 0;
+    let again = AtomicUsize::new(0);
+    let input = broken_off(&film, 0.5).unwrap();
+    let streams = keyed(&input);
+    let reopen = || {
+        again.fetch_add(1, Ordering::Relaxed);
+        broken_off(&film, 0.5)
+    };
+    let mut broken = Whole::new(input, reopen, || false, streams);
+    broken.tries = [Duration::ZERO; 3];
+    for times in 1..=2 {
+        let (read, err) = data(&mut broken);
+        assert_eq!(err, ffmpeg::Error::Other { errno: EIO });
+        assert!((all.len() / 4..all.len()).contains(&read.len()));
+        assert_eq!(again.load(Ordering::Relaxed), 3 * times);
+        // Played again, it's tried again.
+        broken.seek_before(0, None).unwrap();
+    }
+    // Past where it breaks off.
+    let err = broken.seek_before(micros(3.2), None).unwrap_err();
+    assert_eq!(err, ffmpeg::Error::Other { errno: EIO });
+}
+
+#[test]
+fn a_file_that_broke_off_is_read_on_in_once_its_server_is_back() {
+    let film = film();
+    let all = rest(&mut film_keeping(MAX_KEPT, &Arc::default()));
+    let again = AtomicUsize::new(0);
+    let input = broken_off(&film, 0.5).unwrap();
+    let streams = keyed(&input);
+    let reopen = || match again.fetch_add(1, Ordering::Relaxed) {
+        0 | 1 => opened(Path::new("/nowhere.mkv")),
+        _ => opened(&film),
+    };
+    let mut broken = Whole::new(input, reopen, || false, streams);
+    broken.tries = [Duration::ZERO; 3];
+    // What did not come yet.
+    broken.seek_before(micros(3.2), None).unwrap();
+    let from = rest(&mut broken);
+    assert!(all.ends_with(&from));
+    assert!(
+        (2.2..=3.2).contains(&from[0].1) && from[0].2,
+        "{:?}",
+        from[0]
+    );
+    assert_eq!(again.load(Ordering::Relaxed), 3);
+}
+
+/// As a seek comes, or the player goes away.
+#[test]
+fn a_file_that_broke_off_is_not_waited_for_once_told_to_stop() {
+    let film = film();
+    let all = rest(&mut film_keeping(MAX_KEPT, &Arc::default()));
+    let input = broken_off(&film, 0.5).unwrap();
+    let streams = keyed(&input);
+    // Asked a few times, it's told to.
+    let asked = AtomicUsize::new(0);
+    let stop = || asked.fetch_add(1, Ordering::Relaxed) > 5;
+    let mut broken = Whole::new(input, || opened(&film), stop, streams);
+    // It would wait for as long as the test runs.
+    broken.tries = [Duration::MAX; 3];
+    let (read, err) = data(&mut broken);
+    assert_eq!(err, ffmpeg::Error::Exit);
+    assert!(read.len() < all.len());
+    // What is kept needs no server.
+    broken.seek_before(0, None).unwrap();
+    assert_eq!(is(&broken.read().unwrap()), all[0]);
+}
+
+#[test]
+fn a_file_told_to_stop_as_it_is_read_on_in_again_goes_on_from_where_it_was() {
+    let film = film();
+    let all = rest(&mut film_keeping(MAX_KEPT, &Arc::default()));
+    let input = broken_off(&film, 0.5).unwrap();
+    let streams = keyed(&input);
+    // Once, some packets into the file opened again.
+    let asked = AtomicUsize::new(0);
+    let stop = || asked.fetch_add(1, Ordering::Relaxed) == 20;
+    let mut broken = Whole::new(input, || opened(&film), stop, streams);
+    let mut read = Vec::new();
     let err = loop {
-        match whole.read() {
-            Ok(_) => came += 1,
+        match broken.read() {
+            Ok(packet) => read.push(is(&packet)),
             Err(err) => break err,
         }
     };
-    assert_eq!(err, ffmpeg::Error::Other { errno: EIO });
-    assert!(came < all.len(), "all {came} came");
-    // From what is kept to what did not come.
-    whole.seek_before(0, None).unwrap();
-    assert_eq!(rest(&mut whole), all);
+    assert_eq!(err, ffmpeg::Error::Exit);
+    assert!((1..read.len()).contains(&broken.end()), "it reads on");
+    read.extend(rest(&mut broken));
+    assert_eq!(read, all);
 }

@@ -16,7 +16,7 @@ use ffmpeg_next::util::error::{EINVAL, EIO, ENOMEM};
 use ffmpeg_next::util::interrupt::{self, Interrupt};
 use ffmpeg_next::{Dictionary, Error, Packet, ffi};
 
-use crate::connection::{RECONNECT, option, set_option};
+use crate::connection::{RECONNECT, goes_on, is_unsized, option, set_option};
 use crate::serving::input_pinned;
 
 /// The protocols that a file on disk can use: other files, encrypted HLS
@@ -115,7 +115,7 @@ pub(crate) unsafe fn open_context(
     }
     // Before the streams are found, as that may read a small file to its end.
     // SAFETY: the context is open.
-    unsafe { end_with_its_response(context) };
+    unsafe { connect_again_only_to_go_on(context) };
     // SAFETY: the context is open.
     let found = unsafe { ffi::avformat_find_stream_info(context, ptr::null_mut()) };
     if found < 0 {
@@ -125,23 +125,24 @@ pub(crate) unsafe fn open_context(
     }
     // Some formats say how long they play only in their first packets.
     // SAFETY: the context is open.
-    unsafe { end_with_its_response(context) };
+    unsafe { connect_again_only_to_go_on(context) };
     // SAFETY: the context is open, and the input closes it before it drops
     // the closure its reads ask.
     Ok(unsafe { Input::wrap_with_interrupt(context, stops.guard) })
 }
 
-/// Take the end of the response that `context` reads as the end of the file,
-/// where the file says how long it plays and its server does not say how many
-/// bytes it has.
+/// Keep FFmpeg from connecting again for the file that `context` reads, which
+/// says how long it plays, where that would read the file from its start.
 ///
-/// FFmpeg cannot tell the end of such a response from a lost connection. It
-/// would connect again, read the file from its start, and so go on for ever.
-/// Only a live stream, which plays for no known time, still connects again.
+/// FFmpeg takes what comes then for what follows. Where the server does not
+/// say how many bytes the file has, FFmpeg cannot tell its end from a lost
+/// connection either, and would go on for ever: the end of the response is
+/// then taken as the end of the file. Only a live stream, which plays for no
+/// known time, still connects again.
 ///
 /// # Safety
 /// `context` is open, and nothing else has it.
-unsafe fn end_with_its_response(context: *mut ffi::AVFormatContext) {
+unsafe fn connect_again_only_to_go_on(context: *mut ffi::AVFormatContext) {
     // SAFETY: as the caller promises. The streams, `nb_streams` of them, live
     // as long as the context, and so does its reader.
     unsafe {
@@ -149,15 +150,15 @@ unsafe fn end_with_its_response(context: *mut ffi::AVFormatContext) {
         let plays = (*context).duration > 0
             || (0..streams).any(|at| (**(*context).streams.add(at)).duration > 0);
         let reader = (*context).pb;
-        if plays && is_unsized(reader) {
+        if plays && !goes_on(reader) {
             set_option(reader, RECONNECT, c"0");
         }
     }
 }
 
 /// Whether the last read of `input` came to the end of a response that is
-/// taken as the end of the file (`end_with_its_response`). FFmpeg says so as
-/// it says that a read failed.
+/// taken as the end of the file (`connect_again_only_to_go_on`). FFmpeg says
+/// so as it says that a read failed.
 fn ended_with_its_response(input: &Input) -> bool {
     // SAFETY: the context is valid. Its reader is null for a format that opens
     // its own connections, and else lives as long as it does.
@@ -167,15 +168,6 @@ fn ended_with_its_response(input: &Input) -> bool {
             && (*reader).error == ffi::AVERROR(EIO)
             && option(reader, RECONNECT).as_deref() == Some("false")
     }
-}
-
-/// Whether `reader` reads a response that does not say how many bytes it has.
-///
-/// # Safety
-/// `reader` is open, or null as for a format that opens its own connections.
-unsafe fn is_unsized(reader: *mut ffi::AVIOContext) -> bool {
-    // SAFETY: as the caller promises.
-    !reader.is_null() && unsafe { ffi::avio_size(reader) } < 0
 }
 
 /// Reads the next packet of `input`.
@@ -226,7 +218,8 @@ const NETWORK_TIMEOUT_MICROS: &str = "15000000";
 ///
 /// - The stream can use only [`NETWORK_PROTOCOLS`].
 /// - A connection or a read fails after 15 seconds without data.
-/// - FFmpeg connects again after a connection is lost.
+/// - FFmpeg connects again after a connection is lost, but not for a file that
+///   it can read only from its start again.
 /// - RTSP uses TCP, because routers and firewalls often block UDP.
 pub fn network_options() -> Dictionary<'static> {
     let mut options = Dictionary::new();
