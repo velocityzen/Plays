@@ -43,6 +43,9 @@ pub(in crate::decoder) struct Hooked {
     open: AtomicBool,
     /// How long it's paused before it rests, and so on.
     limits: Mutex<Limits>,
+    /// What waking its video decoder takes, where a test says that,
+    /// however long decoding took.
+    waking: Mutex<Option<Duration>>,
     /// Whether its video decoder rests.
     resting: AtomicBool,
     /// How many times the decode thread waited, for tests to tell it
@@ -162,6 +165,10 @@ impl Hooked {
 impl Hooks for Hooked {
     fn rest_limits(&self) -> Limits {
         *self.limits.lock()
+    }
+
+    fn waking(&self, measured: Option<Duration>) -> Option<Duration> {
+        measured.map(|measured| self.waking.lock().unwrap_or(measured))
     }
 
     fn resting(&self, rests: bool) {
@@ -526,6 +533,11 @@ impl Shared {
         let mut limits = self.hooks().limits.lock();
         limits.after = after;
         limits.pictures_after = pictures_after;
+    }
+
+    /// Have waking it take `takes`, however long decoding took.
+    pub fn wake_in(&self, takes: Duration) {
+        *self.hooks().waking.lock() = Some(takes);
     }
 
     /// Let waking it take `most` at most.

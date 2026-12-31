@@ -114,7 +114,7 @@ impl Rest {
         // playing meanwhile: however long, decoded to the end.
         let shown = clock.now();
         let until = shared.queued_until().unwrap_or(shown);
-        let waking = decoders.wake_cost(until);
+        let waking = shared.hooks().waking(decoders.wake_cost(until));
         let lasting = match waking {
             Some(Duration::ZERO) => Duration::MAX,
             _ => Duration::from_secs_f64((until - shown).max(0.0)),

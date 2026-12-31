@@ -56,14 +56,12 @@ impl Player {
     }
 
     /// Rest after `after` paused, the frames kept going after resting
-    /// `pictures`.
+    /// `pictures`. Waking takes no time, however long decoding took: a player
+    /// that plays by an app's time measures that by the system's clock, and
+    /// on a busy machine it would find waking slow and never rest.
     pub fn rest_after(&self, after: Duration, pictures: Duration) {
         self.shared.rest_after(after, pictures);
-    }
-
-    /// Let waking its decoder take `most` at most.
-    pub fn wake_within(&self, most: Duration) {
-        self.shared.wake_within(most);
+        self.shared.wake_in(Duration::ZERO);
     }
 
     /// Have decoding each of its picture's packets take `each` at least.

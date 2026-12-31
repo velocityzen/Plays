@@ -159,6 +159,12 @@ pub(super) trait Hooks {
     /// A frame was queued following another player of the file.
     fn followed(&self) {}
 
+    /// What waking its video decoder takes: as long as `measured`, or as a
+    /// test says.
+    fn waking(&self, measured: Option<Duration>) -> Option<Duration> {
+        measured
+    }
+
     /// How long it's paused before it rests, and so on.
     fn rest_limits(&self) -> Limits {
         Limits::default()
