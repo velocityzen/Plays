@@ -976,31 +976,45 @@ fn a_tv_isnt_to_go_on_where_the_block_doesnt(cx: &mut gpui::TestAppContext) {
 }
 
 /// As what's next changes, the TV is given that: another file of the
-/// playlist, or the same in another language.
+/// playlist, or the same in another language. It's to go on to nothing while
+/// that opens.
 #[gpui::test]
 fn a_tv_is_given_what_is_next_now(cx: &mut gpui::TestAppContext) {
-    let files = ["clip-subs.mkv", "clip.mp4", "clip-languages.mkv"].map(fixture);
-    let (cast, mut cx) = Playlist::cast(cx, &files, Shows::Video);
-    assert_eq!(cast.next(&mut cx, 1).as_deref(), Some("clip.mp4"));
-    cast.block.update(&mut cx, |block, cx| {
-        block.remove_from_playlist(&[2], cx);
-    });
-    cast.at(&mut cx, 80.0);
-    cast.settled(&mut cx);
-    let given = cast.titles_given();
-    let languages = Some("clip-languages.mkv".to_owned());
-    // Nothing is next while that opens. Where it's open at once, as on a
-    // busy computer, both are asked for together, and the TV is told the last.
-    assert!(
-        matches!(&given[1..], [None, last] | [last] if *last == languages),
-        "{given:?}"
-    );
-    cast.block.update(&mut cx, |block, cx| {
-        block.select_track(TrackKind::Subtitle, None, cx)
-    });
-    cast.settled(&mut cx);
-    // It opens again only once that's taken back.
-    assert_eq!(cast.titles_given()[given.len()..], [None, languages]);
+    type Change = fn(&mut Block, &mut Context<Block>);
+    let changes: [(&str, &[&str], Change); 2] = [
+        (
+            "cast-next-file",
+            &["clip-subs.mkv", "clip.mp4"],
+            |block, cx| {
+                block.remove_from_playlist(&[2], cx);
+            },
+        ),
+        ("cast-next-language", &["clip-subs.mkv"], |block, cx| {
+            block.select_track(TrackKind::Subtitle, None, cx);
+        }),
+    ];
+    for (folder, before, change) in changes {
+        // This test's own, as it's held shut.
+        let none: [(&str, &[u8]); 0] = [];
+        let last = fixture("clip-languages.mkv");
+        let last = media::testing::made::in_own_folder(&last, folder, &none);
+        let mut files: Vec<PathBuf> = before.iter().map(|name| fixture(name)).collect();
+        files.push(last.clone());
+        let mut app = cx.clone();
+        let (cast, mut cx) = Playlist::cast(&mut app, &files, Shows::Video);
+        assert!(cast.next(&mut cx, 1).is_some());
+
+        // Open at once, it would be asked for along with nothing, and the TV
+        // is told only the last of those.
+        let opening = media::testing::held_media(last);
+        cast.block.update(&mut cx, change);
+        cast.at(&mut cx, 80.0);
+        assert_eq!(cast.titles_given()[1..], [None], "while it opens");
+        opening.open();
+        cast.settled(&mut cx);
+        let last = Some("clip-languages.mkv".to_owned());
+        assert_eq!(cast.titles_given()[1..], [None, last]);
+    }
 }
 
 /// The file the TV is to go on to has the effects that are on then too.
