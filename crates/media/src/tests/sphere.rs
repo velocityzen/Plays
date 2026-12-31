@@ -175,6 +175,8 @@ fn a_file_names_its_projection() {
         (COVERS_ALL, Projection::Full),
         (tile(0.75), Projection::Full),
         (tile(0.5), Projection::Half),
+        // The lens of a 180° video that shows 207°.
+        (tile(0.575), Projection::Half),
         (
             SphericalProjection::CubeMap { padding: 4 },
             Projection::CubeMap,

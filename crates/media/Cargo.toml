@@ -36,6 +36,8 @@ dirs = "5"
 # What a window with nothing changing in it waits for: a player changing
 # (`nudge`).
 event-listener = "5"
+# The mesh of a 180° video, which its file packs.
+flate2 = "1"
 futures = "0.3"
 network = { workspace = true }
 ffmpeg-next = { workspace = true }

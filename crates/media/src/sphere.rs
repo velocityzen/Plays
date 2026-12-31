@@ -129,10 +129,14 @@ impl Immersive {
 
     /// Returns the projection that the file names, which is
     /// [`Projection::Flat`] if it names none.
+    ///
+    /// The lens for a 180° video often shows more than half of the sphere, so a
+    /// picture that is closer to half of it than to all of it is
+    /// [`Projection::Half`].
     pub fn projection(&self) -> Projection {
         match self.spherical.map(|spherical| spherical.projection) {
             None => Projection::Flat,
-            Some(SphericalProjection::Equirectangular { covers }) if covers[2] > 0.5 => {
+            Some(SphericalProjection::Equirectangular { covers }) if covers[2] >= 0.75 => {
                 Projection::Full
             }
             Some(SphericalProjection::Equirectangular { .. }) => Projection::Half,

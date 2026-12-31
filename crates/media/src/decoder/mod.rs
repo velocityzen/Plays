@@ -53,6 +53,7 @@ mod open;
 mod part;
 mod prefetch;
 pub mod preview;
+mod projection;
 mod report;
 mod rest;
 mod segments;
@@ -588,6 +589,8 @@ struct StreamInfo {
     end: Option<f64>,
     /// For video, the shape of its pixels, where its container gives it.
     aspect: Option<Rational>,
+    /// For video, how it covers a sphere, where its file says.
+    immersive: Immersive,
 }
 
 impl StreamInfo {
@@ -610,6 +613,7 @@ impl StreamInfo {
                 .then(|| stream.start_time() as f64 * f64::from(time_base)),
             end: demux::stream_end(stream),
             aspect: ffmpeg_safe::container_aspect(stream),
+            immersive: Immersive::of(&parameters),
         }
     }
 

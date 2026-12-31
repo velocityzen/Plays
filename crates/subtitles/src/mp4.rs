@@ -22,9 +22,10 @@ pub(crate) fn header(bytes: &[u8]) -> Option<([u8; 4], u8, Option<u64>)> {
     }
 }
 
-/// The boxes `bytes` holds, each its type and content, as far as they're
-/// whole.
-pub(crate) fn boxes(mut rest: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8])> {
+/// Returns the boxes in `bytes`, each with its type and its contents.
+///
+/// The boxes end at the first one that is incomplete or not valid.
+pub fn boxes(mut rest: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8])> {
     std::iter::from_fn(move || {
         let (kind, length, size) = header(rest)?;
         // A header's 8 or 16 bytes, which it's read from.

@@ -4136,6 +4136,7 @@ dependencies = [
  "ffmpeg-safe",
  "file-types",
  "filters",
+ "flate2",
  "futures",
  "gpui",
  "hdr",

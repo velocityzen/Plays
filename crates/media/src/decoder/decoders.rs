@@ -20,7 +20,7 @@ use super::captions::VideoCaptions;
 use super::demux::{Demuxer, PacketQueue};
 use super::sound_file::SoundFile;
 use super::video::{Keeping, VideoDecoder};
-use super::{DecodeOptions, Session, Shared, StreamInfo};
+use super::{DecodeOptions, Session, Shared, StreamInfo, projection};
 use crate::details::{AudioDetails, VideoDetails};
 use crate::external::{self, Reading, SubtitleFile};
 use crate::source::Source;
@@ -102,9 +102,13 @@ impl Decoders {
             Source::File(path) => Some(path.clone()),
             Source::Url(_) => None,
         };
+        let mut streams: Vec<_> = input.streams().map(|s| StreamInfo::of(&s)).collect();
+        if let Some(path) = &file {
+            projection::add_meshes(path, input, &mut streams);
+        }
         let (fonts, font_files) = Fonts::new(&ffmpeg_safe::attached_fonts(input), None);
         Self {
-            streams: input.streams().map(|s| StreamInfo::of(&s)).collect(),
+            streams,
             options,
             canvas: None,
             frame_rate: None,

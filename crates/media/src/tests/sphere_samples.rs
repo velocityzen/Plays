@@ -104,21 +104,13 @@ fn a_board_in_a_turned_sphere_lines_up_with_the_view() {
     }
 }
 
-/// Files of 360° and 180° video that do not name a projection that Plays
-/// knows. The second one says that two pictures are side by side.
 #[test]
-fn a_choice_shows_a_file_that_names_no_known_projection() {
-    let looks = [
-        ("360/videojs-vr/eagle-360.mp4", Projection::Full, 1.),
-        ("360/videojs-vr/video_180.mp4", Projection::Half, 0.5),
-    ];
-    for (name, choice, width) in looks {
-        let Some((picture, file)) = first_picture(name) else {
-            return;
-        };
-        let size = (picture.width() as f32, picture.height() as f32);
-        assert_eq!(Sphere::new(None, &file, size), None, "{name}");
-        let sphere = Sphere::new(Some(choice), &file, size).expect("a sphere");
-        assert_eq!(sphere.eye(), [0., 0., width, 1.], "{name}");
-    }
+fn a_choice_shows_a_file_that_names_no_projection() {
+    let Some((picture, file)) = first_picture("360/videojs-vr/eagle-360.mp4") else {
+        return;
+    };
+    let size = (picture.width() as f32, picture.height() as f32);
+    assert_eq!(Sphere::new(None, &file, size), None);
+    let sphere = Sphere::new(Some(Projection::Full), &file, size).expect("a sphere");
+    assert_eq!(sphere.eye(), [0., 0., 1., 1.]);
 }

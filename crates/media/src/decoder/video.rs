@@ -364,7 +364,7 @@ impl VideoDecoder {
             aspect: stream.aspect,
             decoder,
             orientation: Orientation::of(&parameters),
-            immersive: Immersive::of(&parameters),
+            immersive: stream.immersive,
             parameters,
             setup,
             time_base: f64::from(stream.time_base),

@@ -97,6 +97,7 @@ pub mod hdr;
 mod kept;
 mod listening;
 pub mod loudness;
+mod mesh;
 mod moving;
 pub mod nudge;
 pub mod orientation;
