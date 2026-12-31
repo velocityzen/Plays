@@ -397,6 +397,19 @@ impl Subtitles {
 /// It has the name of the media and the position in it. Characters that are
 /// not valid in file names become `-`.
 pub fn file_name(media: &str, position: f64) -> String {
+    let stem = file_stem(media);
+    let Clock {
+        hours,
+        minutes,
+        seconds,
+        fraction,
+    } = Seconds(position).clock(3);
+    format!("{stem} {hours:02}-{minutes:02}-{seconds:02}.{fraction:03}")
+}
+
+/// The name of `media` without its extension, with a `-` for each character
+/// that is not valid in file names.
+pub(super) fn file_stem(media: &str) -> String {
     let stem = Path::new(media)
         .file_stem()
         .map(|stem| stem.to_string_lossy().into_owned())
@@ -411,15 +424,10 @@ pub fn file_name(media: &str, position: f64) -> String {
             }
         })
         .collect();
-    let stem = stem.trim();
-    let stem = if stem.is_empty() { "Plays" } else { stem };
-    let Clock {
-        hours,
-        minutes,
-        seconds,
-        fraction,
-    } = Seconds(position).clock(3);
-    format!("{stem} {hours:02}-{minutes:02}-{seconds:02}.{fraction:03}")
+    match stem.trim() {
+        "" => "Plays".to_owned(),
+        stem => stem.to_owned(),
+    }
 }
 
 /// Writes `bytes` to the file `name.extension` in `folder`, and returns its

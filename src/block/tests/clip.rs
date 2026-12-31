@@ -22,15 +22,15 @@ impl Block {
         let stop = Arc::new(AtomicBool::new(false));
         self.clip = Some(Saving {
             stop: Arc::clone(&stop),
-            written: None,
+            step: Step::Waiting,
         });
-        self.clip_written(&stop, done, cx);
+        self.clip_goes_on(&stop, done, cx);
     }
 }
 
 /// A block that plays `source`, paused, once it's known, in a window of its
 /// own.
-fn playing(
+pub(super) fn playing(
     source: Source,
     cx: &mut TestAppContext,
 ) -> (PlayerWindowHandle, Entity<Block>, VisualTestContext) {
@@ -66,11 +66,11 @@ fn marked(
 }
 
 /// What a command answers later.
-struct Answering(oneshot::Receiver<Result<Value, Error>>);
+pub(super) struct Answering(oneshot::Receiver<Result<Value, Error>>);
 
 impl Answering {
     /// The answer, which there is by now.
-    fn answered(mut self) -> Result<Value, String> {
+    pub(super) fn answered(mut self) -> Result<Value, String> {
         let answer = self.0.try_recv().ok().flatten().expect("an answer by now");
         answer.map_err(|err| match err {
             Error::Failed { message } => message,
@@ -80,7 +80,7 @@ impl Answering {
 }
 
 /// Save the clip of the block in front, as `args` say, which begins.
-fn begin(args: Value, cx: &VisualTestContext) -> Answering {
+pub(super) fn begin(args: Value, cx: &VisualTestContext) -> Answering {
     let save = Invocation::new("block.playback.save_clip").with_args(args);
     let (send, answered) = oneshot::channel();
     TestAppContext::update(cx, |cx| match api::run_answered(save, cx) {
@@ -93,25 +93,25 @@ fn begin(args: Value, cx: &VisualTestContext) -> Answering {
 }
 
 /// Save the clip of the block in front, as `args` say, which ask nothing.
-fn saved(args: Value, cx: &mut VisualTestContext) -> Result<Value, String> {
+pub(super) fn saved(args: Value, cx: &mut VisualTestContext) -> Result<Value, String> {
     let answering = begin(args, cx);
     cx.run_until_parked();
     answering.answered()
 }
 
-fn noted(block: &Entity<Block>, cx: &VisualTestContext) -> Option<String> {
+pub(super) fn noted(block: &Entity<Block>, cx: &VisualTestContext) -> Option<String> {
     block.read_with(cx, |block, _| block.noted())
 }
 
 /// A folder of a test's own, there and empty.
-fn made_folder(name: &str) -> PathBuf {
+pub(super) fn made_folder(name: &str) -> PathBuf {
     let folder = test_folder(name);
     fs::create_dir_all(&folder).unwrap();
     folder
 }
 
 /// The names of the files in `folder`, hidden ones too.
-fn names_in(folder: &Path) -> Vec<String> {
+pub(super) fn names_in(folder: &Path) -> Vec<String> {
     let mut names: Vec<_> = fs::read_dir(folder)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
@@ -121,7 +121,7 @@ fn names_in(folder: &Path) -> Vec<String> {
 }
 
 /// How long the clip at `path` is, once `block` plays it, in seconds.
-fn duration(block: &Entity<Block>, path: &Path, cx: &mut VisualTestContext) -> f64 {
+pub(super) fn duration(block: &Entity<Block>, path: &Path, cx: &mut VisualTestContext) -> f64 {
     block.update(cx, |block, cx| block.play_instead(path.to_owned(), cx));
     testing::wait_until(cx, |cx| {
         block.read_with(cx, |block, _| {
@@ -311,7 +311,9 @@ fn encodes_here(block: &Entity<Block>, cx: &mut VisualTestContext) -> bool {
     let request = block
         .update(cx, |block, cx| block.clip_request(cx))
         .unwrap();
-    let encodes = Clip::open(request, Arc::default()).unwrap().can_be_exact();
+    let encodes = Clip::open(request, Arc::default(), |_| {})
+        .unwrap()
+        .can_be_exact();
     if !encodes {
         test_skipped::skip(test_skipped::Need::Encoder, "the user is asked nothing");
     }
@@ -468,15 +470,39 @@ fn a_clip_has_what_the_user_changed(cx: &mut TestAppContext) {
     assert_eq!(theirs.subtitle_delay, 0.0);
 }
 
+/// What a clip of the file or the URL `address` is a part of.
+fn whole(address: &str, live: Option<SystemTime>) -> Whole {
+    let source = match Source::parse_url(address) {
+        Ok(url) => url,
+        Err(_) => Source::File(address.into()),
+    };
+    Whole { source, live }
+}
+
 #[test]
 fn the_question_says_what_each_way_costs() {
-    let (question, early) = question((62.0, 3700.5), 57.8, false);
+    let film = whole("/films/a.mp4", None);
+    let (question, early) = question(&film, (62.0, 3700.5), 57.8, false);
     assert_eq!(question, "How should 1:02–1:01:40 be saved?");
     assert!(early.contains("starts 4.2 seconds before A"), "{early}");
     assert!(!early.contains("changes"), "{early}");
-    let (_, on_time) = super::question((62.0, 70.0), 61.99, true);
+    let (_, on_time) = super::question(&film, (62.0, 70.0), 61.99, true);
     assert!(on_time.contains("a few frames after B"), "{on_time}");
     assert!(on_time.ends_with("Only Exact has your changes to the picture."));
+    for starts in [57.8, 62.0] {
+        let (_, of_file) = super::question(&film, (62.0, 70.0), starts, false);
+        assert!(of_file.contains("the quality of the file,"), "{of_file}");
+        let stream = whole("https://tv.example/show.m3u8", None);
+        let (_, of_stream) = super::question(&stream, (62.0, 70.0), starts, false);
+        assert!(
+            of_stream.contains("the quality of the stream,"),
+            "{of_stream}"
+        );
+    }
+    // Its times say nothing to anyone.
+    let live = whole("https://tv.example/show.m3u8", Some(SystemTime::now()));
+    let (question, _) = super::question(&live, (-4.0, 70.0), -4.0, false);
+    assert_eq!(question, "How should the 74 seconds from A to B be saved?");
 }
 
 #[test]
@@ -494,9 +520,49 @@ fn a_time_is_said_as_people_say_it() {
 
 #[test]
 fn a_name_says_which_part_it_is() {
-    let name = |file: &str, part| suggested_name(Path::new(file), part, "mkv");
+    let name = |address: &str, part| whole(address, None).suggested_name(part, "mkv");
     assert_eq!(name("/films/A.B.mp4", (62.0, 75.9)), "A.B 1.02-1.15.mkv");
     assert_eq!(name("/films/a", (0.0, 3700.0)), "a 0.00-1.01.40.mkv");
+    let stream = "https://tv.example/news/A%3FB:C.m3u8?key=secret";
+    let named = name(stream, (62.0, 75.9));
+    assert!(named.ends_with(" 1.02-1.15.mkv"), "{named}");
+    assert!(!named.contains([':', '/', '?']), "{named}");
+    assert!(!named.contains("secret"), "{named}");
+    assert_eq!(
+        name("https://tv.example", (0.0, 1.0)),
+        "tv 0.00-0.01.mkv",
+        "of its host"
+    );
+}
+
+#[test]
+fn a_part_of_a_live_stream_is_named_by_the_time_of_day() {
+    // A minute that no time zone starts another day or hour in.
+    let opened = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000 + 7);
+    let clock = |seconds: u64| {
+        let Clock {
+            hours,
+            minutes,
+            seconds,
+            ..
+        } = clock_of_day(SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000 + seconds));
+        format!("{hours:02}.{minutes:02}.{seconds:02}")
+    };
+    let live = whole("https://tv.example/news.m3u8", Some(opened));
+    let name = live.suggested_name((-5.0, 65.0), "mp4");
+    assert_eq!(name, format!("news {}-{}.mp4", clock(2), clock(72)));
+    // As far off as no clock can go.
+    let name = live.suggested_name((-1e300, f64::MAX), "mp4");
+    assert_eq!(name, format!("news {}-{}.mp4", clock(7), clock(7)));
+}
+
+#[test]
+fn a_clip_goes_beside_its_file_or_with_the_videos() {
+    let folder = |address: &str| whole(address, None).folder();
+    assert_eq!(folder("/films/a.mp4"), Path::new("/films"));
+    assert_eq!(folder("/"), Path::new("/"));
+    let videos = dirs::video_dir().or_else(dirs::home_dir).unwrap();
+    assert_eq!(folder("https://tv.example/a.m3u8"), videos);
 }
 
 #[test]

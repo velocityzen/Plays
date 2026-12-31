@@ -32,7 +32,7 @@ GPU-accelerated UI framework of Zed.
 - Plays saves your progress and adjustments for files and streams. You can clear them for all files in Settings
 - Chapters, Skip Intro, Skip Credits, Next Episode and Binge Mode
 - Media keys, headphone buttons, and the media controls of the system (Now Playing on macOS, MPRIS on Linux)
-- Loop (`L`) repeats the file. A-B Loop (⇧L) repeats the part between two points: `;` sets A, `'` sets B, and ⌥⇧L clears both. Save selected part as a file with or without reencoding
+- Loop (`L`) repeats the file. A-B Loop (⇧L) repeats the part between two points: `;` sets A, `'` sets B, and ⌥⇧L clears both. Save selected part as a file with or without reencoding, also from a stream or a recorded live stream
 - Skip silence plays the pauses in the sound at 4 times the speed, with the picture.
 - Playlists: files and folders play one after another. Plays also opens playlist files (`.m3u`, `.m3u8`, `.pls`), on disk or over HTTP
 - A playlist window (⇧P) with files and urls

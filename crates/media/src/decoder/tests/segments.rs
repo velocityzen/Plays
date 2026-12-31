@@ -186,6 +186,7 @@ impl Rig {
             held,
             downloads: None,
             name: "test".to_owned(),
+            missed: OnceLock::new(),
         });
         Self {
             net,

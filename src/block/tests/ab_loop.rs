@@ -1,6 +1,7 @@
 //! The part of a file between two points that repeats: how its points are
 //! set, and how a block plays it, here and on a device.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
@@ -9,8 +10,9 @@ use serde_json::{Value, json};
 use super::{AbLoop, LoopPoint, MIN_PART, Refused};
 use crate::api::{self, Error, Invocation, Target};
 use crate::block::Block;
+use crate::cast::Casting;
 use crate::cast::fake::{Call, FakeTarget};
-use crate::cast::target::State;
+use crate::cast::target::{Shows, State};
 use crate::hotkeys::{self, Hotkeys};
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::{Save, Settings, SeveralFiles};
@@ -506,12 +508,31 @@ fn a_live_stream_repeats_no_part(cx: &mut TestAppContext) {
     let block = crate::block::block::tests::opened(window, &mut cx);
     block.update(&mut cx, |block, cx| {
         assert!(block.player().is_live());
-        for point in [LoopPoint::A, LoopPoint::B] {
-            assert_eq!(block.set_loop_point(point, None, cx), Err(Refused::Live));
-        }
         assert_eq!(block.turn_ab_loop(|on| !on, cx), Err(Refused::Live));
-        assert_eq!(block.ab_loop(), AbLoop::Unset);
+        // They only mark a part, which can be from before it was opened.
+        for (point, at) in [(LoopPoint::A, -2.0), (LoopPoint::B, 1.5)] {
+            let set = block.set_loop_point(point, Some(Seconds(at)), cx);
+            assert_eq!(set, Ok(()));
+        }
+        let note = block.noted();
+        assert_eq!(note.as_deref(), Some("A and B set, 3.5 seconds apart"));
+        assert_eq!(block.turn_ab_loop(|on| !on, cx), Err(Refused::Live));
+        assert_eq!(block.ab_loop(), AbLoop::Off { a: -2.0, b: 1.5 });
         assert_eq!(block.noted().as_deref(), Some("A live stream can't loop"));
+    });
+
+    // A device counts the time of its own playback.
+    let fake = FakeTarget::default();
+    let tv = fake.add("Living Room", Shows::Video);
+    cx.update(|_, cx| cx.set_global(Casting::local(vec![Arc::new(fake.clone())])));
+    block.update(&mut cx, |block, cx| block.cast_to(Some(tv), cx));
+    testing::wait_until(&mut cx, |cx| {
+        block.read_with(cx, |block, _| block.casting().is_some())
+    });
+    block.update(&mut cx, |block, cx| {
+        let set = block.set_loop_point(LoopPoint::B, None, cx);
+        assert_eq!(set, Err(Refused::LiveElsewhere));
+        assert_eq!(block.ab_loop(), AbLoop::Off { a: -2.0, b: 1.5 });
     });
 }
 

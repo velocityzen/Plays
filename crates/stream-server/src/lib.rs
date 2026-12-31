@@ -126,7 +126,9 @@ mod hardware;
 mod samples;
 
 pub use adjust::Adjustments;
-pub use clip::{Clip, ClipFormat, ClipRequest, ClipWay, Saved};
+pub use clip::{
+    Clip, ClipFormat, ClipRequest, ClipSource, ClipStream, ClipWay, Saved, StreamPackets,
+};
 pub use encode::Encoders;
 pub use error::Error;
 pub use media::{

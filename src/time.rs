@@ -30,24 +30,29 @@ pub fn of_day(at: SystemTime) -> String {
 /// or `22:45`. On other systems, it has 24 hours.
 #[cfg(not(target_os = "macos"))]
 pub fn of_day(at: SystemTime) -> String {
-    let (hour, minute) = hour_and_minute(at);
-    format!("{hour}:{minute:02}")
+    let Clock { hours, minutes, .. } = clock_of_day(at);
+    format!("{hours}:{minutes:02}")
 }
 
-/// Returns the hour and the minute of `at`, in the time zone of this computer.
-#[cfg(any(test, not(target_os = "macos")))]
-pub fn hour_and_minute(at: SystemTime) -> (u32, u32) {
+/// Returns the time of day of `at` in whole seconds, in the time zone of this
+/// computer.
+pub fn clock_of_day(at: SystemTime) -> Clock {
     let since = at.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let time = libc::time_t::try_from(since).unwrap_or(libc::time_t::MAX);
     // SAFETY: an all-zero tm is a valid one for localtime_r to fill in.
     let mut local: libc::tm = unsafe { std::mem::zeroed() };
     // SAFETY: both pointers are to values that live through the call.
     let filled = unsafe { libc::localtime_r(&raw const time, &raw mut local) };
-    if filled.is_null() {
-        return (0, 0);
+    let part = |value: libc::c_int| match filled.is_null() {
+        true => 0,
+        false => u64::try_from(value).unwrap_or(0),
+    };
+    Clock {
+        hours: part(local.tm_hour),
+        minutes: part(local.tm_min),
+        seconds: part(local.tm_sec),
+        fraction: 0,
     }
-    let part = |value: libc::c_int| u32::try_from(value).unwrap_or(0);
-    (part(local.tm_hour), part(local.tm_min))
 }
 
 #[cfg(test)]

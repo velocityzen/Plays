@@ -10,8 +10,8 @@ use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::os::unix::fs::{FileExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Weak};
 use std::thread;
 use std::time::Duration;
 
@@ -19,6 +19,7 @@ use ffmpeg::Packet;
 use ffmpeg::codec::packet::Flags;
 use ffmpeg::format::context::Input;
 use ffmpeg_next as ffmpeg;
+use ffmpeg_safe::StreamSetup;
 use parking_lot::{Condvar, Mutex};
 
 use super::AV_TIME_BASE;
@@ -111,6 +112,32 @@ pub(super) struct Reader {
     side: Vec<u8>,
 }
 
+/// A live stream's recording, for a part of it to be read while it plays. It
+/// doesn't keep the recording going.
+#[derive(Clone)]
+pub struct Recording {
+    shift: Weak<Timeshift>,
+    streams: Arc<[StreamSetup]>,
+}
+
+/// What a recording has from a keyframe on, as far as it had come when it was
+/// asked for.
+pub(super) struct Past {
+    reader: Reader,
+    end: u64,
+}
+
+/// Why a part of a recording can't be read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Unread {
+    /// The stream isn't recorded any more.
+    Over,
+    /// The recording gave its start up for newer packets.
+    Overwritten,
+    /// The file it's in can't be read, or has something else in it.
+    Failed(ffmpeg::Error),
+}
+
 /// The folder recordings go in: Plays' in the cache folder, or the tests'
 /// in the temp folder.
 fn folder() -> PathBuf {
@@ -122,6 +149,35 @@ fn folder() -> PathBuf {
             .join("plays")
     };
     plays.join("timeshift")
+}
+
+/// A new file to read and write that no folder lists, so it is gone once it is
+/// closed, however the app ends.
+///
+/// # Errors
+///
+/// Returns an error if the file cannot be made.
+pub fn unlisted_file() -> io::Result<File> {
+    unlisted_in(&folder())
+}
+
+fn unlisted_in(folder: &Path) -> io::Result<File> {
+    static MADE: AtomicU64 = AtomicU64::new(0);
+    fs::create_dir_all(folder)?;
+    let name = format!(
+        "{}-{}",
+        std::process::id(),
+        MADE.fetch_add(1, Ordering::Relaxed)
+    );
+    let path = folder.join(name);
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)?;
+    fs::remove_file(&path)?;
+    Ok(file)
 }
 
 /// A recording of `streams` up to `capacity` bytes in a file of its own,
@@ -137,22 +193,8 @@ fn record_in(
     streams: Vec<Stream>,
     by: usize,
 ) -> io::Result<Recorder> {
-    static MADE: AtomicU64 = AtomicU64::new(0);
     assert!(capacity >= HEADER as u64, "a recording of {capacity} bytes");
-    fs::create_dir_all(folder)?;
-    let name = format!(
-        "{}-{}",
-        std::process::id(),
-        MADE.fetch_add(1, Ordering::Relaxed)
-    );
-    let path = folder.join(name);
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&path)?;
-    fs::remove_file(&path)?;
+    let file = unlisted_in(folder)?;
     let noted = vec![None; streams.len()];
     Ok(Recorder {
         shift: Arc::new(Timeshift {
@@ -277,6 +319,14 @@ impl Recorder {
         Arc::strong_count(&self.shift) == 1
     }
 
+    /// The recording, of `streams`, for parts of it to be read.
+    pub(super) fn recording(&self, streams: Vec<StreamSetup>) -> Recording {
+        Recording {
+            shift: Arc::downgrade(&self.shift),
+            streams: streams.into(),
+        }
+    }
+
     /// A reader of the recording from its start, or from its oldest
     /// keyframe where that's given up, whose read waiting for more gives
     /// up as `stop` says to.
@@ -287,6 +337,58 @@ impl Recorder {
             stop: Box::new(stop),
             side: Vec::new(),
         }
+    }
+}
+
+impl Recording {
+    /// The streams it has, as they were when it began.
+    pub(super) fn streams(&self) -> &[StreamSetup] {
+        &self.streams
+    }
+
+    /// What it has from the last keyframe at or before `early`, or else from
+    /// its oldest at or before `from`, both in seconds of the stream's
+    /// timeline. One that still has its start is read from there, if it has
+    /// no such keyframe.
+    pub(super) fn past(&self, early: f64, from: f64) -> Result<Past, Unread> {
+        let shift = self.shift.upgrade().ok_or(Unread::Over)?;
+        let (at, end) = {
+            let kept = shift.kept.lock();
+            let keys = || kept.keys.iter().filter(|key| key.stream == shift.by);
+            let key = (keys().rev())
+                .find(|key| key.time <= early)
+                .or_else(|| keys().next().filter(|key| key.time <= from));
+            let at = match key {
+                Some(key) => key.at,
+                None if kept.start == 0 => 0,
+                None => return Err(Unread::Overwritten),
+            };
+            (at, kept.end)
+        };
+        let reader = Reader {
+            shift,
+            at,
+            stop: Box::new(|| false),
+            side: Vec::new(),
+        };
+        Ok(Past { reader, end })
+    }
+}
+
+impl Past {
+    /// The next packet, or `None` after the last.
+    pub(super) fn read(&mut self) -> Result<Option<Packet>, Unread> {
+        while self.reader.at < self.end {
+            let at = self.reader.at;
+            let packet = self.reader.packet(at, self.end).map_err(Unread::Failed)?;
+            if !self.reader.kept(at) {
+                return Err(Unread::Overwritten);
+            }
+            if packet.is_some() {
+                return Ok(packet);
+            }
+        }
+        Ok(None)
     }
 }
 

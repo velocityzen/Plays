@@ -13,7 +13,7 @@ use crate::decoder::{MediaInfo, Prefetch, Previewed, Shared};
 use crate::still::{self, Still};
 use crate::testing::test_folder;
 use crate::testing::{Gate, changes, until, wait_for_change};
-use crate::testing::{forced_media, http, made, stream_media};
+use crate::testing::{fixture, forced_media, http, made, stream_media};
 use crate::tests::{
     caught_up, idle, looked_again, play_until, settled, step, step_heard, stepped_options,
     subtitle_text, tracks_media,
@@ -486,6 +486,80 @@ fn playing_live_ts_recording(live_recording: u64) -> Player {
     let mut player = Player::open(source, None, options);
     started(&mut player);
     player
+}
+
+/// The seconds from the first picture to the last that `player` has of the
+/// `part` of its stream, by its own positions, read again.
+fn read_again(player: &Player, part: (f64, f64)) -> Result<(f64, f64), String> {
+    let source = player.part_source().expect("a part to read again");
+    let text = |err: anyhow::Error| format!("{err:#}");
+    let mut again = source.open(|| false).map_err(text)?;
+    let from = source.start() + part.0;
+    again.seek(from, from).map_err(text)?;
+    let video = again.video().unwrap();
+    let time_base = f64::from(again.streams()[video].time_base);
+    let (mut first, mut last) = (f64::INFINITY, f64::NEG_INFINITY);
+    while let Some(packet) = again.read().map_err(text)? {
+        if packet.stream() != video {
+            continue;
+        }
+        let shows = packet.pts().unwrap() as f64 * time_base - source.start();
+        first = first.min(shows);
+        last = last.max(shows);
+        if shows >= part.1 {
+            break;
+        }
+    }
+    Ok((first, last))
+}
+
+#[test]
+fn what_was_recorded_of_a_live_stream_is_read_again() {
+    let mut player = playing_live_ts();
+    played_to(&mut player, 2.5);
+    let (first, last) = read_again(&player, (1.0, 2.0)).unwrap();
+    assert!(
+        (0.0..=1.0).contains(&first),
+        "a keyframe before it: {first}"
+    );
+    assert!(last >= 2.0, "{last}");
+}
+
+#[test]
+fn what_a_server_keeps_of_a_live_stream_is_read_again() {
+    let (folder, mut player) = playing_live("player-part", 0, 3);
+    played_to(&mut player, 0.2);
+    // It plays from the third segment from the end, and one is before that.
+    let (first, last) = read_again(&player, (-0.8, 0.5)).unwrap();
+    assert!((-1.1..=-0.8).contains(&first), "{first}");
+    assert!(last >= 0.5, "{last}");
+    let why = read_again(&player, (-1.6, 0.5)).unwrap_err();
+    assert_eq!(why, "the server no longer has the start of this part");
+    fs::remove_file(folder.join("segment1.ts")).unwrap();
+    let why = read_again(&player, (-0.8, 0.5)).unwrap_err();
+    assert!(
+        why.starts_with("a piece of the stream didn't come"),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_part_is_read_again_only_of_a_stream_that_someone_keeps() {
+    let unrecorded = playing_live_ts_recording(0);
+    assert!(!unrecorded.seeks_back());
+    assert!(unrecorded.part_source().is_none(), "nobody keeps it");
+    let file = Source::File(fixture("clip.mp4"));
+    let mut player = Player::open(file, None, stepped(true, false));
+    ticked_till(&mut player, |player| player.is_known());
+    assert!(player.part_source().is_none(), "a file is read as itself");
+
+    let addr = http::serve(stream_media(), None);
+    let source = Source::parse_url(&format!("http://{addr}/hls/vod.m3u8")).unwrap();
+    let mut player = Player::open(source, None, stepped(true, false));
+    assert!(player.part_source().is_none(), "not known yet");
+    ticked_till(&mut player, |player| player.is_known());
+    let (first, last) = read_again(&player, (1.5, 2.5)).unwrap();
+    assert!(first <= 1.5 && last >= 2.5, "{first} to {last}");
 }
 
 #[test]

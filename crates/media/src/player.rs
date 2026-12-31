@@ -23,8 +23,8 @@ use super::certificates::Certificates;
 use super::clock::Time;
 use super::contents::Contents;
 use super::decoder::{
-    self, Around, Ask, Command, DecodeOptions, FIRST_SERIAL, MediaInfo, Partway, Prefetch, Preview,
-    Previewed, SeekMode, Shared, VideoFrame,
+    self, Around, Ask, Command, DecodeOptions, FIRST_SERIAL, MediaInfo, PartSource, Partway,
+    Prefetch, Preview, Previewed, SeekMode, Shared, VideoFrame,
 };
 use super::filtering::SharedFilters;
 use super::fitting::Speed;
@@ -760,6 +760,32 @@ impl Player {
     /// server keeps a part of the stream, or the player records it.
     pub fn seeks_back(&self) -> bool {
         self.contents.info().is_some_and(|i| i.seeks_back)
+    }
+
+    /// Returns where a part of the stream that plays can be read again, to save
+    /// it.
+    ///
+    /// For a live stream, this is the recording, or the part that its server
+    /// keeps. Any other stream is opened a second time. Returns `None` for a
+    /// file, before the contents are known, and for a live stream that nobody
+    /// keeps.
+    pub fn part_source(&self) -> Option<PartSource> {
+        let info = self.contents.info()?;
+        if !self.source.is_network() || (info.live && !info.seeks_back) {
+            return None;
+        }
+        let start = if info.live {
+            self.shared.start_offset()?
+        } else {
+            info.start
+        };
+        Some(match self.shared.recording() {
+            Some(recording) => PartSource::recorded(recording.clone(), info, start),
+            None => {
+                let certificates = self.decoding.certificates.clone();
+                PartSource::streamed(self.source.clone(), certificates, info, start)
+            }
+        })
     }
 
     /// Returns the distance between the playhead and the live edge, in

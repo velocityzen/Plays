@@ -16,9 +16,9 @@ pub(crate) const EPSILON: f64 = 1e-3;
 /// How far before its target a seek goes again, at first, where the
 /// picture's keyframe after where it landed is past the target, in
 /// seconds: twice as far each time after.
-const SEEK_BACK: f64 = 1.0;
+pub(crate) const SEEK_BACK: f64 = 1.0;
 /// The most times a seek goes further back: some 4 minutes back in all.
-const MAX_SEEKS_BACK: u32 = 8;
+pub(crate) const MAX_SEEKS_BACK: u32 = 8;
 /// Packets read after a seek to find the picture's first keyframe, at most.
 pub(crate) const PEEK_PACKETS: usize = 512;
 
@@ -46,8 +46,9 @@ pub(crate) fn seek_to(input: &mut Input, stream: i32, ts: i64) -> Result<(), Err
 /// after it can be past the target, or, near the end, there's none. Then
 /// it seeks further back, by `SEEK_BACK` and twice as far each time
 /// after, until the keyframe read isn't past the target, and then where
-/// that seek went, again; or, going back landing where it did, at the
-/// start, or only so far, where it first went.
+/// that seek went, again; or, landing where it did before, at the start,
+/// there, as the first keyframe of all is the next one. Else where it first
+/// went.
 pub(crate) fn keyframe_by(input: &mut Input, ts: i64, video: usize) -> Result<(), Error> {
     let time_base = input
         .stream(video)
@@ -66,6 +67,7 @@ pub(crate) fn keyframe_by(input: &mut Input, ts: i64, video: usize) -> Result<()
                 // its own: MPEG-TS by decoding times, MP4 by others.
                 return seek_to(input, -1, earlier);
             }
+            Read::Key { .. } if first == landed => return seek_to(input, -1, earlier),
             Read::Unknown => break,
             Read::Key { .. } | Read::End => {}
         }

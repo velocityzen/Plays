@@ -88,8 +88,8 @@ pub const COMMANDS: &[Spec] = &[
          Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in \
          the countdown to it. `countdown` is null while it does not count down. `stays` \
          tells whether going on to the next file is canceled (block.playback.stay). `saving_clip` \
-         is the part of a clip that is saved, from 0 to 1, or null if none is being saved \
-         (block.playback.save_clip).",
+         is how much of a clip came from its stream, or then how much is saved, from 0 to 1, or \
+         null if neither goes on (block.playback.save_clip).",
         |_, target, cx| {
             let (window, block) = target::block(target, cx)?;
             target::read(window, cx)?

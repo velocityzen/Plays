@@ -18,6 +18,7 @@ fn fetching() -> Fetching {
         held: HELD,
         downloads: None,
         name: "test".to_owned(),
+        missed: OnceLock::new(),
     }
 }
 

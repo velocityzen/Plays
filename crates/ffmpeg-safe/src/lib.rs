@@ -78,7 +78,7 @@ pub use connection::Connection;
 pub use init::init;
 pub use input::{
     FILE_PROTOCOLS, NETWORK_PROTOCOLS, forget_length, input_file, input_file_with, input_stream,
-    network_options, read_only,
+    network_options, read_error, read_only,
 };
 pub use layout::Layout;
 pub use nal::{extradata, nal_units, with_extradata};
@@ -92,8 +92,9 @@ pub use side_data::{
     packet_side_data, put_encoder, put_frame, remove_frame, rpu, sys,
 };
 pub use stream::{
-    CodecDescription, attached_fonts, chroma_shift, codec_tag, coded_aspect, coded_size,
-    container_aspect, field_order, frame_rate, is_subtitles, language, reordered, set_codec_tag,
+    CodecDescription, StreamSetup, attached_fonts, chroma_shift, codec_tag, coded_aspect,
+    coded_size, container_aspect, field_order, frame_rate, is_subtitles, language, reordered,
+    set_codec_tag,
 };
 pub use subtitle::{
     SubtitleText, ass_line, block_addition, cue_identifier, cue_settings, encoding_of,

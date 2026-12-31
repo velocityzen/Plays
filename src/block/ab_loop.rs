@@ -5,7 +5,8 @@
 //! here and on a cast device.
 //!
 //! The points and the loop are separate. A point only marks a place, and the
-//! loop is turned on and off without a change to the points.
+//! loop is turned on and off without a change to the points. A live stream can
+//! have the points, to save the part as a clip, but it does not repeat.
 
 use gpui::{App, Context};
 
@@ -222,6 +223,9 @@ pub enum Refused {
     TooClose,
     /// The loop cannot be on until both points are set.
     Unset,
+    /// The live stream plays on another device, which counts its time from
+    /// another moment.
+    LiveElsewhere,
 }
 
 impl Refused {
@@ -231,6 +235,7 @@ impl Refused {
             Self::Live => "A live stream can't loop",
             Self::TooClose => "A and B are too close",
             Self::Unset => "Set A and B first",
+            Self::LiveElsewhere => "A cast of a live stream has no A and B",
         }
     }
 }
@@ -294,7 +299,8 @@ impl Block {
     /// # Errors
     ///
     /// Returns an error if the points are too close to each other, and for a
-    /// live stream. A note says why, and the points stay as they are.
+    /// live stream that is cast. A note says why, and the points stay as they
+    /// are.
     pub fn set_loop_point(
         &mut self,
         point: LoopPoint,
@@ -303,7 +309,9 @@ impl Block {
     ) -> Result<(), Refused> {
         let set = self.ab_loop().with_point(point, self.point_at(time));
         let set = match set {
-            _ if self.playback.local().is_live() => Err(Refused::Live),
+            _ if self.playback.local().is_live() && self.casting().is_some() => {
+                Err(Refused::LiveElsewhere)
+            }
             set => set.ok_or(Refused::TooClose),
         };
         match set {
@@ -359,7 +367,12 @@ impl Block {
 
     /// Say where the points are.
     fn note_points(&mut self, cx: &mut Context<Self>) {
+        let live = self.playback.local().is_live();
         let note = match self.ab_loop().points() {
+            // Its time is since it was opened, which says nothing to anyone.
+            (Some(a), Some(b)) if live => format!("A and B set, {} apart", length(b - a)),
+            (Some(_), None) if live => "A set".to_owned(),
+            (None, Some(_)) if live => "B set".to_owned(),
             (Some(a), Some(b)) => format!("A at {}, B at {}", Seconds(a), Seconds(b)),
             (Some(a), None) => format!("A at {}", Seconds(a)),
             (None, Some(b)) => format!("B at {}", Seconds(b)),
@@ -385,6 +398,17 @@ impl Block {
             None => format!("Set {} first", names.join(" and ")),
         }
     }
+}
+
+/// `seconds`, as a person says it: "1 second", "4.2 seconds".
+pub(super) fn length(seconds: f64) -> String {
+    let rounded = if seconds < 10.0 {
+        ((seconds * 10.0).round() / 10.0).max(0.1)
+    } else {
+        seconds.round()
+    };
+    let unit = if rounded == 1.0 { "second" } else { "seconds" };
+    format!("{rounded} {unit}")
 }
 
 #[cfg(test)]

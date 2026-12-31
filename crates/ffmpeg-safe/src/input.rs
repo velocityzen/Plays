@@ -203,6 +203,23 @@ pub fn forget_length(input: &mut Input) {
     }
 }
 
+/// Returns the error that ended the last read of the bytes of `input`, or
+/// `None` if there was none.
+///
+/// Many formats report the end of the file for both an end and a broken
+/// connection. This function tells them apart.
+pub fn read_error(input: &Input) -> Option<Error> {
+    // SAFETY: the context is valid. Its reader is null for a format that opens
+    // its own connections, and else lives as long as it does.
+    let error = unsafe {
+        let reader = (*input.as_ptr()).pb;
+        if reader.is_null() { 0 } else { (*reader).error }
+    };
+    (error < 0)
+        .then(|| Error::from(error))
+        .filter(|error| *error != Error::Eof)
+}
+
 /// Tells `input` to read only the packets of the stream with the index
 /// `stream`.
 ///

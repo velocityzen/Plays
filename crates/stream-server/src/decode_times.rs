@@ -9,6 +9,7 @@
 use ffmpeg::Packet;
 use ffmpeg::format::context::Input;
 use ffmpeg_next as ffmpeg;
+use ffmpeg_safe::StreamSetup;
 
 /// The most pictures held for one whose time is known: as many as FFmpeg
 /// reorders.
@@ -38,12 +39,16 @@ impl DecodeTimes {
     /// For `input`'s `video` stream; none where its pictures are shown as
     /// they come, which FFmpeg has decoded as they show.
     pub(crate) fn of(input: &Input, video: Option<usize>) -> Option<Self> {
-        let stream = input.stream(video?)?;
-        let ticks = f64::from(stream.time_base()).recip();
-        let frame = ffmpeg_safe::frame_rate(&stream)
-            .map(|rate| (ticks / f64::from(rate)).round().max(1.0) as i64);
-        let reordered = ffmpeg_safe::reordered(&stream);
-        (reordered > 0).then(|| Self::new(stream.index(), reordered, frame))
+        Self::of_setup(&StreamSetup::of(&input.stream(video?)?))
+    }
+
+    /// As `of`, for the video stream of `setup`.
+    pub(crate) fn of_setup(setup: &StreamSetup) -> Option<Self> {
+        let ticks = f64::from(setup.time_base).recip();
+        let frame =
+            (setup.frame_rate).map(|rate| (ticks / f64::from(rate)).round().max(1.0) as i64);
+        let reordered = ffmpeg_safe::reordered(&setup.parameters);
+        (reordered > 0).then(|| Self::new(setup.index, reordered, frame))
     }
 
     fn new(stream: usize, reordered: usize, frame: Option<i64>) -> Self {

@@ -8,7 +8,11 @@ use crate::tests::ignored;
 
 /// A part of the sample `name`, saved as it is, and where.
 fn copied(name: &str, from: f64, to: f64) -> Option<(Clip, PathBuf)> {
-    let clip = Clip::open(ClipRequest::new(ignored(name)?, from, to), Arc::default());
+    let clip = Clip::open(
+        ClipRequest::new(ignored(name)?, from, to),
+        Arc::default(),
+        |_| {},
+    );
     let clip = clip.expect("the sample opens");
     let format = clip.format(ClipWay::AsItIs).unwrap();
     let path = std::env::temp_dir().join(format!(

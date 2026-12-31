@@ -4,10 +4,10 @@
 use std::ffi::{CStr, CString};
 
 use ffmpeg_next::format::context::Input;
-use ffmpeg_next::format::stream::Stream;
+use ffmpeg_next::format::stream::{Disposition, Stream};
 use ffmpeg_next::{DictionaryRef, Rational, codec, ffi, media};
 
-use crate::{extradata, tag};
+use crate::{extradata, tag, tags};
 
 /// The media types of attachments taken as fonts, as mpv takes them.
 const FONT_TYPES: [&str; 9] = [
@@ -23,6 +23,49 @@ const FONT_TYPES: [&str; 9] = [
 ];
 /// How the names of attachments taken as fonts whatever their type end.
 const FONT_ENDINGS: [&str; 4] = [".ttf", ".ttc", ".otf", ".otc"];
+
+/// What a muxer needs to know about a stream, to write its packets in another
+/// file.
+///
+/// It is a copy, so it stays valid when the input is closed.
+#[derive(Clone)]
+pub struct StreamSetup {
+    /// The index of the stream in its input.
+    pub index: usize,
+    /// How the stream is coded.
+    pub parameters: codec::Parameters,
+    /// The length of a tick of its timestamps, in seconds.
+    pub time_base: Rational,
+    /// The frames per second, if the input knows it.
+    pub frame_rate: Option<Rational>,
+    /// The width of a pixel divided by its height, if the input or the codec
+    /// gives it.
+    pub pixels: Option<Rational>,
+    /// What the stream is for, such as the default stream, or a cover.
+    pub disposition: Disposition,
+    /// The tags, such as the language and the title.
+    pub tags: Vec<(String, String)>,
+}
+
+// SAFETY: the parameters are a copy that nothing else has. A shared reference
+// to them only lets FFmpeg read them.
+unsafe impl Sync for StreamSetup {}
+
+impl StreamSetup {
+    /// Copies the setup of `stream`.
+    pub fn of(stream: &Stream<'_>) -> Self {
+        let parameters = stream.parameters().clone();
+        Self {
+            index: stream.index(),
+            time_base: stream.time_base(),
+            frame_rate: frame_rate(stream),
+            pixels: container_aspect(stream).or_else(|| coded_aspect(&parameters)),
+            disposition: stream.disposition(),
+            tags: tags(&stream.metadata()),
+            parameters,
+        }
+    }
+}
 
 /// The properties of a codec from the codec table of FFmpeg.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -92,9 +135,10 @@ pub fn frame_rate(stream: &Stream) -> Option<Rational> {
 ///
 /// The value is 0 if the pictures are shown in the order in which they are
 /// decoded.
-pub fn reordered(stream: &Stream) -> usize {
-    // SAFETY: a stream's parameters are there while its context is open.
-    let delay = unsafe { (*(*stream.as_ptr()).codecpar).video_delay };
+pub fn reordered(parameters: &codec::Parameters) -> usize {
+    // SAFETY: the parameters are borrowed, and this is one of their plain
+    // numbers.
+    let delay = unsafe { (*parameters.as_ptr()).video_delay };
     usize::try_from(delay).unwrap_or_default()
 }
 

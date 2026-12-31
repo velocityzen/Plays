@@ -13,13 +13,13 @@ use crate::segments::set_discard_all_but;
 
 /// How far apart in time packets can be that are beside each other in the
 /// file, in seconds.
-const LAG: f64 = 1.0;
+pub(super) const LAG: f64 = 1.0;
 /// How long before the clip its subtitles are read from, in seconds, for those
 /// that still show when it starts.
-const SUBTITLES_BEFORE: f64 = 10.0;
+pub(super) const SUBTITLES_BEFORE: f64 = 10.0;
 /// How long after the clip a track that has no packets is waited for, in
 /// seconds.
-const WAITS: f64 = 10.0;
+pub(super) const WAITS: f64 = 10.0;
 
 /// A track of the file, copied, that is not its video.
 pub(super) struct Copied {

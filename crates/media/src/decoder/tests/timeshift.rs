@@ -552,3 +552,61 @@ fn without_a_tests_hooks_a_recording_keeps_as_many_keys_as_the_apps() {
     assert_eq!(super::MAX_KEYS, 1 << 20);
     assert_eq!(Hooked::most_keys(), MAX_KEYS);
 }
+
+/// The times of the packets of `past`, in milliseconds.
+fn times(past: &mut Past) -> Vec<i64> {
+    std::iter::from_fn(|| past.read().unwrap())
+        .map(|packet| packet.pts().unwrap())
+        .collect()
+}
+
+#[test]
+fn a_part_is_read_from_its_keyframe_to_where_the_recording_was() {
+    let mut recorder = recording("timeshift-part", CAPACITY);
+    let recording = recorder.recording(Vec::new());
+    for millis in (0..1000).step_by(100) {
+        let key = millis % 400 == 0;
+        (recorder.record(&packet(0, millis, key, b"picture"))).unwrap();
+    }
+    let mut past = recording.past(0.5, 0.6).unwrap();
+    // What comes later isn't waited for, nor read.
+    recorder
+        .record(&packet(0, 1000, false, b"picture"))
+        .unwrap();
+    assert_eq!(times(&mut past), [400, 500, 600, 700, 800, 900]);
+    let mut whole = recording.past(-5.0, 0.6).unwrap();
+    assert_eq!(times(&mut whole)[0], 0, "from its start");
+}
+
+#[test]
+fn a_part_the_recording_gave_up_is_not_read() {
+    // Five records of 100 bytes.
+    let mut recorder = recording("timeshift-part-gone", 500);
+    let recording = recorder.recording(Vec::new());
+    let mut record = |millis| {
+        let picture = packet(0, millis, true, &[1; 56]);
+        assert!(recorder.record(&picture).unwrap());
+    };
+    (0..500).step_by(100).for_each(&mut record);
+    let mut past = recording.past(0.0, 0.0).unwrap();
+    assert_eq!(past.read().unwrap().unwrap().pts(), Some(0));
+    (500..800).step_by(100).for_each(&mut record);
+    assert_eq!(past.read().err(), Some(Unread::Overwritten), "as it's read");
+    assert_eq!(recording.past(0.1, 0.2).err(), Some(Unread::Overwritten));
+    // Its oldest is later than the keyframe asked for, but not than the part.
+    let mut past = recording.past(0.1, 0.35).unwrap();
+    assert_eq!(times(&mut past), [300, 400, 500, 600, 700]);
+}
+
+#[test]
+fn a_part_ends_no_recording_and_keeps_none_going() {
+    let mut recorder = recording("timeshift-part-over", CAPACITY);
+    let recording = recorder.recording(Vec::new());
+    recorder.record(&packet(0, 0, true, b"picture")).unwrap();
+    assert!(recorder.unread(), "the recording alone");
+    let mut past = recording.past(0.0, 0.0).unwrap();
+    drop(recorder);
+    assert_eq!(times(&mut past), [0], "what it began to read, it reads");
+    drop(past);
+    assert_eq!(recording.past(0.0, 0.0).err(), Some(Unread::Over));
+}

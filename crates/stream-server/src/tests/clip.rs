@@ -54,10 +54,10 @@ impl Seek for Disk {
 }
 
 /// A folder of a test's own, gone after it.
-struct Folder(PathBuf);
+pub(super) struct Folder(pub(super) PathBuf);
 
 impl Folder {
-    fn new(name: &str) -> Self {
+    pub(super) fn new(name: &str) -> Self {
         let name = format!("plays-clip-{}-{name}", std::process::id());
         let path = std::env::temp_dir().join(name);
         std::fs::create_dir_all(&path).unwrap();
@@ -65,7 +65,7 @@ impl Folder {
     }
 
     /// A file that the ffmpeg tool makes with `args`.
-    fn made(&self, name: &str, args: &[&str]) -> PathBuf {
+    pub(super) fn made(&self, name: &str, args: &[&str]) -> PathBuf {
         let path = self.0.join(name);
         let made = tool()
             .args(["-hide_banner", "-loglevel", "error", "-y"])
@@ -77,7 +77,7 @@ impl Folder {
         path
     }
 
-    fn written(&self, name: &str, text: &str) -> String {
+    pub(super) fn written(&self, name: &str, text: &str) -> String {
         let path = self.0.join(name);
         std::fs::write(&path, text).unwrap();
         path.to_str().unwrap().to_owned()
@@ -91,15 +91,15 @@ impl Drop for Folder {
 }
 
 /// Six seconds of 25 frames a second, each of a gray of its own, and a tone.
-const PICTURE: [&str; 4] = [
+pub(super) const PICTURE: [&str; 4] = [
     "-f",
     "lavfi",
     "-i",
     "nullsrc=s=640x360:r=25:d=6,format=yuv420p,geq=lum='20+N':cb=128:cr=128",
 ];
-const TONE: [&str; 4] = ["-f", "lavfi", "-i", "sine=r=48000:d=6"];
+pub(super) const TONE: [&str; 4] = ["-f", "lavfi", "-i", "sine=r=48000:d=6"];
 /// Keyframes 2 seconds apart, and frames that need later ones.
-const H264: [&str; 8] = [
+pub(super) const H264: [&str; 8] = [
     "-c:v",
     "libx264",
     "-g",
@@ -110,32 +110,32 @@ const H264: [&str; 8] = [
     "scenecut=0:b-adapt=0:b-pyramid=normal",
 ];
 
-fn args<'a>(parts: &[&[&'a str]]) -> Vec<&'a str> {
+pub(super) fn args<'a>(parts: &[&[&'a str]]) -> Vec<&'a str> {
     parts.concat()
 }
 
 /// Such a video with sound, as `name`.
-fn video(folder: &Folder, name: &str) -> PathBuf {
+pub(super) fn video(folder: &Folder, name: &str) -> PathBuf {
     folder.made(name, &args(&[&PICTURE, &TONE, &H264, &["-c:a", "aac"]]))
 }
 
 /// A packet read from a file.
 #[derive(Clone, Debug, PartialEq)]
-struct Read {
-    at: f64,
-    length: f64,
-    key: bool,
-    data: Vec<u8>,
+pub(super) struct Read {
+    pub(super) at: f64,
+    pub(super) length: f64,
+    pub(super) key: bool,
+    pub(super) data: Vec<u8>,
 }
 
 /// A stream read from a file.
-struct Track {
-    kind: media::Type,
-    id: Id,
-    packets: Vec<Read>,
+pub(super) struct Track {
+    pub(super) kind: media::Type,
+    pub(super) id: Id,
+    pub(super) packets: Vec<Read>,
 }
 
-fn read(path: &Path) -> Vec<Track> {
+pub(super) fn read(path: &Path) -> Vec<Track> {
     let mut input = ffmpeg_safe::input_file(path).unwrap();
     let mut tracks: Vec<Track> = (input.streams())
         .map(|stream| Track {
@@ -156,16 +156,19 @@ fn read(path: &Path) -> Vec<Track> {
     tracks
 }
 
-fn of_kind(tracks: &[Track], kind: media::Type) -> &Track {
+pub(super) fn of_kind(tracks: &[Track], kind: media::Type) -> &Track {
     tracks.iter().find(|track| track.kind == kind).unwrap()
 }
 
-fn opened(request: ClipRequest) -> Clip {
-    Clip::open(request, Arc::default()).unwrap()
+pub(super) fn opened(request: ClipRequest) -> Clip {
+    Clip::open(request, Arc::default(), |_| {
+        panic!("a file is read at once")
+    })
+    .unwrap()
 }
 
 /// `clip`, saved to a file in `folder`.
-fn saved(folder: &Folder, clip: &Clip, way: ClipWay) -> (Saved, PathBuf) {
+pub(super) fn saved(folder: &Folder, clip: &Clip, way: ClipWay) -> (Saved, PathBuf) {
     let format = clip.format(way).unwrap();
     saved_as(folder, clip, way, format)
 }
@@ -196,7 +199,7 @@ fn shift(whole: &Track, part: &Track) -> f64 {
 }
 
 /// The frames of the video in `path`: when each shows, and its gray.
-fn frames(path: &Path) -> Vec<(f64, u8)> {
+pub(super) fn frames(path: &Path) -> Vec<(f64, u8)> {
     let mut input = ffmpeg_safe::input_file(path).unwrap();
     let stream = input.streams().best(media::Type::Video).unwrap();
     let (index, time_base) = (stream.index(), f64::from(stream.time_base()));
@@ -299,6 +302,17 @@ fn a_copy_from_the_start_or_to_the_end_has_all_there_is() {
         shift(whole, part);
         assert!(whole.packets.len() - part.packets.len() <= 1, "{kind:?}");
     }
+}
+
+/// The sound of an MPEG-TS file starts before its first keyframe, and FFmpeg
+/// seeks there to any packet.
+#[test]
+fn a_copy_from_the_start_of_mpeg_ts_starts_at_its_first_keyframe() {
+    let folder = Folder::new("ts-start");
+    let clip = opened(ClipRequest::new(video(&folder, "a.ts"), 0.0, 1.0));
+    let (saved, path) = saved(&folder, &clip, ClipWay::AsItIs);
+    assert!((0.0..0.05).contains(&saved.from), "{saved:?}");
+    assert_eq!(frame_of(frames(&path)[0].1), 0);
 }
 
 /// A keyframe can be shown after frames that come after it and need those
@@ -739,7 +753,12 @@ fn saving_stops_when_it_is_told_to() {
     }
     for way in ways {
         let stop = Arc::new(AtomicBool::new(false));
-        let clip = Clip::open(ClipRequest::new(file.clone(), 0.0, 6.0), Arc::clone(&stop)).unwrap();
+        let clip = Clip::open(
+            ClipRequest::new(file.clone(), 0.0, 6.0),
+            Arc::clone(&stop),
+            |_| {},
+        )
+        .unwrap();
         let format = clip.format(way).unwrap();
         let mut reached = Vec::new();
         let result = clip.save(way, format, Bytes::default(), |done| {
@@ -751,7 +770,7 @@ fn saving_stops_when_it_is_told_to() {
         assert!(matches!(result, Err(Error::Source(_))), "{way:?}");
         assert!(*reached.last().unwrap() < 0.6, "{way:?}: {reached:?}");
         // The file is not opened any more either.
-        assert!(Clip::open(ClipRequest::new(file.clone(), 0.0, 6.0), stop).is_err());
+        assert!(Clip::open(ClipRequest::new(file.clone(), 0.0, 6.0), stop, |_| {}).is_err());
     }
 }
 
@@ -773,7 +792,11 @@ fn a_part_with_nothing_in_it_is_an_error() {
     let folder = Folder::new("nothing");
     let file = video(&folder, "a.mp4");
     for (from, to) in [(3.0, 3.0), (4.0, 3.0), (7.0, 9.0), (f64::NAN, 1.0)] {
-        let clip = Clip::open(ClipRequest::new(file.clone(), from, to), Arc::default());
+        let clip = Clip::open(
+            ClipRequest::new(file.clone(), from, to),
+            Arc::default(),
+            |_| {},
+        );
         assert!(matches!(clip, Err(Error::Source(_))), "{from}–{to}");
     }
 }
@@ -784,7 +807,11 @@ fn what_is_not_media_is_an_error() {
     let srt = PathBuf::from(folder.written("s.srt", SRT));
     let text = PathBuf::from(folder.written("a.mp4", "not a video"));
     for file in [srt, text, folder.0.join("missing.mp4")] {
-        let clip = Clip::open(ClipRequest::new(file.clone(), 0.0, 1.0), Arc::default());
+        let clip = Clip::open(
+            ClipRequest::new(file.clone(), 0.0, 1.0),
+            Arc::default(),
+            |_| {},
+        );
         assert!(matches!(clip, Err(Error::Source(_))), "{file:?}");
     }
 }

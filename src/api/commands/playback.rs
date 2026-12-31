@@ -453,8 +453,9 @@ pub const COMMANDS: &[Spec] = &[
         "block.playback.ab_loop.set_a",
         "Set A-B Loop Start",
         "Set where the part between A and B starts (A). If A is then after B, the two change \
-         places. The part repeats only while the loop is on (`block.playback.ab_loop.on`). It \
-         fails if A is less than 0.1 seconds from B, and for a live stream.",
+         places. The part repeats only while the loop is on (`block.playback.ab_loop.on`). A live \
+         stream does not repeat, but you can save the part (`block.playback.save_clip`). It fails \
+         if A is less than 0.1 seconds from B, and for a cast of a live stream.",
         POINT,
         |args, block, _, cx| set_point(LoopPoint::A, args, block, cx),
     )
@@ -464,15 +465,17 @@ pub const COMMANDS: &[Spec] = &[
     .keys(&[";"])
     .in_window_with(
         "Set where the part between A and B starts (A) in every file in {window}. A file whose B \
-         is less than 0.1 seconds from it, or a live stream, shows a note and stays as it is.",
+         is less than 0.1 seconds from it, or a cast of a live stream, shows a note and stays as \
+         it is.",
         |args, blocks, cx| set_point_in_each(LoopPoint::A, args, blocks, cx),
     ),
     Spec::block_with(
         "block.playback.ab_loop.set_b",
         "Set A-B Loop End",
         "Set where the part between A and B ends (B). If B is then before A, the two change \
-         places. The part repeats only while the loop is on (`block.playback.ab_loop.on`). It \
-         fails if B is less than 0.1 seconds from A, and for a live stream.",
+         places. The part repeats only while the loop is on (`block.playback.ab_loop.on`). A live \
+         stream does not repeat, but you can save the part (`block.playback.save_clip`). It fails \
+         if B is less than 0.1 seconds from A, and for a cast of a live stream.",
         POINT,
         |args, block, _, cx| set_point(LoopPoint::B, args, block, cx),
     )
@@ -482,7 +485,8 @@ pub const COMMANDS: &[Spec] = &[
     .keys(&["'"])
     .in_window_with(
         "Set where the part between A and B ends (B) in every file in {window}. A file whose A is \
-         less than 0.1 seconds from it, or a live stream, shows a note and stays as it is.",
+         less than 0.1 seconds from it, or a cast of a live stream, shows a note and stays as it \
+         is.",
         |args, blocks, cx| set_point_in_each(LoopPoint::B, args, blocks, cx),
     ),
     Spec::block(
@@ -502,20 +506,23 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block_with(
         "block.playback.save_clip",
         "Save Clip…",
-        "Save the part of the file between A and B as a file of its own, with all its sound and \
-         subtitle tracks. The A-B loop can be on or off. A clip is a copy, or it is exact. A copy \
-         has the quality of the file, but its video can start only at certain frames, so it can \
-         start before A. An exact clip starts at A and ends at B, and has your changes to the \
-         picture. For that, Plays encodes its video again, which needs a hardware encoder. With no \
-         path, Plays asks for all that you do not give. It fails if a point is not set, for a \
-         stream, and while another clip of the block is saved.",
+        "Save the part of the file or the stream between A and B as a file of its own, with all \
+         its sound and subtitle tracks. The A-B loop can be on or off. A clip is a copy, or it is \
+         exact. A copy has the quality of the file, but its video can start only at certain \
+         frames, so it can start before A. An exact clip starts at A and ends at B, and has your \
+         changes to the picture. For that, Plays encodes its video again, which needs a hardware \
+         encoder. With no path, Plays asks for all that you do not give. Plays gets the part of a \
+         stream from its server again. Of a live stream, you can save what Plays recorded, or what \
+         the server keeps. It fails if a point is not set, if the server does not send the whole \
+         part, for a live stream that nobody keeps, and while another clip of the block is saved.",
         CLIP,
         save_clip,
     )
     .returns(
         "{path, from, to, left_out} or null: the clip, which Plays sends once it is saved, or \
-         null if you cancel it. The times are in seconds from the start of the file. `left_out` is \
-         the number of tracks that the format of the clip cannot hold.",
+         null if you cancel it. The times are in seconds from the start of the file, or from where \
+         a live stream was opened. `left_out` is the number of tracks that the format of the clip \
+         cannot hold.",
     )
     .works_without_args()
     .keywords(&["cut", "trim", "export", "extract", "part", "a-b"]),

@@ -6,8 +6,9 @@ use ffmpeg_next::format::context::Input;
 use ffmpeg_next::{Dictionary, Rational, ffi, media};
 
 use super::{
-    CodecDescription, attached_fonts, chroma_shift, codec_tag, coded_aspect, coded_size,
-    container_aspect, field_order, frame_rate, is_subtitles, language, reordered, set_codec_tag,
+    CodecDescription, StreamSetup, attached_fonts, chroma_shift, codec_tag, coded_aspect,
+    coded_size, container_aspect, field_order, frame_rate, is_subtitles, language, reordered,
+    set_codec_tag,
 };
 use crate::input_file;
 
@@ -135,7 +136,7 @@ fn a_streams_pictures_are_reordered_by_as_many_as_ffmpeg_found() {
             // SAFETY: a plain number of an open stream's parameters.
             unsafe { (*(*stream).codecpar).video_delay = delay };
         });
-        reordered(&input.stream(index).unwrap())
+        reordered(&input.stream(index).unwrap().parameters())
     };
     assert_eq!([0, 1, 16].map(found), [0, 1, 16]);
     assert_eq!(found(-1), 0);
@@ -143,7 +144,7 @@ fn a_streams_pictures_are_reordered_by_as_many_as_ffmpeg_found() {
     for (name, by) in [("clip.mp4", 2), ("clip-no-duration.mkv", 0)] {
         let input = input_file(&fixture(name)).unwrap();
         let video = input.streams().best(media::Type::Video).unwrap();
-        assert_eq!(reordered(&video), by, "{name}");
+        assert_eq!(reordered(&video.parameters()), by, "{name}");
     }
 }
 
@@ -310,4 +311,21 @@ fn a_files_fonts_are_its_attachments_of_a_fonts_type_or_name() {
         attached_fonts(&input),
         [b"font a".to_vec(), b"font b".to_vec(), b"font c".to_vec()]
     );
+}
+
+/// What a stream says of itself is there after its file is closed.
+#[test]
+fn the_setup_of_a_stream_outlives_its_file() {
+    let input = input_file(&fixture("clip.mp4")).unwrap();
+    let stream = input.streams().best(media::Type::Video).unwrap();
+    let setup = StreamSetup::of(&stream);
+    let (index, time_base, id) = (stream.index(), stream.time_base(), stream.parameters().id());
+    let (rate, size) = (frame_rate(&stream), coded_size(&stream.parameters()));
+    let kept = setup.clone();
+    drop((setup, input));
+    assert_eq!((kept.index, kept.time_base), (index, time_base));
+    assert_eq!((kept.parameters.id(), kept.frame_rate), (id, rate));
+    let again = std::thread::spawn(move || coded_size(&kept.parameters)).join();
+    assert!(size.is_some());
+    assert_eq!(again.unwrap(), size);
 }

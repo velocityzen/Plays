@@ -171,6 +171,37 @@ fn respond_unsized(
     write!(stream, "\r\n0\r\n\r\n")
 }
 
+/// Serves the first `share` of `file`, from 0 to 1, to the first client, and
+/// is then gone. Later connections are refused.
+///
+/// The response states the length of the whole file, but the server does not
+/// accept byte ranges. With a share below 1, it is a server that crashes.
+///
+/// # Panics
+///
+/// Panics if the server cannot start.
+pub fn serve_once(file: PathBuf, share: f64) -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let body = std::fs::read(file).unwrap();
+        let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
+        while lines
+            .next()
+            .is_some_and(|line| line.is_ok_and(|line| !line.is_empty()))
+        {}
+        let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len());
+        // Its client may go before that.
+        stream.write_all(head.as_bytes()).ok();
+        let sent = (body.len() as f64 * share) as usize;
+        stream.write_all(&body[..sent]).ok();
+        // Gone before its client learns that no more comes.
+        drop(listener);
+    });
+    addr
+}
+
 /// A control that leaves one request without an answer, as a server that no
 /// longer responds does. [`serve_holding`] creates it.
 #[derive(Default)]

@@ -15,6 +15,7 @@ use subtitles::Cue;
 
 use super::hooks::{Hooked, Hooks, changed};
 use super::report::Report;
+use super::timeshift::Recording;
 use super::{MediaInfo, Partway};
 use crate::audio::{AudioSource, Rung};
 use crate::clock::{Clock, Time, Wake};
@@ -168,6 +169,8 @@ pub struct Shared {
     /// Where the media starts on its streams' timeline (`f64` bits), NaN
     /// till that's known: what's taken off every frame's time.
     start_offset: AtomicU64,
+    /// The recording of a live stream, if it's recorded.
+    recording: OnceLock<Recording>,
     /// How long a refresh of the screen its frames are drawn for lasts, in
     /// seconds (`f64` bits), NaN till that's known.
     refresh_length: AtomicU64,
@@ -239,6 +242,7 @@ impl Shared {
             next_track: AtomicUsize::new(0),
             place,
             start_offset: AtomicU64::new(f64::NAN.to_bits()),
+            recording: OnceLock::new(),
             refresh_length: AtomicU64::new(f64::NAN.to_bits()),
             nudge: Nudge::default(),
         }
@@ -304,6 +308,16 @@ impl Shared {
     /// taken off every frame's time.
     pub(crate) fn start_offset(&self) -> Option<f64> {
         Some(f64::from_bits(self.start_offset.load(Ordering::Relaxed))).filter(|t| !t.is_nan())
+    }
+
+    /// The recording that is made of a live stream, or `None` if none is.
+    pub(crate) fn recording(&self) -> Option<&Recording> {
+        self.recording.get()
+    }
+
+    /// The stream is recorded in `recording` from now on.
+    pub(super) fn is_recorded_in(&self, recording: Recording) {
+        self.recording.get_or_init(|| recording);
     }
 
     pub(super) fn set_start_offset(&self, offset: Option<f64>) {

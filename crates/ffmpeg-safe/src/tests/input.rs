@@ -9,13 +9,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 
-use ffmpeg_next::format::context::Input;
+use ffmpeg_next::format::context::{Input, StreamIo};
 use ffmpeg_next::util::error::{ECONNREFUSED, EINVAL, ENOENT};
 use ffmpeg_next::{Dictionary, Error, ffi, format};
 
 use super::{
     FILE_PROTOCOLS, NETWORK_PROTOCOLS, forget_length, input_file, input_file_with, input_stream,
-    network_options, read_only,
+    network_options, read_error, read_only,
 };
 use crate::tag;
 
@@ -577,4 +577,40 @@ fn a_file_is_read_until_told_to_stop() {
     let told = opened(&clip).map(|_| ()).unwrap_err();
     assert_eq!(told, Error::Exit);
     assert_eq!(Arc::strong_count(&stopped), 1, "given up on");
+}
+
+/// A reader of `bytes` that then ends, or breaks off.
+struct Broken {
+    bytes: std::io::Cursor<Vec<u8>>,
+    breaks: bool,
+}
+
+impl std::io::Read for Broken {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        match self.bytes.read(buffer)? {
+            0 if self.breaks => Err(std::io::Error::from_raw_os_error(ffmpeg_next::error::EIO)),
+            read => Ok(read),
+        }
+    }
+}
+
+/// FFmpeg's demuxers end the file for both.
+#[test]
+fn a_read_that_broke_off_is_told_from_the_end_of_the_file() {
+    let bytes = fs::read(fixture("clip-subs.mkv")).unwrap();
+    for breaks in [false, true] {
+        let half = Broken {
+            bytes: std::io::Cursor::new(bytes[..bytes.len() / 2].to_vec()),
+            breaks,
+        };
+        let io = StreamIo::from_read(half).unwrap();
+        let mut input = format::input_from_stream(io, None, None).unwrap();
+        assert_eq!(read_error(&input), None, "yet");
+        let mut read = 0;
+        while ffmpeg_next::Packet::empty().read(&mut input).is_ok() {
+            read += 1;
+        }
+        assert!(read > 0);
+        assert_eq!(read_error(&input).is_some(), breaks);
+    }
 }

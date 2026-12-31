@@ -8,14 +8,17 @@
 //! the frames that were asked for.
 //!
 //! Both ways copy all sound and all text and bitmap subtitles, with their
-//! delays. The modules do this work:
+//! delays. A part of a stream is first kept in a file, because a stream cannot
+//! be read as often as a file. The modules do this work:
 //!
+//! - `kept` reads a part of a stream, and keeps it.
 //! - `cut` decides which packets go in the clip.
 //! - `reading` reads the file.
 //! - `format` writes the new file.
 
 mod cut;
 mod format;
+mod kept;
 mod reading;
 
 use std::io::{Seek, Write};
@@ -28,6 +31,7 @@ use ffmpeg::format::context::Input;
 use ffmpeg::format::stream::{Disposition, Stream};
 use ffmpeg::{Packet, media};
 use ffmpeg_next as ffmpeg;
+use ffmpeg_safe::StreamSetup;
 use filters::Filters;
 use subtitles::SubtitleStyle;
 
@@ -44,6 +48,7 @@ use crate::segments::set_discard;
 use cut::{Cues, Moved, VideoCut};
 pub use format::ClipFormat;
 use format::{About, Chapter, NewTrack, Writer};
+pub use kept::{ClipStream, StreamPackets};
 use reading::{Copied, Kind, Reading, Video};
 
 /// The length of a frame of video that does not say its frame rate, in
@@ -64,13 +69,34 @@ const NOT_KEPT: [&str; 10] = [
     "variant_bitrate",
 ];
 
-/// The part of a file to save, and what to change in it.
+/// What a clip is a part of.
+#[derive(Clone)]
+pub enum ClipSource {
+    /// The file at this path.
+    File(PathBuf),
+    /// A stream, whose part is read once and kept until the clip is saved.
+    Stream(ClipStream),
+}
+
+impl From<PathBuf> for ClipSource {
+    fn from(path: PathBuf) -> Self {
+        Self::File(path)
+    }
+}
+
+impl From<ClipStream> for ClipSource {
+    fn from(stream: ClipStream) -> Self {
+        Self::Stream(stream)
+    }
+}
+
+/// The part of a file or a stream to save, and what to change in it.
 ///
 /// Positions are in seconds, from the start of the file.
 #[derive(Clone)]
 pub struct ClipRequest {
-    /// The path of the file.
-    pub file: PathBuf,
+    /// The file or the stream.
+    pub source: ClipSource,
     /// The position at which the clip starts.
     pub from: f64,
     /// The position at which the clip ends.
@@ -78,9 +104,12 @@ pub struct ClipRequest {
     /// The time in the file at which position 0 is, in seconds.
     ///
     /// `None` for [`MediaInfo::start`]. A player that counts from another time
-    /// gives that time, so that its positions are the same here.
+    /// gives that time, so that its positions are the same here. For a stream,
+    /// `None` is time 0. The position of a live stream can be negative.
     pub start: Option<f64>,
     /// The choice of the video stream. A clip has at most one.
+    ///
+    /// For a stream, [`StreamPackets::video`] says which one it is.
     pub video: Pick,
     /// The delay of the sound after the picture, in seconds.
     ///
@@ -106,11 +135,11 @@ pub struct ClipRequest {
 }
 
 impl ClipRequest {
-    /// Creates a request for the part of `file` from one position to another,
+    /// Creates a request for the part of `source` from one position to another,
     /// without changes.
-    pub fn new(file: PathBuf, from: f64, to: f64) -> Self {
+    pub fn new(source: impl Into<ClipSource>, from: f64, to: f64) -> Self {
         Self {
-            file,
+            source: source.into(),
             from,
             to,
             start: None,
@@ -153,6 +182,9 @@ pub struct Saved {
 /// A part of a file that can be saved as a file of its own.
 pub struct Clip {
     request: ClipRequest,
+    /// The file that it is read from, and what opens it.
+    source: Source,
+    opener: Opener,
     media: MediaInfo,
     /// The time in the file at which position 0 is, in seconds.
     start: f64,
@@ -163,6 +195,8 @@ pub struct Clip {
     tracks: Vec<Heard>,
     /// Which of `tracks` each format holds, and whether it holds the video.
     held: Vec<Held>,
+    /// The number of tracks of a stream that no file could keep.
+    lost: usize,
     fonts: Vec<NewTrack>,
     /// The tags and the chapters of the whole file, on its own timeline.
     about: About,
@@ -212,25 +246,48 @@ impl Clip {
     /// This function reads the file, so it blocks. It stops early if `stop`
     /// becomes `true`, and so does [`save`](Self::save).
     ///
+    /// The part of a stream is read here, as a whole. This can take as long as
+    /// the part plays, so the function calls `progress` often, with how much of
+    /// it came, from 0 to 1. It does not call it for a file.
+    ///
     /// # Errors
     ///
     /// Returns an error in these cases:
     ///
     /// - The file cannot be read.
+    /// - The stream does not come a second time, or stops before the end of the
+    ///   part, or a piece of it is missing.
     /// - The part is empty, or after the end of the file.
     /// - The file has no video and no sound.
-    pub fn open(request: ClipRequest, stop: Arc<AtomicBool>) -> Result<Self, Error> {
+    pub fn open(
+        mut request: ClipRequest,
+        stop: Arc<AtomicBool>,
+        mut progress: impl FnMut(f64),
+    ) -> Result<Self, Error> {
         crate::init();
-        let source = Source::File(request.file.clone());
-        let (opened, media) = open(&Opener::default(), &source, &stop)?;
+        if is_empty(request.from, request.to) {
+            return Err(nothing());
+        }
+        let (source, opener, lost) = match &request.source {
+            ClipSource::File(path) => (Source::File(path.clone()), Opener::default(), 0),
+            ClipSource::Stream(stream) => {
+                let kept = kept::keep(stream, &request, &stop, &mut progress)?;
+                let (source, opener) = kept.source();
+                // Its times go on from there.
+                request.start = Some(request.start.unwrap_or_default() - kept.zero);
+                request.video = kept.video;
+                (source, opener, kept.lost)
+            }
+        };
+        let (opened, media) = open(&opener, &source, &stop)?;
         let mut input = opened.input;
         let start = request.start.unwrap_or(media.start);
         let end = media.duration.map(|duration| media.start + duration);
-        let from = start + request.from.clamp(0.0, f64::INFINITY);
-        let to = (start + request.to).clamp(f64::NEG_INFINITY, end.unwrap_or(f64::INFINITY));
-        let is_empty = from.is_nan() || to.is_nan() || to - from <= EPSILON;
-        if is_empty {
-            return Err(Error::Source("there is nothing in this part".into()));
+        // Only a stream goes back to before its position 0.
+        let from = (start + request.from).max(start.min(media.start));
+        let to = (start + request.to).min(end.unwrap_or(f64::INFINITY));
+        if is_empty(from, to) {
+            return Err(nothing());
         }
         let stream = match request.video {
             Pick::Off => None,
@@ -292,12 +349,15 @@ impl Clip {
         });
         Ok(Self {
             request,
+            source,
+            opener,
             media,
             start,
             part: (from, to),
             video,
             tracks,
             held,
+            lost,
             fonts,
             about,
             plan,
@@ -357,7 +417,7 @@ impl Clip {
                 (self.tracks.iter().zip(&held.tracks)).any(|(track, held)| track.sound && *held)
             }
         };
-        main.then(|| held.tracks.iter().filter(|held| !**held).count())
+        main.then(|| self.lost + held.tracks.iter().filter(|held| !**held).count())
     }
 
     /// Saves the clip.
@@ -541,15 +601,14 @@ impl Clip {
 
     /// Its file, opened again.
     fn input(&self) -> Result<Input, Error> {
-        let source = Source::File(self.request.file.clone());
-        Opener::default().open(&source, Arc::clone(&self.stop))
+        self.opener.open(&self.source, Arc::clone(&self.stop))
     }
 
     /// What the exact way encodes, by `plan`.
     fn media(&self, plan: Plan) -> Media {
         Media {
-            source: Source::File(self.request.file.clone()),
-            opener: Opener::default(),
+            source: self.source.clone(),
+            opener: self.opener.clone(),
             info: self.media.clone(),
             plan,
             kind: Segments::Fmp4,
@@ -571,6 +630,14 @@ impl Clip {
     }
 }
 
+fn is_empty(from: f64, to: f64) -> bool {
+    from.is_nan() || to.is_nan() || to - from <= EPSILON
+}
+
+fn nothing() -> Error {
+    Error::Source("there is nothing in this part".into())
+}
+
 /// How much of `part` is done at `time`, from 0 to 1.
 fn done(time: f64, (from, to): (f64, f64)) -> f64 {
     ((time - from) / (to - from)).clamp(0.0, 1.0)
@@ -585,20 +652,24 @@ fn moved(mut packet: Packet, by: i64) -> Packet {
 
 /// `stream`, as a track of a new file.
 fn track(stream: &Stream) -> NewTrack {
-    let parameters = stream.parameters();
-    NewTrack {
-        time_base: stream.time_base(),
-        frame_rate: ffmpeg_safe::frame_rate(stream),
-        pixels: ffmpeg_safe::container_aspect(stream)
-            .or_else(|| ffmpeg_safe::coded_aspect(&parameters)),
-        parameters,
-        disposition: stream.disposition() - Disposition::ATTACHED_PIC,
-        tags: kept(ffmpeg_safe::tags(&stream.metadata())),
+    StreamSetup::of(stream).into()
+}
+
+impl From<StreamSetup> for NewTrack {
+    fn from(setup: StreamSetup) -> Self {
+        Self {
+            parameters: setup.parameters,
+            time_base: setup.time_base,
+            frame_rate: setup.frame_rate,
+            pixels: setup.pixels,
+            disposition: setup.disposition - Disposition::ATTACHED_PIC,
+            tags: still_true(setup.tags),
+        }
     }
 }
 
 /// Those of `tags` that are true for a part of the file as well.
-fn kept(tags: Vec<(String, String)>) -> Vec<(String, String)> {
+fn still_true(tags: Vec<(String, String)>) -> Vec<(String, String)> {
     (tags.into_iter())
         .filter(|(key, _)| {
             let key = key.to_ascii_lowercase();
@@ -612,7 +683,7 @@ fn kept(tags: Vec<(String, String)>) -> Vec<(String, String)> {
 /// What `input` says of itself, on its own timeline.
 fn about(input: &Input) -> About {
     About {
-        tags: kept(ffmpeg_safe::tags(&input.metadata())),
+        tags: still_true(ffmpeg_safe::tags(&input.metadata())),
         chapters: (input.chapters())
             .map(|chapter| {
                 let time_base = f64::from(chapter.time_base());

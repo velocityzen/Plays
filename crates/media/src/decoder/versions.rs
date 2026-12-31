@@ -28,7 +28,7 @@
 //! (`Partway`).
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, bail, ensure};
@@ -167,6 +167,7 @@ impl Switching {
             held: HELD,
             downloads: None,
             name: source.name(),
+            missed: OnceLock::new(),
         });
         Self::open_with(fetching, ladder, None, true)
     }
@@ -203,6 +204,7 @@ impl Switching {
             held: HELD,
             downloads: downloads.filter(|_| ladder.reach == Reach::Network),
             name: source.name(),
+            missed: OnceLock::new(),
         });
         Self::open_with(fetching, ladder, from, false)
     }
@@ -444,6 +446,21 @@ impl Versions {
         }
     }
 
+    /// What couldn't be read of the stream, if anything: what was read after
+    /// it doesn't follow what was read before.
+    pub fn missed(&self) -> Option<&str> {
+        self.fetching.missed.get().map(String::as_str)
+    }
+
+    /// Where the part starts that the server of a live stream still lists, in
+    /// seconds of the streams' timeline. `None` for a stream that has an end.
+    pub fn oldest(&self) -> Option<f64> {
+        let reading = self.reading.lock();
+        let list = &reading.lists[0].playlist;
+        let first = list.segments.first().filter(|_| !list.ended)?;
+        Some(first.start + self.origin)
+    }
+
     /// Whether `input` has the first input's streams, by kind and codec.
     fn plays_as_first(&self, input: &Input) -> bool {
         input.streams().count() == self.splice.streams().len()
@@ -643,6 +660,7 @@ impl Versions {
             Err(err) => {
                 let name = &self.fetching.name;
                 log::warn!("{name}: it ends, as its playlist won't read again: {err:#}");
+                self.fetching.miss(format_args!("{err:#}"));
                 Err(ffmpeg::Error::Eof)
             }
         }

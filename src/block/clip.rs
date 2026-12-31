@@ -5,11 +5,17 @@
 //! ring shows the progress, and its cross stops it. A clip that is stopped, or
 //! that fails, leaves no file. This is also so if the block closes, or if the
 //! app quits.
+//!
+//! The part of a stream is read again before the block asks anything, because a
+//! live stream does not wait for the answers. The ring shows this too. The
+//! module `clip_stream` says where the part comes from.
+
+mod clip_stream;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use futures::StreamExt as _;
 use futures::channel::{mpsc, oneshot};
@@ -17,12 +23,14 @@ use gpui::{
     AppContext as _, AsyncWindowContext, Context, PromptButton, PromptLevel, Task, WeakEntity,
     Window,
 };
-use stream_server::{Clip, ClipFormat, ClipRequest, ClipWay, Pick};
+use stream_server::{Clip, ClipFormat, ClipRequest, ClipSource, ClipWay, Pick};
 
 use super::Block;
+use super::ab_loop::length;
+use crate::block::screenshot::file_stem;
 use crate::files::{self, NewFile};
 use crate::resources::Resources;
-use crate::time::Seconds;
+use crate::time::{Clock, Seconds, clock_of_day};
 use media::Source;
 use media::framing::Adjustments;
 
@@ -30,8 +38,8 @@ use media::framing::Adjustments;
 const CLOSED: &str = "its block has closed";
 /// Why a clip came to nothing, stopped by the user.
 const STOPPED: &str = "it was stopped";
-/// How long a clip is written for before its progress shows. Most are saved by
-/// then.
+/// How long a clip is fetched or written for before its progress shows. Most
+/// are done by then.
 const SHOWS_AFTER: Duration = Duration::from_millis(300);
 /// How much earlier than A a clip starts for that to be said, in seconds.
 const EARLY: f64 = 0.05;
@@ -39,9 +47,21 @@ const EARLY: f64 = 0.05;
 /// A clip that is being saved. This stops when the value is dropped.
 pub struct Saving {
     stop: Arc<AtomicBool>,
-    /// When it began to be written, and the part that is, from 0 to 1. None
-    /// while the file is opened, and the user is asked how to save it.
-    written: Option<(Instant, f64)>,
+    step: Step,
+}
+
+/// What saving a clip is at.
+#[derive(Clone, Copy)]
+enum Step {
+    /// Nothing that can be told how far it is: a file is opened, or the user is
+    /// asked how to save the clip.
+    Waiting,
+    /// The part of a stream is fetched, or the clip is written.
+    Going {
+        since: Instant,
+        /// The part that is done, from 0 to 1.
+        done: f64,
+    },
 }
 
 impl Drop for Saving {
@@ -55,9 +75,9 @@ impl Drop for Saving {
 pub struct SavedClip {
     /// The path of its file.
     pub path: PathBuf,
-    /// The position in the file at which it starts, in seconds.
+    /// The position in the file or the stream at which it starts, in seconds.
     pub from: f64,
-    /// The position in the file at which it ends, in seconds.
+    /// The position in the file or the stream at which it ends, in seconds.
     pub to: f64,
     /// The number of tracks that it does not have, because its format cannot
     /// hold them.
@@ -74,6 +94,69 @@ pub struct HowToSave {
     pub exact: Option<bool>,
 }
 
+/// What a clip is a part of.
+#[derive(Clone)]
+struct Whole {
+    source: Source,
+    /// The moment at which position 0 of a live stream was live. None for what
+    /// has a start.
+    live: Option<SystemTime>,
+}
+
+impl Whole {
+    fn file(&self) -> Option<&Path> {
+        match &self.source {
+            Source::File(path) => Some(path),
+            Source::Url(_) => None,
+        }
+    }
+
+    /// The folder to suggest for a clip: that of the file, or the one for
+    /// videos.
+    fn folder(&self) -> PathBuf {
+        let of_file = self.file().map(|file| file.parent().map(Path::to_owned));
+        of_file
+            .unwrap_or_else(|| dirs::video_dir().or_else(dirs::home_dir))
+            .unwrap_or_else(|| "/".into())
+    }
+
+    /// The name to save the part from A to B as: its own, and the part's times,
+    /// with no colons, which some file systems don't take. A live stream has
+    /// the times of day.
+    fn suggested_name(&self, (a, b): (f64, f64), extension: &str) -> String {
+        let stem = match self.file() {
+            Some(file) => (file.file_stem().unwrap_or_default())
+                .to_string_lossy()
+                .into_owned(),
+            None => file_stem(&self.source.name()),
+        };
+        let time = |at: f64| match self.live {
+            None => Seconds(at).to_string().replace(':', "."),
+            Some(live) => {
+                let Clock {
+                    hours,
+                    minutes,
+                    seconds,
+                    ..
+                } = clock_of_day(moved(live, at));
+                format!("{hours:02}.{minutes:02}.{seconds:02}")
+            }
+        };
+        format!("{stem} {}-{}.{extension}", time(a), time(b))
+    }
+}
+
+/// `seconds` after `at`, or before it if they are negative.
+fn moved(at: SystemTime, seconds: f64) -> SystemTime {
+    let by = Duration::try_from_secs_f64(seconds.abs()).unwrap_or_default();
+    let moved = if seconds < 0.0 {
+        at.checked_sub(by)
+    } else {
+        at.checked_add(by)
+    };
+    moved.unwrap_or(at)
+}
+
 /// The file that a clip is saved as, and how.
 struct Place {
     path: PathBuf,
@@ -84,7 +167,8 @@ struct Place {
 }
 
 impl Block {
-    /// Saves the part of the file between A and B as a file of its own.
+    /// Saves the part of the file or the stream between A and B as a file of
+    /// its own.
     ///
     /// This happens in the background, and the block asks for what `how` does
     /// not say. A note shows the result. The work continues even if the
@@ -111,12 +195,13 @@ impl Block {
         let stop = Arc::new(AtomicBool::new(false));
         self.clip = Some(Saving {
             stop: Arc::clone(&stop),
-            written: None,
+            step: Step::Waiting,
         });
         let a = request.from;
+        let whole = self.whole_of_clip();
         let (tell, told) = oneshot::channel();
         cx.spawn_in(window, async move |this, cx| {
-            let saved = match save(&this, request, how, &stop, cx).await {
+            let saved = match save(&this, request, whole, how, &stop, cx).await {
                 Err(_) if stop.load(Ordering::Relaxed) => Err(STOPPED.to_owned()),
                 saved => saved,
             };
@@ -142,30 +227,50 @@ impl Block {
         was_saving
     }
 
-    /// Returns how much of the clip is written, from 0 to 1, or `None` if no
-    /// clip is being written.
+    /// Returns how much of the clip is fetched from its stream, and then how
+    /// much is written, from 0 to 1. Returns `None` if neither goes on.
     pub fn clip_done(&self) -> Option<f64> {
-        let (_, done) = self.clip.as_ref()?.written?;
-        Some(done)
+        match self.clip.as_ref()?.step {
+            Step::Waiting => None,
+            Step::Going { done, .. } => Some(done),
+        }
     }
 
     /// [`clip_done`](Self::clip_done), once it shows over the picture.
     pub(in crate::block) fn clip_shown(&self, now: Instant) -> Option<f64> {
-        let (began, done) = self.clip.as_ref()?.written?;
-        (now.saturating_duration_since(began) >= SHOWS_AFTER).then_some(done)
+        match self.clip.as_ref()?.step {
+            Step::Going { since, done } if now.saturating_duration_since(since) >= SHOWS_AFTER => {
+                Some(done)
+            }
+            _ => None,
+        }
+    }
+
+    /// What a clip of the block is a part of.
+    fn whole_of_clip(&self) -> Whole {
+        let player = self.playback.local();
+        let live = player.behind_live().map(|behind| {
+            let edge = player.position() + behind;
+            moved(SystemTime::now(), -edge)
+        });
+        Whole {
+            source: player.source().clone(),
+            live,
+        }
     }
 
     /// The part between A and B, with the block's changes; or why there's
     /// none to save.
     fn clip_request(&self, cx: &Context<Self>) -> Result<ClipRequest, String> {
         let player = self.playback.local();
-        let Source::File(path) = player.source() else {
-            return Err("Only a file can be saved as a clip".to_owned());
-        };
         if self.clip.is_some() {
             return Err("Already saving a clip".to_owned());
         }
         let info = player.info().ok_or("Not open yet")?;
+        let (source, start) = match player.source() {
+            Source::File(path) => (ClipSource::from(path.clone()), info.start),
+            Source::Url(_) => clip_stream::stream(player)?,
+        };
         let (Some(a), Some(b)) = self.ab_loop().points() else {
             return Err(self.how_to_set(cx));
         };
@@ -177,7 +282,7 @@ impl Block {
         let changes = self.clip_changes(&info, cx);
         let resources = Resources::of(cx);
         let mut request = ClipRequest {
-            start: Some(info.start),
+            start: Some(start),
             video: match info.video_track {
                 Some(stream) if info.has_video => Pick::Stream(stream),
                 _ => Pick::Off,
@@ -192,7 +297,7 @@ impl Block {
             filters: changes.filters,
             decoders: Some(resources.media.decoders.clone()),
             encoders: resources.encoders.clone(),
-            ..ClipRequest::new(path.clone(), a, b)
+            ..ClipRequest::new(source, a, b)
         };
         if is_own(info.audio_track) {
             request.audio_delay = changes.audio_delay;
@@ -204,11 +309,29 @@ impl Block {
         Ok(request)
     }
 
-    /// The clip is written from now on, unless it was stopped.
-    fn clip_written(&mut self, stop: &Arc<AtomicBool>, done: f64, cx: &mut Context<Self>) {
+    /// The clip that `stop` stops, unless it was stopped.
+    fn clip_of(&mut self, stop: &Arc<AtomicBool>) -> Option<&mut Saving> {
+        self.clip.as_mut().filter(|it| Arc::ptr_eq(&it.stop, stop))
+    }
+
+    /// The clip is fetched or written from now on.
+    fn clip_goes_on(&mut self, stop: &Arc<AtomicBool>, done: f64, cx: &mut Context<Self>) {
         let now = ui::now(cx);
-        if let Some(clip) = self.clip.as_mut().filter(|it| Arc::ptr_eq(&it.stop, stop)) {
-            clip.written.get_or_insert((now, done)).1 = done;
+        let Some(clip) = self.clip_of(stop) else {
+            return;
+        };
+        let since = match clip.step {
+            Step::Going { since, .. } => since,
+            Step::Waiting => now,
+        };
+        clip.step = Step::Going { since, done };
+        cx.notify();
+    }
+
+    /// The clip is fetched, and nothing of it is written yet.
+    fn clip_waits(&mut self, stop: &Arc<AtomicBool>, cx: &mut Context<Self>) {
+        if let Some(clip) = self.clip_of(stop) {
+            clip.step = Step::Waiting;
             cx.notify();
         }
     }
@@ -232,35 +355,89 @@ impl Block {
                 self.note(format!("Can't save the clip: {why}"), cx);
             }
         }
-        if (self.clip.as_ref()).is_some_and(|clip| Arc::ptr_eq(&clip.stop, stop)) {
+        if self.clip_of(stop).is_some() {
             self.clip = None;
             cx.notify();
         }
     }
 }
 
-/// Save what `request` says as `how` does, asking for the rest, until `stop`.
-/// None if the user cancels.
+/// Shows how far the clip that `stop` stops is, as `progress` says, until that
+/// ends.
+async fn show_progress(
+    this: &WeakEntity<Block>,
+    mut progress: mpsc::UnboundedReceiver<f64>,
+    stop: &Arc<AtomicBool>,
+    cx: &mut AsyncWindowContext,
+) {
+    this.update(cx, |block, cx| {
+        block.clip_goes_on(stop, 0.0, cx);
+        // Drawn again for its progress to show, with nothing playing too.
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SHOWS_AFTER).await;
+            this.update(cx, |_, cx| cx.notify()).ok();
+        })
+        .detach();
+    })
+    .ok();
+    while let Some(done) = progress.next().await {
+        this.update(cx, |block, cx| block.clip_goes_on(stop, done, cx))
+            .ok();
+    }
+}
+
+/// Tells `told` how far something is, at each percent.
+fn each_percent(told: mpsc::UnboundedSender<f64>) -> impl FnMut(f64) {
+    let mut percent = None;
+    move |done: f64| {
+        let now = Some((done * 100.0) as u8);
+        if now != percent {
+            percent = now;
+            told.unbounded_send(done).ok();
+        }
+    }
+}
+
+/// Opens the clip that `request` asks for. The part of a stream is fetched for
+/// that.
+async fn open(
+    this: &WeakEntity<Block>,
+    request: ClipRequest,
+    stop: &Arc<AtomicBool>,
+    cx: &mut AsyncWindowContext,
+) -> Result<Clip, String> {
+    let is_fetched = matches!(request.source, ClipSource::Stream(_));
+    let stopped = Arc::clone(stop);
+    let (told, progress) = mpsc::unbounded();
+    let opening =
+        cx.background_spawn(async move { Clip::open(request, stopped, each_percent(told)) });
+    if is_fetched {
+        show_progress(this, progress, stop, cx).await;
+        this.update(cx, |block, cx| block.clip_waits(stop, cx)).ok();
+    }
+    opening.await.map_err(|err| err.to_string())
+}
+
+/// Save what `request` says of `whole` as `how` does, asking for the rest,
+/// until `stop`. None if the user cancels.
 async fn save(
     this: &WeakEntity<Block>,
     request: ClipRequest,
+    whole: Whole,
     how: HowToSave,
     stop: &Arc<AtomicBool>,
     cx: &mut AsyncWindowContext,
 ) -> Result<Option<SavedClip>, String> {
-    let file = request.file.clone();
     let part = (request.from, request.to);
     let is_changed = request.adjustments.is_some();
-    let stopped = Arc::clone(stop);
-    let opening = cx.background_spawn(async move { Clip::open(request, stopped) });
-    let clip = opening.await.map_err(|err| err.to_string())?;
+    let clip = open(this, request, stop, cx).await?;
     let way = match how.exact {
         Some(true) if clip.can_be_exact() => ClipWay::Exact,
         Some(true) if clip.has_video() => {
             return Err("this computer can't encode its video".to_owned());
         }
         None if how.path.is_none() && clip.can_be_exact() => {
-            match ask_way(&clip, part, is_changed, cx).await {
+            match ask_way(&clip, &whole, part, is_changed, cx).await {
                 Some(way) => way,
                 None => return Ok(None),
             }
@@ -271,8 +448,8 @@ async fn save(
     let (path, may_replace) = match how.path {
         Some(path) => (path, false),
         None => {
-            let folder = file.parent().unwrap_or(Path::new("/")).to_owned();
-            let name = suggested_name(&file, part, best.extension(clip.has_video()));
+            let folder = whole.folder();
+            let name = whole.suggested_name(part, best.extension(clip.has_video()));
             let picked = cx
                 .update(|_, cx| cx.prompt_for_new_path(&folder, Some(&name)))
                 .map_err(|_| CLOSED)?;
@@ -285,14 +462,14 @@ async fn save(
         }
     };
     let place = placed(&clip, way, best, path, may_replace)?;
-    write(this, clip, file, place, stop, cx).await.map(Some)
+    write(this, clip, whole, place, stop, cx).await.map(Some)
 }
 
-/// Write `clip`, a part of `file`, to its place, and show how far it is.
+/// Write `clip`, a part of `whole`, to its place, and show how far it is.
 async fn write(
     this: &WeakEntity<Block>,
     clip: Clip,
-    file: PathBuf,
+    whole: Whole,
     place: Place,
     stop: &Arc<AtomicBool>,
     cx: &mut AsyncWindowContext,
@@ -301,43 +478,21 @@ async fn write(
     let new = cx
         .update(|_, cx| NewFile::new(path.clone(), cx))
         .map_err(|_| CLOSED)?;
-    let (told, mut progress) = mpsc::unbounded();
+    let (told, progress) = mpsc::unbounded();
     let saving = cx.background_spawn(async move {
-        if files::is_same(&place.path, &file) {
+        if (whole.file()).is_some_and(|file| files::is_same(&place.path, file)) {
             return Err("it can't replace the file that it is a part of".to_owned());
         }
         if !place.may_replace && place.path.symlink_metadata().is_ok() {
             return Err(format!("{} is there already", files::shown(&place.path)));
         }
         let written = new.create().map_err(|err| err.to_string())?;
-        let mut percent = None;
-        let tell = |done: f64| {
-            // Each percent, not each packet.
-            let now = Some((done * 100.0) as u8);
-            if now != percent {
-                percent = now;
-                told.unbounded_send(done).ok();
-            }
-        };
-        let saved = clip.save(place.way, place.format, written, tell);
+        let saved = clip.save(place.way, place.format, written, each_percent(told));
         let saved = saved.map_err(|err| err.to_string())?;
         new.finish().map_err(|err| err.to_string())?;
         Ok(saved)
     });
-    this.update(cx, |block, cx| {
-        block.clip_written(stop, 0.0, cx);
-        // Drawn again for its progress to show, with nothing playing too.
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(SHOWS_AFTER).await;
-            this.update(cx, |_, cx| cx.notify()).ok();
-        })
-        .detach();
-    })
-    .ok();
-    while let Some(done) = progress.next().await {
-        this.update(cx, |block, cx| block.clip_written(stop, done, cx))
-            .ok();
-    }
+    show_progress(this, progress, stop, cx).await;
     let saved = saving.await?;
     log::info!("saved a clip to {}", path.display());
     Ok(SavedClip {
@@ -348,15 +503,16 @@ async fn write(
     })
 }
 
-/// Ask how to save `clip`, of the `part` between A and B. None if the user
-/// cancels.
+/// Ask how to save `clip`, of the `part` of `whole` between A and B. None if
+/// the user cancels.
 async fn ask_way(
     clip: &Clip,
+    whole: &Whole,
     part: (f64, f64),
     is_changed: bool,
     cx: &mut AsyncWindowContext,
 ) -> Option<ClipWay> {
-    let (question, detail) = question(part, clip.starts(ClipWay::AsItIs), is_changed);
+    let (question, detail) = question(whole, part, clip.starts(ClipWay::AsItIs), is_changed);
     let answers = [
         PromptButton::ok("As It Is"),
         PromptButton::new("Exact"),
@@ -374,45 +530,35 @@ async fn ask_way(
     }
 }
 
-/// What the user is asked of the part from A to B, which starts at `starts`
-/// as it is. `is_changed` if the user changed the picture.
-fn question((a, b): (f64, f64), starts: f64, is_changed: bool) -> (String, String) {
-    let question = format!("How should {}–{} be saved?", Seconds(a), Seconds(b));
+/// What the user is asked of the part of `whole` from A to B, which starts at
+/// `starts` as it is. `is_changed` if the user changed the picture.
+fn question(whole: &Whole, (a, b): (f64, f64), starts: f64, is_changed: bool) -> (String, String) {
+    let question = match whole.live {
+        // Its positions count from when it was opened.
+        Some(_) => format!("How should the {} from A to B be saved?", length(b - a)),
+        None => format!("How should {}–{} be saved?", Seconds(a), Seconds(b)),
+    };
+    let whole = match whole.file() {
+        Some(_) => "file",
+        None => "stream",
+    };
     let early = a - starts;
     let mut detail = if early > EARLY {
         format!(
-            "As it is, the clip keeps the quality of the file, but it starts {} before A. Exact \
+            "As it is, the clip keeps the quality of the {whole}, but it starts {} before A. Exact \
              starts it at A, and encodes its video again.",
             length(early),
         )
     } else {
-        "As it is, the clip keeps the quality of the file, but it can end a few frames after B. \
-         Exact ends it at B, and encodes its video again."
-            .to_owned()
+        format!(
+            "As it is, the clip keeps the quality of the {whole}, but it can end a few frames \
+             after B. Exact ends it at B, and encodes its video again."
+        )
     };
     if is_changed {
         detail.push_str(" Only Exact has your changes to the picture.");
     }
     (question, detail)
-}
-
-/// `seconds`, as a person says it: "1 second", "4.2 seconds".
-fn length(seconds: f64) -> String {
-    let rounded = if seconds < 10.0 {
-        ((seconds * 10.0).round() / 10.0).max(0.1)
-    } else {
-        seconds.round()
-    };
-    let unit = if rounded == 1.0 { "second" } else { "seconds" };
-    format!("{rounded} {unit}")
-}
-
-/// The name to save the part of `file` as: its own, and the part's times,
-/// with no colons, which some file systems don't take.
-fn suggested_name(file: &Path, (a, b): (f64, f64), extension: &str) -> String {
-    let stem = file.file_stem().unwrap_or_default().to_string_lossy();
-    let time = |at: f64| Seconds(at).to_string().replace(':', ".");
-    format!("{stem} {}-{}.{extension}", time(a), time(b))
 }
 
 /// Where `clip` goes when it's saved as `path`: in the format that its

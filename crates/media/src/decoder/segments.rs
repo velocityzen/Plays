@@ -17,7 +17,7 @@ use std::fs::File;
 use std::io::{self, Cursor, Read, Seek as _, SeekFrom};
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use abr::{Abr, Buffer, Fetch, Throughput};
@@ -348,9 +348,20 @@ pub(super) struct Fetching {
     pub downloads: Option<Arc<Downloads>>,
     /// What it plays, for the log.
     pub name: String,
+    /// The first thing that wouldn't come, and why. FFmpeg passes over a
+    /// segment that it can't read, and says nothing.
+    pub missed: OnceLock<String>,
 }
 
 impl Fetching {
+    /// Note that something wouldn't come because of `why`, unless it was told
+    /// to stop.
+    pub fn miss(&self, why: impl std::fmt::Display) {
+        if !(self.stop)() {
+            self.missed.get_or_init(|| why.to_string());
+        }
+    }
+
     fn buffer(&self) -> Buffer {
         Buffer {
             ahead: (self.ahead)(),
@@ -496,6 +507,14 @@ struct Named {
 
 impl Read for Named {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.deliver(buffer)
+            .inspect_err(|err| self.fetching.miss(err))
+    }
+}
+
+impl Named {
+    /// What came next of it, in `buffer`.
+    fn deliver(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         let link = match &mut self.link {
             Some(link) => link,
             None => {
@@ -598,6 +617,14 @@ enum Plan {
 
 impl Read for Run {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.deliver(buffer)
+            .inspect_err(|err| self.fetching.miss(err))
+    }
+}
+
+impl Run {
+    /// What came next of its segments, in `buffer`.
+    fn deliver(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         loop {
             match &mut self.coming {
                 Coming::Ended => return Ok(0),
@@ -629,9 +656,7 @@ impl Read for Run {
             }
         }
     }
-}
 
-impl Run {
     /// Start on the next segment, unless told to stop.
     fn start(&mut self) -> io::Result<Coming> {
         if self.next > self.last {

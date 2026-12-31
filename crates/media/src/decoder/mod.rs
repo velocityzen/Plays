@@ -50,6 +50,7 @@ pub mod hooks;
 mod ladder;
 mod media_playlist;
 mod open;
+mod part;
 mod prefetch;
 pub mod preview;
 mod report;
@@ -86,6 +87,7 @@ pub use downloads::Downloads;
 pub(crate) use open::open_file;
 pub use open::{Listed, OpenedAgain, Place, open_again, open_input};
 pub(super) use open::{best_video, chapters};
+pub use part::{Part, PartSource};
 pub use prefetch::{Around, Prefetch};
 pub(crate) use preview::{Ask, Preview};
 pub use preview::{Previewed, Thumbnail};
@@ -94,6 +96,7 @@ pub(crate) use shared::FIRST_SERIAL;
 #[cfg(any(test, feature = "testing"))]
 pub use shared::hooks::{HELD_COVERS, HELD_KNOWN, HELD_MEDIA};
 pub use shared::{Shared, VideoFrame};
+pub use timeshift::unlisted_file;
 pub(super) use video::{Threading, open_video, thread_count};
 
 use self::hooks::Hooks as _;
@@ -693,7 +696,7 @@ fn run(
     // server keeps does: taken from its first packet.
     let live = source.is_network() && input.duration() <= 0;
     let start_offset = media_start(&decoders).filter(|_| !live);
-    let recorder = recorder(&input, &decoders, live, options.live_recording, &name);
+    let recorder = recorder(&input, &decoders, live, &options, shared, &name);
     // Read by the recording's thread alone from now on.
     recorded.store(recorder.is_some(), Ordering::Relaxed);
     let mut info = media_info(source, &input, &decoders, tracks, start_offset);

@@ -29,7 +29,9 @@ use super::hooks::Hooks as _;
 use super::ladder::{self, Ladder};
 use super::versions::{Switching, Versions, says_independent};
 use super::video::VideoDecoder;
-use super::{AV_TIME_BASE, DecodeOptions, MediaInfo, Select, Session, Shared, guarded, timeshift};
+use super::{
+    AV_TIME_BASE, DecodeOptions, MediaInfo, Select, Session, Shared, guarded, part, timeshift,
+};
 use crate::added::{Added, AddedKind};
 use crate::certificates::Certificates;
 use crate::chapters::Chapter;
@@ -202,7 +204,7 @@ pub(super) fn open_playing(
 /// The first of `ladders` that `opens` opens, tried in turn: an error
 /// naming why each would not, or why the one tried as `stop` said to stop
 /// would not.
-fn open_ladders(
+pub(super) fn open_ladders(
     source: &Source,
     ladders: Vec<Ladder>,
     stop: &impl Fn() -> bool,
@@ -229,7 +231,7 @@ fn open_ladders(
 
 /// Open `source`: a file with `options`, and a stream whose server proves
 /// itself with one of the `certificates` where it's there.
-fn open(
+pub(super) fn open(
     source: &Source,
     certificates: &Certificates,
     stop: impl Fn() -> bool + Send + 'static,
@@ -637,17 +639,20 @@ pub(super) fn interrupt(
     }
 }
 
-/// A live stream's recording of up to `capacity` bytes, to seek back in,
+/// A live stream's recording, as long as `options` say, to seek back in,
 /// unless its server keeps what it plays, as HLS's does, or none is asked
 /// for; none if it can't be made. Seeks go by the picture the decoders
-/// play, else the sound.
+/// play, else the sound. `shared` has it from then on, for parts of it to be
+/// read again.
 pub(super) fn recorder(
     input: &ffmpeg::format::context::Input,
     decoders: &Decoders,
     live: bool,
-    capacity: u64,
+    options: &DecodeOptions,
+    shared: &Shared,
     name: &str,
 ) -> Option<timeshift::Recorder> {
+    let capacity = options.live_recording;
     if !live || capacity == 0 || input.format().name() == "hls" {
         return None;
     }
@@ -663,9 +668,11 @@ pub(super) fn recorder(
         .selected(TrackKind::Video)
         .or(decoders.selected(TrackKind::Audio))
         .unwrap_or(0);
-    timeshift::record(streams, by, capacity)
+    let recorder = timeshift::record(streams, by, capacity)
         .inspect_err(|err| log::warn!("{name}: it won't seek, as it can't be recorded: {err}"))
-        .ok()
+        .ok()?;
+    shared.is_recorded_in(recorder.recording(part::setups(input)));
+    Some(recorder)
 }
 
 /// How the demux thread reads what was opened.
