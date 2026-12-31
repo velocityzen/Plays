@@ -5,19 +5,22 @@
 //! implementation of [`Owner`] gets everything that senders do, and reports
 //! what plays.
 //!
+//! The state of the receiver is a [`Core`], which contains your owner. You
+//! hold the core behind a lock of your own, and implement [`Keeper`] so that
+//! the threads of the receiver can reach it.
+//!
 //! The receiver has one session at a time. A sender that sets up a session
 //! takes over from the sender before it, whose connections the receiver
 //! closes.
 
-use std::collections::HashMap;
 use std::io::{self, Read, Write};
-use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
-use std::thread;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use std::{iter, mem, thread};
 
 use network::clock::Clock;
+use network::listening::{Connections, Limits, Listening, Packets, Stopper, Taken};
 use network::lock;
 use network::mdns::{Announced, Service};
 use pairing::hex::hex;
@@ -38,6 +41,18 @@ use crate::rsa::PrivateKey;
 use crate::rtp::{self, receiver};
 use crate::session::{command_body, command_in, unsigned};
 use crate::video::{seconds, time};
+
+/// Control connections open at once.
+const LIMITS: Limits = Limits {
+    all: 32,
+    from_one: 16,
+};
+/// The connections of a session's own: the sender's one, for events or for
+/// buffered sound.
+const ONE: Limits = Limits {
+    all: 1,
+    from_one: 1,
+};
 
 /// The kind of receiver.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -160,17 +175,9 @@ impl Default for Identity {
 /// The configuration of a receiver.
 #[derive(Clone)]
 pub struct Config {
-    /// The kind of receiver.
-    pub kind: Kind,
     /// The address to accept connections at. Use `0.0.0.0` for all addresses
     /// of this computer.
     pub address: IpAddr,
-    /// The identity of the receiver.
-    pub identity: Identity,
-    /// The PIN, the code or the password, depending on [`Access`]. If it is
-    /// empty and the receiver uses a PIN, the receiver chooses a new PIN each
-    /// time.
-    pub secret: String,
     /// The clock that measures the arrival time of the sound, and the time
     /// that a sender has to answer.
     pub clock: Clock,
@@ -312,7 +319,8 @@ pub enum Heard {
     Request(Received),
     /// A sender wants to pair. Show this PIN to the user.
     ShowPin(String),
-    /// A sender paired with the PIN. Store it with the [`Identity`].
+    /// A sender paired with the PIN. After this, [`Owner::store`] gets the
+    /// identity with this sender.
     Paired(Paired),
     /// A playback command from `/play`, `/rate`, `/scrub` or `/stop`.
     Told(Told),
@@ -320,7 +328,8 @@ pub enum Heard {
     Volume(f32),
     /// The result of a request for the time of the sender.
     Clock {
-        /// The address of the clock of the sender.
+        /// The address of the clock of the sender. [`ask_clock`] asks it
+        /// again.
         at: SocketAddr,
         /// The time of the request and the bytes of the answer, or `None` if
         /// there was no answer.
@@ -492,11 +501,16 @@ pub enum Delivery {
 
 /// Reacts to senders, and reports what plays.
 ///
-/// The receiver calls these methods on its own threads. Only the first three
-/// methods are required. The others have defaults for a normal receiver.
-pub trait Owner: Send + Sync + 'static {
+/// The receiver calls these methods while it holds the [`Core`], so they must
+/// not wait. Only `heard`, `playback_info` and `command` are required. The
+/// others have defaults for a normal receiver.
+pub trait Owner: Send + 'static {
     /// Gets a report about something that a sender did.
-    fn heard(&self, heard: Heard);
+    fn heard(&mut self, heard: Heard);
+
+    /// Stores the identity, whose paired senders changed: one paired with the
+    /// PIN, or [`Core::forget`] removed one.
+    fn store(&mut self, _identity: &Identity) {}
 
     /// Returns the playback status for `/playback-info`.
     ///
@@ -506,7 +520,7 @@ pub trait Owner: Send + Sync + 'static {
     /// # Errors
     ///
     /// Returns the HTTP status code to send if the receiver refuses to answer.
-    fn playback_info(&self) -> std::result::Result<Dictionary, u16>;
+    fn playback_info(&mut self) -> std::result::Result<Dictionary, u16>;
 
     /// Carries out a command from the remote-control stream.
     ///
@@ -514,7 +528,7 @@ pub trait Owner: Send + Sync + 'static {
     /// if this crate knows it. The receiver sends the returned dictionary on
     /// the event connection. For [`Told::Asked`], return the playback status
     /// from [`queue_info`]. `None` sends no answer.
-    fn command(&self, command: Dictionary, told: Option<Told>) -> Option<Dictionary>;
+    fn command(&mut self, command: Dictionary, told: Option<Told>) -> Option<Dictionary>;
 
     /// Returns the answer to `GET /info`, which a sender can request before
     /// pairing. The default is `None`, which sends the status 404.
@@ -538,27 +552,44 @@ pub trait Owner: Send + Sync + 'static {
         None
     }
 
-    /// Runs before an answer is sent, and chooses how to send it. The answer
-    /// waits until this method returns.
-    fn deliver(&self, _request: &Received) -> Delivery {
-        Delivery::Whole
-    }
-
     /// Returns `true` if a TV accepts a remote-control stream. If not, senders
     /// use `/play`.
     fn takes_queue(&self) -> bool {
         true
     }
 
-    /// Runs after a sender opened the event connection, and before the
-    /// receiver accepts it. The connection waits until this method returns.
-    fn taking_events(&self) {}
-
     /// Returns `true` if SETUP gives an event connection. The answers to
     /// commands from the queue use this connection.
     fn gives_events(&self) -> bool {
         true
     }
+}
+
+/// Holds the [`Core`] of a receiver behind a lock.
+///
+/// The threads of the receiver reach the core only through this trait. They
+/// do not hold the core while they call the methods other than
+/// [`with`](Self::with), so these methods can wait.
+pub trait Keeper: Send + Sync + 'static {
+    /// The owner in the core.
+    type Owner: Owner;
+
+    /// Locks the core, calls `act` with it, and returns the result of `act`.
+    fn with<T>(&self, act: impl FnOnce(&mut Core<Self::Owner>) -> T) -> T;
+
+    /// Runs before an answer is sent, and chooses how to send it. The answer
+    /// waits until this method returns.
+    fn deliver(&self, _request: &Received) -> Delivery {
+        Delivery::Whole
+    }
+
+    /// Runs after a sender opened the event connection, and before the
+    /// receiver uses it. The connection waits until this method returns.
+    fn taking_events(&self) {}
+
+    /// Runs before the owner gets a packet of sound. The sound waits until
+    /// this method returns.
+    fn taking_sound(&self) {}
 }
 
 /// Creates the playback status of media that just started, in the format of
@@ -649,32 +680,6 @@ pub fn queue_info(
     info
 }
 
-/// What a thread of the receiver's waits on, which is woken when it goes
-/// away, or the session it's of is over.
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum Waits {
-    /// A listener, for a connection.
-    Listener(SocketAddr),
-    /// A socket, for a packet.
-    Socket(SocketAddr),
-}
-
-impl Waits {
-    /// Wake what waits on it: a connection, or a packet of nothing.
-    fn wake(self) {
-        match self {
-            Self::Listener(at) => {
-                let _ = TcpStream::connect(at);
-            }
-            Self::Socket(at) => {
-                if let Ok(socket) = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)) {
-                    let _ = socket.send_to(&[], at);
-                }
-            }
-        }
-    }
-}
-
 /// How sound comes to it.
 #[derive(Clone, Copy, Debug)]
 enum Encryption {
@@ -691,27 +696,82 @@ enum Encryption {
 /// The event connection's writing half, from its side.
 type Writing = Box<dyn Write + Send>;
 
-/// What it says to the sender on the event connection.
-#[derive(Default)]
-struct Outbox {
-    /// The connection's writing half, once the sender's on it, and the
-    /// last CSeq.
-    link: Option<(Writing, u32)>,
-    /// What's to be said once it is.
-    queued: Vec<Dictionary>,
+/// The event connection, as the session it's for goes.
+enum Saying {
+    /// The sender isn't on it yet: what's to be said once it is.
+    Waiting(Vec<Dictionary>),
+    /// The sender's on it: its writing half, and the last CSeq.
+    Open(Writing, u32),
+    /// It's over: nothing more is said, and a sender on it after is closed
+    /// as it's taken.
+    Ended,
 }
 
-impl Outbox {
-    /// Say `command`, or queue it till the sender's on the connection.
-    fn say(&mut self, command: Dictionary) {
-        match &mut self.link {
-            Some((writing, cseq)) => {
-                if let Err(err) = post(writing, cseq, Some(command)) {
-                    log::debug!("airplay receiver: saying: {err}");
-                }
-            }
-            None => self.queued.push(command),
+/// The event connection of a session, on which a receiver talks to its
+/// sender.
+///
+/// [`Core::events`] returns it. You can clone it, and use it without the core.
+#[derive(Clone)]
+pub struct Events {
+    /// Told by whoever has something to say, while its own thread reads the
+    /// answers.
+    saying: Arc<Mutex<Saying>>,
+    /// The connection, to close.
+    connections: Arc<Connections>,
+}
+
+impl Events {
+    fn new() -> Self {
+        Self {
+            saying: Arc::new(Mutex::new(Saying::Waiting(Vec::new()))),
+            connections: Connections::new(ONE),
         }
+    }
+
+    /// Sends `command`, as soon as the sender is connected.
+    ///
+    /// This can wait for a sender that does not read. For this reason, do not
+    /// hold the core while you call it.
+    pub fn say(&self, command: Dictionary) {
+        match &mut *lock(&self.saying) {
+            Saying::Waiting(queued) => queued.push(command),
+            Saying::Open(writing, cseq) => say_on(writing, cseq, Some(command)),
+            Saying::Ended => {}
+        }
+    }
+
+    /// Ends the session. A receiver does this by closing the event connection.
+    pub fn end(&self) {
+        // Closed first, what's being said to a sender that doesn't read
+        // fails, and lets go of the lock.
+        self.connections.close_unless(|_| false);
+        *lock(&self.saying) = Saying::Ended;
+        // And one the sender got on in between.
+        self.connections.close_unless(|_| false);
+    }
+
+    /// Say on `writing` nothing, as receivers do at first, then what's
+    /// queued, and what's to be said from now on. Not if it's over: whether
+    /// it isn't.
+    fn open(&self, mut writing: Writing) -> bool {
+        let mut saying = lock(&self.saying);
+        let Saying::Waiting(queued) = &mut *saying else {
+            return false;
+        };
+        let queued = mem::take(queued).into_iter().map(Some);
+        let mut cseq = 0;
+        for command in iter::once(None).chain(queued) {
+            say_on(&mut writing, &mut cseq, command);
+        }
+        *saying = Saying::Open(writing, cseq);
+        true
+    }
+}
+
+/// Post `command`, or nothing, on the event connection, if it can be.
+fn say_on(writing: &mut Writing, cseq: &mut u32, command: Option<Dictionary>) {
+    if let Err(err) = post(writing, cseq, command) {
+        log::debug!("airplay receiver: saying: {err}");
     }
 }
 
@@ -738,300 +798,122 @@ fn post(writing: &mut Writing, cseq: &mut u32, command: Option<Dictionary>) -> i
     writing.write_all(&message.encode())
 }
 
-/// What lets a sender in, which changes together.
-struct LettingIn {
+/// Takes the packets of a session's sound, till it's dropped.
+enum Sound {
+    /// At a port for packets.
+    Packets(Arc<Stopper>),
+    /// At a port for a connection: buffered sound's.
+    Buffered { _listening: Listening },
+}
+
+impl Drop for Sound {
+    fn drop(&mut self) {
+        match self {
+            Self::Packets(stopper) => {
+                stopper.stop();
+            }
+            // Closed as it's dropped.
+            Self::Buffered { .. } => {}
+        }
+    }
+}
+
+/// What a sender set up on its control connection. Dropped, it's over: its
+/// connections are closed, and its threads end.
+struct Session {
+    /// The number of its control connection.
+    number: u64,
+    /// Where the sender takes resend requests, and the socket to ask from.
+    resends: Option<(SocketAddr, UdpSocket)>,
+    talking: Option<Talking>,
+    sound: Vec<Sound>,
+}
+
+/// The event connection of a session, and what takes it. Dropped, it's over
+/// for whoever still has something to say on it.
+struct Talking {
+    events: Events,
+    _listening: Listening,
+}
+
+impl Drop for Talking {
+    fn drop(&mut self) {
+        self.events.end();
+    }
+}
+
+/// The state of a [`Receiver`]: its identity, the senders that paired with
+/// it, what it asks senders for, and the session.
+///
+/// You hold it, behind a lock that a [`Keeper`] opens for the threads of the
+/// receiver.
+pub struct Core<O> {
+    /// Your part of the state, which gets what senders do.
+    pub owner: O,
+    kind: Kind,
     /// Its pairings, and the PIN or the password it pairs with.
     accessory: Accessory,
     /// What HTTP Digest asks for: the code shown, or the password.
     digest: String,
-}
-
-struct Shared {
-    kind: Kind,
-    /// When packets come is read off it.
-    clock: Clock,
-    owner: Arc<dyn Owner>,
-    letting_in: Mutex<LettingIn>,
     /// Whether it shows a new PIN each time it's asked to, none given.
     new_pins: bool,
-    /// Set as it goes away, for its threads to end.
-    stopping: AtomicBool,
-    /// Its connections, and the session, which change together.
-    open: Mutex<Open>,
-    /// What its threads wait on, to be woken when it goes away, or when the
-    /// session they're of is over, by that session's number; and told as
-    /// that changes.
-    waiting: Mutex<Vec<(Option<u64>, Waits)>>,
-    waiting_changed: Condvar,
-}
-
-/// Its connections, and the session set up on one of them.
-#[derive(Default)]
-struct Open {
-    /// The number the last connection was kept as.
-    last: u64,
-    /// Its connections, to close when it goes away, or when the session
-    /// they're of is over, by the number each was kept as: each with that
-    /// session's number.
-    streams: HashMap<u64, (u64, TcpStream)>,
     /// The session set up last: till another is, though its sender goes.
     session: Option<Session>,
 }
 
-impl Open {
-    /// Whether the session is the one numbered `number`.
-    fn is_in(&self, number: u64) -> bool {
-        (self.session.as_ref()).is_some_and(|session| session.number == number)
-    }
-}
-
-/// What a sender set up on its control connection.
-struct Session {
-    /// The number its control connection was kept as.
-    number: u64,
-    /// Where the sender's clock is.
-    clock: Option<SocketAddr>,
-    /// Where the sender takes resend requests, and the socket to ask from.
-    resends: Option<(SocketAddr, Arc<UdpSocket>)>,
-    /// The event connection.
-    events: EventLink,
-    /// What's said on it, once there's to be one.
-    outbox: Option<Arc<Mutex<Outbox>>>,
-}
-
-impl Shared {
-    fn heard(&self, heard: Heard) {
-        self.owner.heard(heard);
-    }
-
-    /// Have a thread wait on `waits` till it goes away, or the session
-    /// numbered `of` is over, woken then; at once if it is.
-    fn wait_on(&self, of: Option<u64>, waits: Waits) {
-        let mut waiting = lock(&self.waiting);
-        waiting.push((of, waits));
-        self.waiting_changed.notify_all();
-        if self.stopping() || of.is_some_and(|of| self.over(of)) {
-            waits.wake();
-        }
-    }
-
-    /// Take `waits` off what its threads wait on: once they're woken, if
-    /// it's going away, so what it is isn't let go of before then.
-    fn done_waiting(&self, waits: Waits) {
-        lock(&self.waiting).retain(|(_, waiting)| *waiting != waits);
-        self.waiting_changed.notify_all();
-    }
-
-    /// Keep a connection of the session numbered `of`, or with none a
-    /// control connection, to close when it goes away, or that session is
-    /// over: the number it's kept as, till it's let go of. None, and it's
-    /// closed now, if that was before, or it can't be kept.
-    fn keep(&self, of: Option<u64>, stream: &TcpStream) -> Option<u64> {
-        if let Ok(kept) = stream.try_clone() {
-            let mut open = lock(&self.open);
-            if !self.stopping() && of.is_none_or(|of| open.is_in(of)) {
-                open.last += 1;
-                let number = open.last;
-                open.streams.insert(number, (of.unwrap_or(number), kept));
-                return Some(number);
-            }
-        }
-        let _ = stream.shutdown(Shutdown::Both);
-        None
-    }
-
-    /// Close the connection kept as `number`, which ended, and let go of
-    /// it.
-    fn let_go(&self, number: u64) {
-        if let Some((_, stream)) = lock(&self.open).streams.remove(&number) {
-            let _ = stream.shutdown(Shutdown::Both);
-        }
-    }
-
-    /// Whether the connection kept as `number` wasn't let go of.
-    fn keeps(&self, number: u64) -> bool {
-        lock(&self.open).streams.contains_key(&number)
-    }
-
-    /// Have the session be the one of the control connection kept as
-    /// `number`, whose sender sets it up, if it isn't yet. The one before is
-    /// over: its connections are closed, and its threads woken to end.
-    /// Whether it is, as a connection let go of sets up nothing more.
-    fn begin(&self, number: u64) -> bool {
-        let before = {
-            let mut open = lock(&self.open);
-            if open.is_in(number) {
-                return true;
-            }
-            if !open.streams.contains_key(&number) {
-                return false;
-            }
-            let before = open.session.replace(Session {
-                number,
-                clock: None,
-                resends: None,
-                events: EventLink::Waiting,
-                outbox: None,
-            });
-            let Some(before) = before else {
-                return true;
-            };
-            open.streams.retain(|_, (of, stream)| {
-                let over = *of == before.number;
-                if over {
-                    let _ = stream.shutdown(Shutdown::Both);
-                }
-                !over
-            });
-            before.number
-        };
-        // Held while its threads wake, as when it goes away.
-        for (of, waits) in lock(&self.waiting).iter() {
-            if *of == Some(before) {
-                waits.wake();
-            }
-        }
-        self.heard(Heard::Replaced);
-        true
-    }
-
-    /// What `change` makes of the session, if it's still the one numbered
-    /// `number`.
-    fn in_session<T>(&self, number: u64, change: impl FnOnce(&mut Session) -> T) -> Option<T> {
-        let mut open = lock(&self.open);
-        let session = open.session.as_mut();
-        session
-            .filter(|session| session.number == number)
-            .map(change)
-    }
-
-    /// Whether the session numbered `number` is over, or it's going away.
-    fn over(&self, number: u64) -> bool {
-        self.stopping() || !lock(&self.open).is_in(number)
-    }
-
-    /// Tell the owner what it `heard` in the session numbered `number`,
-    /// unless another took over: whether it did.
-    fn heard_in(&self, number: u64, heard: Heard) -> bool {
-        let is_in = lock(&self.open).is_in(number);
-        if is_in {
-            self.heard(heard);
-        }
-        is_in
-    }
-
-    fn stopping(&self) -> bool {
-        self.stopping.load(Ordering::Relaxed)
-    }
-}
-
-/// An AirPlay receiver, which accepts senders until it is dropped.
-pub struct Receiver {
-    address: SocketAddr,
-    shared: Arc<Shared>,
-}
-
-impl Receiver {
-    /// Starts to accept connections, and reports everything to `owner`.
+impl<O: Owner> Core<O> {
+    /// Creates the state of a receiver that no sender is connected to.
     ///
-    /// Senders cannot find the receiver until you call
-    /// [`announce`](Self::announce).
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the address cannot be used, or if a thread cannot
-    /// start.
-    pub fn start(config: Config, owner: Arc<dyn Owner>) -> io::Result<Self> {
-        let listener = TcpListener::bind((config.address, 0))?;
-        let address = listener.local_addr()?;
-        let kind = config.kind;
+    /// `secret` is the PIN, the code or the password, depending on the
+    /// [`Access`] in `kind`. If it is empty and the receiver uses a PIN, the
+    /// receiver chooses a new PIN each time.
+    pub fn new(kind: Kind, identity: Identity, secret: &str, owner: O) -> Self {
         let shows_pins = matches!(kind, Kind::Tv(Access::Pin) | Kind::OldTv(Access::Pin));
         // With none given, a new PIN each time one is shown, from the start.
-        let new_pins = shows_pins && config.secret.is_empty();
+        let new_pins = shows_pins && secret.is_empty();
         let secret = match new_pins {
             true => new_pin(),
-            false => config.secret.clone(),
+            false => secret.to_owned(),
         };
-        let pin = if shows_pins { secret.as_str() } else { "" };
-        let digest = match kind {
-            Kind::OldTv(Access::Pin | Access::Password) | Kind::Tv(Access::Password) => {
-                secret.clone()
-            }
-            _ => String::new(),
-        };
-        let identity = &config.identity;
-        let paired = identity
-            .paired
-            .iter()
-            .map(|paired| Controller {
-                id: paired.id.clone(),
-                key: paired.key,
-            })
+        let Identity { id, key, paired } = identity;
+        let paired = paired
+            .into_iter()
+            .map(|Paired { id, key }| Controller { id, key })
             .collect();
-        let mut accessory = Accessory::new(
-            pairing::Identity::from_secret(&identity.id, identity.key),
-            paired,
-        );
-        accessory.keep_pin(pin);
+        let mut accessory = Accessory::new(pairing::Identity::from_secret(id, key), paired);
+        accessory.keep_pin(if shows_pins { &secret } else { "" });
         accessory.take_transient(match kind {
             Kind::Tv(Access::Password) => &secret,
             _ => TRANSIENT_PIN,
         });
-        let shared = Arc::new(Shared {
-            kind,
-            clock: config.clock,
+        let digest = match kind {
+            Kind::OldTv(Access::Pin | Access::Password) | Kind::Tv(Access::Password) => secret,
+            _ => String::new(),
+        };
+        Self {
             owner,
-            letting_in: Mutex::new(LettingIn { accessory, digest }),
+            kind,
+            accessory,
+            digest,
             new_pins,
-            stopping: AtomicBool::new(false),
-            open: Mutex::default(),
-            waiting: Mutex::default(),
-            waiting_changed: Condvar::new(),
-        });
-        let accepting = Arc::clone(&shared);
-        let waits = Waits::Listener(address);
-        shared.wait_on(None, waits);
-        thread::Builder::new()
-            .name("airplay receiver".into())
-            .spawn(move || {
-                for stream in listener.incoming() {
-                    if accepting.stopping() {
-                        break;
-                    }
-                    let Ok(stream) = stream else {
-                        continue;
-                    };
-                    let Some(number) = accepting.keep(None, &stream) else {
-                        continue;
-                    };
-                    accepting.heard(Heard::Connected);
-                    let shared = Arc::clone(&accepting);
-                    thread::spawn(move || {
-                        serve(stream, number, &shared);
-                        shared.let_go(number);
-                        shared.heard(Heard::Closed);
-                    });
-                }
-                accepting.done_waiting(waits);
-            })?;
-        Ok(Self { address, shared })
+            session: None,
+        }
     }
 
-    /// Returns the address of the receiver, with the port that is in use.
-    pub fn address(&self) -> SocketAddr {
-        self.address
-    }
-
-    /// Returns the long-term public key, with which senders recognize the
-    /// receiver.
-    pub fn public_key(&self) -> [u8; 32] {
-        lock(&self.shared.letting_in).accessory.identity().public()
+    /// Returns the identity of the receiver, with the senders that paired with
+    /// the PIN.
+    pub fn identity(&self) -> Identity {
+        let identity = self.accessory.identity();
+        Identity {
+            id: identity.id().to_owned(),
+            key: identity.secret(),
+            paired: self.paired(),
+        }
     }
 
     /// Returns the senders that paired with the PIN.
     pub fn paired(&self) -> Vec<Paired> {
-        lock(&self.shared.letting_in)
-            .accessory
+        self.accessory
             .paired()
             .iter()
             .map(|controller| Paired {
@@ -1041,49 +923,33 @@ impl Receiver {
             .collect()
     }
 
-    /// Removes the pairing of the sender `id`. The sender must pair again.
-    pub fn forget(&self, id: &str) {
-        lock(&self.shared.letting_in).accessory.forget(id);
+    /// Removes the pairing of the sender `id`, and has the owner store the
+    /// identity without it. The sender must pair again.
+    pub fn forget(&mut self, id: &str) {
+        if self.accessory.forget(id) {
+            let identity = self.identity();
+            self.owner.store(&identity);
+        }
     }
 
     /// Changes the PIN or the code that the receiver shows and accepts.
-    pub fn show_code(&self, code: &str) {
-        let mut letting_in = lock(&self.shared.letting_in);
-        code.clone_into(&mut letting_in.digest);
-        letting_in.accessory.keep_pin(code);
+    pub fn show_code(&mut self, code: &str) {
+        code.clone_into(&mut self.digest);
+        self.accessory.keep_pin(code);
     }
 
     /// Changes the password.
-    pub fn change_password(&self, password: &str) {
-        let mut letting_in = lock(&self.shared.letting_in);
-        password.clone_into(&mut letting_in.digest);
-        if self.shared.kind == Kind::Tv(Access::Password) {
-            letting_in.accessory.take_transient(password);
+    pub fn change_password(&mut self, password: &str) {
+        password.clone_into(&mut self.digest);
+        if self.kind == Kind::Tv(Access::Password) {
+            self.accessory.take_transient(password);
         }
     }
 
-    /// Sends `command` on the event connection, as soon as the sender is
-    /// connected to it.
-    pub fn say(&self, command: Dictionary) {
-        let outbox = {
-            let open = lock(&self.shared.open);
-            open.session
-                .as_ref()
-                .and_then(|session| session.outbox.clone())
-        };
-        if let Some(outbox) = outbox {
-            lock(&outbox).say(command);
-        }
-    }
-
-    /// Ends the session. A receiver does this by closing the event connection.
-    pub fn end_session(&self) {
-        if let Some(session) = &mut lock(&self.shared.open).session {
-            let link = std::mem::replace(&mut session.events, EventLink::Ended);
-            if let EventLink::Open(stream) = link {
-                let _ = stream.shutdown(Shutdown::Both);
-            }
-        }
+    /// Returns the event connection of the session, if SETUP gave one.
+    pub fn events(&self) -> Option<Events> {
+        let talking = self.session.as_ref()?.talking.as_ref()?;
+        Some(talking.events.clone())
     }
 
     /// Asks the sender to send `count` packets again, from the sequence number
@@ -1094,42 +960,166 @@ impl Receiver {
     /// Returns an error if there is no stream of sound, or if the request
     /// cannot be sent.
     pub fn ask_again(&self, first: u16, count: u16) -> io::Result<()> {
-        let resends = {
-            let open = lock(&self.shared.open);
-            open.session
-                .as_ref()
-                .and_then(|session| session.resends.clone())
-        };
-        let (to, socket) = resends.ok_or_else(|| io::Error::other("no stream set up"))?;
+        let (to, socket) = self
+            .session
+            .as_ref()
+            .and_then(|session| session.resends.as_ref())
+            .ok_or_else(|| io::Error::other("no stream set up"))?;
         socket.send_to(&receiver::resend_request(first, count), to)?;
         Ok(())
     }
 
-    /// Returns `true` if the clock of the sender answers. It answers as long
-    /// as a session runs.
-    pub fn has_clock(&self) -> bool {
-        let at = {
-            let open = lock(&self.shared.open);
-            open.session.as_ref().and_then(|session| session.clock)
+    /// Have the session be the one of the control connection numbered
+    /// `number`, one of those `open`, whose sender sets it up, if it isn't
+    /// yet. The one before is over. Whether it is, as a connection let go of
+    /// sets up nothing more.
+    fn begin(&mut self, number: u64, open: &Connections) -> bool {
+        if self.is_in(number) {
+            return true;
+        }
+        let mut open = open.open();
+        if !open.contains_key(&number) {
+            return false;
+        }
+        let session = Session {
+            number,
+            resends: None,
+            talking: None,
+            sound: Vec::new(),
         };
-        at.and_then(time_at).is_some()
+        let Some(before) = self.session.replace(session) else {
+            return true;
+        };
+        // Let go of, so what it still asks isn't heard.
+        if let Some(control) = open.remove(&before.number) {
+            control.close();
+        }
+        drop(open);
+        drop(before);
+        self.owner.heard(Heard::Replaced);
+        true
     }
 
-    /// Removes the receiver from the network. It closes all connections and
-    /// accepts no new ones.
-    pub fn stop(&self) {
-        if self.shared.stopping.swap(true, Ordering::Relaxed) {
-            return;
+    /// Whether the session is the one numbered `number`.
+    fn is_in(&self, number: u64) -> bool {
+        (self.session.as_ref()).is_some_and(|session| session.number == number)
+    }
+
+    /// What `change` makes of the session, if it's still the one numbered
+    /// `number`.
+    fn in_session<T>(&mut self, number: u64, change: impl FnOnce(&mut Session) -> T) -> Option<T> {
+        let session = self.session.as_mut();
+        session
+            .filter(|session| session.number == number)
+            .map(change)
+    }
+
+    /// Tell the owner what it `heard` in the session numbered `number`,
+    /// unless that's over: whether it did.
+    fn heard_in(&mut self, number: u64, heard: Heard) -> bool {
+        let is_in = self.is_in(number);
+        if is_in {
+            self.owner.heard(heard);
         }
-        for (_, (_, stream)) in lock(&self.shared.open).streams.drain() {
-            let _ = stream.shutdown(Shutdown::Both);
+        is_in
+    }
+
+    /// Tell the owner what it `heard` on the event connection `events`,
+    /// unless its session is over, or set up another: whether it did.
+    fn heard_on(&mut self, events: &Events, heard: Heard) -> bool {
+        let is_on = (self.events()).is_some_and(|now| Arc::ptr_eq(&now.saying, &events.saying));
+        if is_on {
+            self.owner.heard(heard);
         }
-        // Held while its threads wake, which let go of what they wait on
-        // only then.
-        let waiting = lock(&self.shared.waiting);
-        for (_, waits) in waiting.iter() {
-            waits.wake();
+        is_on
+    }
+}
+
+/// What the threads of a receiver know of it, which doesn't change.
+struct Site {
+    kind: Kind,
+    id: String,
+    public_key: [u8; 32],
+    /// When packets come is read off it.
+    clock: Clock,
+    /// Its control connections: one let go of, as another sender took over
+    /// from it, isn't there, though it's still being closed.
+    connections: Arc<Connections>,
+}
+
+/// What each thread of a receiver has: what it is, and its core.
+struct Serving<K> {
+    site: Arc<Site>,
+    keeper: Arc<K>,
+}
+
+impl<K> Clone for Serving<K> {
+    fn clone(&self) -> Self {
+        Self {
+            site: Arc::clone(&self.site),
+            keeper: Arc::clone(&self.keeper),
         }
+    }
+}
+
+/// An AirPlay receiver, which accepts senders until it is dropped.
+///
+/// When you drop it, it leaves the network and ends the session. All its
+/// connections are closed after the drop. The [`Core`] stays with you.
+pub struct Receiver<K: Keeper> {
+    serving: Serving<K>,
+    address: SocketAddr,
+    /// Till it's dropped.
+    listening: Option<Listening>,
+}
+
+impl<K: Keeper> Receiver<K> {
+    /// Starts to accept connections, and reports everything to the owner in
+    /// the core that `keeper` holds.
+    ///
+    /// Senders cannot find the receiver until you call
+    /// [`announce`](Self::announce).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the address cannot be used, or if a thread cannot
+    /// start.
+    pub fn start(config: Config, keeper: Arc<K>) -> io::Result<Self> {
+        let Config { address, clock } = config;
+        let connections = Connections::new(LIMITS);
+        let site = keeper.with(|core| {
+            let identity = core.accessory.identity();
+            Site {
+                kind: core.kind,
+                id: identity.id().to_owned(),
+                public_key: identity.public(),
+                clock,
+                connections: Arc::clone(&connections),
+            }
+        });
+        let serving = Serving {
+            site: Arc::new(site),
+            keeper,
+        };
+        let taking = serving.clone();
+        let serve = move |taken: Taken| taking.take(taken);
+        let listening = serving.listen(address, "airplay receiver", connections, serve)?;
+        Ok(Self {
+            serving,
+            address: listening.address(),
+            listening: Some(listening),
+        })
+    }
+
+    /// Returns the address of the receiver, with the port that is in use.
+    pub fn address(&self) -> SocketAddr {
+        self.address
+    }
+
+    /// Returns the long-term public key, with which senders recognize the
+    /// receiver.
+    pub fn public_key(&self) -> [u8; 32] {
+        self.serving.site.public_key
     }
 
     /// Announces the receiver with mDNS until the returned value is dropped.
@@ -1160,11 +1150,7 @@ impl Receiver {
 
     /// The name its addresses go by: its own, as its id makes it.
     fn host(&self) -> String {
-        let id = lock(&self.shared.letting_in)
-            .accessory
-            .identity()
-            .id()
-            .replace(':', "");
+        let id = self.serving.site.id.replace(':', "");
         format!("airplay-{}.local.", id.to_lowercase())
     }
 
@@ -1173,14 +1159,14 @@ impl Receiver {
     /// An AirPlay 1 speaker has only `_raop._tcp`. All other receivers also
     /// have `_airplay._tcp`.
     pub fn services(&self, name: &str, model: &str, features: &str) -> Vec<Service> {
-        let (id, public_key) = {
-            let letting_in = lock(&self.shared.letting_in);
-            let identity = letting_in.accessory.identity();
-            (identity.id().to_owned(), identity.public())
-        };
-        let kind = self.shared.kind;
+        let Site {
+            kind,
+            id,
+            public_key,
+            ..
+        } = &*self.serving.site;
         let flags = format!("{:#x}", kind.flags());
-        let public_key = hex(&public_key);
+        let public_key = hex(public_key);
         // What sound it takes, and how encrypted: an AirPort Express's key
         // comes wrapped with RSA.
         let (codecs, encryptions) = match kind {
@@ -1247,9 +1233,14 @@ impl Receiver {
     }
 }
 
-impl Drop for Receiver {
+impl<K: Keeper> Drop for Receiver<K> {
     fn drop(&mut self) {
-        self.stop();
+        // It takes none more, and closes those it has.
+        self.listening = None;
+        // Let go of, they set up nothing more, nor is what they ask heard.
+        self.serving.site.connections.open().clear();
+        let session = self.serving.keeper.with(|core| core.session.take());
+        drop(session);
     }
 }
 
@@ -1300,207 +1291,283 @@ fn int(n: u64) -> Value {
     Value::Integer(n.into())
 }
 
-/// A control connection: the number it's kept as, which is that of the
-/// session set up on it; this end's address, which what it sets up listens
-/// at; and the sender's, where its clock and resend requests are.
-#[derive(Clone, Copy)]
-struct Control {
-    number: u64,
-    here: IpAddr,
-    sender: IpAddr,
-}
-
 /// How sound comes, and how it's coded.
 type Coded = (Encryption, Format);
 
-/// One connection, kept as `number`: requests in, answers out, encrypted
-/// once paired; till another sender takes over from the session set up on
-/// it.
-fn serve(stream: TcpStream, number: u64, shared: &Arc<Shared>) {
-    let (Ok(here), Ok(sender)) = (stream.local_addr(), stream.peer_addr()) else {
-        return;
-    };
-    let on = Control {
-        number,
-        here: here.ip(),
-        sender: sender.ip(),
-    };
-    let mut link = Link::with_clock(stream, shared.clock.clone());
-    let mut reader = Reader::default();
-    // The session's secret, for the event connection's keys.
-    let mut secret: Option<Vec<u8>> = None;
-    // What a TV that asks by HTTP Digest asks with, and whether it was
-    // given what it asks for.
-    let nonce = pairing::hex::uuid();
-    // Pair-verify under way on this connection.
-    let mut verifying = Verifying::default();
-    // What AirPlay 1's ANNOUNCE said of the sound that SETUP sets up.
-    let mut announced = (Encryption::None, Format::PCM);
-    let mut let_in = false;
-    while let Ok(Some(request)) = reader.read(&mut link) {
-        // Closed, it may have been asked more before.
-        if !shared.keeps(number) {
-            break;
-        }
-        let (method, uri, version) = request.words();
-        let received = Received {
-            method: method.to_owned(),
-            uri: uri.to_owned(),
-            headers: request.headers.clone(),
-            body: request.body.clone(),
-            sealed: matches!(link, Link::Sealed(_)),
-        };
-        shared.heard(Heard::Request(received.clone()));
-        let reply = if asks_by_digest(shared, &received, &nonce, &mut let_in) {
-            Reply::status(401).header(
-                "WWW-Authenticate",
-                format!("Digest realm=\"airplay\", nonce=\"{nonce}\""),
-            )
-        } else {
-            let secret = secret.as_deref();
-            answer(
-                shared,
-                &received,
-                secret,
-                on,
-                &mut verifying,
-                &mut announced,
-            )
-        };
-        let cut = shared.owner.deliver(&received) == Delivery::Cut;
-        let mut headers = vec![("Content-Length".to_owned(), reply.body.len().to_string())];
-        if let Some(cseq) = request.header("CSeq") {
-            headers.push(("CSeq".into(), cseq.into()));
-        }
-        headers.extend(reply.headers);
-        let text = if reply.status < 300 { "OK" } else { "Refused" };
-        let message = Message {
-            start: format!("{version} {} {text}", reply.status),
-            headers,
-            body: reply.body,
-        };
-        let mut sent = message.encode();
-        if cut {
-            sent.pop();
-        }
-        if link.write_all(&sent).is_err() {
-            break;
-        }
-        if let Some(paired) = reply.secret {
-            let Link::Plain(stream) = link else { break };
-            link = Link::Sealed(Sealed::new(stream, channel::control(&paired).swapped()));
-            secret = Some(paired);
-        }
+/// A control connection, and what its sender said on it.
+struct Control {
+    /// Its number, which is that of the session set up on it.
+    number: u64,
+    /// This end's address, which what it sets up listens at.
+    here: IpAddr,
+    /// The sender's, where its clock and resend requests are.
+    sender: IpAddr,
+    /// What a TV that asks by HTTP Digest asks with, and whether it was
+    /// given what it asks for.
+    nonce: String,
+    let_in: bool,
+    /// Pair-verify under way on it.
+    verifying: Verifying,
+    /// What AirPlay 1's ANNOUNCE said of the sound that SETUP sets up.
+    announced: Coded,
+    /// The session's secret once paired, for the event connection's keys.
+    secret: Option<Vec<u8>>,
+}
+
+/// What's left to do for a request, once the core is let go of.
+enum Next {
+    /// Send its answer.
+    Reply(Reply),
+    /// Say this on the event connection, and answer it's done.
+    Say(Events, Dictionary),
+    /// Set up sound, as AirPlay 1's SETUP says.
+    SetUpV1,
+    /// Set up what AirPlay 2's SETUP says.
+    SetUp,
+}
+
+impl From<Reply> for Next {
+    fn from(reply: Reply) -> Self {
+        Self::Reply(reply)
     }
 }
 
-/// Whether `request` is to be answered 401, asking by HTTP Digest for the
-/// code it shows or its password: by a TV that asks for it, on a connection
-/// not let in yet, for all but pairing. Given it, with `nonce`, the
-/// connection is let in.
-fn asks_by_digest(shared: &Shared, request: &Received, nonce: &str, let_in: &mut bool) -> bool {
-    if *let_in || !shared.kind.asks_by_digest() || request.path().starts_with("/pair-") {
-        return false;
+impl<K: Keeper> Serving<K> {
+    /// Listen at `here`, each connection served with `serve`, and kept in
+    /// `connections`.
+    fn listen(
+        &self,
+        here: IpAddr,
+        name: &str,
+        connections: Arc<Connections>,
+        serve: impl Fn(Taken) + Send + Sync + 'static,
+    ) -> io::Result<Listening> {
+        let timed = (connections, self.site.clock.clone());
+        Listening::start((here, 0).into(), name, timed, |_| true, serve)
     }
-    let code = lock(&shared.letting_in).digest.clone();
-    let given = request
-        .header("Authorization")
-        .and_then(|header| header.strip_prefix("Digest "))
-        .and_then(digest::fields)
-        .unwrap_or_default();
-    let field = |name: &str| {
-        given
-            .iter()
-            .find(|(found, _)| found == name)
-            .map(|(_, value)| value.as_str())
-    };
-    let expected = digest::response(&request.method, &request.uri, "airplay", nonce, &code);
-    *let_in = field("username") == Some(digest::USER)
-        && field("nonce") == Some(nonce)
-        && field("uri") == Some(request.uri.as_str())
-        && field("response") == Some(expected.as_str());
-    !*let_in
+
+    /// Tell the owner what it `heard` in the session numbered `number`,
+    /// unless that's over: whether it did.
+    fn heard_in(&self, number: u64, heard: Heard) -> bool {
+        self.keeper.with(|core| core.heard_in(number, heard))
+    }
+
+    /// Serve the control connection `taken`, then close it.
+    fn take(&self, taken: Taken) {
+        self.keeper.with(|core| core.owner.heard(Heard::Connected));
+        if let Err(err) = self.serve(&taken) {
+            log::debug!("airplay receiver: from {}: {err}", taken.from);
+        }
+        drop(taken);
+        self.keeper.with(|core| core.owner.heard(Heard::Closed));
+    }
+
+    /// Requests in, answers out, encrypted once paired; till another sender
+    /// takes over from the session set up on the connection.
+    fn serve(&self, taken: &Taken) -> io::Result<()> {
+        let stream = taken.stream.try_clone()?;
+        let mut on = Control {
+            number: taken.number(),
+            here: stream.local_addr()?.ip(),
+            sender: stream.peer_addr()?.ip(),
+            nonce: pairing::hex::uuid(),
+            let_in: false,
+            verifying: Verifying::default(),
+            announced: (Encryption::None, Format::PCM),
+            secret: None,
+        };
+        let mut link = Link::with_clock(stream, self.site.clock.clone());
+        let mut reader = Reader::default();
+        while let Some(request) = reader.read(&mut link)? {
+            let (method, uri, version) = request.words();
+            let received = Received {
+                method: method.to_owned(),
+                uri: uri.to_owned(),
+                headers: request.headers.clone(),
+                body: request.body.clone(),
+                sealed: matches!(link, Link::Sealed(_)),
+            };
+            let Some(reply) = self.reply(&received, &mut on) else {
+                break;
+            };
+            let cut = self.keeper.deliver(&received) == Delivery::Cut;
+            let mut headers = vec![("Content-Length".to_owned(), reply.body.len().to_string())];
+            if let Some(cseq) = request.header("CSeq") {
+                headers.push(("CSeq".into(), cseq.into()));
+            }
+            headers.extend(reply.headers);
+            let text = if reply.status < 300 { "OK" } else { "Refused" };
+            let message = Message {
+                start: format!("{version} {} {text}", reply.status),
+                headers,
+                body: reply.body,
+            };
+            let mut sent = message.encode();
+            if cut {
+                sent.pop();
+            }
+            link.write_all(&sent)?;
+            if let Some(paired) = reply.secret {
+                let Link::Plain(stream) = link else { break };
+                link = Link::Sealed(Sealed::new(stream, channel::control(&paired).swapped()));
+                on.secret = Some(paired);
+            }
+        }
+        Ok(())
+    }
+
+    /// The answer to `request`, done; none if the connection was let go of,
+    /// which may have been asked more before.
+    fn reply(&self, request: &Received, on: &mut Control) -> Option<Reply> {
+        let next = self.keeper.with(|core| {
+            let kept = self.site.connections.open().contains_key(&on.number);
+            kept.then(|| core.answer(request, on))
+        })?;
+        Some(match next {
+            Next::Reply(reply) => reply,
+            Next::Say(events, command) => {
+                events.say(command);
+                Reply::ok()
+            }
+            Next::SetUpV1 => self.setup_v1(request, on),
+            Next::SetUp => self.setup(request, on),
+        })
+    }
 }
 
-fn answer(
-    shared: &Arc<Shared>,
-    request: &Received,
-    secret: Option<&[u8]>,
-    on: Control,
-    verifying: &mut Verifying,
-    announced: &mut Coded,
-) -> Reply {
-    let kind = shared.kind;
-    let before_pairing = matches!(
-        (request.method.as_str(), request.path()),
-        ("POST", "/pair-pin-start" | "/pair-setup" | "/pair-verify") | ("GET", "/info")
-    );
-    // An AirPlay 2 receiver takes nothing else until paired.
-    if !before_pairing && !request.sealed && kind.airplay2() {
-        return Reply::status(403);
+impl<O: Owner> Core<O> {
+    /// Whether `request` is to be answered 401, asking by HTTP Digest for the
+    /// code it shows or its password: by a TV that asks for it, on a
+    /// connection not let in yet, for all but pairing. Given it, with the
+    /// connection's nonce, the connection is let in.
+    fn asks_by_digest(&self, request: &Received, on: &mut Control) -> bool {
+        if on.let_in || !self.kind.asks_by_digest() || request.path().starts_with("/pair-") {
+            return false;
+        }
+        let given = request
+            .header("Authorization")
+            .and_then(|header| header.strip_prefix("Digest "))
+            .and_then(digest::fields)
+            .unwrap_or_default();
+        let field = |name: &str| {
+            given
+                .iter()
+                .find(|(found, _)| found == name)
+                .map(|(_, value)| value.as_str())
+        };
+        let nonce = on.nonce.as_str();
+        let (method, uri) = (&request.method, &request.uri);
+        let expected = digest::response(method, uri, "airplay", nonce, &self.digest);
+        on.let_in = field("username") == Some(digest::USER)
+            && field("nonce") == Some(nonce)
+            && field("uri") == Some(request.uri.as_str())
+            && field("response") == Some(expected.as_str());
+        !on.let_in
     }
-    if let Some(status) = shared.owner.refuses(request) {
-        return Reply::status(status);
+
+    /// Tell the owner of `request`, and do it: what's left to do for it.
+    fn answer(&mut self, request: &Received, on: &mut Control) -> Next {
+        self.owner.heard(Heard::Request(request.clone()));
+        if self.asks_by_digest(request, on) {
+            let asked = format!("Digest realm=\"airplay\", nonce=\"{}\"", on.nonce);
+            return Reply::status(401).header("WWW-Authenticate", asked).into();
+        }
+        let kind = self.kind;
+        let before_pairing = matches!(
+            (request.method.as_str(), request.path()),
+            ("POST", "/pair-pin-start" | "/pair-setup" | "/pair-verify") | ("GET", "/info")
+        );
+        // An AirPlay 2 receiver takes nothing else until paired.
+        if !before_pairing && !request.sealed && kind.airplay2() {
+            return Reply::status(403).into();
+        }
+        if let Some(status) = self.owner.refuses(request) {
+            return Reply::status(status).into();
+        }
+        match (request.method.as_str(), request.path()) {
+            ("POST", "/pair-pin-start") => self.show_pin(),
+            ("POST", "/pair-setup") => {
+                let transient = request.header("X-Apple-HKP") == Some("4");
+                if transient && kind == Kind::Tv(Access::Pin) {
+                    // A TV that wants its PIN doesn't pair for a session only.
+                    return Reply::status(470).into();
+                }
+                self.pair_setup(request)
+            }
+            ("POST", "/pair-verify") => {
+                pairing(self.accessory.verify(&mut on.verifying, &request.body))
+            }
+            ("GET", "/info") => match self.owner.info() {
+                Some(info) => Reply::ok().plist(info),
+                None => Reply::status(404),
+            },
+            ("ANNOUNCE", _) => announce(kind, request, &mut on.announced),
+            ("SETUP", _) if request.header("Transport").is_some() => return Next::SetUpV1,
+            ("SETUP", _) => return Next::SetUp,
+            ("SET_PARAMETER", _) => {
+                let text = String::from_utf8_lossy(&request.body);
+                if let Some(db) = text
+                    .strip_prefix("volume:")
+                    .and_then(|db| db.trim().parse().ok())
+                {
+                    self.owner.heard(Heard::Volume(db));
+                } else if let Some(shown) = shown_by_parameter(request) {
+                    self.owner.heard(Heard::Shown(shown));
+                }
+                Reply::ok()
+            }
+            ("POST", "/command") if let Some(message) = media_remote_in(&request.body) => {
+                self.owner.heard(Heard::Shown(Shown::MediaRemote(message)));
+                Reply::ok()
+            }
+            ("GET_PARAMETER", _) => {
+                let db = self.owner.volume_db();
+                Reply::ok().body(
+                    "text/parameters",
+                    format!("volume: {db:.6}\r\n").into_bytes(),
+                )
+            }
+            ("POST", "/play" | "/rate" | "/scrub" | "/stop") | ("GET", "/playback-info") => {
+                self.told(request)
+            }
+            ("POST", "/command") => return self.command(request, on.number),
+            ("RECORD" | "FLUSH" | "TEARDOWN" | "OPTIONS", _)
+            | ("SETRATEANCHORTIME" | "FLUSHBUFFERED" | "SETPEERS" | "SETPEERSX", _)
+            | ("PUT", "/setProperty")
+            | ("POST", "/feedback") => Reply::ok(),
+            _ => Reply::status(404),
+        }
+        .into()
     }
-    match (request.method.as_str(), request.path()) {
-        ("POST", "/pair-pin-start") => {
-            show_pin(shared);
-            Reply::ok()
-        }
-        ("POST", "/pair-setup") => {
-            let transient = request.header("X-Apple-HKP") == Some("4");
-            if transient && kind == Kind::Tv(Access::Pin) {
-                // A TV that wants its PIN doesn't pair for a session only.
-                return Reply::status(470);
+
+    /// Show a PIN, as a sender pairing asks: a new one, for a TV that shows
+    /// one each time, which an AirPlay 1 TV asks for by HTTP Digest too.
+    fn show_pin(&mut self) -> Reply {
+        if self.new_pins {
+            let pin = new_pin();
+            self.accessory.keep_pin(&pin);
+            if self.kind.asks_by_digest() {
+                self.digest = pin;
             }
-            pair_setup(shared, request)
         }
-        ("POST", "/pair-verify") => pairing(
-            lock(&shared.letting_in)
-                .accessory
-                .verify(verifying, &request.body),
-        ),
-        ("GET", "/info") => match shared.owner.info() {
-            Some(info) => Reply::ok().plist(info),
-            None => Reply::status(404),
-        },
-        ("ANNOUNCE", _) => announce(shared, request, announced),
-        ("SETUP", _) if request.header("Transport").is_some() => {
-            setup_v1(shared, request, *announced, on)
+        let pin = self.accessory.pin().unwrap_or_default().to_owned();
+        self.owner.heard(Heard::ShowPin(pin));
+        Reply::ok()
+    }
+
+    /// A pair-setup message answered, and a sender that paired with it told
+    /// of, and stored.
+    fn pair_setup(&mut self, request: &Received) -> Reply {
+        let result = self.accessory.setup(&request.body);
+        if let Ok((_, Outcome::Paired(Controller { id, key }))) = &result {
+            self.owner.heard(Heard::Paired(Paired {
+                id: id.clone(),
+                key: *key,
+            }));
+            let identity = self.identity();
+            self.owner.store(&identity);
         }
-        ("SETUP", _) => setup(shared, request, secret, on),
-        ("SET_PARAMETER", _) => {
-            let text = String::from_utf8_lossy(&request.body);
-            if let Some(db) = text
-                .strip_prefix("volume:")
-                .and_then(|db| db.trim().parse().ok())
-            {
-                shared.heard(Heard::Volume(db));
-            } else if let Some(shown) = shown_by_parameter(request) {
-                shared.heard(Heard::Shown(shown));
-            }
-            Reply::ok()
-        }
-        ("POST", "/command") if let Some(message) = media_remote_in(&request.body) => {
-            shared.heard(Heard::Shown(Shown::MediaRemote(message)));
-            Reply::ok()
-        }
-        ("GET_PARAMETER", _) => {
-            let db = shared.owner.volume_db();
-            Reply::ok().body(
-                "text/parameters",
-                format!("volume: {db:.6}\r\n").into_bytes(),
-            )
-        }
-        ("POST", "/play" | "/rate" | "/scrub" | "/stop") | ("GET", "/playback-info") => {
-            told(shared, request)
-        }
-        ("POST", "/command") => command(shared, request, on),
-        ("RECORD" | "FLUSH" | "TEARDOWN" | "OPTIONS", _)
-        | ("SETRATEANCHORTIME" | "FLUSHBUFFERED" | "SETPEERS" | "SETPEERSX", _)
-        | ("PUT", "/setProperty")
-        | ("POST", "/feedback") => Reply::ok(),
-        _ => Reply::status(404),
+        pairing(result)
     }
 }
 
@@ -1523,41 +1590,12 @@ fn new_pin() -> String {
     format!("{:04}", rand::random_range(0..10_000))
 }
 
-/// Show a PIN, as a sender pairing asks: a new one, for a TV that shows
-/// one each time, which an AirPlay 1 TV asks for by HTTP Digest too.
-fn show_pin(shared: &Shared) {
-    let mut letting_in = lock(&shared.letting_in);
-    if shared.new_pins {
-        let pin = new_pin();
-        letting_in.accessory.keep_pin(&pin);
-        if shared.kind.asks_by_digest() {
-            letting_in.digest = pin;
-        }
-    }
-    let pin = letting_in.accessory.pin().unwrap_or_default().to_owned();
-    drop(letting_in);
-    shared.heard(Heard::ShowPin(pin));
-}
-
-/// A pair-setup message answered, and a sender that paired with it told
-/// of, to keep.
-fn pair_setup(shared: &Shared, request: &Received) -> Reply {
-    let result = lock(&shared.letting_in).accessory.setup(&request.body);
-    if let Ok((_, Outcome::Paired(Controller { id, key }))) = &result {
-        shared.heard(Heard::Paired(Paired {
-            id: id.clone(),
-            key: *key,
-        }));
-    }
-    pairing(result)
-}
-
 /// AirPlay 1's ANNOUNCE: the stream, coded as its `rtpmap` and `fmtp`
 /// say, and the key its sound is encrypted with if it is, wrapped with the
-/// fakes' key. A codec it doesn't know is refused, and so, by one that
+/// fakes' key. A codec it doesn't know is refused, and so, by a `kind` that
 /// takes sound only encrypted, a stream without the key. What it says is
 /// `announced`, for the SETUP after it on the same connection.
-fn announce(shared: &Shared, request: &Received, announced: &mut Coded) -> Reply {
+fn announce(kind: Kind, request: &Received, announced: &mut Coded) -> Reply {
     let sdp = String::from_utf8_lossy(&request.body);
     let attribute = |name: &str| {
         sdp.lines().find_map(|line| {
@@ -1578,7 +1616,7 @@ fn announce(shared: &Shared, request: &Received, announced: &mut Coded) -> Reply
         .and_then(block);
     let encryption = match (key, iv) {
         (Some(key), Some(iv)) => Encryption::Aes { key, iv },
-        _ if shared.kind == Kind::EncryptedSpeaker => return Reply::status(400),
+        _ if kind == Kind::EncryptedSpeaker => return Reply::status(400),
         _ => Encryption::None,
     };
     *announced = (encryption, format);
@@ -1589,133 +1627,148 @@ fn announce(shared: &Shared, request: &Received, announced: &mut Coded) -> Reply
 /// which hears it only if it wasn't closed yet: the session isn't there.
 const NO_SESSION: u16 = 454;
 
-/// AirPlay 1's SETUP of the sound `announced`: the sender's ports in the
-/// Transport header, ours in the answer's.
-fn setup_v1(shared: &Arc<Shared>, request: &Received, announced: Coded, on: Control) -> Reply {
-    let transport = request.header("Transport").unwrap_or_default();
-    let resends = transport
-        .split(';')
-        .filter_map(|part| part.split_once('='))
-        .find(|(name, _)| *name == "control_port")
-        .and_then(|(_, port)| port.parse::<u16>().ok());
-    if !shared.begin(on.number) {
-        return Reply::status(NO_SESSION);
-    }
-    let Ok((data, control)) = take_sound(shared, announced, resends, on) else {
-        return Reply::status(500);
-    };
-    let latency = shared.owner.audio_latency();
-    Reply::ok()
-        .header(
-            "Transport",
-            format!(
-                "RTP/AVP/UDP;unicast;mode=record;server_port={data};control_port={control};timing_port=0"
-            ),
-        )
-        .header("Session", "1")
-        .header("Audio-Latency", latency)
-}
-
 /// Buffered sound's stream type, and the bytes of it said to be held, as a
 /// HomePod says.
 const BUFFERED: u64 = 103;
 const BUFFER_SIZE: u64 = 8 * 1024 * 1024;
 
-/// AirPlay 2's SETUP: first the session's, which has it ask the sender's
-/// clock and gives an event connection; then the stream's: the queue's, or
-/// the ports sound goes to.
-fn setup(shared: &Arc<Shared>, request: &Received, secret: Option<&[u8]>, on: Control) -> Reply {
-    let body = request.dictionary();
-    let port = |dictionary: &Dictionary, key: &str| {
-        dictionary
-            .get(key)
-            .and_then(Value::as_unsigned_integer)
-            .and_then(|port| u16::try_from(port).ok())
-    };
-    let stream = body
-        .get("streams")
-        .and_then(Value::as_array)
-        .and_then(|streams| streams.first())
-        .and_then(Value::as_dictionary);
-    if stream.is_some_and(|stream| unsigned(stream.get("type")) == Some(130)) {
-        return setup_queue(shared);
+impl<K: Keeper> Serving<K> {
+    /// Have the session be the one of the control connection `on`, and look
+    /// up what `ask` asks of the owner. None if the connection was let go
+    /// of.
+    fn begin<T>(&self, on: &Control, ask: impl FnOnce(&K::Owner) -> T) -> Option<T> {
+        self.keeper.with(|core| {
+            let is_in = core.begin(on.number, &self.site.connections);
+            is_in.then(|| ask(&core.owner))
+        })
     }
-    if let Some(stream) = stream {
-        let key = stream
-            .get("shk")
-            .and_then(Value::as_data)
-            .and_then(|key| <[u8; 32]>::try_from(key).ok());
-        let encryption = key.map_or(Encryption::None, Encryption::Sealed);
-        // Its `audioFormat`, of the codec of its `ct`; or, without it, its
-        // `ct` at 44.1 kHz: PCM without either.
-        let ct = unsigned(stream.get("ct"));
-        let format = match unsigned(stream.get("audioFormat")) {
-            Some(bit) => Format::from_audio_format(bit)
-                .filter(|format| ct.is_none_or(|ct| format.compression_type() == ct)),
-            None => ct.map_or(Some(Format::PCM), Format::from_compression_type),
-        };
-        let Some(format) = format else {
-            return Reply::status(415);
-        };
-        if !shared.begin(on.number) {
+
+    /// AirPlay 1's SETUP of the sound that ANNOUNCE said: the sender's ports
+    /// in the Transport header, ours in the answer's.
+    fn setup_v1(&self, request: &Received, on: &Control) -> Reply {
+        let transport = request.header("Transport").unwrap_or_default();
+        let resends = transport
+            .split(';')
+            .filter_map(|part| part.split_once('='))
+            .find(|(name, _)| *name == "control_port")
+            .and_then(|(_, port)| port.parse::<u16>().ok());
+        let Some(latency) = self.begin(on, Owner::audio_latency) else {
             return Reply::status(NO_SESSION);
+        };
+        let Ok((data, control)) = self.take_sound(on.announced, resends, on) else {
+            return Reply::status(500);
+        };
+        Reply::ok()
+            .header(
+                "Transport",
+                format!(
+                    "RTP/AVP/UDP;unicast;mode=record;server_port={data};control_port={control};timing_port=0"
+                ),
+            )
+            .header("Session", "1")
+            .header("Audio-Latency", latency)
+    }
+
+    /// AirPlay 2's SETUP: first the session's, which has it ask the sender's
+    /// clock and gives an event connection; then the stream's: the queue's,
+    /// or the ports sound goes to.
+    fn setup(&self, request: &Received, on: &Control) -> Reply {
+        let body = request.dictionary();
+        let port = |dictionary: &Dictionary, key: &str| {
+            dictionary
+                .get(key)
+                .and_then(Value::as_unsigned_integer)
+                .and_then(|port| u16::try_from(port).ok())
+        };
+        let stream = body
+            .get("streams")
+            .and_then(Value::as_array)
+            .and_then(|streams| streams.first())
+            .and_then(Value::as_dictionary);
+        if stream.is_some_and(|stream| unsigned(stream.get("type")) == Some(130)) {
+            return self.setup_queue();
         }
-        if unsigned(stream.get("type")) == Some(BUFFERED) {
-            let Ok(data) = take_buffered(shared, encryption, on) else {
+        if let Some(stream) = stream {
+            let key = stream
+                .get("shk")
+                .and_then(Value::as_data)
+                .and_then(|key| <[u8; 32]>::try_from(key).ok());
+            let encryption = key.map_or(Encryption::None, Encryption::Sealed);
+            // Its `audioFormat`, of the codec of its `ct`; or, without it, its
+            // `ct` at 44.1 kHz: PCM without either.
+            let ct = unsigned(stream.get("ct"));
+            let format = match unsigned(stream.get("audioFormat")) {
+                Some(bit) => Format::from_audio_format(bit)
+                    .filter(|format| ct.is_none_or(|ct| format.compression_type() == ct)),
+                None => ct.map_or(Some(Format::PCM), Format::from_compression_type),
+            };
+            let Some(format) = format else {
+                return Reply::status(415);
+            };
+            if self.begin(on, |_| ()).is_none() {
+                return Reply::status(NO_SESSION);
+            }
+            if unsigned(stream.get("type")) == Some(BUFFERED) {
+                let Ok(data) = self.take_buffered(encryption, on) else {
+                    return Reply::status(500);
+                };
+                let mut answer = Dictionary::new();
+                answer.insert("type".into(), int(BUFFERED));
+                answer.insert("dataPort".into(), int(data.into()));
+                answer.insert("audioBufferSize".into(), int(BUFFER_SIZE));
+                return streams(answer);
+            }
+            let resends = port(stream, "controlPort");
+            let Ok((data, control)) = self.take_sound((encryption, format), resends, on) else {
                 return Reply::status(500);
             };
             let mut answer = Dictionary::new();
-            answer.insert("type".into(), int(BUFFERED));
+            answer.insert("type".into(), int(0x60));
             answer.insert("dataPort".into(), int(data.into()));
-            answer.insert("audioBufferSize".into(), int(BUFFER_SIZE));
+            answer.insert("controlPort".into(), int(control.into()));
             return streams(answer);
         }
-        let resends = port(stream, "controlPort");
-        let Ok((data, control)) = take_sound(shared, (encryption, format), resends, on) else {
-            return Reply::status(500);
+        let Some(gives_events) = self.begin(on, Owner::gives_events) else {
+            return Reply::status(NO_SESSION);
         };
+        if let Some(port) = port(&body, "timingPort") {
+            let at = SocketAddr::new(on.sender, port);
+            let answer = ask_clock(at);
+            self.heard_in(on.number, Heard::Clock { at, answer });
+        }
         let mut answer = Dictionary::new();
-        answer.insert("type".into(), int(0x60));
-        answer.insert("dataPort".into(), int(data.into()));
-        answer.insert("controlPort".into(), int(control.into()));
-        return streams(answer);
+        // Encrypted once paired; the AirPlay 1 TV's plain, as it doesn't pair.
+        let keys = match (&on.secret, self.site.kind) {
+            (Some(secret), _) => Some(Some(channel::events(secret).swapped())),
+            (None, kind) if kind.old_tv() => Some(None),
+            (None, _) => None,
+        };
+        if let Some(keys) = keys
+            && gives_events
+            && let Ok(port) = self.talk_back(keys, on)
+        {
+            answer.insert("eventPort".into(), int(port.into()));
+        }
+        answer.insert("timingPort".into(), int(0));
+        Reply::ok().plist(answer)
     }
-    if !shared.begin(on.number) {
-        return Reply::status(NO_SESSION);
-    }
-    if let Some(port) = port(&body, "timingPort") {
-        ask_the_time(shared, on.number, SocketAddr::new(on.sender, port));
-    }
-    let mut answer = Dictionary::new();
-    // Encrypted once paired; the AirPlay 1 TV's plain, as it doesn't pair.
-    let keys = match (secret, shared.kind) {
-        (Some(secret), _) => Some(Some(channel::events(secret).swapped())),
-        (None, kind) if kind.old_tv() => Some(None),
-        (None, _) => None,
-    };
-    if let Some(keys) = keys
-        && shared.owner.gives_events()
-        && let Ok(port) = talk_back(shared, keys, on)
-    {
-        answer.insert("eventPort".into(), int(port.into()));
-    }
-    answer.insert("timingPort".into(), int(0));
-    Reply::ok().plist(answer)
-}
 
-/// SETUP of the remote-control stream: taken by a TV that takes it, with
-/// an id; by an AirPlay 1 TV, with none; refused by others.
-fn setup_queue(shared: &Shared) -> Reply {
-    if shared.kind.old_tv() {
-        return Reply::ok().plist(Dictionary::new());
+    /// SETUP of the remote-control stream: taken by a TV that takes it, with
+    /// an id; by an AirPlay 1 TV, with none; refused by others.
+    fn setup_queue(&self) -> Reply {
+        let kind = self.site.kind;
+        if kind.old_tv() {
+            return Reply::ok().plist(Dictionary::new());
+        }
+        let takes = || self.keeper.with(|core| core.owner.takes_queue());
+        if !matches!(kind, Kind::Tv(_)) || !takes() {
+            return Reply::status(400);
+        }
+        let mut answer = Dictionary::new();
+        answer.insert("type".into(), int(130));
+        answer.insert("streamID".into(), int(1));
+        streams(answer)
     }
-    if !matches!(shared.kind, Kind::Tv(_)) || !shared.owner.takes_queue() {
-        return Reply::status(400);
-    }
-    let mut answer = Dictionary::new();
-    answer.insert("type".into(), int(130));
-    answer.insert("streamID".into(), int(1));
-    streams(answer)
 }
 
 /// SETUP's answer of one stream.
@@ -1728,82 +1781,88 @@ fn streams(stream: Dictionary) -> Reply {
     Reply::ok().plist(streams)
 }
 
-/// What a TV is told without the queue: what to play with `/play`, driven
-/// with `/rate`, `/scrub` and `/stop`, and asked what it's doing with
-/// `/playback-info`.
-fn told(shared: &Shared, request: &Received) -> Reply {
-    let told = match (request.method.as_str(), request.path()) {
-        ("POST", "/play") => {
-            let body = request.dictionary();
-            let url = body.get("Content-Location").and_then(Value::as_string);
-            let real = |key: &str| body.get(key).and_then(Value::as_real);
-            // An Apple TV 3 goes by the share of the length alone, and
-            // starts at the start without it.
-            let start = if shared.kind.old_tv() {
-                Start::Share(real("Start-Position").unwrap_or(0.0))
-            } else {
-                Start::Seconds(real("Start-Position-Seconds").unwrap_or(0.0))
-            };
-            Told::Play {
-                url: url.unwrap_or_default().to_owned(),
-                start,
-                rate: real("rate").unwrap_or(1.0),
+impl<O: Owner> Core<O> {
+    /// What a TV is told without the queue: what to play with `/play`, driven
+    /// with `/rate`, `/scrub` and `/stop`, and asked what it's doing with
+    /// `/playback-info`.
+    fn told(&mut self, request: &Received) -> Reply {
+        let told = match (request.method.as_str(), request.path()) {
+            ("POST", "/play") => {
+                let body = request.dictionary();
+                let url = body.get("Content-Location").and_then(Value::as_string);
+                let real = |key: &str| body.get(key).and_then(Value::as_real);
+                // An Apple TV 3 goes by the share of the length alone, and
+                // starts at the start without it.
+                let start = if self.kind.old_tv() {
+                    Start::Share(real("Start-Position").unwrap_or(0.0))
+                } else {
+                    Start::Seconds(real("Start-Position-Seconds").unwrap_or(0.0))
+                };
+                Told::Play {
+                    url: url.unwrap_or_default().to_owned(),
+                    start,
+                    rate: real("rate").unwrap_or(1.0),
+                }
             }
-        }
-        ("POST", "/rate") => Told::Rate(request.query("value").unwrap_or(0.0)),
-        ("POST", "/scrub") => Told::Seek {
-            item: None,
-            to: request.query("position").unwrap_or(0.0),
-        },
-        ("POST", "/stop") => Told::Stop,
-        ("GET", "/playback-info") => {
-            return match shared.owner.playback_info() {
-                Ok(playback) => Reply::ok().plist(playback),
-                Err(status) => Reply::status(status),
-            };
-        }
-        _ => return Reply::status(404),
-    };
-    shared.heard(Heard::Told(told));
-    Reply::ok()
-}
+            ("POST", "/rate") => Told::Rate(request.query("value").unwrap_or(0.0)),
+            ("POST", "/scrub") => Told::Seek {
+                item: None,
+                to: request.query("position").unwrap_or(0.0),
+            },
+            ("POST", "/stop") => Told::Stop,
+            ("GET", "/playback-info") => {
+                return match self.owner.playback_info() {
+                    Ok(playback) => Reply::ok().plist(playback),
+                    Err(status) => Reply::status(status),
+                };
+            }
+            _ => return Reply::status(404),
+        };
+        self.owner.heard(Heard::Told(told));
+        Reply::ok()
+    }
 
-/// A command on the remote-control stream: what to play and how, and
-/// what it's doing, which it answers on the event connection.
-fn command(shared: &Shared, request: &Received, on: Control) -> Reply {
-    let Some(command) = command_in(&request.body) else {
-        return Reply::status(400);
-    };
-    let string = |value: Option<&Value>| value.and_then(Value::as_string).map(str::to_owned);
-    let named = |key: &str| {
-        let item = command.get(key).and_then(Value::as_dictionary);
-        string(item.and_then(|item| item.get("uuid")))
-    };
-    let told = match string(command.get("type")).unwrap_or_default().as_str() {
-        "insertPlayQueueItem" => {
-            let item = command.get("item").and_then(Value::as_dictionary);
-            let field = |key: &str| item.and_then(|item| item.get(key));
-            Some(Told::Queue {
-                uuid: string(field("uuid")).unwrap_or_default(),
-                url: string(field("Content-Location")).unwrap_or_default(),
-                start: seconds(field("Start-Position")).unwrap_or(0.0),
-            })
-        }
-        "removePlayQueueItem" => Some(Told::Unqueue {
-            uuid: named("item"),
-        }),
-        "setRate" => Some(Told::Rate(
-            command.get("rate").and_then(Value::as_real).unwrap_or(0.0),
-        )),
-        "seek" => seconds(command.get("time")).map(|to| Told::Seek {
-            item: named("item"),
-            to,
-        }),
-        "playbackInfo" => Some(Told::Asked),
-        _ => None,
-    };
-    let id = command.get("messageID").cloned();
-    if let Some(info) = shared.owner.command(command, told) {
+    /// A command on the remote-control stream of the session numbered
+    /// `number`: what to play and how, and what it's doing, which it answers
+    /// on the event connection.
+    fn command(&mut self, request: &Received, number: u64) -> Next {
+        let Some(command) = command_in(&request.body) else {
+            return Reply::status(400).into();
+        };
+        let string = |value: Option<&Value>| value.and_then(Value::as_string).map(str::to_owned);
+        let named = |key: &str| {
+            let item = command.get(key).and_then(Value::as_dictionary);
+            string(item.and_then(|item| item.get("uuid")))
+        };
+        let told = match string(command.get("type")).unwrap_or_default().as_str() {
+            "insertPlayQueueItem" => {
+                let item = command.get("item").and_then(Value::as_dictionary);
+                let field = |key: &str| item.and_then(|item| item.get(key));
+                Some(Told::Queue {
+                    uuid: string(field("uuid")).unwrap_or_default(),
+                    url: string(field("Content-Location")).unwrap_or_default(),
+                    start: seconds(field("Start-Position")).unwrap_or(0.0),
+                })
+            }
+            "removePlayQueueItem" => Some(Told::Unqueue {
+                uuid: named("item"),
+            }),
+            "setRate" => Some(Told::Rate(
+                command.get("rate").and_then(Value::as_real).unwrap_or(0.0),
+            )),
+            "seek" => seconds(command.get("time")).map(|to| Told::Seek {
+                item: named("item"),
+                to,
+            }),
+            "playbackInfo" => Some(Told::Asked),
+            _ => None,
+        };
+        let id = command.get("messageID").cloned();
+        let info = self.owner.command(command, told);
+        let events = self.events().filter(|_| self.is_in(number));
+        let (Some(info), Some(events)) = (info, events) else {
+            return Reply::ok().into();
+        };
         let mut answer = Dictionary::new();
         answer.insert("type".into(), "playbackInfo".into());
         answer.insert("kind".into(), "response".into());
@@ -1811,129 +1870,30 @@ fn command(shared: &Shared, request: &Received, on: Control) -> Reply {
             answer.insert("messageID".into(), id);
         }
         answer.insert("info".into(), Value::Dictionary(info));
-        let outbox = shared.in_session(on.number, |session| session.outbox.clone());
-        if let Some(outbox) = outbox.flatten() {
-            lock(&outbox).say(answer);
-        }
+        Next::Say(events, answer)
     }
-    Reply::ok()
-}
-
-/// Ask the clock at `at`, of the sender of the session numbered `number`,
-/// the time, and tell what it answered.
-fn ask_the_time(shared: &Shared, number: u64, at: SocketAddr) {
-    shared.in_session(number, |session| session.clock = Some(at));
-    let answer = time_at(at);
-    shared.heard_in(number, Heard::Clock { at, answer });
 }
 
 /// How long the sender's clock has to answer, on another computer: here,
 /// one that isn't there refuses the question at once.
 const CLOCK_ANSWERS_IN: Duration = Duration::from_secs(2);
 
-/// When the clock at `to` was asked the time, and its answer; none if
-/// nothing's there to answer.
-fn time_at(to: SocketAddr) -> Option<(u64, Vec<u8>)> {
+/// Asks the clock of a sender for its time. [`Heard::Clock`] gives the address
+/// `at`. The clock answers as long as the session runs.
+///
+/// This waits up to 2 seconds, so do not hold the core while you call it.
+/// Returns the time of the request and the bytes of the answer, or `None` if
+/// there was no answer.
+pub fn ask_clock(at: SocketAddr) -> Option<(u64, Vec<u8>)> {
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
     // Connected, a port nothing's at refuses the question, not leaves it.
-    socket.connect(to).ok()?;
+    socket.connect(at).ok()?;
     socket.set_read_timeout(Some(CLOCK_ANSWERS_IN)).ok()?;
     let sent = rtp::ntp_now();
     socket.send(&receiver::timing_request(1, sent)).ok()?;
     let mut answer = [0; 64];
     let n = socket.recv(&mut answer).ok()?;
     Some((sent, answer[..n].to_vec()))
-}
-
-/// Listen for the event connection, encrypted with `keys` or plain; once
-/// the sender's on it, say something, then what it's given to, telling the
-/// status of the sender's answers, until either side closes it.
-fn talk_back(shared: &Arc<Shared>, keys: Option<Keys>, on: Control) -> io::Result<u16> {
-    let listener = TcpListener::bind((on.here, 0))?;
-    let at = listener.local_addr()?;
-    let outbox = Arc::<Mutex<Outbox>>::default();
-    let number = on.number;
-    shared.in_session(number, |session| {
-        session.outbox = Some(Arc::clone(&outbox));
-        // Not yet ended, though the one it had before was.
-        session.events = EventLink::Waiting;
-    });
-    let waits = Waits::Listener(at);
-    shared.wait_on(Some(number), waits);
-    let shared = Arc::clone(shared);
-    thread::spawn(move || {
-        let taken = listener.accept();
-        shared.done_waiting(waits);
-        let Ok((stream, _)) = taken else {
-            return;
-        };
-        shared.owner.taking_events();
-        if shared.stopping() {
-            return;
-        }
-        let taken = shared.in_session(number, |session| {
-            if matches!(session.events, EventLink::Ended) {
-                return false;
-            }
-            if let Ok(stream) = stream.try_clone() {
-                session.events = EventLink::Open(stream);
-            }
-            true
-        });
-        if taken != Some(true) {
-            let _ = stream.shutdown(Shutdown::Both);
-            return;
-        }
-        let Some(kept) = shared.keep(Some(number), &stream) else {
-            return;
-        };
-        let Ok(writing) = stream.try_clone() else {
-            return;
-        };
-        {
-            let mut outbox = lock(&outbox);
-            let mut writing: Writing = match keys {
-                Some(keys) => Box::new(Sealed::new(writing, keys)),
-                None => Box::new(writing),
-            };
-            let mut cseq = 0;
-            let queued = std::mem::take(&mut outbox.queued);
-            let said = std::iter::once(None).chain(queued.into_iter().map(Some));
-            for command in said {
-                if let Err(err) = post(&mut writing, &mut cseq, command) {
-                    log::debug!("airplay receiver: saying: {err}");
-                }
-            }
-            outbox.link = Some((writing, cseq));
-        }
-        // Its answers, in turn: the first to saying nothing.
-        let mut reading: Box<dyn Read> = match keys {
-            Some(keys) => Box::new(Sealed::new(stream, keys)),
-            None => Box::new(stream),
-        };
-        let mut reader = Reader::default();
-        let mut first = true;
-        while let Ok(Some(answer)) = reader.read(&mut reading) {
-            let status = answer.status();
-            if !shared.heard_in(number, Heard::EventAnswer { status, first }) {
-                break;
-            }
-            first = false;
-        }
-        shared.let_go(kept);
-        shared.heard_in(number, Heard::EventsClosed);
-    });
-    Ok(at.port())
-}
-
-/// The event connection, as the session it's for goes.
-enum EventLink {
-    /// Not yet: not set up, or the sender not on it.
-    Waiting,
-    Open(TcpStream),
-    /// The session ended: one the sender's on after is closed as it's
-    /// taken.
-    Ended,
 }
 
 /// An audio packet that came `at` this time, its RTP time first: its sound
@@ -2006,104 +1966,173 @@ fn opened(packet: &[u8], clear: usize, encryption: &Encryption) -> Option<Vec<u8
     })
 }
 
-/// Take sound, `coded` so, on a data port and a control port, which it
-/// gives; `resends` is the port where the sender takes requests to send
-/// packets again.
-fn take_sound(
-    shared: &Arc<Shared>,
-    coded: Coded,
-    resends: Option<u16>,
-    on: Control,
-) -> io::Result<(u16, u16)> {
-    let (encryption, format) = coded;
-    let number = on.number;
-    let data = UdpSocket::bind((on.here, 0))?;
-    let control = Arc::new(UdpSocket::bind((on.here, 0))?);
-    let (data_at, control_at) = (data.local_addr()?, control.local_addr()?);
-    if let Some(port) = resends {
-        let to = SocketAddr::new(on.sender, port);
-        shared.in_session(number, |session| {
-            session.resends = Some((to, Arc::clone(&control)));
-        });
+impl<K: Keeper> Serving<K> {
+    /// Listen for the event connection, encrypted with `keys` or plain; once
+    /// the sender's on it, say something, then what it's given to, telling
+    /// the status of the sender's answers, until either side closes it.
+    fn talk_back(&self, keys: Option<Keys>, on: &Control) -> io::Result<u16> {
+        let events = Events::new();
+        let (serving, hearing) = (self.clone(), events.clone());
+        let serve = move |taken: Taken| serving.hear_events(taken, keys, &hearing);
+        let connections = Arc::clone(&events.connections);
+        let listening = self.listen(on.here, "airplay events", connections, serve)?;
+        let port = listening.address().port();
+        let talking = Talking {
+            events,
+            _listening: listening,
+        };
+        // In place of the one it had before, which is over.
+        self.keeper
+            .with(|core| core.in_session(on.number, |session| session.talking = Some(talking)));
+        Ok(port)
     }
-    let on_data = Arc::clone(shared);
-    let waits = Waits::Socket(data_at);
-    shared.wait_on(Some(number), waits);
-    thread::spawn(move || {
-        // Room for a packet of 24-bit stereo, which is past a usual MTU.
-        let mut buffer = [0; 4096];
-        while let Ok(n) = data.recv(&mut buffer) {
-            if on_data.over(number) {
-                break;
-            }
-            let at = on_data.clock.now();
-            if let Some((timestamp, packet)) = open(&buffer[..n], &encryption, format, at) {
-                on_data.heard(Heard::Sound { timestamp, packet });
-            }
-        }
-        on_data.done_waiting(waits);
-    });
-    let on_control = Arc::clone(shared);
-    let waits = Waits::Socket(control_at);
-    shared.wait_on(Some(number), waits);
-    thread::spawn(move || {
-        // Room for a packet of 24-bit stereo, which is past a usual MTU.
-        let mut buffer = [0; 4096];
-        while let Ok(n) = control.recv(&mut buffer) {
-            if on_control.over(number) {
-                break;
-            }
-            let packet = &buffer[..n];
-            if let Some(sync) = receiver::sync(packet) {
-                on_control.heard(Heard::Sync(sync));
-            } else if let Some(original) = receiver::resent(packet)
-                && let at = on_control.clock.now()
-                && let Some((_, packet)) = open(original, &encryption, format, at)
-            {
-                on_control.heard(Heard::Resent(packet.seq));
-            }
-        }
-        on_control.done_waiting(waits);
-    });
-    Ok((data_at.port(), control_at.port()))
-}
 
-/// Take buffered sound on a TCP port, which it gives: one connection,
-/// each packet after its length, in the format its SSRC names.
-fn take_buffered(shared: &Arc<Shared>, encryption: Encryption, on: Control) -> io::Result<u16> {
-    let session = on.number;
-    let listener = TcpListener::bind((on.here, 0))?;
-    let at = listener.local_addr()?;
-    let on_data = Arc::clone(shared);
-    let waits = Waits::Listener(at);
-    shared.wait_on(Some(session), waits);
-    thread::spawn(move || {
-        let accepted = listener.accept();
-        on_data.done_waiting(waits);
-        let Ok((mut stream, _)) = accepted else {
+    /// Hear what the sender answers on the event connection `events`, which
+    /// it opened as `taken`.
+    fn hear_events(&self, taken: Taken, keys: Option<Keys>, events: &Events) {
+        let heard_on = |heard| self.keeper.with(|core| core.heard_on(events, heard));
+        self.keeper.taking_events();
+        let (Ok(reading), Ok(writing)) = (taken.stream.try_clone(), taken.stream.try_clone())
+        else {
             return;
         };
-        let Some(number) = on_data.keep(Some(session), &stream) else {
-            return;
+        let (mut reading, writing): (Box<dyn Read>, Writing) = match keys {
+            Some(keys) => (
+                Box::new(Sealed::new(reading, keys)),
+                Box::new(Sealed::new(writing, keys)),
+            ),
+            None => (Box::new(reading), Box::new(writing)),
         };
-        while let Some(packet) = framed(&mut stream) {
-            if on_data.over(session) {
+        if !events.open(writing) {
+            return;
+        }
+        // Its answers, in turn: the first to saying nothing.
+        let mut reader = Reader::default();
+        let mut first = true;
+        while let Ok(Some(answer)) = reader.read(&mut reading) {
+            let status = answer.status();
+            if !heard_on(Heard::EventAnswer { status, first }) {
                 break;
             }
-            if let Some((_, _, ssrc)) = receiver::buffered(&packet)
-                && Format::from_buffered_ssrc(ssrc).is_none()
-            {
-                on_data.heard(Heard::Unnamed(ssrc));
-                continue;
-            }
-            let at = on_data.clock.now();
-            if let Some((timestamp, packet)) = open_buffered(&packet, &encryption, at) {
-                on_data.heard(Heard::Sound { timestamp, packet });
-            }
+            first = false;
         }
-        on_data.let_go(number);
-    });
-    Ok(at.port())
+        events.end();
+        drop(taken);
+        heard_on(Heard::EventsClosed);
+    }
+
+    /// Take sound, `coded` so, on a data port and a control port, which it
+    /// gives; `resends` is the port where the sender takes requests to send
+    /// packets again.
+    fn take_sound(
+        &self,
+        (encryption, format): Coded,
+        resends: Option<u16>,
+        on: &Control,
+    ) -> io::Result<(u16, u16)> {
+        let number = on.number;
+        let data = UdpSocket::bind((on.here, 0))?;
+        let control = UdpSocket::bind((on.here, 0))?;
+        let ports = (data.local_addr()?.port(), control.local_addr()?.port());
+        let resends = match resends {
+            Some(port) => Some((SocketAddr::new(on.sender, port), control.try_clone()?)),
+            None => None,
+        };
+        let data = self.take_packets(data, number, move |packet, at| {
+            let (timestamp, packet) = open(packet, &encryption, format, at)?;
+            Some(Heard::Sound { timestamp, packet })
+        })?;
+        let control = self.take_packets(control, number, move |packet, at| {
+            if let Some(sync) = receiver::sync(packet) {
+                return Some(Heard::Sync(sync));
+            }
+            let original = receiver::resent(packet)?;
+            let (_, packet) = open(original, &encryption, format, at)?;
+            Some(Heard::Resent(packet.seq))
+        })?;
+        self.keeper.with(|core| {
+            core.in_session(number, |session| {
+                if resends.is_some() {
+                    session.resends = resends;
+                }
+                session.sound.extend([data, control]);
+            })
+        });
+        Ok(ports)
+    }
+
+    /// Take the packets that come to `socket` for the session numbered
+    /// `number`, telling what `heard` makes of each with when it came, till
+    /// what it gives is dropped.
+    fn take_packets(
+        &self,
+        socket: UdpSocket,
+        number: u64,
+        heard: impl Fn(&[u8], Instant) -> Option<Heard> + Send + 'static,
+    ) -> io::Result<Sound> {
+        let (mut packets, stopper) = Packets::new(socket)?;
+        let serving = self.clone();
+        let taking = move || {
+            // Room for a packet of 24-bit stereo, which is past a usual MTU.
+            let mut buffer = [0; 4096];
+            while let Some((length, _)) = packets.take(&mut buffer) {
+                let at = serving.site.clock.now();
+                if let Some(heard) = heard(&buffer[..length], at)
+                    && !serving.heard_sound(number, heard)
+                {
+                    break;
+                }
+            }
+        };
+        thread::Builder::new()
+            .name("airplay sound".into())
+            .spawn(taking)?;
+        Ok(Sound::Packets(stopper))
+    }
+
+    /// As `heard_in`, of what comes to the ports for sound, which waits till
+    /// the keeper takes it.
+    fn heard_sound(&self, number: u64, heard: Heard) -> bool {
+        if matches!(heard, Heard::Sound { .. }) {
+            self.keeper.taking_sound();
+        }
+        self.heard_in(number, heard)
+    }
+
+    /// Take buffered sound on a TCP port, which it gives: one connection,
+    /// each packet after its length, in the format its SSRC names.
+    fn take_buffered(&self, encryption: Encryption, on: &Control) -> io::Result<u16> {
+        let (serving, number) = (self.clone(), on.number);
+        let serve = move |taken: Taken| {
+            let mut stream: &TcpStream = &taken.stream;
+            while let Some(packet) = framed(&mut stream) {
+                let at = serving.site.clock.now();
+                let heard = match receiver::buffered(&packet) {
+                    Some((_, _, ssrc)) if Format::from_buffered_ssrc(ssrc).is_none() => {
+                        Some(Heard::Unnamed(ssrc))
+                    }
+                    _ => open_buffered(&packet, &encryption, at)
+                        .map(|(timestamp, packet)| Heard::Sound { timestamp, packet }),
+                };
+                if let Some(heard) = heard
+                    && !serving.heard_sound(number, heard)
+                {
+                    break;
+                }
+            }
+        };
+        let connections = Connections::new(ONE);
+        let listening = self.listen(on.here, "airplay buffered sound", connections, serve)?;
+        let port = listening.address().port();
+        self.keeper.with(|core| {
+            core.in_session(number, |session| {
+                session.sound.push(Sound::Buffered {
+                    _listening: listening,
+                });
+            })
+        });
+        Ok(port)
+    }
 }
 
 /// The next of buffered sound's packets: after its length in two bytes,

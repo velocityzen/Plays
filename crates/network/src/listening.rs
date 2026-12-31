@@ -1,4 +1,4 @@
-//! Accepts connections.
+//! Accepts connections and packets.
 //!
 //! There are two ways to run a server:
 //!
@@ -6,26 +6,30 @@
 //!   limits how many are open at once, in total and for each address.
 //! - [`Listener`] gives you one connection after another, and you serve them
 //!   yourself.
+//!
+//! [`Packets`] gives you one packet after another from a UDP socket.
 
 use std::collections::HashMap;
 use std::io;
-use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use mio::event::Source;
 use mio::{Events, Interest, Poll, Token, Waker};
 
 use crate::Accepted;
 use crate::clock::Clock;
 use crate::sync::{Changing, Stop, Watched};
 
-/// How long to wait after taking a connection failed, as it does while
-/// the app is out of file descriptors, before trying again.
+/// How long to wait after taking a connection or a packet failed, as it does
+/// while the app is out of file descriptors, before trying again.
 const TAKE_AGAIN: Duration = Duration::from_millis(100);
-/// What wakes a listener's thread: a connection to take, or its waker.
-const CONNECTION: Token = Token(0);
+/// What wakes a thread that waits on a socket: something to take from it, or
+/// its waker.
+const TO_TAKE: Token = Token(0);
 const WOKEN: Token = Token(1);
 
 /// Waits for connections until it is told to stop.
@@ -35,28 +39,68 @@ const WOKEN: Token = Token(1);
 /// the computer left the network.
 pub struct Listener {
     listener: mio::net::TcpListener,
-    poll: Poll,
-    events: Events,
-    stopper: Arc<Stopper>,
+    waiting: Waiting,
 }
 
-/// Stops a [`Listener`] from another thread.
+/// Stops a [`Listener`] or [`Packets`] from another thread.
 pub struct Stopper {
     stop: Stop,
     waker: Waker,
 }
 
 impl Stopper {
-    /// Tells the listener to accept no more connections.
+    /// Tells the thread that waits to take no more connections or packets.
     ///
-    /// Returns `false` if the listener cannot be woken. It then stops when the
-    /// next connection arrives.
+    /// Returns `false` if the thread cannot be woken. It then stops when the
+    /// next connection or packet arrives.
     pub fn stop(&self) -> bool {
         self.stop.stop();
         self.waker
             .wake()
             .inspect_err(|err| log::warn!("can't wake a listener to stop: {err}"))
             .is_ok()
+    }
+}
+
+/// What a thread that waits on a socket sleeps with.
+struct Waiting {
+    poll: Poll,
+    events: Events,
+    stopper: Arc<Stopper>,
+}
+
+impl Waiting {
+    /// Asleep till `socket` has something to take, or it's told to stop.
+    fn on(socket: &mut impl Source) -> io::Result<Self> {
+        let poll = Poll::new()?;
+        (poll.registry()).register(socket, TO_TAKE, Interest::READABLE)?;
+        let stopper = Arc::new(Stopper {
+            stop: Stop::default(),
+            waker: Waker::new(poll.registry(), WOKEN)?,
+        });
+        Ok(Self {
+            poll,
+            events: Events::with_capacity(2),
+            stopper,
+        })
+    }
+
+    /// What `accept` gives next, however long that takes; none once it's
+    /// told to stop.
+    fn take<T>(&mut self, accept: impl FnMut() -> io::Result<T>) -> Option<T> {
+        let Self {
+            poll,
+            events,
+            stopper,
+        } = self;
+        let sleep = |most| match poll.poll(events, most) {
+            Err(err) if err.kind() != io::ErrorKind::Interrupted => {
+                log::warn!("can't wait for what comes to a socket: {err}");
+                stopper.stop.wait(TAKE_AGAIN);
+            }
+            _ => {}
+        };
+        take(accept, sleep, &stopper.stop)
     }
 }
 
@@ -69,19 +113,9 @@ impl Listener {
     pub fn new(listener: TcpListener) -> io::Result<(Self, Arc<Stopper>)> {
         listener.set_nonblocking(true)?;
         let mut listener = mio::net::TcpListener::from_std(listener);
-        let poll = Poll::new()?;
-        (poll.registry()).register(&mut listener, CONNECTION, Interest::READABLE)?;
-        let stopper = Arc::new(Stopper {
-            stop: Stop::default(),
-            waker: Waker::new(poll.registry(), WOKEN)?,
-        });
-        let listener = Self {
-            listener,
-            poll,
-            events: Events::with_capacity(2),
-            stopper: Arc::clone(&stopper),
-        };
-        Ok((listener, stopper))
+        let waiting = Waiting::on(&mut listener)?;
+        let stopper = Arc::clone(&waiting.stopper);
+        Ok((Self { listener, waiting }, stopper))
     }
 
     /// Waits for the next connection, and returns it with the address that it
@@ -89,42 +123,65 @@ impl Listener {
     ///
     /// Returns `None` after the listener is told to stop.
     pub fn take(&mut self) -> Option<(Accepted, IpAddr)> {
-        let Self {
-            listener,
-            poll,
-            events,
-            stopper,
-        } = self;
-        let accept = || listener.accept().map(|(stream, at)| (stream.into(), at));
-        let sleep = |most| match poll.poll(events, most) {
-            Err(err) if err.kind() != io::ErrorKind::Interrupted => {
-                log::warn!("can't wait for a connection: {err}");
-                stopper.stop.wait(TAKE_AGAIN);
-            }
-            _ => {}
-        };
-        take(accept, sleep, &stopper.stop)
-    }
-}
-
-/// The next connection `accept` gives, none once `stop` says so, asleep
-/// with `sleep` till there may be one: for so long at most, if it's given
-/// how long.
-fn take(
-    mut accept: impl FnMut() -> io::Result<(TcpStream, SocketAddr)>,
-    mut sleep: impl FnMut(Option<Duration>),
-    stop: &Stop,
-) -> Option<(Accepted, IpAddr)> {
-    while !stop.stopped() {
-        let taken = accept().and_then(|(stream, at)| {
-            let stream = Accepted::from(stream);
+        let Self { listener, waiting } = self;
+        waiting.take(|| {
+            let (stream, at) = listener.accept()?;
+            let stream = Accepted::from(TcpStream::from(stream));
             // Taken as the listener is, on macOS.
             stream.set_nonblocking(false)?;
             // As an address of its own version, where IPv4's comes to
             // IPv6's listener.
             Ok((stream, at.ip().to_canonical()))
-        });
-        match taken {
+        })
+    }
+}
+
+/// Waits for the packets of a UDP socket until it is told to stop.
+///
+/// The wait uses no timer. The [`Stopper`] wakes the thread directly, without
+/// a packet to the socket.
+pub struct Packets {
+    socket: mio::net::UdpSocket,
+    waiting: Waiting,
+}
+
+impl Packets {
+    /// Creates the value from a bound socket, and the value that stops it.
+    ///
+    /// A clone of the socket no longer blocks, because both share this
+    /// setting.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the operating system cannot watch the socket.
+    pub fn new(socket: UdpSocket) -> io::Result<(Self, Arc<Stopper>)> {
+        socket.set_nonblocking(true)?;
+        let mut socket = mio::net::UdpSocket::from_std(socket);
+        let waiting = Waiting::on(&mut socket)?;
+        let stopper = Arc::clone(&waiting.stopper);
+        Ok((Self { socket, waiting }, stopper))
+    }
+
+    /// Waits for the next packet, and writes it to `buffer`. The part of the
+    /// packet that does not fit is lost.
+    ///
+    /// Returns the length of the packet and the address that it comes from, or
+    /// `None` after the value is told to stop.
+    pub fn take(&mut self, buffer: &mut [u8]) -> Option<(usize, SocketAddr)> {
+        let Self { socket, waiting } = self;
+        waiting.take(|| socket.recv_from(buffer))
+    }
+}
+
+/// What `accept` gives next, none once `stop` says so, asleep with `sleep`
+/// till there may be something: for so long at most, if it's given how long.
+fn take<T>(
+    mut accept: impl FnMut() -> io::Result<T>,
+    mut sleep: impl FnMut(Option<Duration>),
+    stop: &Stop,
+) -> Option<T> {
+    while !stop.stopped() {
+        match accept() {
             Ok(taken) => return Some(taken),
             // Taken them all: till there's another, or it's woken.
             Err(err) if err.kind() == io::ErrorKind::WouldBlock => sleep(None),
@@ -132,7 +189,7 @@ fn take(
             // Still there to take, or another may come: trying again
             // after a while, unless it's woken.
             Err(err) => {
-                log::debug!("can't take a connection: {err}");
+                log::debug!("can't take what comes to a socket: {err}");
                 sleep(Some(TAKE_AGAIN));
             }
         }

@@ -507,13 +507,20 @@ fn stopped_nothing_plays() {
     assert_eq!(refused(sender.load(&media)), not_now);
 }
 
-/// Dropped, it takes no more senders.
+/// Dropped, it takes no more senders, and has nothing left of what one gave
+/// it.
 #[test]
 fn dropped_it_takes_no_more_senders() {
     let rendering = Rendering::tv();
     let found = rendering.found();
+    let url = Url::parse("http://127.0.0.1:9/video.mp4").unwrap();
+    rendering.sender().load(&film(&url)).unwrap();
+    let kept = Arc::clone(&rendering.dlna.kept);
+    let state = || kept.with(|core| core.owner.playback().state);
+    assert_eq!(state(), TransportState::Stopped);
     drop(rendering);
     assert!(found.capabilities().is_err());
+    assert_eq!(state(), TransportState::NoMedia);
 }
 
 /// An announcement a test reads: what was announced, and gone.

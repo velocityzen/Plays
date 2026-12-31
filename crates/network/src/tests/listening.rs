@@ -147,10 +147,9 @@ fn a_listener_told_to_stop_takes_no_more() {
 #[test]
 fn after_a_connection_that_cannot_be_taken_it_waits_and_takes_the_next() {
     let listener = TcpListener::bind(here()).unwrap();
-    let (_ours, theirs) = connected(&listener);
-    let from = theirs.peer_addr().unwrap();
+    let (ours, theirs) = connected(&listener);
     let mut given = vec![
-        Ok((theirs, from)),
+        Ok(theirs),
         Err(io::ErrorKind::WouldBlock.into()),
         Err(io::ErrorKind::Interrupted.into()),
         Err(io::Error::other("out of files")),
@@ -159,7 +158,10 @@ fn after_a_connection_that_cannot_be_taken_it_waits_and_takes_the_next() {
     let slept = RefCell::new(Vec::new());
     let sleep = |most| slept.borrow_mut().push(most);
     let taken = take(|| given.pop().unwrap(), sleep, &Stop::default());
-    assert_eq!(taken.unwrap().1, from.ip());
+    assert_eq!(
+        taken.unwrap().peer_addr().unwrap(),
+        ours.local_addr().unwrap()
+    );
     assert_eq!(
         *slept.borrow(),
         [Some(TAKE_AGAIN), Some(TAKE_AGAIN), None],
@@ -171,6 +173,56 @@ fn after_a_connection_that_cannot_be_taken_it_waits_and_takes_the_next() {
 #[test]
 fn a_listener_told_to_stop_as_it_waits_takes_no_more() {
     let stop = Stop::default();
-    let accept = || Err(io::ErrorKind::WouldBlock.into());
+    let accept = || Err::<TcpStream, _>(io::ErrorKind::WouldBlock.into());
     assert!(take(accept, |_| stop.stop(), &stop).is_none());
+}
+
+/// Each packet comes whole, with where it's from, though it's empty; what
+/// doesn't fit is lost, and the next comes as it is.
+#[test]
+fn each_packet_is_taken_with_where_it_is_from() {
+    let socket = UdpSocket::bind(here()).unwrap();
+    let at = socket.local_addr().unwrap();
+    let (mut packets, _stopper) = Packets::new(socket).unwrap();
+    let ours = UdpSocket::bind(here()).unwrap();
+    let from = ours.local_addr().unwrap();
+    let mut buffer = [0; 4];
+    for (sent, came) in [("one", "one"), ("", ""), ("longer", "long"), ("two", "two")] {
+        ours.send_to(sent.as_bytes(), at).unwrap();
+        assert_eq!(packets.take(&mut buffer), Some((came.len(), from)));
+        assert_eq!(&buffer[..came.len()], came.as_bytes());
+    }
+}
+
+/// With nothing to take, neither socket holds up its thread, which then
+/// waits where it can be woken.
+#[test]
+fn a_socket_with_nothing_to_take_does_not_block() {
+    let nothing = |err: io::Error| assert_eq!(err.kind(), io::ErrorKind::WouldBlock);
+    let socket = UdpSocket::bind(here()).unwrap();
+    let other = socket.try_clone().unwrap();
+    let _packets = Packets::new(socket).unwrap();
+    nothing(other.recv_from(&mut [0; 4]).unwrap_err());
+    let socket = TcpListener::bind(here()).unwrap();
+    let other = socket.try_clone().unwrap();
+    let _listener = Listener::new(socket).unwrap();
+    nothing(other.accept().unwrap_err());
+}
+
+/// Told to stop, a thread that waits for a packet wakes, with nothing sent
+/// to it; and one that came isn't taken.
+#[test]
+fn a_wait_for_a_packet_is_woken_to_stop() {
+    let bound = || UdpSocket::bind(here()).unwrap();
+    let (mut packets, stopper) = Packets::new(bound()).unwrap();
+    let waiting = thread::spawn(move || packets.take(&mut [0; 4]));
+    assert!(stopper.stop());
+    assert_eq!(waiting.join().unwrap(), None);
+
+    let socket = bound();
+    let at = socket.local_addr().unwrap();
+    let (mut packets, stopper) = Packets::new(socket).unwrap();
+    bound().send_to(b"late", at).unwrap();
+    assert!(stopper.stop());
+    assert_eq!(packets.take(&mut [0; 4]), None);
 }

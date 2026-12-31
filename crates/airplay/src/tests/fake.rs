@@ -106,7 +106,7 @@ fn each_packet_comes_with_when_it_came_on_its_clock() {
 /// and what served it ends.
 #[test]
 fn an_answer_held_as_it_goes_away_isnt_sent() {
-    let fake = FakeReceiver::start(Kind::Speaker);
+    let mut fake = FakeReceiver::start(Kind::Speaker);
     fake.state().held = Some("/info");
     let mut stream = ask_info(&fake);
     fake.wait_for(|state| !state.requests("GET", "/info").is_empty());
@@ -164,8 +164,8 @@ fn the_peers_it_is_told_are_there_once_the_request_is() {
         sealed: true,
     };
     std::thread::scope(|scope| {
-        scope.spawn(|| fake.fake.heard(Heard::Request(request)));
-        let told = (fake.fake.state).wait_until(|state| !state.requests.is_empty());
+        scope.spawn(|| fake.state().heard(Heard::Request(request)));
+        let told = fake.kept.wait_until(|state| !state.requests.is_empty());
         assert_eq!(told.peers, [here; 2]);
     });
 }

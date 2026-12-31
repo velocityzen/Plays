@@ -116,7 +116,7 @@ fn it_starts_as_kept(cx: &mut TestAppContext) {
     // What it plays is fetched through the network it shows.
     assert!(read(window, cx, |view| Arc::ptr_eq(
         view.network(),
-        view.airplay().unwrap().network()
+        &view.airplay().unwrap().network()
     )));
     assert_eq!(id(window, cx), identity.id);
     let at = read(window, cx, |view| view.airplay().unwrap().address());
@@ -584,7 +584,7 @@ fn the_cut_button_cuts_the_network_and_connects_it_again(cx: &mut TestAppContext
         window
             .update(cx, |view, _, _| Arc::ptr_eq(
                 view.network(),
-                view.airplay().unwrap().network()
+                &view.airplay().unwrap().network()
             ))
             .unwrap()
     );

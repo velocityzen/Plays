@@ -1148,7 +1148,7 @@ fn a_speakers_volume_and_a_flush() {
 
 #[test]
 fn a_receiver_going_away_ends_the_session_at_once() {
-    let fake = FakeReceiver::start(Kind::Speaker);
+    let mut fake = FakeReceiver::start(Kind::Speaker);
     let (stream, mut events) = AudioStream::connect_with_clock(
         &fake.device(),
         None,
@@ -1322,7 +1322,7 @@ fn a_receiver_refusing_feedback_ends_the_session() {
 #[test]
 fn an_airplay_1_speaker_going_away_ends_the_session() {
     let clock = stepped();
-    let fake = FakeReceiver::start(Kind::OldSpeaker);
+    let mut fake = FakeReceiver::start(Kind::OldSpeaker);
     let (mut stream, mut events) = AudioStream::connect_with_clock(
         &fake.device(),
         None,

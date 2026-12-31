@@ -96,7 +96,7 @@ pub(crate) fn started_by(kept: &Arc<Kept>, clock: Clock) -> Receiver<Kept> {
 }
 
 /// As `started_by`, at `ip`.
-pub(crate) fn started_at(kept: &Arc<Kept>, ip: IpAddr, clock: Clock) -> Receiver<Kept> {
+pub(crate) fn started_at<K: Keeper>(kept: &Arc<K>, ip: IpAddr, clock: Clock) -> Receiver<K> {
     let config = Config {
         udn: "uuid:00000000-0000-1000-8000-0000000000b2".into(),
         manufacturer: "Plays".into(),

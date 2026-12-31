@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, TcpStream};
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 
 use network::clock::Clock;
 use network::events::wait_for;
@@ -24,42 +24,103 @@ const TV: (&str, &str) = ("AppleTV11,1", "0x4A7FDFD5,0x3C177FDE");
 const OLD_TV: (&str, &str) = ("AppleTV3,1", "0x5A7FFFF7,0xE");
 const SPEAKER: (&str, &str) = ("Speaker1,1", "0x445F8A00,0x1C340");
 
-/// An owner that keeps what it hears, and plays nothing.
+/// An owner that keeps what it hears and stores, and plays nothing.
 #[derive(Default)]
-struct Kept(Watched<Vec<Heard>>);
+struct Notes {
+    heard: Vec<Heard>,
+    stored: Vec<Identity>,
+}
+
+/// The state of a receiver of a test's.
+struct Kept {
+    core: Watched<Core<Notes>>,
+    /// Held by a test, answers wait.
+    answers: Mutex<()>,
+    /// Goes with the last of the threads that reach the state.
+    _reached: mpsc::Sender<()>,
+}
+
+impl Keeper for Kept {
+    type Owner = Notes;
+
+    fn with<T>(&self, act: impl FnOnce(&mut Core<Notes>) -> T) -> T {
+        act(&mut self.core.lock())
+    }
+
+    fn deliver(&self, _: &Received) -> Delivery {
+        drop(lock(&self.answers));
+        Delivery::Whole
+    }
+}
 
 impl Kept {
+    /// What `find` finds first of what it heard.
+    fn first<T>(&self, find: impl Fn(&Heard) -> Option<T>) -> Option<T> {
+        self.with(|core| core.owner.heard.iter().find_map(find))
+    }
+
     /// Whether it heard what `wanted` is true of.
     fn heard(&self, wanted: impl Fn(&Heard) -> bool) -> bool {
-        self.0.lock().iter().any(wanted)
+        self.with(|core| core.owner.heard.iter().any(wanted))
     }
 
     /// Once it's heard what `wanted` is true of, however long that takes.
     fn waits_to_hear(&self, wanted: impl Fn(&Heard) -> bool) {
-        drop(self.0.wait_until(|heard| heard.iter().any(&wanted)));
+        let heard = |core: &Core<Notes>| core.owner.heard.iter().any(&wanted);
+        drop(self.core.wait_until(heard));
     }
 
     /// The PIN it was last asked to show.
     fn pin(&self) -> String {
-        let heard = self.0.lock();
-        let pin = heard.iter().rev().find_map(|heard| match heard {
+        let pin = |heard: &Heard| match heard {
             Heard::ShowPin(pin) => Some(pin.clone()),
             _ => None,
-        });
-        pin.expect("a PIN shown")
+        };
+        let shown = self.with(|core| core.owner.heard.iter().rev().find_map(pin));
+        shown.expect("a PIN shown")
+    }
+
+    /// The senders it paired.
+    fn paired(&self) -> Vec<Paired> {
+        self.with(|core| core.paired())
+    }
+
+    /// Whether the clock it was told of last answers.
+    fn has_clock(&self) -> bool {
+        let clock = |heard: &Heard| match heard {
+            Heard::Clock { at, .. } => Some(*at),
+            _ => None,
+        };
+        let at = self.with(|core| core.owner.heard.iter().rev().find_map(clock));
+        at.and_then(ask_clock).is_some()
+    }
+
+    /// The number of the session.
+    fn number(&self) -> u64 {
+        let number = |core: &mut Core<Notes>| Some(core.session.as_ref()?.number);
+        self.with(number).expect("a session")
+    }
+
+    /// The event connection of the session.
+    fn events(&self) -> Events {
+        self.with(|core| core.events()).expect("a session's events")
     }
 }
 
-impl Owner for Kept {
-    fn heard(&self, heard: Heard) {
-        self.0.lock().push(heard);
+impl Owner for Notes {
+    fn heard(&mut self, heard: Heard) {
+        self.heard.push(heard);
     }
 
-    fn playback_info(&self) -> std::result::Result<Dictionary, u16> {
+    fn store(&mut self, identity: &Identity) {
+        self.stored.push(identity.clone());
+    }
+
+    fn playback_info(&mut self) -> std::result::Result<Dictionary, u16> {
         Ok(Dictionary::new())
     }
 
-    fn command(&self, _: Dictionary, told: Option<Told>) -> Option<Dictionary> {
+    fn command(&mut self, _: Dictionary, told: Option<Told>) -> Option<Dictionary> {
         let asked = told == Some(Told::Asked);
         asked.then(|| queue_info(None, &Dictionary::new(), true, true))
     }
@@ -69,11 +130,11 @@ fn sender() -> Sender {
     Sender::new("Plays test")
 }
 
-fn start(kind: Kind, secret: &str) -> (Receiver, Arc<Kept>) {
+fn start(kind: Kind, secret: &str) -> (Receiver<Kept>, Arc<Kept>) {
     start_as(kind, secret, Identity::new())
 }
 
-fn start_as(kind: Kind, secret: &str, identity: Identity) -> (Receiver, Arc<Kept>) {
+fn start_as(kind: Kind, secret: &str, identity: Identity) -> (Receiver<Kept>, Arc<Kept>) {
     start_at(Ipv4Addr::LOCALHOST.into(), kind, secret, identity)
 }
 
@@ -82,22 +143,36 @@ fn start_at(
     kind: Kind,
     secret: &str,
     identity: Identity,
-) -> (Receiver, Arc<Kept>) {
-    let kept = Arc::new(Kept::default());
+) -> (Receiver<Kept>, Arc<Kept>) {
+    let (receiver, kept, _) = start_reached(address, kind, secret, identity);
+    (receiver, kept)
+}
+
+/// As `start_at`, with what ends once no thread of the receiver reaches the
+/// state, and nothing else does.
+fn start_reached(
+    address: IpAddr,
+    kind: Kind,
+    secret: &str,
+    identity: Identity,
+) -> (Receiver<Kept>, Arc<Kept>, mpsc::Receiver<()>) {
+    let (reached, gone) = mpsc::channel();
+    let kept = Arc::new(Kept {
+        core: Watched::new(Core::new(kind, identity, secret, Notes::default())),
+        answers: Mutex::default(),
+        _reached: reached,
+    });
     let config = Config {
-        kind,
         address,
-        identity,
-        secret: secret.into(),
         clock: Clock::system(),
     };
-    let receiver = Receiver::start(config, Arc::clone(&kept) as Arc<dyn Owner>).unwrap();
-    (receiver, kept)
+    let receiver = Receiver::start(config, Arc::clone(&kept)).unwrap();
+    (receiver, kept, gone)
 }
 
 /// The receiver as a browser finds it, from what it announces, a `model`
 /// saying `features`, on this computer.
-fn device(receiver: &Receiver, (model, features): (&str, &str)) -> Device {
+fn device(receiver: &Receiver<Kept>, (model, features): (&str, &str)) -> Device {
     let at = receiver.address();
     let ip = match at.ip().is_unspecified() {
         true => Ipv4Addr::LOCALHOST.into(),
@@ -116,13 +191,13 @@ fn device(receiver: &Receiver, (model, features): (&str, &str)) -> Device {
 }
 
 /// Pair with the PIN `receiver` shows.
-fn pair(receiver: &Receiver, kept: &Kept) -> Credentials {
+fn pair(receiver: &Receiver<Kept>, kept: &Kept) -> Credentials {
     let pairing = PinPairing::start(&device(receiver, TV)).unwrap();
     pairing.finish(&kept.pin()).unwrap()
 }
 
 /// Whether a session with `credentials` is let in.
-fn verifies(receiver: &Receiver, credentials: &Credentials) -> crate::Result<()> {
+fn verifies(receiver: &Receiver<Kept>, credentials: &Credentials) -> crate::Result<()> {
     let (session, _events) =
         VideoSession::connect(&device(receiver, TV), Some(credentials), &sender())?;
     session.stop();
@@ -143,6 +218,31 @@ fn ask(stream: &mut TcpStream, request: &str, body: &str) -> Option<Message> {
     let request = format!("{request}\r\nContent-Length: {}\r\n\r\n{body}", body.len());
     stream.write_all(request.as_bytes()).ok()?;
     Reader::default().read(stream).ok()?
+}
+
+/// A request of `uri` by `method`, with `body`, as it's read.
+fn received(method: &str, uri: &str, body: Vec<u8>) -> Received {
+    Received {
+        method: method.into(),
+        uri: uri.into(),
+        headers: Vec::new(),
+        body,
+        sealed: false,
+    }
+}
+
+/// The control connection numbered `number`, from this computer.
+fn control(number: u64) -> Control {
+    Control {
+        number,
+        here: Ipv4Addr::LOCALHOST.into(),
+        sender: Ipv4Addr::LOCALHOST.into(),
+        nonce: String::new(),
+        let_in: false,
+        verifying: Verifying::default(),
+        announced: (Encryption::None, Format::PCM),
+        secret: None,
+    }
 }
 
 /// Announce sound in `format` on `stream`, as an AirPlay 1 sender does.
@@ -179,18 +279,6 @@ fn sound(heard: &Heard) -> Option<&Packet> {
     match heard {
         Heard::Sound { packet, .. } => Some(packet),
         _ => None,
-    }
-}
-
-/// Wait till as many of its threads as `count` wait on what comes.
-fn wait_for_waiting(receiver: &Receiver, count: usize) {
-    let shared = &receiver.shared;
-    let mut waiting = lock(&shared.waiting);
-    while waiting.len() != count {
-        waiting = shared
-            .waiting_changed
-            .wait(waiting)
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
     }
 }
 
@@ -245,11 +333,14 @@ fn a_tv_pairs_with_the_new_pin_it_shows_each_time() {
     };
     assert_ne!(shown.last(), Some(&first), "a new PIN each time");
 
-    let paired = receiver.paired();
+    let paired = kept.paired();
     assert_eq!(paired.len(), 1);
     assert_eq!(paired[0].id, credentials.id());
     let told = Heard::Paired(paired[0].clone());
     assert!(kept.heard(|heard| format!("{heard:?}") == format!("{told:?}")));
+    let (identity, stored) = kept.with(|core| (core.identity(), core.owner.stored.clone()));
+    assert_eq!(identity.paired, paired);
+    assert_eq!(stored, [identity], "stored with it");
     verifies(&receiver, &credentials).unwrap();
 }
 
@@ -266,8 +357,9 @@ fn a_tv_pairs_nothing_with_a_pin_it_did_not_show() {
     let pairing = PinPairing::start(&device).unwrap();
     let wrong = other_than(&kept.pin());
     assert!(matches!(pairing.finish(&wrong), Err(Error::Pairing(_))));
-    assert!(receiver.paired().is_empty());
+    assert!(kept.paired().is_empty());
     assert!(!kept.heard(|heard| matches!(heard, Heard::Paired(_))));
+    assert!(kept.with(|core| core.owner.stored.is_empty()));
 }
 
 /// Started again with its identity, a receiver is the same to its
@@ -281,7 +373,7 @@ fn a_tv_started_again_with_its_identity_lets_in_who_it_paired() {
     let credentials = pair(&receiver, &kept);
     let public_key = receiver.public_key();
     let identity = Identity {
-        paired: receiver.paired(),
+        paired: kept.paired(),
         ..identity
     };
     drop(receiver);
@@ -316,13 +408,21 @@ fn a_sender_forgotten_must_pair_again() {
     let (receiver, kept) = start(Kind::Tv(Access::Pin), "");
     let one = pair(&receiver, &kept);
     let other = pair(&receiver, &kept);
-    receiver.forget("not paired");
-    assert_eq!(receiver.paired().len(), 2);
+    let forget = |id: &str| {
+        kept.with(|core| {
+            core.owner.stored.clear();
+            core.forget(id);
+            (core.identity(), core.owner.stored.clone())
+        })
+    };
+    let (identity, stored) = forget("not paired");
+    assert_eq!(identity.paired.len(), 2);
+    assert_eq!(stored, [], "nothing to store");
 
-    receiver.forget(one.id());
-    let paired = receiver.paired();
-    assert_eq!(paired.len(), 1);
-    assert_eq!(paired[0].id, other.id());
+    let (identity, stored) = forget(one.id());
+    let ids: Vec<_> = identity.paired.iter().map(|paired| &paired.id).collect();
+    assert_eq!(ids, [other.id()]);
+    assert_eq!(stored, [identity]);
     assert!(matches!(
         verifies(&receiver, &one),
         Err(Error::Forgotten(_))
@@ -346,7 +446,7 @@ fn a_tv_with_a_password_pairs_with_it_alone() {
     );
     let credentials = pair("aaa").unwrap();
     verifies(&receiver, &credentials).unwrap();
-    assert!(receiver.paired().is_empty(), "nothing kept");
+    assert!(kept.paired().is_empty(), "nothing kept");
     assert!(!kept.heard(|heard| matches!(heard, Heard::ShowPin(_))));
 }
 
@@ -372,7 +472,7 @@ fn an_airplay_1_tv_asks_for_the_new_code_it_shows() {
 /// A receiver on every address is reached at this computer's: a sender
 /// pairs for a session, and what the session sets up, the event
 /// connection and asking the sender's clock, goes where the sender is.
-/// Stopped, it closes its connections and takes no more.
+/// Dropped, it closes its connections and takes no more.
 #[test]
 fn a_receiver_on_every_address_plays_and_stops() {
     let (receiver, kept) = start_at(
@@ -385,7 +485,7 @@ fn a_receiver_on_every_address_plays_and_stops() {
     let device = device(&receiver, TV);
     assert_eq!(device.pairing(), Pairing::Transient);
     let (session, _events) = VideoSession::connect(&device, None, &sender()).unwrap();
-    assert!(receiver.has_clock());
+    assert!(kept.has_clock());
     // Answered as the session goes on, not as it's set up.
     kept.waits_to_hear(|heard| {
         matches!(
@@ -402,7 +502,7 @@ fn a_receiver_on_every_address_plays_and_stops() {
     let here = (Ipv4Addr::LOCALHOST, receiver.address().port());
     let mut open = TcpStream::connect(here).unwrap();
     assert_eq!(ask_info(&mut open), Some(404));
-    receiver.stop();
+    drop(receiver);
     assert_eq!(ask_info(&mut open), None, "closed");
     let refused = TcpStream::connect(here)
         .ok()
@@ -437,8 +537,7 @@ fn a_connection_sending_what_is_not_a_request_is_closed_alone() {
         .write_all(b"POST /command HTTP/1.1\r\nContent-Length: 999999999999\r\n\r\n")
         .unwrap();
     assert_eq!(wrong.read(&mut [0; 64]).unwrap_or(0), 0, "closed");
-    kept.0
-        .wait_until(|heard| heard.iter().any(|heard| matches!(heard, Heard::Closed)));
+    kept.waits_to_hear(|heard| matches!(heard, Heard::Closed));
     assert_eq!(ask_info(&mut fine), Some(404), "the other answered");
 }
 
@@ -472,7 +571,7 @@ fn an_announced_tv_is_found_and_paired_with() {
     assert_eq!(device.id, identity.id.replace(':', ""));
     let pairing = PinPairing::start(&device).unwrap();
     let credentials = pairing.finish(&kept.pin()).unwrap();
-    assert_eq!(receiver.paired()[0].id, credentials.id());
+    assert_eq!(kept.paired()[0].id, credentials.id());
 
     drop(announced);
     let gone = |news: &Found| matches!(news, Found::Removed(device) if device.name == name);
@@ -492,21 +591,309 @@ fn a_receiver_saying_more_than_mdns_carries_is_not_announced() {
     );
 }
 
-/// Stopping wakes every thread of its waiting on what comes: for a
-/// connection, or for sound; on one address, or on every one.
+/// Dropped while a session goes on, it ends every thread that waits on what
+/// comes: for a connection, for sound, or for an answer; on one address, or
+/// on every one. The sender hears that it's gone, and nothing of the session
+/// is left in the state.
 #[test]
-fn stopping_wakes_every_thread_waiting_on_what_comes() {
+fn dropped_it_ends_the_session_and_every_thread() {
     for address in [Ipv4Addr::LOCALHOST, Ipv4Addr::UNSPECIFIED] {
-        let (receiver, _kept) = start_at(address.into(), Kind::Speaker, "", Identity::new());
+        let (receiver, kept, gone) =
+            start_reached(address.into(), Kind::Speaker, "", Identity::new());
         let device = device(&receiver, SPEAKER);
-        let (stream, _events) = AudioStream::connect(&device, None, &sender()).unwrap();
-        // Its listener, and the sockets sound and control packets come to:
-        // the event listener's done once the sender's on it.
-        wait_for_waiting(&receiver, 3);
-        receiver.stop();
-        wait_for_waiting(&receiver, 0);
+        let (stream, mut events) = AudioStream::connect(&device, None, &sender()).unwrap();
+        kept.waits_to_hear(|heard| matches!(heard, Heard::EventAnswer { first: true, .. }));
+        drop(receiver);
+        assert_eq!(
+            wait_for(&mut events, |event| *event == Event::Gone),
+            Some(Event::Gone)
+        );
+        kept.with(|core| {
+            assert!(core.session.is_none());
+            assert!(core.events().is_none());
+        });
+        drop(kept);
+        assert!(gone.recv().is_err(), "no thread reaches its state");
         stream.stop();
     }
+}
+
+/// Dropped while a request is answered, it does nothing more that's asked on
+/// that connection, though it was read before.
+#[test]
+fn dropped_it_does_nothing_more_that_it_is_asked() {
+    let (receiver, kept) = start(Kind::OldTv(Access::Open), "");
+    let late = lock(&kept.answers);
+    let mut sender = TcpStream::connect(receiver.address()).unwrap();
+    sender.write_all(b"OPTIONS * RTSP/1.0\r\n\r\n").unwrap();
+    kept.waits_to_hear(|heard| matches!(heard, Heard::Request(_)));
+    let serving = receiver.serving.clone();
+    drop(receiver);
+    let asked = received("SETUP", "rtsp://127.0.0.1/1", Vec::new());
+    assert!(serving.reply(&asked, &mut control(1)).is_none());
+    kept.with(|core| {
+        assert!(core.session.is_none());
+        let requests = core.owner.heard.iter();
+        let requests = requests.filter(|heard| matches!(heard, Heard::Request(_)));
+        assert_eq!(requests.count(), 1, "the one before");
+    });
+    drop(late);
+}
+
+/// One address keeps as many connections as it may, and one more is closed.
+#[test]
+fn one_address_opens_no_more_connections_than_its_share() {
+    let (receiver, _kept) = start(Kind::Speaker, "");
+    let connect = || TcpStream::connect(receiver.address()).unwrap();
+    let mut open: Vec<_> = (0..LIMITS.from_one).map(|_| connect()).collect();
+    for stream in &mut open {
+        assert_eq!(ask_info(stream), Some(404));
+    }
+    assert_eq!(ask_info(&mut connect()), None, "one too many");
+    drop(open);
+    receiver.serving.site.connections.wait_for(0);
+    assert_eq!(ask_info(&mut connect()), Some(404));
+}
+
+/// Keeps what's written to it for a test to read.
+struct Written(mpsc::Sender<Vec<u8>>);
+
+impl Write for Written {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.send(bytes.to_vec()).map_err(io::Error::other)?;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// What's said before the sender is on the event connection waits, and
+/// comes after the message that says nothing; what's said later comes at
+/// once. Once the session's over, nothing is said, and no connection taken.
+#[test]
+fn what_is_said_waits_till_the_sender_is_on_the_event_connection() {
+    let command = |kind: &str| Dictionary::from_iter([("type".to_owned(), Value::from(kind))]);
+    let (sending, sent) = mpsc::channel();
+    let events = Events::new();
+    events.say(command("early"));
+    events.say(command("next"));
+    assert!(events.open(Box::new(Written(sending.clone()))));
+    events.say(command("late"));
+    events.end();
+    events.say(command("over"));
+    assert!(!events.open(Box::new(Written(sending))), "over");
+
+    let sent: Vec<u8> = sent.into_iter().flatten().collect();
+    let mut sent = io::Cursor::new(sent);
+    let mut reader = Reader::default();
+    let said: Vec<_> = iter::from_fn(|| reader.read(&mut sent).unwrap())
+        .map(|message| {
+            let cseq = message.header("CSeq").map(str::to_owned);
+            let said = command_in(&message.body);
+            let kind = said.and_then(|said| Some(said.get("type")?.as_string()?.to_owned()));
+            (cseq.unwrap(), kind)
+        })
+        .collect();
+    let said: Vec<_> = said
+        .iter()
+        .map(|(cseq, kind)| (cseq.as_str(), kind.as_deref()))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("1", None),
+            ("2", Some("early")),
+            ("3", Some("next")),
+            ("4", Some("late"))
+        ]
+    );
+}
+
+/// Set up on `control` what `body` says, without pairing: what it's
+/// answered.
+fn set_up_as(control: &mut TcpStream, body: &str) -> Dictionary {
+    let setup = "SETUP rtsp://127.0.0.1/1 RTSP/1.0";
+    let answer = ask(control, setup, body).expect("an answer");
+    let answer = property_list::read(&answer.body).and_then(Value::into_dictionary);
+    answer.expect("what it set up")
+}
+
+/// Set up on `control` what a session needs: the port of its event
+/// connection.
+fn set_up_session(control: &mut TcpStream) -> u16 {
+    let answer = set_up_as(control, "<plist><dict/></plist>");
+    let port = unsigned(answer.get("eventPort"));
+    port.expect("an event connection").try_into().unwrap()
+}
+
+/// A sender on the event connection at `port`, once it's said nothing to.
+fn on_events(port: u16) -> TcpStream {
+    let mut sender = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    let nothing = Reader::default().read(&mut sender).unwrap();
+    assert!(nothing.is_some_and(|message| message.body.is_empty()));
+    sender
+}
+
+/// A session set up again by the same sender has another event connection.
+/// The one before closes, which isn't said to be the session's that closed.
+#[test]
+fn a_session_set_up_again_has_another_event_connection() {
+    let (receiver, kept) = start(Kind::OldTv(Access::Open), "");
+    let mut control = TcpStream::connect(receiver.address()).unwrap();
+    let port = set_up_session(&mut control);
+    let mut before = on_events(port);
+    let first_events = kept.events();
+    let port = set_up_session(&mut control);
+    assert_eq!(before.read(&mut [0; 1]).unwrap(), 0, "closed");
+    // As its thread says, once it finds it closed.
+    let told = kept.with(|core| core.heard_on(&first_events, Heard::EventsClosed));
+    assert!(!told);
+    let mut now = on_events(port);
+    now.write_all(b"RTSP/1.0 200 OK\r\nCSeq: 1\r\n\r\n")
+        .unwrap();
+    kept.waits_to_hear(|heard| matches!(heard, Heard::EventAnswer { first: true, .. }));
+    let closed = |heard: &Heard| matches!(heard, Heard::EventsClosed | Heard::Replaced);
+    assert!(!kept.heard(closed));
+    drop(now);
+    kept.waits_to_hear(|heard| matches!(heard, Heard::EventsClosed));
+}
+
+/// The connection that a session's buffered sound comes on closes as another
+/// sender takes over.
+#[test]
+fn buffered_sound_stops_as_another_sender_takes_over() {
+    let (receiver, kept) = start(Kind::OldTv(Access::Open), "");
+    let connect = |port| TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    let port = receiver.address().port();
+    let (mut first, mut second) = (connect(port), connect(port));
+    let buffered = "<plist><dict><key>streams</key><array><dict>\
+                    <key>type</key><integer>103</integer>\
+                    </dict></array></dict></plist>";
+    let answer = set_up_as(&mut first, buffered);
+    let streams = answer.get("streams").and_then(Value::as_array).unwrap();
+    let port = streams[0].as_dictionary().unwrap().get("dataPort");
+    let mut sound = connect(unsigned(port).unwrap().try_into().unwrap());
+    // One that names no format comes through.
+    let mut packet = vec![0, 14];
+    packet.extend(crate::rtp::buffered_header(1, 0, 0));
+    sound.write_all(&packet).unwrap();
+    kept.waits_to_hear(|heard| matches!(heard, Heard::Unnamed(0)));
+    set_up_session(&mut second);
+    assert_eq!(sound.read(&mut [0; 1]).unwrap(), 0, "closed");
+}
+
+/// What's still heard in a session that's over isn't told, nor is what its
+/// sender still asks done; nor is there anything left to say to it.
+#[test]
+fn what_comes_late_of_a_session_that_is_over_is_not_told() {
+    let (receiver, kept) = start(Kind::OldTv(Access::Open), "");
+    let connect = || TcpStream::connect(receiver.address()).unwrap();
+    let (mut first, mut second) = (connect(), connect());
+    set_up_session(&mut first);
+    let (before, events) = (kept.number(), kept.events());
+    set_up_session(&mut second);
+    assert!(matches!(*lock(&events.saying), Saying::Ended));
+    let now = kept.number();
+    assert_ne!(before, now);
+    let serving = &receiver.serving;
+    let heard = || Heard::EventAnswer {
+        status: 200,
+        first: false,
+    };
+    assert!(!serving.heard_in(before, heard()));
+    assert!(serving.heard_in(now, heard()));
+    let asked = received("OPTIONS", "*", Vec::new());
+    assert!(serving.reply(&asked, &mut control(before)).is_none());
+    assert!(serving.reply(&asked, &mut control(now)).is_some());
+}
+
+/// What a sender asks for with a command comes on its own event connection,
+/// so one that set up no session isn't told on another's.
+#[test]
+fn a_command_is_answered_on_the_event_connection_of_its_own_session() {
+    let (receiver, kept) = start(Kind::OldTv(Access::Open), "");
+    let mut sender = TcpStream::connect(receiver.address()).unwrap();
+    set_up_session(&mut sender);
+    let mut body = Vec::new();
+    let command = Dictionary::from_iter([("type".to_owned(), Value::from("playbackInfo"))]);
+    plist::to_writer_binary(&mut body, &command_body(command)).unwrap();
+    let asked = received("POST", "/command", body);
+    let own = kept.number();
+    let says = |number| {
+        let next = kept.with(|core| core.command(&asked, number));
+        matches!(next, Next::Say(..))
+    };
+    assert!(says(own));
+    assert!(!says(own + 1));
+}
+
+/// The event connection that a sender opens just as the session ends is
+/// closed too.
+#[test]
+fn an_event_connection_that_comes_as_the_session_ends_is_closed() {
+    let events = Events::new();
+    let connections = Arc::clone(&events.connections);
+    // Served till it's closed.
+    let serve = |taken: Taken| {
+        let _ = taken.stream.peek(&mut [0; 1]);
+    };
+    let here = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+    let timed = (Arc::clone(&connections), Clock::system());
+    let listening = Listening::start(here, "events", timed, |_| true, serve).unwrap();
+    let connect = || TcpStream::connect(listening.address()).unwrap();
+    let mut before = connect();
+    connections.wait_for(1);
+    // As if something was being said.
+    let saying = lock(&events.saying);
+    let ending = thread::spawn({
+        let events = events.clone();
+        move || events.end()
+    });
+    assert_eq!(before.read(&mut [0; 1]).unwrap(), 0, "closed at once");
+    connections.wait_for(0);
+    let mut meanwhile = connect();
+    connections.wait_for(1);
+    drop(saying);
+    ending.join().unwrap();
+    assert_eq!(meanwhile.read(&mut [0; 1]).unwrap(), 0, "closed too");
+}
+
+/// A sender that doesn't read what it's told holds up only who tells it: the
+/// state is still there for others, and the session can be ended, which ends
+/// the telling too.
+#[test]
+fn a_sender_that_does_not_read_holds_up_only_who_tells_it() {
+    let (receiver, kept) = start(Kind::OldTv(Access::Open), "");
+    let mut control = TcpStream::connect(receiver.address()).unwrap();
+    let mut sender = on_events(set_up_session(&mut control));
+    let events = kept.events();
+    // More than the system holds for one that doesn't read.
+    let much = Value::Data(vec![7; 64 << 20]);
+    let much = Dictionary::from_iter([("much".to_owned(), much)]);
+    let telling = thread::spawn({
+        let events = events.clone();
+        move || events.say(much)
+    });
+    // Its telling is under way.
+    sender.read_exact(&mut [0; 1]).unwrap();
+    assert_eq!(ask_info(&mut control), Some(404), "answered meanwhile");
+    events.end();
+    telling.join().unwrap();
+}
+
+/// With no sound set up, there's no one to ask for packets again.
+#[test]
+fn no_packets_are_asked_for_again_with_no_sound_set_up() {
+    let (receiver, kept) = start(Kind::OldSpeaker, "");
+    let ask_again = || kept.with(|core| core.ask_again(1, 2));
+    assert!(ask_again().is_err());
+    // Nor where the sender takes no requests to.
+    let mut stream = TcpStream::connect(receiver.address()).unwrap();
+    announce_in(&mut stream, Format::PCM);
+    set_up(&mut stream);
+    assert!(ask_again().is_err());
 }
 
 /// An AirPlay 1 sender's sound is taken as it announced it itself, though
@@ -522,7 +909,7 @@ fn sound_is_taken_as_its_own_sender_announced_it() {
     send_sound(set_up(&mut first), 1);
     kept.waits_to_hear(|heard| sound(heard).is_some());
     let format = |heard: &Heard| sound(heard).map(|packet| packet.format);
-    assert_eq!(kept.0.lock().iter().find_map(format), Some(Format::PCM));
+    assert_eq!(kept.first(format), Some(Format::PCM));
 }
 
 /// An AirPlay 1 sender that sets up its sound takes over from the one
@@ -543,21 +930,14 @@ fn an_airplay_1_sender_takes_over_from_the_one_before() {
         "closed"
     );
     assert!(kept.heard(|heard| matches!(heard, Heard::Replaced)));
-    assert!(!receiver.shared.begin(1), "closed, it takes nothing over");
+    let begins = kept.with(|core| core.begin(1, &receiver.serving.site.connections));
+    assert!(!begins, "closed, it takes nothing over");
 
-    // Its listener, and the second's sockets for sound and control packets.
-    wait_for_waiting(&receiver, 3);
     send_sound(before, 1);
     send_sound(after, 2);
     kept.waits_to_hear(|heard| sound(heard).is_some());
-    let seqs: Vec<_> = kept
-        .0
-        .lock()
-        .iter()
-        .filter_map(sound)
-        .map(|packet| packet.seq)
-        .collect();
-    assert_eq!(seqs, [2]);
+    let first = kept.first(|heard| sound(heard).map(|packet| packet.seq));
+    assert_eq!(first, Some(2));
     let answer = ask(&mut second, "OPTIONS * RTSP/1.0", "").expect("goes on");
     assert_eq!(answer.status(), 200);
 }
@@ -576,7 +956,9 @@ fn a_sender_takes_over_a_tv_from_the_one_before() {
         let connect = || VideoSession::connect(&device, None, &sender()).unwrap();
         let (mut first, mut first_events) = connect();
         kept.waits_to_hear(|heard| matches!(heard, Heard::EventAnswer { first: true, .. }));
+        let before = kept.events();
         let (mut second, mut second_events) = connect();
+        assert!(matches!(*lock(&before.saying), Saying::Ended), "{kind:?}");
         assert!(first.pause().is_err(), "{kind:?}: closed");
         assert_eq!(
             wait_for(&mut first_events, |event| *event == Event::Gone),
@@ -585,15 +967,16 @@ fn a_sender_takes_over_a_tv_from_the_one_before() {
         );
         drop(first);
         second.pause().unwrap();
-        assert!(receiver.has_clock(), "{kind:?}: the second's");
-        receiver.say(Dictionary::new());
+        assert!(kept.has_clock(), "{kind:?}: the second's");
+        kept.events().say(Dictionary::new());
         kept.waits_to_hear(|heard| matches!(heard, Heard::EventAnswer { first: false, .. }));
         let replaced = |heard: &&Heard| matches!(heard, Heard::Replaced);
-        assert_eq!(kept.0.lock().iter().filter(replaced).count(), 1);
+        let count = kept.with(|core| core.owner.heard.iter().filter(replaced).count());
+        assert_eq!(count, 1);
         // Told as the second set up, and nothing of the first's after.
         assert!(!kept.heard(|heard| matches!(heard, Heard::EventsClosed)));
 
-        receiver.end_session();
+        kept.events().end();
         assert_eq!(
             wait_for(&mut second_events, |event| *event == Event::Gone),
             Some(Event::Gone),
@@ -653,7 +1036,7 @@ fn an_airplay_1_speaker_is_announced_as_it_takes_sound() {
     stream.write(&packet).unwrap();
     kept.waits_to_hear(|heard| sound(heard).is_some());
     let samples = |heard: &Heard| sound(heard).map(|packet| packet.samples.clone());
-    assert_eq!(kept.0.lock().iter().find_map(samples), Some(packet));
+    assert_eq!(kept.first(samples), Some(packet));
     stream.stop();
 }
 

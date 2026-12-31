@@ -8,11 +8,12 @@
 
 use std::io;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use airplay::receiver::{
-    Config, Delivery, Heard, Identity, Owner, Paired, Received, Receiver, Start, Told, queue_info,
+    Config, Core, Delivery, Heard, Identity, Keeper, Owner, Paired, Received, Receiver, Start,
+    Told, queue_info,
 };
 use network::clock::Clock;
 use network::lock;
@@ -34,9 +35,10 @@ use crate::speed::Network;
 ///
 /// The device leaves the network when this value is dropped.
 pub struct AirPlay {
-    receiver: Receiver,
-    owner: Arc<Emulated>,
+    device: AirPlayDevice,
     announced: Option<Announced>,
+    receiver: Receiver<Kept>,
+    kept: Arc<Kept>,
 }
 
 impl AirPlay {
@@ -73,30 +75,29 @@ impl AirPlay {
             // A new PIN each time a sender pairs, as a TV shows.
             SignIn::Pin | SignIn::Open => String::new(),
         };
-        let owner = Arc::new(Emulated {
+        let owner = Emulated {
             device,
             folder,
-            identity: Mutex::new(identity.clone()),
             session,
             network,
             rate,
             clock: Clock::system(),
             client: Client::default(),
-            player: Mutex::default(),
-            random: Mutex::new(fastrand::Rng::new()),
-        });
+            player: None,
+            over: false,
+            random: fastrand::Rng::new(),
+        };
+        let core = Core::new(device.receiver(sign_in), identity, &secret, owner);
+        let kept = Arc::new(Kept(Mutex::new(core)));
         let config = Config {
-            kind: device.receiver(sign_in),
             address: at,
-            identity,
-            secret,
             clock: Clock::system(),
         };
-        let receiver = Receiver::start(config, Arc::clone(&owner) as Arc<dyn Owner>)?;
         Ok(Self {
-            receiver,
-            owner,
+            device,
             announced: None,
+            receiver: Receiver::start(config, Arc::clone(&kept))?,
+            kept,
         })
     }
 
@@ -104,7 +105,7 @@ impl AirPlay {
     /// announcement.
     pub fn announce(&mut self, name: &str) -> airplay::Result<()> {
         self.announced = None;
-        let device = self.owner.device;
+        let device = self.device;
         let announced = self
             .receiver
             .announce(name, device.model(), device.features())?;
@@ -116,7 +117,7 @@ impl AirPlay {
     /// `name`.
     #[cfg(test)]
     pub fn services(&self, name: &str) -> Vec<Service> {
-        let device = self.owner.device;
+        let device = self.device;
         self.receiver
             .services(name, device.model(), device.features())
     }
@@ -129,25 +130,23 @@ impl AirPlay {
     /// Returns the identity of the device, with the senders that paired with
     /// it.
     pub fn identity(&self) -> Identity {
-        self.owner.identity()
+        self.kept.with(|core| core.identity())
     }
 
     /// Removes the pairing with the sender `id`. The sender must pair again.
     pub fn forget(&self, id: &str) {
-        self.receiver.forget(id);
-        self.owner
-            .keep(|identity| identity.paired.retain(|paired| paired.id != id));
+        self.kept.with(|core| core.forget(id));
     }
 
     /// Changes the password that senders must give from now on.
     pub fn change_password(&self, password: &str) {
-        self.receiver.change_password(password);
+        self.kept.with(|core| core.change_password(password));
     }
 
     /// Returns the emulated network that the device fetches media through.
     #[cfg(test)]
-    pub fn network(&self) -> &Arc<Network> {
-        &self.owner.network
+    pub fn network(&self) -> Arc<Network> {
+        self.kept.with(|core| Arc::clone(&core.owner.network))
     }
 }
 
@@ -155,17 +154,40 @@ impl Drop for AirPlay {
     fn drop(&mut self) {
         // Off mDNS first, so no sender finds it gone.
         self.announced = None;
-        self.receiver.stop();
-        self.owner.stop();
+        // What senders still ask of it plays nothing.
+        self.kept.with(|core| core.owner.end());
     }
 }
 
-/// The device as the receiver's owner: what it heard goes to the session,
-/// who paired is kept, and what plays is played.
+/// The receiver's state, with the emulated device in it.
+struct Kept(Mutex<Core<Emulated>>);
+
+impl Keeper for Kept {
+    type Owner = Emulated;
+
+    fn with<T>(&self, act: impl FnOnce(&mut Core<Emulated>) -> T) -> T {
+        act(&mut lock(&self.0))
+    }
+
+    /// Each answer comes as late as the network says, by its clock.
+    fn deliver(&self, _request: &Received) -> Delivery {
+        let (clock, late) = self.with(|core| {
+            let owner = &mut core.owner;
+            (
+                owner.clock.clone(),
+                owner.network.late().pick(&mut owner.random),
+            )
+        });
+        clock.sleep_until(clock.now() + late);
+        Delivery::Whole
+    }
+}
+
+/// The device: what it heard goes to the session, who paired is kept in its
+/// folder, and what plays is played.
 struct Emulated {
     device: AirPlayDevice,
     folder: Option<Folder>,
-    identity: Mutex<Identity>,
     session: Arc<Shown<Session>>,
     network: Arc<Network>,
     /// The rate its sound is decoded at: its speaker's.
@@ -173,40 +195,22 @@ struct Emulated {
     clock: Clock,
     client: Client,
     /// What plays: the sender's id for it and its URL, and its player.
-    player: Mutex<Option<(Option<String>, String, Player)>>,
+    player: Option<(Option<String>, String, Player)>,
+    /// Whether it's let go of, and nothing more is played or shown.
+    over: bool,
     /// What picks how late each answer comes.
-    random: Mutex<fastrand::Rng>,
+    random: fastrand::Rng,
 }
 
 impl Emulated {
-    fn identity(&self) -> Identity {
-        self.identity
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-
-    /// Change who it is with `change`, and keep it: kept as it's changed,
-    /// so who it is, as it's read, is what's kept.
-    fn keep(&self, change: impl FnOnce(&mut Identity)) {
-        let mut identity = self.identity.lock().unwrap_or_else(PoisonError::into_inner);
-        change(&mut identity);
-        if let Some(folder) = &self.folder
-            && let Err(err) = kept::keep_airplay_identity(folder, &identity)
-        {
-            log::warn!("could not keep who paired with PlayCast: {err}");
-        }
-    }
-
     /// What it's told, done: what plays is played, at the rate and from
     /// where it's told.
-    fn act(&self, told: &Told) {
+    fn act(&mut self, told: &Told) {
         let session = self.session.get();
         let playing = session
             .playing()
             .map(|item| (item.uuid.clone(), item.url.clone()));
-        let mut player = lock(&self.player);
-        let same = match (&*player, &playing) {
+        let same = match (&self.player, &playing) {
             (Some((uuid, url, _)), Some(playing)) => (uuid, url) == (&playing.0, &playing.1),
             (None, None) => true,
             _ => false,
@@ -214,13 +218,13 @@ impl Emulated {
         match told {
             Told::Play { .. } => {}
             Told::Rate(rate) => {
-                if let Some((_, _, player)) = &*player {
+                if let Some((_, _, player)) = &self.player {
                     player.set_rate(*rate);
                 }
                 return;
             }
             Told::Seek { to, .. } if same => {
-                if let Some((_, _, player)) = &*player {
+                if let Some((_, _, player)) = &self.player {
                     player.seek(*to);
                 }
                 return;
@@ -228,9 +232,8 @@ impl Emulated {
             _ if same => return,
             _ => {}
         }
-        *player = None;
+        self.player = None;
         let Some(item) = session.playing() else {
-            drop(player);
             self.stop();
             return;
         };
@@ -268,17 +271,23 @@ impl Emulated {
             self.rate,
             || {},
         );
-        *player = Some((item.uuid.clone(), item.url.clone(), started));
+        self.player = Some((item.uuid.clone(), item.url.clone(), started));
     }
 
     /// Play nothing.
-    fn stop(&self) {
-        *lock(&self.player) = None;
+    fn stop(&mut self) {
+        self.player = None;
         self.session.change(|session| {
             session.players += 1;
             session.playback = None;
             session.screen = None;
         });
+    }
+
+    /// Play nothing, whatever it hears from now on.
+    fn end(&mut self) {
+        self.stop();
+        self.over = true;
     }
 
     /// What it says it does with what plays, as `/playback-info` says it:
@@ -369,16 +378,13 @@ fn error(failed: &Failed) -> Value {
 }
 
 impl Owner for Emulated {
-    fn heard(&self, heard: Heard) {
+    fn heard(&mut self, heard: Heard) {
+        if self.over {
+            return;
+        }
         match &heard {
             Heard::ShowPin(pin) => log::info!("shows the PIN {pin}"),
-            Heard::Paired(paired) => {
-                log::info!("paired with {}", paired.id);
-                self.keep(|identity| {
-                    identity.paired.retain(|kept| kept.id != paired.id);
-                    identity.paired.push(paired.clone());
-                });
-            }
+            Heard::Paired(paired) => log::info!("paired with {}", paired.id),
             Heard::Told(told) => log::info!("told {told:?}"),
             Heard::Replaced => log::info!("another sender took over"),
             _ => {}
@@ -393,11 +399,20 @@ impl Owner for Emulated {
         }
     }
 
-    fn playback_info(&self) -> Result<Dictionary, u16> {
+    /// Kept as it changes, with the core held, so what's kept is what it is.
+    fn store(&mut self, identity: &Identity) {
+        if let Some(folder) = &self.folder
+            && let Err(err) = kept::keep_airplay_identity(folder, identity)
+        {
+            log::warn!("could not keep who paired with PlayCast: {err}");
+        }
+    }
+
+    fn playback_info(&mut self) -> Result<Dictionary, u16> {
         Ok(self.playback())
     }
 
-    fn command(&self, _command: Dictionary, told: Option<Told>) -> Option<Dictionary> {
+    fn command(&mut self, _command: Dictionary, told: Option<Told>) -> Option<Dictionary> {
         match told? {
             Told::Asked => {
                 let playback = self.playback();
@@ -414,13 +429,6 @@ impl Owner for Emulated {
 
     fn info(&self) -> Option<Dictionary> {
         self.device.info()
-    }
-
-    /// Each answer comes as late as the network says, by its clock.
-    fn deliver(&self, _request: &Received) -> Delivery {
-        let late = self.network.late().pick(&mut lock(&self.random));
-        self.clock.sleep_until(self.clock.now() + late);
-        Delivery::Whole
     }
 }
 

@@ -11,6 +11,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
+use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -25,7 +26,8 @@ use crate::device::{Device, Record};
 use crate::property_list;
 use crate::ptp::{self, ClockId};
 use crate::receiver::{
-    self, Config, Delivery, Heard, Identity, Owner, Receiver, Start, Told, queue_info, ready,
+    self, Config, Core, Delivery, Events, Heard, Identity, Keeper, Owner, Receiver, Start, Told,
+    ask_clock, queue_info, ready,
 };
 pub use crate::receiver::{Packet, Received, Shown};
 
@@ -125,6 +127,10 @@ pub struct Item {
 /// A test can set many of these fields to make the receiver behave like a
 /// difficult device.
 pub struct State {
+    kind: Kind,
+    master: Arc<Master>,
+    /// Where the clock of the sender whose session it is answers.
+    clock: Option<SocketAddr>,
     /// The requests, in order.
     pub requests: Vec<Received>,
     /// Whether the receiver showed its PIN.
@@ -301,14 +307,6 @@ impl State {
     }
 }
 
-/// The fake's side of the receiver: what it hears, kept in its state, and
-/// what it's doing, as its state says.
-struct Fake {
-    kind: Kind,
-    state: Watched<State>,
-    master: Master,
-}
-
 /// The identity of the PTP clock of the speaker.
 pub const MASTER: ClockId = 0x0200_00FF_FE00_0002;
 /// The master's time when the fake starts.
@@ -359,166 +357,152 @@ fn peers_in(request: &Received) -> Vec<IpAddr> {
         .collect()
 }
 
-impl Fake {
-    fn state(&self) -> Changing<'_, State> {
-        self.state.lock()
-    }
-
+impl State {
     /// Told its PTP peers: its clock says its time to them, unless it's
     /// silent or there's nowhere to.
-    fn told_peers(&self, state: &mut State, request: &Received) {
+    fn told_peers(&mut self, request: &Received) {
         let mut peers = peers_in(request);
-        state.peers.clone_from(&peers);
+        self.peers.clone_from(&peers);
         peers.dedup();
-        if let Some(port) = state.ptp_port.filter(|_| !state.ptp_silent) {
+        if let Some(port) = self.ptp_port.filter(|_| !self.ptp_silent) {
             self.master.lead(&peers, port);
         }
     }
 
     /// What it was told with `/play`, `/rate`, `/scrub` and `/stop`.
-    fn told(&self, told: Told) {
-        let mut state = self.state();
+    fn told(&mut self, told: Told) {
         match told {
             Told::Play { url, start, rate } => {
                 let start = match start {
                     Start::Seconds(seconds) => seconds,
-                    Start::Share(share) => share * state.duration,
+                    Start::Share(share) => share * self.duration,
                 };
-                state.items.push(Item { url, start });
-                state.asked = 0;
-                state.playback = ready(start, state.duration, rate);
+                self.items.push(Item { url, start });
+                self.asked = 0;
+                self.playback = ready(start, self.duration, rate);
                 if self.kind.old_tv() {
                     // As an Apple TV 3 says, playing on.
-                    let playback = &mut state.playback;
+                    let playback = &mut self.playback;
                     playback.insert("playbackBufferEmpty".into(), true.into());
                     playback.insert("playbackLikelyToKeepUp".into(), true.into());
                 }
             }
             Told::Rate(rate) => {
-                state.rates.push(rate);
-                state.playback.insert("rate".into(), rate.into());
+                self.rates.push(rate);
+                self.playback.insert("rate".into(), rate.into());
             }
             Told::Seek { to, .. } => {
-                state.seeks.push(to);
-                state.playback.insert("position".into(), to.into());
+                self.seeks.push(to);
+                self.playback.insert("position".into(), to.into());
             }
-            Told::Stop => state.playback = Dictionary::new(),
+            Told::Stop => self.playback = Dictionary::new(),
             Told::Queue { .. } | Told::Unqueue { .. } | Told::Asked => {}
         }
     }
 }
 
-impl Owner for Fake {
-    fn heard(&self, heard: Heard) {
+impl Owner for State {
+    fn heard(&mut self, heard: Heard) {
         match heard {
             Heard::Told(told) => self.told(told),
-            Heard::ShowPin(_) => self.state().pin_shown = true,
+            Heard::ShowPin(_) => self.pin_shown = true,
             Heard::Paired(_) => {}
-            heard => {
-                let mut state = self.state();
-                match heard {
-                    Heard::Connected => state.connections += 1,
-                    Heard::Closed => state.closed += 1,
-                    Heard::Request(request) => {
-                        if matches!(request.method.as_str(), "SETPEERS" | "SETPEERSX") {
-                            self.told_peers(&mut state, &request);
-                        }
-                        state.requests.push(request);
-                    }
-                    Heard::Volume(db) => state.volume_db = db,
-                    Heard::Clock { answer, .. } => {
-                        if let Some(answer) = answer {
-                            state.timing = Some(answer);
-                        }
-                    }
-                    Heard::EventAnswer { status, first } => {
-                        state.event_reply = Some(status);
-                        if !first {
-                            state.said += 1;
-                        }
-                    }
-                    Heard::EventsClosed => state.events_closed = true,
-                    Heard::Replaced => {
-                        state.queue.clear();
-                        state.playback = Dictionary::new();
-                    }
-                    Heard::Sound { timestamp, packet } => {
-                        drop(state);
-                        let held = |state: &State| state.sound_held && !state.gone;
-                        let mut state = self.state.wait_until(|state| !held(state));
-                        let seq = packet.seq;
-                        let mut again = true;
-                        state.packets.entry(timestamp).or_insert_with(|| {
-                            again = false;
-                            packet
-                        });
-                        if again {
-                            state.repeated.push(seq);
-                        }
-                    }
-                    Heard::Sync(sync) => state.syncs.push(sync),
-                    Heard::Resent(seq) => state.resent.push(seq),
-                    Heard::Unnamed(ssrc) => state.unnamed.push(ssrc),
-                    Heard::Shown(shown) => state.shown.push(shown),
-                    Heard::Told(_) | Heard::ShowPin(_) | Heard::Paired(_) => {}
+            Heard::Connected => self.connections += 1,
+            Heard::Closed => self.closed += 1,
+            Heard::Request(request) => {
+                if matches!(request.method.as_str(), "SETPEERS" | "SETPEERSX") {
+                    self.told_peers(&request);
+                }
+                self.requests.push(request);
+            }
+            Heard::Volume(db) => self.volume_db = db,
+            Heard::Clock { at, answer } => {
+                self.clock = Some(at);
+                if let Some(answer) = answer {
+                    self.timing = Some(answer);
                 }
             }
+            Heard::EventAnswer { status, first } => {
+                self.event_reply = Some(status);
+                if !first {
+                    self.said += 1;
+                }
+            }
+            Heard::EventsClosed => self.events_closed = true,
+            Heard::Replaced => {
+                self.queue.clear();
+                self.playback = Dictionary::new();
+                self.clock = None;
+            }
+            Heard::Sound { timestamp, packet } => {
+                let seq = packet.seq;
+                let mut again = true;
+                self.packets.entry(timestamp).or_insert_with(|| {
+                    again = false;
+                    packet
+                });
+                if again {
+                    self.repeated.push(seq);
+                }
+            }
+            Heard::Sync(sync) => self.syncs.push(sync),
+            Heard::Resent(seq) => self.resent.push(seq),
+            Heard::Unnamed(ssrc) => self.unnamed.push(ssrc),
+            Heard::Shown(shown) => self.shown.push(shown),
         }
     }
 
-    fn playback_info(&self) -> Result<Dictionary, u16> {
-        let mut state = self.state();
-        state.asked += 1;
-        if state.refuse_playback_info {
+    fn playback_info(&mut self) -> Result<Dictionary, u16> {
+        self.asked += 1;
+        if self.refuse_playback_info {
             return Err(500);
         }
-        Ok(state.playback.clone())
+        Ok(self.playback.clone())
     }
 
-    fn command(&self, command: Dictionary, told: Option<Told>) -> Option<Dictionary> {
-        let mut state = self.state();
-        state.commands.push(command);
+    fn command(&mut self, command: Dictionary, told: Option<Told>) -> Option<Dictionary> {
+        self.commands.push(command);
         match told? {
             Told::Queue { uuid, url, start } => {
-                state.items.push(Item { url, start });
-                state.asked = 0;
-                state.queue.push((uuid, start));
-                if state.queue.len() == 1 {
-                    state.playback = ready(start, state.duration, 0.0);
-                    state.rated_ready = false;
+                self.items.push(Item { url, start });
+                self.asked = 0;
+                self.queue.push((uuid, start));
+                if self.queue.len() == 1 {
+                    self.playback = ready(start, self.duration, 0.0);
+                    self.rated_ready = false;
                 }
             }
             Told::Unqueue { uuid } => {
-                let at = uuid
-                    .and_then(|uuid| state.queue.iter().position(|(queued, _)| *queued == uuid));
+                let at =
+                    uuid.and_then(|uuid| self.queue.iter().position(|(queued, _)| *queued == uuid));
                 if let Some(at) = at {
-                    state.queue.remove(at);
+                    self.queue.remove(at);
                     if at == 0 {
-                        let rate = state.playback.get("rate").and_then(Value::as_real);
-                        state.playback = match state.queue.first() {
-                            Some(&(_, start)) => ready(start, state.duration, rate.unwrap_or(0.0)),
+                        let rate = self.playback.get("rate").and_then(Value::as_real);
+                        self.playback = match self.queue.first() {
+                            Some(&(_, start)) => ready(start, self.duration, rate.unwrap_or(0.0)),
                             None => Dictionary::new(),
                         };
                     }
                 }
             }
             Told::Rate(rate) => {
-                state.rates.push(rate);
-                state.playback.insert("rate".into(), rate.into());
-                state.rated_ready |= state.asked >= state.ready_after;
+                self.rates.push(rate);
+                self.playback.insert("rate".into(), rate.into());
+                self.rated_ready |= self.asked >= self.ready_after;
             }
             // Only the item playing goes anywhere.
             Told::Seek { item, to } => {
-                if item.as_ref() == state.queue.first().map(|(uuid, _)| uuid) {
-                    state.seeks.push(to);
-                    state.playback.insert("position".into(), to.into());
+                if item.as_ref() == self.queue.first().map(|(uuid, _)| uuid) {
+                    self.seeks.push(to);
+                    self.playback.insert("position".into(), to.into());
                 }
             }
             Told::Asked => {
-                state.asked += 1;
-                let item = state.queue.first().map(|(uuid, _)| uuid.as_str());
-                let ready = !state.never_ready && state.asked >= state.ready_after;
-                return Some(queue_info(item, &state.playback, ready, state.rated_ready));
+                self.asked += 1;
+                let item = self.queue.first().map(|(uuid, _)| uuid.as_str());
+                let ready = !self.never_ready && self.asked >= self.ready_after;
+                return Some(queue_info(item, &self.playback, ready, self.rated_ready));
             }
             Told::Play { .. } | Told::Stop => {}
         }
@@ -526,38 +510,35 @@ impl Owner for Fake {
     }
 
     fn info(&self) -> Option<Dictionary> {
-        self.state().info.clone()
+        self.info.clone()
     }
 
     fn volume_db(&self) -> f32 {
-        self.state().volume_db
+        self.volume_db
     }
 
     fn audio_latency(&self) -> u32 {
-        self.state().audio_latency
+        self.audio_latency
     }
 
     fn refuses(&self, request: &Received) -> Option<u16> {
-        let state = self.state();
         match (request.method.as_str(), request.path()) {
-            ("POST", "/pair-pin-start" | "/pair-setup" | "/pair-verify")
-                if state.refuse_pairing =>
-            {
+            ("POST", "/pair-pin-start" | "/pair-setup" | "/pair-verify") if self.refuse_pairing => {
                 Some(403)
             }
-            ("POST", "/feedback") if state.refuse_feedback => Some(500),
-            ("RECORD", _) if state.refuse_record => Some(453),
+            ("POST", "/feedback") if self.refuse_feedback => Some(500),
+            ("RECORD", _) if self.refuse_record => Some(453),
             ("SET_PARAMETER", _) | ("POST", "/command")
                 if request
                     .header("Content-Type")
-                    .is_some_and(|kind| state.refuse_shown.contains(&kind))
+                    .is_some_and(|kind| self.refuse_shown.contains(&kind))
                     && !String::from_utf8_lossy(&request.body).starts_with("volume:") =>
             {
                 Some(500)
             }
             ("ANNOUNCE" | "SETUP", _)
                 if asked_format(request)
-                    .is_some_and(|format| state.refuse_formats.contains(&format)) =>
+                    .is_some_and(|format| self.refuse_formats.contains(&format)) =>
             {
                 Some(415)
             }
@@ -565,30 +546,68 @@ impl Owner for Fake {
         }
     }
 
+    fn takes_queue(&self) -> bool {
+        !self.no_queue
+    }
+
+    fn gives_events(&self) -> bool {
+        !self.no_events
+    }
+}
+
+/// The receiver's state, with what a test looks at and changes in it.
+struct Kept(Watched<Core<State>>);
+
+impl Kept {
+    /// Wait till its state is as `ready` says, or it's off the network.
+    fn wait_until(&self, ready: impl Fn(&State) -> bool) -> Locked<'_> {
+        let gone_or = |core: &Core<State>| core.owner.gone || ready(&core.owner);
+        Locked(self.0.wait_until(gone_or))
+    }
+}
+
+impl Keeper for Kept {
+    type Owner = State;
+
+    fn with<T>(&self, act: impl FnOnce(&mut Core<State>) -> T) -> T {
+        act(&mut self.0.lock())
+    }
+
     fn deliver(&self, request: &Received) -> Delivery {
         let path = request.path();
-        let let_go = self
-            .state
-            .wait_until(|state| state.gone || state.held != Some(path));
-        match let_go.cut == Some(path) {
+        let state = self.wait_until(|state| state.held != Some(path));
+        match state.cut == Some(path) {
             true => Delivery::Cut,
             false => Delivery::Whole,
         }
     }
 
     fn taking_events(&self) {
-        drop(
-            self.state
-                .wait_until(|state| state.gone || !state.events_held),
-        );
+        drop(self.wait_until(|state| !state.events_held));
     }
 
-    fn takes_queue(&self) -> bool {
-        !self.state().no_queue
+    fn taking_sound(&self) {
+        drop(self.wait_until(|state| !state.sound_held));
     }
+}
 
-    fn gives_events(&self) -> bool {
-        !self.state().no_events
+/// The locked state of a [`FakeReceiver`].
+///
+/// When this value is dropped, each thread that waits in
+/// [`wait_for`](FakeReceiver::wait_for) looks at the state again.
+pub struct Locked<'a>(Changing<'a, Core<State>>);
+
+impl Deref for Locked<'_> {
+    type Target = State;
+
+    fn deref(&self) -> &State {
+        &self.0.owner
+    }
+}
+
+impl DerefMut for Locked<'_> {
+    fn deref_mut(&mut self) -> &mut State {
+        &mut self.0.owner
     }
 }
 
@@ -615,8 +634,10 @@ fn asked_format(request: &Received) -> Option<Format> {
 pub struct FakeReceiver {
     address: SocketAddr,
     kind: Kind,
-    receiver: Receiver,
-    fake: Arc<Fake>,
+    kept: Arc<Kept>,
+    master: Arc<Master>,
+    /// On the network, till it goes away.
+    receiver: Option<Receiver<Kept>>,
 }
 
 impl FakeReceiver {
@@ -636,15 +657,25 @@ impl FakeReceiver {
     ///
     /// Panics if the receiver cannot start.
     pub fn start_with_clock(kind: Kind, clock: Clock) -> Self {
-        let master = Master {
+        let master = Arc::new(Master {
             socket: UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port for its clock"),
             since: clock.now(),
             clock: clock.clone(),
+        });
+        let (receiving, secret) = kind.receiver();
+        let identity = Identity {
+            id: id(kind).to_owned(),
+            key: rand::random(),
+            paired: Vec::new(),
         };
-        let fake = Arc::new(Fake {
-            master,
-            kind,
-            state: Watched::new(State {
+        let kept = Arc::new(Kept(Watched::new(Core::new(
+            receiving,
+            identity,
+            secret,
+            State {
+                kind,
+                master: Arc::clone(&master),
+                clock: None,
                 requests: Vec::new(),
                 pin_shown: false,
                 items: Vec::new(),
@@ -690,13 +721,14 @@ impl FakeReceiver {
                 peers: Vec::new(),
                 woken: Vec::new(),
                 gone: false,
-            }),
-        });
-        let hearing = Arc::clone(&fake);
+            },
+        ))));
+        let hearing = (Arc::clone(&kept), Arc::clone(&master));
         thread::spawn(move || {
+            let (kept, master) = hearing;
             let mut buffer = [0; 128];
-            while let Ok(n) = hearing.master.socket.recv(&mut buffer) {
-                let mut state = hearing.state();
+            while let Ok(n) = master.socket.recv(&mut buffer) {
+                let mut state = Locked(kept.0.lock());
                 if state.gone {
                     break;
                 }
@@ -705,27 +737,19 @@ impl FakeReceiver {
                 }
             }
         });
-        let (receiving, secret) = kind.receiver();
         let config = Config {
-            kind: receiving,
             address: Ipv4Addr::LOCALHOST.into(),
-            identity: Identity {
-                id: id(kind).to_owned(),
-                key: rand::random(),
-                paired: Vec::new(),
-            },
-            secret: secret.to_owned(),
             clock,
         };
-        let receiver = Receiver::start(config, Arc::clone(&fake) as Arc<dyn Owner>)
-            .expect("a port for the fake");
+        let receiver = Receiver::start(config, Arc::clone(&kept)).expect("a port for the fake");
         let address = receiver.address();
         lock(&LISTENING).push(address);
         Self {
             address,
             kind,
-            receiver,
-            fake,
+            kept,
+            master,
+            receiver: Some(receiver),
         }
     }
 
@@ -757,13 +781,13 @@ impl FakeReceiver {
     ///
     /// When the lock is released, each thread that waits in
     /// [`wait_for`](Self::wait_for) looks at the state again.
-    pub fn state(&self) -> Changing<'_, State> {
-        self.fake.state()
+    pub fn state(&self) -> Locked<'_> {
+        Locked(self.kept.0.lock())
     }
 
     /// Returns the ids of the senders that paired with the PIN.
     pub fn paired(&self) -> Vec<String> {
-        let paired = self.receiver.paired();
+        let paired = self.kept.with(|core| core.paired());
         paired.into_iter().map(|paired| paired.id).collect()
     }
 
@@ -774,19 +798,19 @@ impl FakeReceiver {
     ///
     /// Panics if there is no stream of sound, or if the request cannot be sent.
     pub fn ask_again(&self, first: u16, count: u16) {
-        self.receiver
-            .ask_again(first, count)
+        self.kept
+            .with(|core| core.ask_again(first, count))
             .expect("a resend request sent");
     }
 
     /// Removes the receiver from the network. It closes all connections and
     /// accepts no new ones.
-    pub fn go_away(&self) {
-        self.receiver.stop();
+    pub fn go_away(&mut self) {
+        self.receiver = None;
         // Answers held are let go of, to a connection closed.
         self.state().gone = true;
         // Its clock's thread wakes to see it.
-        let master = &self.fake.master.socket;
+        let master = &self.master.socket;
         if let Ok(at) = master.local_addr() {
             let _ = master.send_to(&[], at);
         }
@@ -795,43 +819,48 @@ impl FakeReceiver {
     /// Returns the port from which the PTP clock sends its time. A follower
     /// sends its Announce messages there.
     pub fn ptp_port(&self) -> u16 {
-        self.fake
-            .master
-            .socket
-            .local_addr()
-            .map_or(0, |at| at.port())
+        self.master.socket.local_addr().map_or(0, |at| at.port())
     }
 
     /// Returns the time of the PTP clock at the moment `at`, in nanoseconds.
     pub fn master_time_at(&self, at: Instant) -> u128 {
-        self.fake.master.time_at(at)
+        self.master.time_at(at)
     }
 
     /// Changes the code that the TV shows, asks for, and accepts for pairing.
     pub fn show_code(&self, code: &str) {
-        self.receiver.show_code(code);
+        self.kept.with(|core| core.show_code(code));
     }
 
     /// Changes the password.
     pub fn change_password(&self, password: &str) {
-        self.receiver.change_password(password);
+        self.kept.with(|core| core.change_password(password));
     }
 
     /// Sends `command` on the event connection, as soon as the sender is
     /// connected to it.
     pub fn say(&self, command: Dictionary) {
-        self.receiver.say(command);
+        if let Some(events) = self.events() {
+            events.say(command);
+        }
     }
 
     /// Ends the session. A receiver does this by closing the event connection.
     pub fn end_session(&self) {
-        self.receiver.end_session();
+        if let Some(events) = self.events() {
+            events.end();
+        }
+    }
+
+    fn events(&self) -> Option<Events> {
+        self.kept.with(|core| core.events())
     }
 
     /// Returns `true` if the clock of the sender answers. It answers as long
     /// as the session runs.
     pub fn has_clock(&self) -> bool {
-        self.receiver.has_clock()
+        let at = self.state().clock;
+        at.and_then(ask_clock).is_some()
     }
 
     /// Sends `command`, such as `pause`, to the remote control of the sender
@@ -878,7 +907,7 @@ impl FakeReceiver {
     /// There is no time limit. The result is always `true`, so a test can pass
     /// it to `assert!`.
     pub fn wait_for(&self, done: impl Fn(&State) -> bool) -> bool {
-        self.fake.state.wait_until(done);
+        drop(self.kept.0.wait_until(|core| done(&core.owner)));
         true
     }
 }

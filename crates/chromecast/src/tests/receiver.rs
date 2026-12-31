@@ -2,6 +2,7 @@
 //! what it plays, two of them at once, what's no command or no message,
 //! and going away.
 
+use std::io::Read;
 use std::net::{Ipv4Addr, TcpStream};
 use std::time::Instant;
 
@@ -865,6 +866,21 @@ fn a_silent_sender_is_let_go_of_and_one_that_answers_is_kept() {
     answering.told("PING");
     until_gone(&kept, 1);
     answering.launch();
+}
+
+/// One address keeps as many connections as it may, though it says nothing
+/// on them, and one more is closed.
+#[test]
+fn one_address_opens_no_more_connections_than_its_share() {
+    let (receiver, _kept) = start();
+    let connect = || TcpStream::connect(receiver.address()).unwrap();
+    let open: Vec<_> = (0..LIMITS.from_one).map(|_| connect()).collect();
+    let connections = receiver.listening.connections();
+    connections.wait_for(LIMITS.from_one);
+    assert_eq!(connect().read(&mut [0; 1]).unwrap_or(0), 0, "one too many");
+    drop(open);
+    connections.wait_for(0);
+    Remote::connect(&receiver).launch();
 }
 
 /// Stopped, its senders are gone, and it takes no more.

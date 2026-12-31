@@ -1,12 +1,13 @@
 use std::io::{Read, Write};
 use std::net::Ipv4Addr;
+use std::sync::mpsc;
 
 use network::events::wait_for;
 
 use super::*;
 use crate::device::{Device, Service};
 use crate::services::Offered;
-use crate::testing::{Kept, started, started_by};
+use crate::testing::{Kept, started, started_at, started_by};
 use crate::xml::Element;
 use crate::{Described, Error, Event as Said, Media, Session, Volume};
 
@@ -480,6 +481,59 @@ fn a_subscription_that_is_not_renewed_ends() {
     clock.until_waiting(1);
     clock.step(SUBSCRIPTION / 2);
     assert_eq!(gone(&renewed), 0);
+}
+
+/// The state of a receiver, with what goes with the last of the threads that
+/// reach it.
+struct Reached {
+    kept: Kept,
+    _reached: mpsc::Sender<()>,
+}
+
+impl Keeper for Reached {
+    type Owner = <Kept as Keeper>::Owner;
+
+    fn with<T>(&self, act: impl FnOnce(&mut Core<Self::Owner>) -> T) -> T {
+        self.kept.with(act)
+    }
+}
+
+/// Let go of, none of its threads is left, though its state still is.
+#[test]
+fn stopped_it_ends_every_thread() {
+    let (reached, gone) = mpsc::channel();
+    let kept = Arc::new(Reached {
+        kept: Kept::default(),
+        _reached: reached,
+    });
+    let receiver = started_at(&kept, Ipv4Addr::LOCALHOST.into(), Clock::system());
+    // As the state is, wherever it's kept.
+    let events = kept.with(|core| core.events.clone());
+    assert!(events.is_some());
+    drop((receiver, kept));
+    assert!(gone.recv().is_err(), "no thread reaches its state");
+}
+
+/// Stopped, it sends no one what's still queued for them.
+#[test]
+fn stopped_it_sends_nothing_that_is_queued() {
+    let sender = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    sender.set_nonblocking(true).unwrap();
+    let callback = format!("http://{}/e", sender.local_addr().unwrap());
+    let clock = Clock::stepped(Instant::now());
+    let (events, sent) = clock::channel(&clock);
+    let queued = events.send(Sending::Event(Event {
+        sid: "uuid:1".into(),
+        callback: Url::parse(&callback).unwrap(),
+        seq: 0,
+        body: String::new(),
+    }));
+    assert!(queued.is_ok());
+    let stop = Stop::default();
+    stop.stop();
+    send_events(&Kept::default(), &clock, &sent, &stop);
+    let came = sender.accept().map(|_| ()).map_err(|err| err.kind());
+    assert_eq!(came, Err(io::ErrorKind::WouldBlock));
 }
 
 /// Let go of, it takes no more senders; one that came and says nothing

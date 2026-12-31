@@ -522,53 +522,90 @@ fn a_tv_with_airplay_built_in_says_its_screen_before_pairing() {
     assert_eq!(Screen::ask(&found(&apple_tv)), None);
 }
 
-/// It as the receiver's owner, as an Apple TV, its answers as late as
-/// `network` says, by `clock`, each as late as a seed of 7 picks.
-fn emulated(network: Arc<Network>, clock: Clock) -> Emulated {
+/// The state of an Apple TV known by `identity`, kept in `folder`, its
+/// answers as late as `network` says, by `clock`, each as late as a seed of 7
+/// picks.
+fn kept_as(
+    identity: Identity,
+    folder: Option<Folder>,
+    network: Arc<Network>,
+    clock: Clock,
+) -> Kept {
     let (nudge, _) = futures::channel::mpsc::unbounded();
-    Emulated {
-        device: Device::AppleTv4k.airplay().unwrap(),
-        folder: None,
-        identity: Mutex::new(Identity::new()),
+    let device = Device::AppleTv4k.airplay().unwrap();
+    let owner = Emulated {
+        device,
+        folder,
         session: Shown::new(Session::default(), nudge),
         network,
         rate: RATE,
         clock,
         client: Client::default(),
-        player: Mutex::default(),
-        random: Mutex::new(fastrand::Rng::with_seed(7)),
-    }
+        player: None,
+        over: false,
+        random: fastrand::Rng::with_seed(7),
+    };
+    let core = Core::new(device.receiver(SignIn::Pin), identity, "", owner);
+    Kept(Mutex::new(core))
 }
 
-/// A change made while the one before is still being written, as that
-/// takes long, is what's kept: not the one before, written after it.
+/// A sender forgotten while the one before is still being written out, as
+/// that takes long, is gone from what's kept too: what's kept isn't the one
+/// before, written after it.
 #[test]
 fn a_change_made_as_another_is_written_is_kept() {
     let scratch = Scratch::new();
     let folder = scratch.folder();
-    let emulated = Emulated {
-        folder: Some(folder.clone()),
-        ..emulated(
-            Arc::new(Network::new(Speed::Unlimited)),
-            Clock::stepped(Instant::now()),
-        )
+    let paired = |id: usize| Paired {
+        id: id.to_string(),
+        key: [7; 32],
     };
-    let paired = |id: String| Paired { id, key: [7; 32] };
-    let many: Vec<_> = (0..100_000).map(|n| paired(n.to_string())).collect();
-    let (changed, change) = std::sync::mpsc::channel();
+    let identity = Identity {
+        paired: (0..100_000).map(paired).collect(),
+        ..Identity::new()
+    };
+    let network = Arc::new(Network::new(Speed::Unlimited));
+    let clock = Clock::stepped(Instant::now());
+    let kept = kept_as(identity, Some(folder.clone()), network, clock);
     std::thread::scope(|scope| {
-        scope.spawn(|| {
-            emulated.keep(|identity| {
-                identity.paired = many;
-                changed.send(()).unwrap();
-            });
-        });
-        change.recv().unwrap();
-        emulated.keep(|identity| identity.paired.retain(|kept| kept.id == "7"));
+        for id in ["7", "99999"] {
+            let kept = &kept;
+            scope.spawn(move || kept.with(|core| core.forget(id)));
+        }
     });
-    assert_eq!(paired_ids(&emulated.identity()), ["7"]);
-    let kept = paired_ids(&kept::airplay_identity(&folder));
-    assert!(kept == ["7"], "{} kept", kept.len());
+    let now = kept.with(|core| core.identity());
+    assert_eq!(now.paired.len(), 99_998);
+    assert!(kept::airplay_identity(&folder) == now, "kept as it is");
+}
+
+/// Once it's let go of as it plays, it plays and shows nothing that a sender
+/// still asks of it.
+#[test]
+fn let_go_of_it_plays_nothing_more() {
+    let settings = settings(Device::AppleTv4k, SignIn::Pin);
+    let (airplay, _session) = start(&settings, Identity::new(), None);
+    let kept = Arc::clone(&airplay.kept);
+    let play = |url: &str| {
+        let told = Told::Play {
+            url: url.into(),
+            start: Start::Seconds(0.0),
+            rate: 1.0,
+        };
+        kept.with(|core| {
+            core.owner.heard(Heard::Told(told));
+            let shown = core.owner.session.get();
+            let playing = shown.playing().map(|item| item.url.clone());
+            (core.owner.player.is_some(), playing)
+        })
+    };
+    // Nothing's there to fetch it from.
+    let url = "http://127.0.0.1:9/video.m3u8";
+    assert_eq!(play(url), (true, Some(url.to_owned())));
+    drop(airplay);
+    assert!(kept.with(|core| core.owner.player.is_none()));
+    let (plays, shown) = play("http://127.0.0.1:9/late.m3u8");
+    assert!(!plays);
+    assert_ne!(shown.as_deref(), Some("http://127.0.0.1:9/late.m3u8"));
 }
 
 /// Set to answer late, each answer waits as late as is picked for it, by
@@ -577,7 +614,8 @@ fn a_change_made_as_another_is_written_is_kept() {
 fn set_to_answer_late_each_answer_waits_as_late_as_is_picked() {
     let clock = Clock::stepped(Instant::now());
     let network = Arc::new(Network::new(Speed::Unlimited));
-    let emulated = Arc::new(emulated(Arc::clone(&network), clock.clone()));
+    let kept = kept_as(Identity::new(), None, Arc::clone(&network), clock.clone());
+    let kept = Arc::new(kept);
     let asked = Received {
         method: "GET".into(),
         uri: "/playback-info".into(),
@@ -586,7 +624,7 @@ fn set_to_answer_late_each_answer_waits_as_late_as_is_picked() {
         sealed: false,
     };
     // At once, with the clock never stepped.
-    assert_eq!(emulated.deliver(&asked), Delivery::Whole);
+    assert_eq!(kept.deliver(&asked), Delivery::Whole);
     let late = Late::at(0.5);
     network.set_late(late);
     let mut random = fastrand::Rng::with_seed(7);
@@ -594,10 +632,12 @@ fn set_to_answer_late_each_answer_waits_as_late_as_is_picked() {
     let picked = late.pick(&mut random);
     assert!(picked > Duration::from_millis(1), "{picked:?}");
     let answering = std::thread::spawn({
-        let emulated = Arc::clone(&emulated);
-        move || emulated.deliver(&asked)
+        let kept = Arc::clone(&kept);
+        move || kept.deliver(&asked)
     });
     clock.until_waiting(1);
+    // Others reach its state meanwhile.
+    assert_eq!(kept.with(|core| core.paired()), []);
     clock.step(picked - Duration::from_millis(1));
     assert_eq!(clock.waiting(), 1, "not yet");
     clock.step(Duration::from_millis(1));

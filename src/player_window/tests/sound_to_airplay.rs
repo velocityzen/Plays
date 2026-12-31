@@ -218,7 +218,7 @@ fn a_speaker_that_leaves_its_volume_to_plays_is_as_loud_as_it_was_set(cx: &mut T
 fn a_speaker_going_away_falls_back_as_settings_say_and_is_played_through_once_back(
     cx: &mut TestAppContext,
 ) {
-    let speaker = FakeReceiver::start(Kind::Speaker);
+    let mut speaker = FakeReceiver::start(Kind::Speaker);
     let (_, mut cx, speakers) = start(cx, &[&speaker], false);
     let device = output(&mut cx, &speaker);
     cx.dispatch_action(output::set_device(Some(&device)));
@@ -233,7 +233,7 @@ fn a_speaker_going_away_falls_back_as_settings_say_and_is_played_through_once_ba
         playing(cx) == Some((HERE.into(), Some("Fake Speaker".into())))
     });
 
-    let back = FakeReceiver::start(Kind::Speaker);
+    let mut back = FakeReceiver::start(Kind::Speaker);
     speakers.set_fakes(vec![back.device()]);
     wait(&mut cx, "it to play through it once back", |cx| {
         plays_through(cx, "Fake Speaker") && heard(&back)
