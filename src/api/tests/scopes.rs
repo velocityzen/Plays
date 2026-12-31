@@ -332,6 +332,9 @@ impl Case<'_> {
                 steps.push(step("play", Value::Null));
             }
             "reset_picture" => steps.push(step("rotate_right", Value::Null)),
+            "zoom_out" | "reset_zoom" | "look_left" | "look_right" | "look_up" | "look_down" => {
+                steps.push(step("set_zoom", json!({"zoom": 400})));
+            }
             "equalizer.use_settings" => {
                 let args = json!({"band": "125", "gain": 3});
                 steps.push(step("equalizer.set_band", args));

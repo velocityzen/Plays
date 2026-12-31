@@ -28,6 +28,7 @@ use super::header_view::BlockHeaderView;
 use super::pip::PipSession;
 use super::swipe_view::{Swipe, watch_swipes};
 use super::visualizer::Wave;
+use super::zoom_view::{Hold, hold_picture, watch_pinches};
 use crate::api::Run;
 use crate::hooks::Unhooked;
 use crate::settings::{
@@ -152,6 +153,8 @@ pub struct BlockView {
     pub(super) window_press: Option<Point<Pixels>>,
     /// What swipes over it, while it does.
     pub(super) swipe: Option<Swipe>,
+    /// The left button held on its picture, zoomed.
+    pub(super) hold: Option<Hold>,
     /// The last press brought the block, or its window, in front: it
     /// wasn't the one shortcuts went to, or the window wasn't active.
     pressed_to_front: bool,
@@ -224,6 +227,7 @@ impl BlockView {
             overlays: Fade::new(true),
             window_press: None,
             swipe: None,
+            hold: None,
             pressed_to_front: false,
             drawing_failed: None,
             see_through: false,
@@ -255,6 +259,7 @@ impl BlockView {
                 // was open over it.
                 self.close_picture_in_picture(cx);
                 self.swipe = None;
+                self.hold = None;
                 for picture in pictures {
                     self.graveyard.bury(picture.clone());
                 }
@@ -396,11 +401,16 @@ impl BlockView {
     }
 
     fn on_surface_click(&mut self, event: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.picture_clicked(event.click_count(), cx);
+    }
+
+    /// The picture was clicked, for the `clicks`th time in a row.
+    pub(super) fn picture_clicked(&mut self, clicks: usize, cx: &mut Context<Self>) {
         // A single click makes the block the one shortcuts go to (on mouse
         // down) and puts the mouse to rest once no second click follows,
         // unless that brought it or its window in front; a double click
         // expands it.
-        match event.click_count() {
+        match clicks {
             1 => cx.emit(BlockViewEvent::PictureClicked {
                 to_front: self.pressed_to_front,
             }),
@@ -549,6 +559,7 @@ impl BlockView {
             }))
             .child(watch_hover(self.hovered, cx))
             .child(watch_swipes(cx))
+            .child(watch_pinches(block, cx))
             // Black around a picture, but nothing at all around one that
             // shows what's behind the window, so that all of it does.
             .when(!self.see_through, |this| {
@@ -565,6 +576,7 @@ impl BlockView {
                 None => self.render_content(block, &theme, framing, cover, cx),
             }))
             // Over the picture, under the rest.
+            .children((self.moves_picture(block)).then(|| hold_picture(self.hold, cx)))
             .children(self.window_strip(reveal.drawn && shown.top_bar, window, cx))
             // In Picture in Picture, the subtitles are in its window.
             .when(

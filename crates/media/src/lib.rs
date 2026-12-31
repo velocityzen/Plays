@@ -136,6 +136,7 @@ pub mod videotoolbox;
 // Its math is tested on macOS too, where frames are surfaces instead.
 #[cfg(any(not(target_os = "macos"), test, feature = "testing"))]
 pub mod yuv;
+pub mod zoom;
 
 pub use audio::Mixer;
 pub use certificates::Certificates;

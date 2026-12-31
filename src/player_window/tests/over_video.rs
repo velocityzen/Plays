@@ -414,7 +414,7 @@ fn hidden_bars_are_not_drawn_and_the_mouse_is_not_over_them(cx: &mut TestAppCont
 
 /// What a shortcut changes on a file with sound, video and subtitles,
 /// each saying so in a note of its own: the subtitles shown, then hidden.
-const CHANGES: [&str; 10] = [
+const CHANGES: [&str; 11] = [
     "block.audio.volume_up",
     "block.audio.mute.toggle",
     "block.playback.loop.toggle",
@@ -424,6 +424,7 @@ const CHANGES: [&str; 10] = [
     "block.subtitles.later",
     "block.subtitles.bigger",
     "block.video.rotate_right",
+    "block.video.zoom_in",
     "block.video.reset_picture",
 ];
 

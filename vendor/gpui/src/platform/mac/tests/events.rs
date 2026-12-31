@@ -13,7 +13,10 @@ unsafe extern "C" {
         right: i32,
         in_: i32,
     ) -> *mut c_void;
+    fn CGEventCreate(source: *const c_void) -> *mut c_void;
+    fn CGEventSetType(event: *mut c_void, kind: u32);
     fn CGEventSetIntegerValueField(event: *mut c_void, field: u32, value: i64);
+    fn CGEventSetDoubleValueField(event: *mut c_void, field: u32, value: f64);
     fn CFRelease(object: *const c_void);
 }
 
@@ -40,6 +43,50 @@ fn scroll(fields: &[(u32, i64)]) -> ScrollWheelEvent {
     match event {
         Some(PlatformInput::ScrollWheel(event)) => event,
         other => panic!("a scroll, not {other:?}"),
+    }
+}
+
+/// Fields of a gesture's event, by Core Graphics' numbers: what gesture it
+/// is, how much it magnifies, and how the fingers' touch goes.
+const GESTURE: u32 = 110;
+const MAGNIFICATION: u32 = 113;
+const GESTURE_TOUCH: u32 = 132;
+
+/// A pinch that magnifies by `magnification`, in `touch`'s phase.
+fn pinch(magnification: f64, touch: i64) -> PinchEvent {
+    const GESTURE_EVENT: u32 = 29;
+    const MAGNIFY: i64 = 8;
+    let event = unsafe {
+        let event = CGEventCreate(std::ptr::null());
+        assert!(!event.is_null());
+        CGEventSetType(event, GESTURE_EVENT);
+        CGEventSetIntegerValueField(event, GESTURE, MAGNIFY);
+        CGEventSetDoubleValueField(event, MAGNIFICATION, magnification);
+        CGEventSetIntegerValueField(event, GESTURE_TOUCH, touch);
+        let native: id = msg_send![class!(NSEvent), eventWithCGEvent: event];
+        let read = PlatformInput::from_native(native, Some(px(100.)));
+        CFRelease(event);
+        read
+    };
+    match event {
+        Some(PlatformInput::Pinch(event)) => event,
+        other => panic!("a pinch, not {other:?}"),
+    }
+}
+
+#[test]
+fn a_pinch_says_how_much_it_magnifies_from_its_start_to_its_end() {
+    for (touch, phase) in [
+        (1, TouchPhase::Started),
+        (2, TouchPhase::Moved),
+        (4, TouchPhase::Ended),
+        (8, TouchPhase::Ended),
+    ] {
+        for magnification in [0.25, -0.5, 0.] {
+            let event = pinch(magnification, touch);
+            assert_eq!(event.phase, phase, "{touch}");
+            assert_eq!(event.delta, magnification as f32);
+        }
     }
 }
 

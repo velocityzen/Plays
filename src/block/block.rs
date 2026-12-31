@@ -9,10 +9,12 @@
 //! block, and its controls run commands on the block. The fields are private
 //! to this file and its submodules. The view reads them through methods.
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{App, Context, EventEmitter, RenderImage, SharedString, Task};
+use gpui::{App, Bounds, Context, EventEmitter, Pixels, RenderImage, SharedString, Task};
 
 use self::ab_loop::AbLoop;
 use self::playback::Playback;
@@ -50,6 +52,7 @@ use media::nudge::Nudge;
 use media::picking::{Carried, Picked, Wanted};
 use media::picture::SharedTone;
 use media::player::Tick;
+use media::zoom::Zoom;
 use media::{Certificates, Effects, Mixer, Picture, PlayerOptions, Source, Tags};
 
 // The model's own files, which alone reach its fields besides this one:
@@ -105,6 +108,8 @@ pub(super) mod skip;
 pub(super) mod speed;
 #[path = "sync.rs"]
 pub(super) mod sync;
+#[path = "zoom.rs"]
+pub(super) mod zoom;
 
 /// An event that a block sends to the view that draws it.
 pub enum BlockEvent {
@@ -249,6 +254,10 @@ pub struct Block {
     equalizer: BlockEqualizer,
     /// How the picture is turned, reshaped and cropped.
     adjustments: Adjustments,
+    /// How far it zooms into the picture, and where, till another file opens.
+    zoom: Zoom,
+    /// Where its view last drew it in the window.
+    drawn_in: Rc<Cell<Bounds<Pixels>>>,
     /// The part of the frame the shot on screen fills, where it cuts its
     /// bars (`BARS_CUT`), as last drawn.
     cut_to: Option<hdr::ActiveArea>,
@@ -546,6 +555,8 @@ impl Block {
             carried: Carried::default(),
             equalizer,
             adjustments: Adjustments::default(),
+            zoom: Zoom::default(),
+            drawn_in: Rc::default(),
             cut_to: None,
             tone,
             filters,
@@ -853,6 +864,7 @@ impl Block {
         self.playback.reopen(source, options, there);
         self.trust = Trust::New;
         self.adjustments = Adjustments::default();
+        self.zoom = Zoom::default();
         self.resume(cx);
         self.carry_delays(delays);
         self.find_neighbors(&mut Folders::default(), cx);

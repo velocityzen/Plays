@@ -28,6 +28,7 @@ use media::Picture;
 use media::decoder::MediaInfo;
 use media::framing::Framing;
 use media::picture::Look;
+use media::zoom::{Room, Zoom};
 use ui::components::{ComponentSize, Icon};
 use ui::theme::panel;
 use ui::theme::player::{
@@ -85,6 +86,7 @@ impl BlockView {
         if let Some(frame) = player.frame() {
             let look = block.look();
             let upscaling = block.upscaling().drawn();
+            let zoom = block.zoom();
             let under = player
                 .info()
                 .is_some_and(|info| info.alpha)
@@ -93,7 +95,11 @@ impl BlockView {
                 frame,
                 framing,
                 cover,
-                Drawn { look, upscaling },
+                Drawn {
+                    look,
+                    upscaling,
+                    zoom,
+                },
                 under,
                 os::feed(player),
                 self.picture_bounds.clone(),
@@ -356,15 +362,16 @@ impl Under {
     }
 }
 
-/// How a block draws its frame: HDR tone mapped, and scaled up.
+/// How a block draws its frame: HDR tone mapped, scaled up, and zoomed into.
 #[derive(Clone, Copy)]
 struct Drawn {
     look: Look,
     upscaling: Upscaling,
+    zoom: Zoom,
 }
 
 /// The frame, framed as `framing` says (as it is without), fitted in the
-/// block or covering it, tone mapped and scaled up as `how` says, over
+/// block or covering it, tone mapped, scaled up and zoomed as `how` says, over
 /// what `under` says if it has alpha; its frames from `feed` from then on,
 /// where they're drawn off the main thread. Where it goes is kept in
 /// `drawn_at`.
@@ -381,7 +388,11 @@ fn picture(
         |_, _, _| {},
         move |bounds, (), window, _| {
             let (shown, content) = match framing {
-                Some(framing) => (framing.fit(bounds, cover), framing.content()),
+                Some(framing) => {
+                    let fitted = framing.fit(bounds, cover);
+                    let picture = how.zoom.picture(&Room { bounds, fitted });
+                    (picture, framing.content())
+                }
                 None => (bounds, ContentTransform::IDENTITY),
             };
             let drawn = bounds.intersect(&shown);

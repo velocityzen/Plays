@@ -33,7 +33,7 @@ use std::{
     sync::Arc,
 };
 
-use super::{X11Display, XINPUT_ALL_DEVICE_GROUPS, XINPUT_ALL_DEVICES};
+use super::{X11Display, XINPUT_ALL_DEVICE_GROUPS, XINPUT_ALL_DEVICES, pinch::select_events};
 
 // Plays: see `fullscreen_frame`.
 mod placing;
@@ -648,21 +648,15 @@ impl X11WindowState {
                 ),
             )?;
 
-            check_reply(
-                || "X11 XiSelectEvents failed.",
-                xcb.xinput_xi_select_events(
-                    x_window,
-                    &[xinput::EventMask {
-                        deviceid: XINPUT_ALL_DEVICE_GROUPS,
-                        mask: vec![
-                            xinput::XIEventMask::MOTION
-                                | xinput::XIEventMask::BUTTON_PRESS
-                                | xinput::XIEventMask::BUTTON_RELEASE
-                                | xinput::XIEventMask::ENTER
-                                | xinput::XIEventMask::LEAVE,
-                        ],
-                    }],
-                ),
+            // Plays: with a touchpad's pinches.
+            select_events(
+                xcb,
+                x_window,
+                xinput::XIEventMask::MOTION
+                    | xinput::XIEventMask::BUTTON_PRESS
+                    | xinput::XIEventMask::BUTTON_RELEASE
+                    | xinput::XIEventMask::ENTER
+                    | xinput::XIEventMask::LEAVE,
             )?;
 
             check_reply(

@@ -54,7 +54,7 @@ pub const COMMANDS: &[Spec] = &[
          default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, \
          subtitle_speed: {from, to} or null, effects: {night_mode, dialogue_boost, same_loudness, \
          equalizer: {on, bands}, skip_silence}, picture: {turns, mirrored, aspect_ratio, crop, fit, \
-         upscaling, deinterlace, deblocking, debanding, tone_mapping}, \
+         zoom, center: {x, y}, upscaling, deinterlace, deblocking, debanding, tone_mapping}, \
          chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, \
          output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, \
          stays, saving_clip}: the fields of block.ls, and the id and title of its window. Times are in seconds, \
@@ -72,7 +72,9 @@ pub const COMMANDS: &[Spec] = &[
          (block.audio.night_mode.on, block.audio.dialogue_boost.on, block.audio.same_loudness.on, \
          block.audio.equalizer.on, block.audio.skip_silence.on), and gives the gain of each band of the equalizer in decibels, \
          also while it is off. `turns` counts quarter turns clockwise. `fit` is \
-         fit or fill, as block.fit takes it. `upscaling` is as block.video.set_upscaling takes it. \
+         fit or fill, as block.fit takes it. `zoom` is in percent, as block.video.set_zoom takes it, \
+         and `center` is the point of the picture in the middle of the block, in percent of the \
+         picture. `upscaling` is as block.video.set_upscaling takes it. \
          `deinterlace` tells whether the block deinterlaces its video (block.video.deinterlace.on), \
          `deblocking` is as block.video.set_deblocking takes it, `debanding` is as \
          block.video.set_debanding takes it, and `tone_mapping` is as \

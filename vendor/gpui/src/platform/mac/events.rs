@@ -1,7 +1,7 @@
 use crate::{
     Capslock, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton,
-    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection, Pixels,
-    PlatformInput, ScrollDelta, ScrollWheelEvent, TouchPhase,
+    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection, PinchEvent,
+    Pixels, PlatformInput, ScrollDelta, ScrollWheelEvent, TouchPhase,
     platform::mac::{
         LMGetKbdType, NSStringExt, TISCopyCurrentKeyboardLayoutInputSource,
         TISGetInputSourceProperty, UCKeyTranslate, kTISPropertyUnicodeKeyLayoutData,
@@ -13,7 +13,7 @@ use cocoa::{
     base::{YES, id},
 };
 use core_foundation::data::{CFDataGetBytePtr, CFDataRef};
-use core_graphics::event::CGKeyCode;
+use core_graphics::{base::CGFloat, event::CGKeyCode};
 use objc::{msg_send, runtime::BOOL, sel, sel_impl};
 use std::{borrow::Cow, ffi::c_void};
 
@@ -217,16 +217,21 @@ impl PlatformInput {
                         _ => None,
                     }
                 }
+                // Plays.
+                NSEventType::NSEventTypeMagnify => window_height.map(|window_height| {
+                    let magnification: CGFloat = msg_send![native_event, magnification];
+                    Self::Pinch(PinchEvent {
+                        position: point(
+                            px(native_event.locationInWindow().x as f32),
+                            window_height - px(native_event.locationInWindow().y as f32),
+                        ),
+                        delta: magnification as f32,
+                        modifiers: read_modifiers(native_event),
+                        phase: touch_phase(native_event),
+                    })
+                }),
                 NSEventType::NSScrollWheel => window_height.map(|window_height| {
-                    let phase = match native_event.phase() {
-                        NSEventPhase::NSEventPhaseMayBegin | NSEventPhase::NSEventPhaseBegan => {
-                            TouchPhase::Started
-                        }
-                        NSEventPhase::NSEventPhaseEnded => TouchPhase::Ended,
-                        // Plays: the system takes the touch for itself.
-                        NSEventPhase::NSEventPhaseCancelled => TouchPhase::Ended,
-                        _ => TouchPhase::Moved,
-                    };
+                    let phase = touch_phase(native_event);
                     // Plays.
                     let inverted: BOOL = msg_send![native_event, isDirectionInvertedFromDevice];
                     let coasting = native_event.momentumPhase() != NSEventPhase::NSEventPhaseNone;
@@ -302,6 +307,18 @@ impl PlatformInput {
                 _ => None,
             }
         }
+    }
+}
+
+/// Plays: where in their touch the fingers of `native_event` are, a scroll or
+/// a pinch.
+unsafe fn touch_phase(native_event: id) -> TouchPhase {
+    match unsafe { native_event.phase() } {
+        NSEventPhase::NSEventPhaseMayBegin | NSEventPhase::NSEventPhaseBegan => TouchPhase::Started,
+        NSEventPhase::NSEventPhaseEnded => TouchPhase::Ended,
+        // Plays: the system takes the touch for itself.
+        NSEventPhase::NSEventPhaseCancelled => TouchPhase::Ended,
+        _ => TouchPhase::Moved,
     }
 }
 

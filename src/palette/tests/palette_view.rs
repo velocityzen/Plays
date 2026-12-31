@@ -936,7 +936,9 @@ fn first_asks(here: &Target, cx: &mut gpui::App) -> Vec<(&'static str, &'static 
 }
 
 #[gpui::test]
-fn every_argument_is_picked_from_a_list_but_times_volumes_paths_and_names(cx: &mut TestAppContext) {
+fn every_argument_is_picked_from_a_list_but_times_volumes_zooms_paths_and_names(
+    cx: &mut TestAppContext,
+) {
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["clip-chapters.mkv"]);
     let here = aimed_at(window, &cx);
@@ -959,6 +961,9 @@ fn every_argument_is_picked_from_a_list_but_times_volumes_paths_and_names(cx: &m
             "block.audio.equalizer.save_preset",
             "window.audio.set_volume",
             "app.audio.set_volume",
+            "block.video.set_zoom",
+            "window.video.set_zoom",
+            "app.video.set_zoom",
         ]
     );
     let unasked: Vec<&str> = asks

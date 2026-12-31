@@ -46,6 +46,7 @@ use super::{
     XimHandler, button_or_scroll_from_event_detail, check_reply,
     clipboard::{self, Clipboard},
     get_reply, get_valuator_axis_index, handle_connection_error, modifiers_from_state,
+    pinch::pinch_from_event,
     pressed_button_from_mask,
 };
 
@@ -62,7 +63,7 @@ use crate::platform::{
 };
 use crate::{
     AnyWindowHandle, Bounds, ClipboardItem, CursorStyle, DisplayId, FileDropEvent, Keystroke,
-    LinuxKeyboardLayout, Modifiers, ModifiersChangedEvent, MouseButton, Pixels, Platform,
+    LinuxKeyboardLayout, Modifiers, ModifiersChangedEvent, MouseButton, Pinch, Pixels, Platform,
     PlatformDisplay, PlatformInput, PlatformKeyboardLayout, Point, RequestFrameOptions,
     ScrollDelta, Size, TouchPhase, WindowParams, X11Window, modifiers_from_xinput_info, point, px,
 };
@@ -216,6 +217,8 @@ pub struct X11ClientState {
     pub(crate) cursor_cache: HashMap<CursorStyle, Option<xproto::Cursor>>,
 
     pointer_device_states: BTreeMap<xinput::DeviceId, PointerDeviceState>,
+    // Plays.
+    pinch: Pinch,
 
     pub(crate) common: LinuxCommon,
     pub(crate) clipboard: Clipboard,
@@ -344,11 +347,12 @@ impl X11Client {
         xcb_connection.prefetch_extension_information(render::X11_EXTENSION_NAME)?;
         xcb_connection.prefetch_extension_information(xinput::X11_EXTENSION_NAME)?;
 
-        // Announce to X server that XInput up to 2.1 is supported. To increase this to 2.2 and
-        // beyond, support for touch events would need to be added.
+        // Plays: announce to the X server that XInput up to 2.4 is supported, which has a
+        // touchpad's pinches. No touch events are asked for (2.2), so the server still makes
+        // a pointer's of them.
         let xinput_version = get_reply(
             || "XInput XiQueryVersion failed",
-            xcb_connection.xinput_xi_query_version(2, 1),
+            xcb_connection.xinput_xi_query_version(2, 4),
         )?;
         assert!(
             xinput_version.major_version >= 2,
@@ -548,6 +552,7 @@ impl X11Client {
             cursor_cache: HashMap::default(),
 
             pointer_device_states,
+            pinch: Pinch::default(),
 
             clipboard,
             clipboard_item: None,
@@ -1265,6 +1270,20 @@ impl X11Client {
                             modifiers,
                         )));
                     }
+                }
+            }
+            // Plays: two fingers on a touchpad that go apart or together.
+            Event::XinputGesturePinchBegin(event)
+            | Event::XinputGesturePinchUpdate(event)
+            | Event::XinputGesturePinchEnd(event) => {
+                let window = self.get_window(event.event)?;
+                let mut state = self.0.borrow_mut();
+                state.modifiers = modifiers_from_xinput_info(event.mods);
+                let scale_factor = state.scale_factor;
+                let pinched = pinch_from_event(&mut state.pinch, &event, scale_factor);
+                drop(state);
+                if let Some(pinched) = pinched {
+                    window.handle_input(PlatformInput::Pinch(pinched));
                 }
             }
             Event::XinputEnter(event) if event.mode == xinput::NotifyMode::NORMAL => {

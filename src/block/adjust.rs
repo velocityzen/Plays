@@ -19,6 +19,7 @@ use media::decoder::MediaInfo;
 use media::framing::{ASPECT_RATIOS, Adjustments, CROPS, Ratio, ratio_place, step_ratio};
 use media::hdr::ToneMapping;
 use media::picture::{Look, Offered, Tone};
+use media::zoom::Zoom;
 
 /// The number of frames per second that the video of a file shows, if it has
 /// video with a frame rate. Deinterlaced video shows two for each frame of the
@@ -121,10 +122,12 @@ impl Block {
         }
     }
 
-    /// Removes all adjustments of the picture, and uses the fit from Settings.
+    /// Removes all adjustments of the picture and the zoom, and uses the fit
+    /// from Settings.
     pub fn reset_picture(&mut self, cx: &mut Context<Self>) {
         if self.adjust(cx, |a| *a = Adjustments::default()) {
             self.fit = cx.global::<Settings>().video_fit;
+            self.zoom = Zoom::default();
             self.note_change("Picture reset", cx);
         }
     }

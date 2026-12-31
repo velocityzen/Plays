@@ -57,7 +57,7 @@ impl Block {
     ///   ended or waits for data.
     /// - The volume in percent, the mute state, the speed and the loop state.
     /// - The tracks of each kind, counted from 1, and the selected ones.
-    /// - The delays and the picture adjustments.
+    /// - The delays, the picture adjustments and the zoom.
     /// - The chapters, counted from 1, and the current one.
     /// - The device that the block casts to, and the output that was selected
     ///   for the block only.
@@ -73,6 +73,7 @@ impl Block {
                 .unwrap_or_default()
         };
         let adjustments = self.adjustments();
+        let (across, down) = self.zoom().center();
         let chapters: Vec<Value> = self
             .chapters()
             .iter()
@@ -135,6 +136,11 @@ impl Block {
                 "aspect_ratio": adjustments.aspect.map(|ratio| ratio.name),
                 "crop": adjustments.crop.map(|ratio| ratio.name),
                 "fit": self.fit().key(),
+                // In percent, as `block.video.set_zoom` takes it.
+                "zoom": self.zoom_percent(),
+                // The point of the picture in the middle of the block, in
+                // percent of the picture.
+                "center": {"x": in_percent(across), "y": in_percent(down)},
                 "upscaling": self.upscaling().key(),
                 "deinterlace": self.deinterlaces(),
                 "deblocking": self.deblocking().key(),
@@ -240,6 +246,11 @@ fn device_json(device: &Device) -> Value {
 /// set.
 fn milliseconds(seconds: f64) -> f64 {
     (seconds * 1000.0).round() / 1000.0
+}
+
+/// `fraction` in percent, to the hundredth of one.
+fn in_percent(fraction: f32) -> f64 {
+    (f64::from(fraction) * 10_000.).round() / 100.
 }
 
 /// A track, numbered `number` among those of its kind.

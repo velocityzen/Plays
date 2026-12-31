@@ -700,6 +700,9 @@ fn other_ways(plan: &Plan) -> Option<Vec<Way>> {
         "block.audio.set_volume" | "window.audio.set_volume" | "app.audio.set_volume" => {
             Plan::twice(plan.with(json!({"volume": 30})))
         }
+        "block.video.set_zoom" | "window.video.set_zoom" | "app.video.set_zoom" => {
+            Plan::twice(plan.with(json!({"zoom": 200})))
+        }
         "block.audio.select_track" | "window.audio.select_track" | "app.audio.select_track" => {
             Plan::twice(plan.with(json!({"number": 2})))
         }

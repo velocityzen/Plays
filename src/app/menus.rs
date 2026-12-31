@@ -300,6 +300,26 @@ fn playback_menu(state: &MenuState) -> Menu {
     }
 }
 
+/// How far the block in front zooms into its picture, and where.
+fn zoom_menu(state: &MenuState) -> Menu {
+    Menu {
+        name: "Zoom".into(),
+        items: items(
+            &[
+                "block.video.zoom_in",
+                "block.video.zoom_out",
+                "block.video.reset_zoom",
+                "",
+                "block.video.look_left",
+                "block.video.look_right",
+                "block.video.look_up",
+                "block.video.look_down",
+            ],
+            state,
+        ),
+    }
+}
+
 /// The window and its screen, and the block in front's picture.
 fn video_menu(state: &MenuState) -> Menu {
     let mut menu = items(
@@ -337,6 +357,7 @@ fn video_menu(state: &MenuState) -> Menu {
         MenuItem::submenu(crop_menu(state.state("block.video.set_crop"), state)),
     ]);
     menu.extend(fit_items(state.state("block.fit")));
+    menu.push(MenuItem::submenu(zoom_menu(state)));
     menu.extend(items(&["", "block.video.reset_picture", ""], state));
     menu.push(MenuItem::submenu(upscaling_menu(
         state.state("block.video.set_upscaling"),

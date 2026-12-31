@@ -52,10 +52,14 @@
 <text class="legend" x="658" y="107">0</text>
 <text class="label" x="658" y="120">Reset</text>
 <text class="label" x="658" y="130.5">Picture</text>
-<rect class="cap free" x="716" y="92" width="60" height="76" rx="6"/>
+<rect class="cap video" x="716" y="92" width="60" height="76" rx="6"/>
 <text class="legend" x="722" y="107">-</text>
-<rect class="cap free" x="780" y="92" width="60" height="76" rx="6"/>
+<text class="label" x="722" y="120">Zoom Out</text>
+<rect class="cap video" x="780" y="92" width="60" height="76" rx="6"/>
 <text class="legend" x="786" y="107">=</text>
+<text class="label" x="786" y="120">Zoom In</text>
+<text class="label shifted" x="786" y="130.5">⇧ Zoom</text>
+<text class="label shifted" x="786" y="141">In</text>
 <rect class="cap free" x="844" y="92" width="124" height="76" rx="6"/>
 <text class="legend" x="850" y="107">⌫</text>
 <rect class="cap free" x="972" y="92" width="60" height="76" rx="6"/>
@@ -178,8 +182,9 @@
 <text class="legend" x="738" y="347">/</text>
 <rect class="cap free" x="796" y="332" width="108" height="76" rx="6"/>
 <text class="legend" x="802" y="347">⇧</text>
-<rect class="cap free" x="908" y="332" width="60" height="76" rx="6"/>
+<rect class="cap video" x="908" y="332" width="60" height="76" rx="6"/>
 <text class="legend" x="914" y="347">↑</text>
+<text class="label shifted" x="914" y="360">⇧ Look Up</text>
 <rect class="cap free" x="972" y="332" width="60" height="76" rx="6"/>
 <text class="legend" x="978" y="347">end</text>
 <rect class="cap free" x="12" y="412" width="60" height="76" rx="6"/>
@@ -199,11 +204,17 @@
 <text class="legend" x="850" y="427">←</text>
 <text class="label" x="850" y="440">Previous</text>
 <text class="label" x="850" y="450.5">File</text>
-<rect class="cap free" x="908" y="412" width="60" height="76" rx="6"/>
+<text class="label shifted" x="850" y="461">⇧ Look</text>
+<text class="label shifted" x="850" y="471.5">Left</text>
+<rect class="cap video" x="908" y="412" width="60" height="76" rx="6"/>
 <text class="legend" x="914" y="427">↓</text>
+<text class="label shifted" x="914" y="440">⇧ Look</text>
+<text class="label shifted" x="914" y="450.5">Down</text>
 <rect class="cap playback" x="972" y="412" width="60" height="76" rx="6"/>
 <text class="legend" x="978" y="427">→</text>
 <text class="label" x="978" y="440">Next File</text>
+<text class="label shifted" x="978" y="450.5">⇧ Look</text>
+<text class="label shifted" x="978" y="461">Right</text>
 <rect class="cap playback" x="16" y="501" width="14" height="14" rx="3"/><text class="note" x="36" y="512">Playback</text>
 <rect class="cap audio" x="103.95999" y="501" width="14" height="14" rx="3"/><text class="note" x="123.95999" y="512">Audio</text>
 <rect class="cap subtitles" x="173.43999" y="501" width="14" height="14" rx="3"/><text class="note" x="193.43999" y="512">Subtitles</text>

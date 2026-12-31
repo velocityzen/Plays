@@ -1,6 +1,9 @@
 mod dispatcher;
 mod headless;
 mod keyboard;
+// Plays.
+#[cfg(any(feature = "wayland", feature = "x11"))]
+mod pinch;
 mod platform;
 #[cfg(any(feature = "wayland", feature = "x11"))]
 mod text_system;
@@ -15,6 +18,8 @@ mod xdg_desktop_portal;
 pub(crate) use dispatcher::*;
 pub(crate) use headless::*;
 pub(crate) use keyboard::*;
+#[cfg(any(feature = "wayland", feature = "x11"))]
+pub(crate) use pinch::*;
 pub(crate) use platform::*;
 #[cfg(any(feature = "wayland", feature = "x11"))]
 pub(crate) use text_system::*;

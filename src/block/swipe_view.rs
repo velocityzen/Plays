@@ -3,6 +3,10 @@
 //! A swipe up or down changes the volume. A swipe to the right or to the left
 //! moves playback forward or back. They work like a drag of the volume slider
 //! or of the seek bar. A swipe up stops at 100%, and a second one goes above.
+//!
+//! With ⌘ held (Ctrl on Linux), a swipe up or down zooms into the picture at
+//! the pointer. While the picture is zoomed, two fingers move the picture. A
+//! wheel then still changes the volume.
 
 use std::time::Duration;
 
@@ -27,6 +31,9 @@ const SEEK_STEP: Pixels = px(50.);
 /// How far a wheel's line is: its notch, often of three, changes the
 /// volume as far as its shortcut does.
 const LINE: Pixels = px(20. / 3.);
+/// How far fingers go to make the picture twice as large, or half. A wheel's
+/// notch, often of three lines, makes it an eighth larger.
+const ZOOM_SPAN: Pixels = px(120.);
 /// How long after a swipe's last move it's over, where nothing says that
 /// the fingers lifted, as of a wheel.
 const QUIET: Duration = Duration::from_millis(250);
@@ -50,6 +57,23 @@ enum Way {
     Seek(f64),
     /// Right or left, with no length to seek in.
     Nowhere,
+    /// Up or down with ⌘ held, zooming into the picture.
+    Zoom,
+    /// Any way over a zoomed picture, which goes along.
+    Move,
+    /// Not a swipe: two fingers that go apart or together (`zoom_view`).
+    Pinch,
+}
+
+impl Swipe {
+    /// Two fingers that pinch, which are said to lift.
+    pub(super) fn pinch() -> Self {
+        Self {
+            way: Way::Pinch,
+            touch: true,
+            _quiet: None,
+        }
+    }
 }
 
 impl BlockView {
@@ -62,10 +86,12 @@ impl BlockView {
         let phase = event.touch_phase;
         let (way, touch) = match self.swipe.take() {
             Some(swipe) => (swipe.way, swipe.touch),
-            None => (Way::Unsure(Point::default()), phase == TouchPhase::Started),
+            None => (
+                Way::starting(event, self.block.read(cx)),
+                phase == TouchPhase::Started,
+            ),
         };
-        let turns = matches!(event.delta, ScrollDelta::Lines(_));
-        let way = (self.block).update(cx, |block, cx| way.on(went(event), turns, block, cx));
+        let way = (self.block).update(cx, |block, cx| way.on(event, block, cx));
         let quiet = (!touch).then(|| {
             cx.spawn(async move |view, cx| {
                 cx.background_executor().timer(QUIET).await;
@@ -84,7 +110,7 @@ impl BlockView {
 
     /// The swipe is over, if there's one: what it did is run as a command,
     /// as its bar's is, let go.
-    fn end_swipe(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn end_swipe(&mut self, cx: &mut Context<Self>) {
         match self.swipe.take().map(|swipe| swipe.way) {
             Some(Way::Seek(time)) => self.let_go_of_bar(Seconds(time), cx),
             // Turned down, it may be muted still, which setting it ends.
@@ -92,26 +118,43 @@ impl BlockView {
                 let volume = percent(volume);
                 self.send("block.audio.set_volume", json!({"volume": volume}), cx);
             }
+            Some(Way::Zoom | Way::Pinch) => {
+                let zoom = self.block.read(cx).zoom_percent();
+                self.send("block.video.set_zoom", json!({"zoom": zoom}), cx);
+            }
             _ => {}
         }
+    }
+
+    /// Whether two fingers pinch over the block now.
+    pub(super) fn pinches(&self) -> bool {
+        matches!(&self.swipe, Some(swipe) if matches!(swipe.way, Way::Pinch))
     }
 }
 
 impl Way {
-    /// On from here as far right and up as it `went`, turning the volume
-    /// or taking the seek bar along; a wheel, which `turns`, goes one way
-    /// from its first line.
-    fn on(
-        self,
-        went: Point<Pixels>,
-        turns: bool,
-        block: &mut Block,
-        cx: &mut Context<Block>,
-    ) -> Self {
+    /// The way of a swipe that starts with `event`: clear at once where it
+    /// is for the picture of `block`.
+    fn starting(event: &ScrollWheelEvent, block: &Block) -> Self {
+        let zooms = block.can_zoom();
+        if zooms && event.modifiers.secondary() {
+            Self::Zoom
+        } else if zooms && block.zoom().is_zoomed() && !turns(event) {
+            Self::Move
+        } else {
+            Self::Unsure(Point::default())
+        }
+    }
+
+    /// On from here as far as `event` goes, turning the volume or taking
+    /// the seek bar or the picture along; a wheel goes one way from its
+    /// first line.
+    fn on(self, event: &ScrollWheelEvent, block: &mut Block, cx: &mut Context<Block>) -> Self {
+        let went = went(event);
         match self {
             Self::Unsure(before) => {
                 let went = before + went;
-                let slack = if turns { Pixels::ZERO } else { SLACK };
+                let slack = if turns(event) { Pixels::ZERO } else { SLACK };
                 if went.magnitude() <= f64::from(slack) {
                     Self::Unsure(went)
                 } else if went.x.abs() <= went.y.abs() {
@@ -139,9 +182,22 @@ impl Way {
                 }
                 Self::Seek(time)
             }
-            Self::Nowhere => self,
+            Self::Zoom => {
+                block.zoom_by((went.y / ZOOM_SPAN).exp2(), event.position, cx);
+                self
+            }
+            Self::Move => {
+                block.move_picture(event.delta.pixel_delta(LINE), cx);
+                self
+            }
+            Self::Nowhere | Self::Pinch => self,
         }
     }
+}
+
+/// Whether `event` is of a wheel that turns, not of fingers.
+fn turns(event: &ScrollWheelEvent) -> bool {
+    matches!(event.delta, ScrollDelta::Lines(_))
 }
 
 /// How far right and up the fingers, or the wheel, went in `event`,
@@ -189,7 +245,9 @@ pub(super) fn watch_swipes(cx: &Context<BlockView>) -> impl IntoElement {
                     view.update(cx, |view, cx| match phase {
                         // Before what's under the mouse now hears of it.
                         DispatchPhase::Capture if view.swipe.is_some() => {
-                            if touch == TouchPhase::Started {
+                            // A wheel that turns says that a pinch is over.
+                            let pinched = view.pinches() && turns(event);
+                            if touch == TouchPhase::Started || pinched {
                                 view.end_swipe(cx);
                             } else {
                                 view.on_scroll(event, cx);

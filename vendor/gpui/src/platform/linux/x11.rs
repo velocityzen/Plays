@@ -2,6 +2,8 @@ mod client;
 mod clipboard;
 mod display;
 mod event;
+// Plays.
+mod pinch;
 mod window;
 mod xim_handler;
 

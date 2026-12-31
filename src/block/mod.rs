@@ -46,6 +46,7 @@ mod time_view;
 mod tracks;
 mod tracks_view;
 mod visualizer;
+mod zoom_view;
 
 pub use around::Folders;
 pub use block::ab_loop::{LoopPoint, Refused};
@@ -54,6 +55,7 @@ pub use block::playback::Direction;
 pub use block::received::PlayedAs;
 pub use block::saved::{SavedBlock, Saving};
 pub use block::screenshot;
+pub use block::zoom::Towards;
 pub use block::{Block, BlockEvent};
 use block::{
     cast, console, console_window, equalizer_window, osd, playlist_editing, playlist_window, skip,

@@ -286,6 +286,7 @@ fn mouse_in(event: &PlatformInput) -> Option<Point<Pixels>> {
         PlatformInput::MouseUp(event) => Some(event.position),
         PlatformInput::MouseExited(event) => Some(event.position),
         PlatformInput::ScrollWheel(event) => Some(event.position),
+        PlatformInput::Pinch(event) => Some(event.position),
         _ => None,
     }
 }

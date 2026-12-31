@@ -227,6 +227,8 @@ fn inspected(tracks: Value, picked: Value) -> Value {
         "aspect_ratio": null,
         "crop": null,
         "fit": "fit",
+        "zoom": 100.0,
+        "center": {"x": 50.0, "y": 50.0},
         "upscaling": "auto",
         "deinterlace": false,
         "deblocking": "off",

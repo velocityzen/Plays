@@ -2825,10 +2825,89 @@ A block's subtitles show all their events. Before, they showed only their forced
 
 #### Reset Picture
 
-`block.video.reset_picture`: Show the picture as it is in the file: not turned, flipped, reshaped or cropped. Fit it in the block or fill the block, as Settings say.
+`block.video.reset_picture`: Show the picture as it is in the file: not turned, flipped, reshaped, cropped or zoomed. Fit it in the block or fill the block, as Settings say.
 
 - Acts on a block.
 - Keys: ⌘0
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Zoom In
+
+`block.video.zoom_in`: Make the picture larger. The block shows the middle part of it.
+
+- Acts on a block.
+- Keys: ⌘=, ⌘+
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Zoom Out
+
+`block.video.zoom_out`: Make a zoomed picture smaller, until it fits the block again.
+
+- Acts on a block.
+- Keys: ⌘-
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Zoom
+
+`block.video.set_zoom`: Set how large the picture is. The block shows the part that has room.
+
+- Acts on a block.
+- Arguments:
+  - `zoom` (a number from 100 to 1600): The size in percent. 100 is the picture as it fits the block, or fills it.
+- Returns: nothing.
+- Events: none.
+
+#### Reset Zoom
+
+`block.video.reset_zoom`: Show the picture without a zoom.
+
+- Acts on a block.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Look Left
+
+`block.video.look_left`: While the picture is zoomed, show more of it towards the left.
+
+- Acts on a block.
+- Keys: ⇧⌘←
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Look Right
+
+`block.video.look_right`: While the picture is zoomed, show more of it towards the right.
+
+- Acts on a block.
+- Keys: ⇧⌘→
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Look Up
+
+`block.video.look_up`: While the picture is zoomed, show more of it towards the top.
+
+- Acts on a block.
+- Keys: ⇧⌘↑
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Look Down
+
+`block.video.look_down`: While the picture is zoomed, show more of it towards the bottom.
+
+- Acts on a block.
+- Keys: ⇧⌘↓
 - Arguments: none.
 - Returns: nothing.
 - Events: none.
@@ -3118,7 +3197,80 @@ A block's subtitles show all their events. Before, they showed only their forced
 
 #### Reset Picture in Window
 
-`window.video.reset_picture`: Show the picture of every file in the window as it is in the file: not turned, flipped, reshaped or cropped. Fit it in its block or fill the block, as Settings say.
+`window.video.reset_picture`: Show the picture of every file in the window as it is in the file: not turned, flipped, reshaped, cropped or zoomed. Fit it in its block or fill the block, as Settings say.
+
+- Acts on every block in a window.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Zoom In in Window
+
+`window.video.zoom_in`: Make the picture of every file in the window larger.
+
+- Acts on every block in a window.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Zoom Out in Window
+
+`window.video.zoom_out`: Make each zoomed picture in the window smaller, until it fits its block again.
+
+- Acts on every block in a window.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Zoom in Window
+
+`window.video.set_zoom`: Set how large the picture of every file in the window is.
+
+- Acts on every block in a window.
+- Arguments:
+  - `zoom` (a number from 100 to 1600): The size in percent. 100 is the picture as it fits the block, or fills it.
+- Returns: nothing.
+- Events: none.
+
+#### Reset Zoom in Window
+
+`window.video.reset_zoom`: Show the picture of every file in the window without a zoom.
+
+- Acts on every block in a window.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Look Left in Window
+
+`window.video.look_left`: Show more of each zoomed picture in the window towards the left.
+
+- Acts on every block in a window.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Look Right in Window
+
+`window.video.look_right`: Show more of each zoomed picture in the window towards the right.
+
+- Acts on every block in a window.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Look Up in Window
+
+`window.video.look_up`: Show more of each zoomed picture in the window towards the top.
+
+- Acts on every block in a window.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Look Down in Window
+
+`window.video.look_down`: Show more of each zoomed picture in the window towards the bottom.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -3397,7 +3549,80 @@ A block's subtitles show all their events. Before, they showed only their forced
 
 #### Reset Picture in Every Window
 
-`app.video.reset_picture`: Show the picture of every file in every window as it is in the file: not turned, flipped, reshaped or cropped. Fit it in its block or fill the block, as Settings say.
+`app.video.reset_picture`: Show the picture of every file in every window as it is in the file: not turned, flipped, reshaped, cropped or zoomed. Fit it in its block or fill the block, as Settings say.
+
+- Acts on every block in every window.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Zoom In in Every Window
+
+`app.video.zoom_in`: Make the picture of every file in every window larger.
+
+- Acts on every block in every window.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Zoom Out in Every Window
+
+`app.video.zoom_out`: Make each zoomed picture in every window smaller, until it fits its block again.
+
+- Acts on every block in every window.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Zoom in Every Window
+
+`app.video.set_zoom`: Set how large the picture of every file in every window is.
+
+- Acts on every block in every window.
+- Arguments:
+  - `zoom` (a number from 100 to 1600): The size in percent. 100 is the picture as it fits the block, or fills it.
+- Returns: nothing.
+- Events: none.
+
+#### Reset Zoom in Every Window
+
+`app.video.reset_zoom`: Show the picture of every file in every window without a zoom.
+
+- Acts on every block in every window.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Look Left in Every Window
+
+`app.video.look_left`: Show more of each zoomed picture in every window towards the left.
+
+- Acts on every block in every window.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Look Right in Every Window
+
+`app.video.look_right`: Show more of each zoomed picture in every window towards the right.
+
+- Acts on every block in every window.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Look Up in Every Window
+
+`app.video.look_up`: Show more of each zoomed picture in every window towards the top.
+
+- Acts on every block in every window.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Look Down in Every Window
+
+`app.video.look_down`: Show more of each zoomed picture in every window towards the bottom.
 
 - Acts on every block in every window.
 - Arguments: none.
@@ -4320,7 +4545,7 @@ A block shows no notes on what a shortcut changed. Notes on what is wrong still 
 
 - Acts on a block.
 - Arguments: none.
-- Returns: {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, speed, behind_live, looping, ab_loop: {a, b, on} or null, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, effects: {night_mode, dialogue_boost, same_loudness, equalizer: {on, bands}, skip_silence}, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, deinterlace, deblocking, debanding, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays, saving_clip}: the fields of block.ls, and the id and title of its window. Times are in seconds, and the duration is null for a live stream. The frame rate is in frames a second, or null for sound alone. `buffering` tells whether the block waits for data to play from. It does so just after it opens or seeks, or after a stream runs out of data. The volume is in percent, from 0 to 200. The speed is 1 at the file's own speed, as block.playback.set_speed takes it. `behind_live` is how many seconds a live stream plays behind its live edge, and null for a file. `ab_loop` gives the points of the A-B loop, each null if it is not set, and whether the loop is on. Without points, it is null. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives the frame rate that the subtitles were timed for, and the frame rate of the video. It is null for subtitles that play as timed. `effects` tells which sound effects are on (block.audio.night_mode.on, block.audio.dialogue_boost.on, block.audio.same_loudness.on, block.audio.equalizer.on, block.audio.skip_silence.on), and gives the gain of each band of the equalizer in decibels, also while it is off. `turns` counts quarter turns clockwise. `fit` is fit or fill, as block.fit takes it. `upscaling` is as block.video.set_upscaling takes it. `deinterlace` tells whether the block deinterlaces its video (block.video.deinterlace.on), `deblocking` is as block.video.set_deblocking takes it, `debanding` is as block.video.set_debanding takes it, and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the output of its own that the block plays through. `visible` lists the panels over its video that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in the countdown to it. `countdown` is null while it does not count down. `stays` tells whether going on to the next file is canceled (block.playback.stay). `saving_clip` is the part of a clip that is saved, from 0 to 1, or null if none is being saved (block.playback.save_clip).
+- Returns: {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, speed, behind_live, looping, ab_loop: {a, b, on} or null, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, effects: {night_mode, dialogue_boost, same_loudness, equalizer: {on, bands}, skip_silence}, picture: {turns, mirrored, aspect_ratio, crop, fit, zoom, center: {x, y}, upscaling, deinterlace, deblocking, debanding, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays, saving_clip}: the fields of block.ls, and the id and title of its window. Times are in seconds, and the duration is null for a live stream. The frame rate is in frames a second, or null for sound alone. `buffering` tells whether the block waits for data to play from. It does so just after it opens or seeks, or after a stream runs out of data. The volume is in percent, from 0 to 200. The speed is 1 at the file's own speed, as block.playback.set_speed takes it. `behind_live` is how many seconds a live stream plays behind its live edge, and null for a file. `ab_loop` gives the points of the A-B loop, each null if it is not set, and whether the loop is on. Without points, it is null. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives the frame rate that the subtitles were timed for, and the frame rate of the video. It is null for subtitles that play as timed. `effects` tells which sound effects are on (block.audio.night_mode.on, block.audio.dialogue_boost.on, block.audio.same_loudness.on, block.audio.equalizer.on, block.audio.skip_silence.on), and gives the gain of each band of the equalizer in decibels, also while it is off. `turns` counts quarter turns clockwise. `fit` is fit or fill, as block.fit takes it. `zoom` is in percent, as block.video.set_zoom takes it, and `center` is the point of the picture in the middle of the block, in percent of the picture. `upscaling` is as block.video.set_upscaling takes it. `deinterlace` tells whether the block deinterlaces its video (block.video.deinterlace.on), `deblocking` is as block.video.set_deblocking takes it, `debanding` is as block.video.set_debanding takes it, and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the output of its own that the block plays through. `visible` lists the panels over its video that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in the countdown to it. `countdown` is null while it does not count down. `stays` tells whether going on to the next file is canceled (block.playback.stay). `saving_clip` is the part of a clip that is saved, from 0 to 1, or null if none is being saved (block.playback.save_clip).
 - Events: none.
 
 #### Go to Block

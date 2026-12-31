@@ -190,6 +190,11 @@ unsafe fn build_classes() {
                     sel!(scrollWheel:),
                     handle_view_event as extern "C" fn(&Object, Sel, id),
                 );
+                // Plays
+                decl.add_method(
+                    sel!(magnifyWithEvent:),
+                    handle_view_event as extern "C" fn(&Object, Sel, id),
+                );
                 decl.add_method(
                     sel!(swipeWithEvent:),
                     handle_view_event as extern "C" fn(&Object, Sel, id),

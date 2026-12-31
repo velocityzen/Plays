@@ -809,6 +809,14 @@ function plays.exec.start(argv, options) end
 ---| "block.video.previous_crop" # Previous Crop
 ---| "block.video.set_crop" # Crop
 ---| "block.video.reset_picture" # Reset Picture
+---| "block.video.zoom_in" # Zoom In
+---| "block.video.zoom_out" # Zoom Out
+---| "block.video.set_zoom" # Zoom
+---| "block.video.reset_zoom" # Reset Zoom
+---| "block.video.look_left" # Look Left
+---| "block.video.look_right" # Look Right
+---| "block.video.look_up" # Look Up
+---| "block.video.look_down" # Look Down
 ---| "block.video.take_screenshot" # Take Screenshot
 ---| "block.video.copy_screenshot" # Copy Screenshot
 ---| "block.video.next_tone_mapping" # Next Tone Mapping
@@ -840,6 +848,14 @@ function plays.exec.start(argv, options) end
 ---| "window.video.previous_crop" # Previous Crop in Window
 ---| "window.video.set_crop" # Crop in Window
 ---| "window.video.reset_picture" # Reset Picture in Window
+---| "window.video.zoom_in" # Zoom In in Window
+---| "window.video.zoom_out" # Zoom Out in Window
+---| "window.video.set_zoom" # Zoom in Window
+---| "window.video.reset_zoom" # Reset Zoom in Window
+---| "window.video.look_left" # Look Left in Window
+---| "window.video.look_right" # Look Right in Window
+---| "window.video.look_up" # Look Up in Window
+---| "window.video.look_down" # Look Down in Window
 ---| "window.video.take_screenshot" # Take Screenshot in Window
 ---| "window.video.next_tone_mapping" # Next Tone Mapping in Window
 ---| "window.video.previous_tone_mapping" # Previous Tone Mapping in Window
@@ -870,6 +886,14 @@ function plays.exec.start(argv, options) end
 ---| "app.video.previous_crop" # Previous Crop in Every Window
 ---| "app.video.set_crop" # Crop in Every Window
 ---| "app.video.reset_picture" # Reset Picture in Every Window
+---| "app.video.zoom_in" # Zoom In in Every Window
+---| "app.video.zoom_out" # Zoom Out in Every Window
+---| "app.video.set_zoom" # Zoom in Every Window
+---| "app.video.reset_zoom" # Reset Zoom in Every Window
+---| "app.video.look_left" # Look Left in Every Window
+---| "app.video.look_right" # Look Right in Every Window
+---| "app.video.look_up" # Look Up in Every Window
+---| "app.video.look_down" # Look Down in Every Window
 ---| "app.video.take_screenshot" # Take Screenshot in Every Window
 ---| "app.video.next_tone_mapping" # Next Tone Mapping in Every Window
 ---| "app.video.previous_tone_mapping" # Previous Tone Mapping in Every Window
@@ -2111,10 +2135,67 @@ do
 
   ---**Reset Picture in Every Window**
   ---
-  ---Show the picture of every file in every window as it is in the file: not turned, flipped, reshaped or cropped. Fit it in its block or fill the block, as Settings say.
+  ---Show the picture of every file in every window as it is in the file: not turned, flipped, reshaped, cropped or zoomed. Fit it in its block or fill the block, as Settings say.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.reset_picture() end
+
+  ---**Zoom In in Every Window**
+  ---
+  ---Make the picture of every file in every window larger.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.zoom_in() end
+
+  ---**Zoom Out in Every Window**
+  ---
+  ---Make each zoomed picture in every window smaller, until it fits its block again.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.zoom_out() end
+
+  ---**Zoom in Every Window**
+  ---
+  ---Set how large the picture of every file in every window is.
+  ---@param args plays.app.video.set_zoom.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_zoom(args) end
+
+  ---**Reset Zoom in Every Window**
+  ---
+  ---Show the picture of every file in every window without a zoom.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.reset_zoom() end
+
+  ---**Look Left in Every Window**
+  ---
+  ---Show more of each zoomed picture in every window towards the left.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.look_left() end
+
+  ---**Look Right in Every Window**
+  ---
+  ---Show more of each zoomed picture in every window towards the right.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.look_right() end
+
+  ---**Look Up in Every Window**
+  ---
+  ---Show more of each zoomed picture in every window towards the top.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.look_up() end
+
+  ---**Look Down in Every Window**
+  ---
+  ---Show more of each zoomed picture in every window towards the bottom.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.look_down() end
 
   ---**Take Screenshot in Every Window**
   ---
@@ -2271,7 +2352,7 @@ do
   ---
   ---Tell all about the block: what it plays, where it is, and how it is set to play.
   ---@param args? plays.OnBlock
-  ---@return plays.block.inspect.Result? result {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, speed, behind_live, looping, ab_loop: {a, b, on} or null, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, effects: {night_mode, dialogue_boost, same_loudness, equalizer: {on, bands}, skip_silence}, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, deinterlace, deblocking, debanding, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays, saving_clip}: the fields of block.ls, and the id and title of its window. Times are in seconds, and the duration is null for a live stream. The frame rate is in frames a second, or null for sound alone. `buffering` tells whether the block waits for data to play from. It does so just after it opens or seeks, or after a stream runs out of data. The volume is in percent, from 0 to 200. The speed is 1 at the file's own speed, as block.playback.set_speed takes it. `behind_live` is how many seconds a live stream plays behind its live edge, and null for a file. `ab_loop` gives the points of the A-B loop, each null if it is not set, and whether the loop is on. Without points, it is null. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives the frame rate that the subtitles were timed for, and the frame rate of the video. It is null for subtitles that play as timed. `effects` tells which sound effects are on (block.audio.night_mode.on, block.audio.dialogue_boost.on, block.audio.same_loudness.on, block.audio.equalizer.on, block.audio.skip_silence.on), and gives the gain of each band of the equalizer in decibels, also while it is off. `turns` counts quarter turns clockwise. `fit` is fit or fill, as block.fit takes it. `upscaling` is as block.video.set_upscaling takes it. `deinterlace` tells whether the block deinterlaces its video (block.video.deinterlace.on), `deblocking` is as block.video.set_deblocking takes it, `debanding` is as block.video.set_debanding takes it, and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the output of its own that the block plays through. `visible` lists the panels over its video that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in the countdown to it. `countdown` is null while it does not count down. `stays` tells whether going on to the next file is canceled (block.playback.stay). `saving_clip` is the part of a clip that is saved, from 0 to 1, or null if none is being saved (block.playback.save_clip).
+  ---@return plays.block.inspect.Result? result {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, speed, behind_live, looping, ab_loop: {a, b, on} or null, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, effects: {night_mode, dialogue_boost, same_loudness, equalizer: {on, bands}, skip_silence}, picture: {turns, mirrored, aspect_ratio, crop, fit, zoom, center: {x, y}, upscaling, deinterlace, deblocking, debanding, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays, saving_clip}: the fields of block.ls, and the id and title of its window. Times are in seconds, and the duration is null for a live stream. The frame rate is in frames a second, or null for sound alone. `buffering` tells whether the block waits for data to play from. It does so just after it opens or seeks, or after a stream runs out of data. The volume is in percent, from 0 to 200. The speed is 1 at the file's own speed, as block.playback.set_speed takes it. `behind_live` is how many seconds a live stream plays behind its live edge, and null for a file. `ab_loop` gives the points of the A-B loop, each null if it is not set, and whether the loop is on. Without points, it is null. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives the frame rate that the subtitles were timed for, and the frame rate of the video. It is null for subtitles that play as timed. `effects` tells which sound effects are on (block.audio.night_mode.on, block.audio.dialogue_boost.on, block.audio.same_loudness.on, block.audio.equalizer.on, block.audio.skip_silence.on), and gives the gain of each band of the equalizer in decibels, also while it is off. `turns` counts quarter turns clockwise. `fit` is fit or fill, as block.fit takes it. `zoom` is in percent, as block.video.set_zoom takes it, and `center` is the point of the picture in the middle of the block, in percent of the picture. `upscaling` is as block.video.set_upscaling takes it. `deinterlace` tells whether the block deinterlaces its video (block.video.deinterlace.on), `deblocking` is as block.video.set_deblocking takes it, `debanding` is as block.video.set_debanding takes it, and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the output of its own that the block plays through. `visible` lists the panels over its video that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in the countdown to it. `countdown` is null while it does not count down. `stays` tells whether going on to the next file is canceled (block.playback.stay). `saving_clip` is the part of a clip that is saved, from 0 to 1, or null if none is being saved (block.playback.save_clip).
   ---@return string? why Why not, if it failed.
   function node.inspect(args) end
 
@@ -3794,11 +3875,75 @@ do
 
   ---**Reset Picture**
   ---
-  ---Show the picture as it is in the file: not turned, flipped, reshaped or cropped. Fit it in the block or fill the block, as Settings say.
+  ---Show the picture as it is in the file: not turned, flipped, reshaped, cropped or zoomed. Fit it in the block or fill the block, as Settings say.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.reset_picture(args) end
+
+  ---**Zoom In**
+  ---
+  ---Make the picture larger. The block shows the middle part of it.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.zoom_in(args) end
+
+  ---**Zoom Out**
+  ---
+  ---Make a zoomed picture smaller, until it fits the block again.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.zoom_out(args) end
+
+  ---**Zoom**
+  ---
+  ---Set how large the picture is. The block shows the part that has room.
+  ---@param args plays.block.video.set_zoom.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_zoom(args) end
+
+  ---**Reset Zoom**
+  ---
+  ---Show the picture without a zoom.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.reset_zoom(args) end
+
+  ---**Look Left**
+  ---
+  ---While the picture is zoomed, show more of it towards the left.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.look_left(args) end
+
+  ---**Look Right**
+  ---
+  ---While the picture is zoomed, show more of it towards the right.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.look_right(args) end
+
+  ---**Look Up**
+  ---
+  ---While the picture is zoomed, show more of it towards the top.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.look_up(args) end
+
+  ---**Look Down**
+  ---
+  ---While the picture is zoomed, show more of it towards the bottom.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.look_down(args) end
 
   ---**Take Screenshot**
   ---
@@ -5248,11 +5393,75 @@ do
 
   ---**Reset Picture in Window**
   ---
-  ---Show the picture of every file in the window as it is in the file: not turned, flipped, reshaped or cropped. Fit it in its block or fill the block, as Settings say.
+  ---Show the picture of every file in the window as it is in the file: not turned, flipped, reshaped, cropped or zoomed. Fit it in its block or fill the block, as Settings say.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.reset_picture(args) end
+
+  ---**Zoom In in Window**
+  ---
+  ---Make the picture of every file in the window larger.
+  ---@param args? plays.OnWindow
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.zoom_in(args) end
+
+  ---**Zoom Out in Window**
+  ---
+  ---Make each zoomed picture in the window smaller, until it fits its block again.
+  ---@param args? plays.OnWindow
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.zoom_out(args) end
+
+  ---**Zoom in Window**
+  ---
+  ---Set how large the picture of every file in the window is.
+  ---@param args plays.window.video.set_zoom.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_zoom(args) end
+
+  ---**Reset Zoom in Window**
+  ---
+  ---Show the picture of every file in the window without a zoom.
+  ---@param args? plays.OnWindow
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.reset_zoom(args) end
+
+  ---**Look Left in Window**
+  ---
+  ---Show more of each zoomed picture in the window towards the left.
+  ---@param args? plays.OnWindow
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.look_left(args) end
+
+  ---**Look Right in Window**
+  ---
+  ---Show more of each zoomed picture in the window towards the right.
+  ---@param args? plays.OnWindow
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.look_right(args) end
+
+  ---**Look Up in Window**
+  ---
+  ---Show more of each zoomed picture in the window towards the top.
+  ---@param args? plays.OnWindow
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.look_up(args) end
+
+  ---**Look Down in Window**
+  ---
+  ---Show more of each zoomed picture in the window towards the bottom.
+  ---@param args? plays.OnWindow
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.look_down(args) end
 
   ---**Take Screenshot in Window**
   ---
@@ -6651,10 +6860,67 @@ do
 
   ---**Reset Picture**
   ---
-  ---Show the picture as it is in the file: not turned, flipped, reshaped or cropped. Fit it in the block or fill the block, as Settings say.
+  ---Show the picture as it is in the file: not turned, flipped, reshaped, cropped or zoomed. Fit it in the block or fill the block, as Settings say.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.reset_picture() end
+
+  ---**Zoom In**
+  ---
+  ---Make the picture larger. The block shows the middle part of it.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.zoom_in() end
+
+  ---**Zoom Out**
+  ---
+  ---Make a zoomed picture smaller, until it fits the block again.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.zoom_out() end
+
+  ---**Zoom**
+  ---
+  ---Set how large the picture is. The block shows the part that has room.
+  ---@param args plays.Block.video.set_zoom.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_zoom(args) end
+
+  ---**Reset Zoom**
+  ---
+  ---Show the picture without a zoom.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.reset_zoom() end
+
+  ---**Look Left**
+  ---
+  ---While the picture is zoomed, show more of it towards the left.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.look_left() end
+
+  ---**Look Right**
+  ---
+  ---While the picture is zoomed, show more of it towards the right.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.look_right() end
+
+  ---**Look Up**
+  ---
+  ---While the picture is zoomed, show more of it towards the top.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.look_up() end
+
+  ---**Look Down**
+  ---
+  ---While the picture is zoomed, show more of it towards the bottom.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.look_down() end
 
   ---**Take Screenshot**
   ---
@@ -6883,7 +7149,7 @@ do
   ---**Inspect Block**
   ---
   ---Tell all about the block: what it plays, where it is, and how it is set to play.
-  ---@return plays.block.inspect.Result? result {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, speed, behind_live, looping, ab_loop: {a, b, on} or null, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, effects: {night_mode, dialogue_boost, same_loudness, equalizer: {on, bands}, skip_silence}, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, deinterlace, deblocking, debanding, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays, saving_clip}: the fields of block.ls, and the id and title of its window. Times are in seconds, and the duration is null for a live stream. The frame rate is in frames a second, or null for sound alone. `buffering` tells whether the block waits for data to play from. It does so just after it opens or seeks, or after a stream runs out of data. The volume is in percent, from 0 to 200. The speed is 1 at the file's own speed, as block.playback.set_speed takes it. `behind_live` is how many seconds a live stream plays behind its live edge, and null for a file. `ab_loop` gives the points of the A-B loop, each null if it is not set, and whether the loop is on. Without points, it is null. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives the frame rate that the subtitles were timed for, and the frame rate of the video. It is null for subtitles that play as timed. `effects` tells which sound effects are on (block.audio.night_mode.on, block.audio.dialogue_boost.on, block.audio.same_loudness.on, block.audio.equalizer.on, block.audio.skip_silence.on), and gives the gain of each band of the equalizer in decibels, also while it is off. `turns` counts quarter turns clockwise. `fit` is fit or fill, as block.fit takes it. `upscaling` is as block.video.set_upscaling takes it. `deinterlace` tells whether the block deinterlaces its video (block.video.deinterlace.on), `deblocking` is as block.video.set_deblocking takes it, `debanding` is as block.video.set_debanding takes it, and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the output of its own that the block plays through. `visible` lists the panels over its video that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in the countdown to it. `countdown` is null while it does not count down. `stays` tells whether going on to the next file is canceled (block.playback.stay). `saving_clip` is the part of a clip that is saved, from 0 to 1, or null if none is being saved (block.playback.save_clip).
+  ---@return plays.block.inspect.Result? result {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, speed, behind_live, looping, ab_loop: {a, b, on} or null, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, effects: {night_mode, dialogue_boost, same_loudness, equalizer: {on, bands}, skip_silence}, picture: {turns, mirrored, aspect_ratio, crop, fit, zoom, center: {x, y}, upscaling, deinterlace, deblocking, debanding, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays, saving_clip}: the fields of block.ls, and the id and title of its window. Times are in seconds, and the duration is null for a live stream. The frame rate is in frames a second, or null for sound alone. `buffering` tells whether the block waits for data to play from. It does so just after it opens or seeks, or after a stream runs out of data. The volume is in percent, from 0 to 200. The speed is 1 at the file's own speed, as block.playback.set_speed takes it. `behind_live` is how many seconds a live stream plays behind its live edge, and null for a file. `ab_loop` gives the points of the A-B loop, each null if it is not set, and whether the loop is on. Without points, it is null. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives the frame rate that the subtitles were timed for, and the frame rate of the video. It is null for subtitles that play as timed. `effects` tells which sound effects are on (block.audio.night_mode.on, block.audio.dialogue_boost.on, block.audio.same_loudness.on, block.audio.equalizer.on, block.audio.skip_silence.on), and gives the gain of each band of the equalizer in decibels, also while it is off. `turns` counts quarter turns clockwise. `fit` is fit or fill, as block.fit takes it. `zoom` is in percent, as block.video.set_zoom takes it, and `center` is the point of the picture in the middle of the block, in percent of the picture. `upscaling` is as block.video.set_upscaling takes it. `deinterlace` tells whether the block deinterlaces its video (block.video.deinterlace.on), `deblocking` is as block.video.set_deblocking takes it, `debanding` is as block.video.set_debanding takes it, and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the output of its own that the block plays through. `visible` lists the panels over its video that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in the countdown to it. `countdown` is null while it does not count down. `stays` tells whether going on to the next file is canceled (block.playback.stay). `saving_clip` is the part of a clip that is saved, from 0 to 1, or null if none is being saved (block.playback.save_clip).
   ---@return string? why Why not, if it failed.
   function node.inspect() end
 
@@ -8069,10 +8335,67 @@ do
 
   ---**Reset Picture in Window**
   ---
-  ---Show the picture of every file in the window as it is in the file: not turned, flipped, reshaped or cropped. Fit it in its block or fill the block, as Settings say.
+  ---Show the picture of every file in the window as it is in the file: not turned, flipped, reshaped, cropped or zoomed. Fit it in its block or fill the block, as Settings say.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.reset_picture() end
+
+  ---**Zoom In in Window**
+  ---
+  ---Make the picture of every file in the window larger.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.zoom_in() end
+
+  ---**Zoom Out in Window**
+  ---
+  ---Make each zoomed picture in the window smaller, until it fits its block again.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.zoom_out() end
+
+  ---**Zoom in Window**
+  ---
+  ---Set how large the picture of every file in the window is.
+  ---@param args plays.Window.video.set_zoom.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_zoom(args) end
+
+  ---**Reset Zoom in Window**
+  ---
+  ---Show the picture of every file in the window without a zoom.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.reset_zoom() end
+
+  ---**Look Left in Window**
+  ---
+  ---Show more of each zoomed picture in the window towards the left.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.look_left() end
+
+  ---**Look Right in Window**
+  ---
+  ---Show more of each zoomed picture in the window towards the right.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.look_right() end
+
+  ---**Look Up in Window**
+  ---
+  ---Show more of each zoomed picture in the window towards the top.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.look_up() end
+
+  ---**Look Down in Window**
+  ---
+  ---Show more of each zoomed picture in the window towards the bottom.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.look_down() end
 
   ---**Take Screenshot in Window**
   ---
@@ -8513,12 +8836,18 @@ end
 ---@field equalizer plays.block.inspect.Result.effects.equalizer
 ---@field skip_silence any
 
+---@class plays.block.inspect.Result.picture.center
+---@field x any
+---@field y any
+
 ---@class plays.block.inspect.Result.picture
 ---@field turns any
 ---@field mirrored any
 ---@field aspect_ratio any
 ---@field crop any
 ---@field fit any
+---@field zoom any
+---@field center plays.block.inspect.Result.picture.center
 ---@field upscaling any
 ---@field deinterlace any
 ---@field deblocking any
@@ -9012,6 +9341,11 @@ end
 
 ---@class plays.block.video.set_crop.Args: plays.Block.video.set_crop.Args, plays.OnBlock
 
+---@class plays.Block.video.set_zoom.Args
+---@field zoom number The size in percent. 100 is the picture as it fits the block, or fills it. From 100 to 1600.
+
+---@class plays.block.video.set_zoom.Args: plays.Block.video.set_zoom.Args, plays.OnBlock
+
 ---@class plays.Block.video.set_tone_mapping.Args
 ---@field curve "auto"|"bt2390"|"dolby-static"|"dolby-static-203"|"reinhard" If the video has curves from Dolby Vision or HDR10+, `auto` uses them. If not, `auto` uses the BT.2390 curve. Or give one of the curves in Plays.
 
@@ -9047,6 +9381,11 @@ end
 
 ---@class plays.window.video.set_crop.Args: plays.Window.video.set_crop.Args, plays.OnWindow
 
+---@class plays.Window.video.set_zoom.Args
+---@field zoom number The size in percent. 100 is the picture as it fits the block, or fills it. From 100 to 1600.
+
+---@class plays.window.video.set_zoom.Args: plays.Window.video.set_zoom.Args, plays.OnWindow
+
 ---@class plays.Window.video.set_tone_mapping.Args
 ---@field curve "auto"|"bt2390"|"dolby-static"|"dolby-static-203"|"reinhard" If the video has curves from Dolby Vision or HDR10+, `auto` uses them. If not, `auto` uses the BT.2390 curve. Or give one of the curves in Plays.
 
@@ -9075,6 +9414,9 @@ end
 
 ---@class plays.app.video.set_crop.Args
 ---@field crop? "Bars cut"|"1:1"|"4:3"|"16:9"|"1.85:1"|"2.39:1" The shape. With none, the picture has no crop.
+
+---@class plays.app.video.set_zoom.Args
+---@field zoom number The size in percent. 100 is the picture as it fits the block, or fills it. From 100 to 1600.
 
 ---@class plays.app.video.set_tone_mapping.Args
 ---@field curve "auto"|"bt2390"|"dolby-static"|"dolby-static-203"|"reinhard" If the video has curves from Dolby Vision or HDR10+, `auto` uses them. If not, `auto` uses the BT.2390 curve. Or give one of the curves in Plays.

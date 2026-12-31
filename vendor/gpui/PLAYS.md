@@ -1185,6 +1185,17 @@ touchpad's scroll starts and ends (`TouchPhase`), where each event of it
 was a move, and `wl_seat` 9 says which way the fingers go. X11 and Windows
 say neither.
 
+`src/interactive/pinch.rs`, hooked into `src/interactive.rs`,
+`src/window.rs` and `src/platform/test/window.rs`: a `PinchEvent` says that
+two fingers on a touchpad go apart or together, how much, and where in the
+pinch they are. gpui had no such event. macOS sends it to the window's view
+(`magnifyWithEvent:`). On Wayland, it comes from `zwp_pointer_gestures_v1`,
+where the compositor has it. On X11, it comes from XInput 2.4, which the
+client now asks for in place of 2.1 (`x11/pinch.rs`). A window on an older
+server asks for the pointer's events alone. Both say how far apart the
+fingers are against the start, so `platform/linux/pinch.rs` keeps the last.
+Windows says nothing of a pinch.
+
 `src/app/try_update.rs`: `AsyncApp::try_update` runs an update, or fails if
 the app is in the middle of one, where `update` panics. macOS calls Plays for
 AppleScript at any time, also while a menu is open that gpui waits for.

@@ -15,13 +15,14 @@ use crate::api::events::EventKind;
 use crate::api::registry::{Args, Outcome, Spec};
 use crate::api::target;
 use crate::api::{self, Error, Run};
-use crate::block::Block;
+use crate::block::{Block, Towards};
 use crate::player_window::all::Blocks;
 use crate::settings::{Debanding, Deblocking, Upscaling, VideoFit};
 use media::framing::{ASPECT_RATIOS, CROPS, Ratio};
 use media::picture::Tone;
 use media::source::address;
 use media::tracks::TrackKind;
+use media::zoom::{MAX_ZOOM, MIN_ZOOM};
 
 /// The commands for the picture of a block, except those for its fit.
 pub const COMMANDS: &[Spec] = &[
@@ -203,14 +204,104 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.video.reset_picture",
         "Reset Picture",
-        "Show the picture as it is in the file: not turned, flipped, reshaped or cropped. Fit it in the block or fill the block, as Settings say.",
+        "Show the picture as it is in the file: not turned, flipped, reshaped, cropped or zoomed. Fit it in the block or fill the block, as Settings say.",
         |block, _, cx| block.reset_picture(cx),
     )
     .keywords(&["undo", "original"])
     .keys(&["secondary-0"])
     .in_window(
         "Show the picture of every file in {window} as it is in the file: not turned, flipped, \
-         reshaped or cropped. Fit it in its block or fill the block, as Settings say.",
+         reshaped, cropped or zoomed. Fit it in its block or fill the block, as Settings say.",
+    ),
+    Spec::block(
+        "block.video.zoom_in",
+        "Zoom In",
+        "Make the picture larger. The block shows the middle part of it.",
+        |block, _, cx| block.zoom_in(cx),
+    )
+    .keywords(ZOOM)
+    .keys(&["secondary-=", "secondary-+"])
+    .in_window("Make the picture of every file in {window} larger."),
+    Spec::block(
+        "block.video.zoom_out",
+        "Zoom Out",
+        "Make a zoomed picture smaller, until it fits the block again.",
+        |block, _, cx| block.zoom_out(cx),
+    )
+    .keywords(ZOOM)
+    .keys(&["secondary--"])
+    .in_window(
+        "Make each zoomed picture in {window} smaller, until it fits its block again.",
+    ),
+    Spec::block_with(
+        "block.video.set_zoom",
+        "Zoom",
+        "Set how large the picture is. The block shows the part that has room.",
+        ZOOM_TO,
+        |args, block, _, cx| {
+            block.set_zoom(zoom(args)?, cx);
+            done()
+        },
+    )
+    .keywords(ZOOM)
+    .state(|target, cx| {
+        target::read_block(target, cx, |block, _| json!(block.zoom_percent()))
+    })
+    .in_window_with(
+        "Set how large the picture of every file in {window} is.",
+        set_zoom_of_each,
+    ),
+    Spec::block(
+        "block.video.reset_zoom",
+        "Reset Zoom",
+        "Show the picture without a zoom.",
+        |block, _, cx| block.reset_zoom(cx),
+    )
+    .keywords(ZOOM)
+    .in_window("Show the picture of every file in {window} without a zoom."),
+    Spec::block(
+        "block.video.look_left",
+        "Look Left",
+        "While the picture is zoomed, show more of it towards the left.",
+        |block, _, cx| block.look_towards(Towards::Left, cx),
+    )
+    .keywords(LOOK)
+    .keys(&["secondary-shift-left"])
+    .in_window(
+        "Show more of each zoomed picture in {window} towards the left.",
+    ),
+    Spec::block(
+        "block.video.look_right",
+        "Look Right",
+        "While the picture is zoomed, show more of it towards the right.",
+        |block, _, cx| block.look_towards(Towards::Right, cx),
+    )
+    .keywords(LOOK)
+    .keys(&["secondary-shift-right"])
+    .in_window(
+        "Show more of each zoomed picture in {window} towards the right.",
+    ),
+    Spec::block(
+        "block.video.look_up",
+        "Look Up",
+        "While the picture is zoomed, show more of it towards the top.",
+        |block, _, cx| block.look_towards(Towards::Up, cx),
+    )
+    .keywords(LOOK)
+    .keys(&["secondary-shift-up"])
+    .in_window(
+        "Show more of each zoomed picture in {window} towards the top.",
+    ),
+    Spec::block(
+        "block.video.look_down",
+        "Look Down",
+        "While the picture is zoomed, show more of it towards the bottom.",
+        |block, _, cx| block.look_towards(Towards::Down, cx),
+    )
+    .keywords(LOOK)
+    .keys(&["secondary-shift-down"])
+    .in_window(
+        "Show more of each zoomed picture in {window} towards the bottom.",
     ),
     Spec::block(
         "block.video.take_screenshot",
@@ -449,6 +540,12 @@ pub const EVENTS: &[EventKind] = &[
     ),
 ];
 
+const ZOOM: &[&str] = &[
+    "magnify", "enlarge", "pinch", "details", "larger", "smaller",
+];
+
+const LOOK: &[&str] = &["pan", "move", "scroll", "zoom"];
+
 const DEINTERLACING: &[&str] = &[
     "interlaced",
     "interlacing",
@@ -574,6 +671,16 @@ const CROP: &[Arg] = &[Arg::optional(
     "The shape. With none, the picture has no crop.",
 )];
 
+/// How far to zoom into the picture.
+const ZOOM_TO: &[Arg] = &[Arg::required(
+    "zoom",
+    Kind::Number {
+        min: MIN_ZOOM as f64 * 100.,
+        max: Some(MAX_ZOOM as f64 * 100.),
+    },
+    "The size in percent. 100 is the picture as it fits the block, or fills it.",
+)];
+
 /// How to fit the picture in the block.
 const FIT: &[Arg] = &[Arg::required(
     "fit",
@@ -630,6 +737,11 @@ struct ToneArgs {
 }
 
 #[derive(Deserialize)]
+struct ZoomArgs {
+    zoom: f32,
+}
+
+#[derive(Deserialize)]
 struct UpscalingArgs {
     upscaling: String,
 }
@@ -680,6 +792,19 @@ fn set_aspect_ratio_of_each(args: Args, blocks: &Blocks, cx: &mut App) -> Outcom
 fn set_crop_of_each(args: Args, blocks: &Blocks, cx: &mut App) -> Outcome {
     let crop = crop(args)?;
     blocks.each(cx, |block, cx| block.set_crop(crop, cx));
+    done()
+}
+
+/// How far `args` say to zoom, in percent.
+fn zoom(args: Args) -> Result<f32, Error> {
+    let ZoomArgs { zoom } = args.read()?;
+    Ok(zoom)
+}
+
+/// Zoom into each as `args` say.
+fn set_zoom_of_each(args: Args, blocks: &Blocks, cx: &mut App) -> Outcome {
+    let zoom = zoom(args)?;
+    blocks.each(cx, |block, cx| block.set_zoom(zoom, cx));
     done()
 }
 

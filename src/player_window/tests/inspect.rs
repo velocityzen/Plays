@@ -353,6 +353,7 @@ fn block_inspect_says_how_a_block_plays(cx: &mut TestAppContext) {
         ("block.video.set_aspect_ratio", json!({"ratio": "4:3"})),
         ("block.video.set_crop", json!({"crop": "16:9"})),
         ("block.fit", json!({"fit": "fill"})),
+        ("block.video.set_zoom", json!({"zoom": 200})),
         ("block.playback.ab_loop.set_a", json!({"time": 0.5})),
         ("block.video.set_upscaling", json!({"upscaling": "nearest"})),
         ("block.video.deinterlace.on", Value::Null),
@@ -365,8 +366,7 @@ fn block_inspect_says_how_a_block_plays(cx: &mut TestAppContext) {
     buffered(window, &mut cx);
     let track = |codec: &str, format: Option<&str>| {
         json!({
-            "number": 1,
-            "label": "Track 1",
+            "number": 1, "label": "Track 1",
             "language": null,
             "title": null,
             "codec": codec,
@@ -417,7 +417,7 @@ fn block_inspect_says_how_a_block_plays(cx: &mut TestAppContext) {
     expected["saving_clip"] = Value::Null;
     expected["picture"] = json!({
         "turns": 1, "mirrored": true, "aspect_ratio": "4:3", "crop": "16:9", "fit": "fill",
-        "upscaling": "nearest", "deinterlace": true, "deblocking": "light",
+        "zoom": 200.0, "center": {"x": 50.0, "y": 50.0}, "upscaling": "nearest", "deinterlace": true, "deblocking": "light",
         "debanding": "strong", "tone_mapping": "reinhard",
     });
     expected["effects"] = night_mode_alone();

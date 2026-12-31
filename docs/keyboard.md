@@ -75,6 +75,9 @@ This page shows the keys that commands have by default, at their places on a Mac
 | Keys | Command |
 | --- | --- |
 | ⌘0 | [Reset Picture](commands.md#reset-picture) |
+| ⌘- | [Zoom Out](commands.md#zoom-out) |
+| ⌘= | [Zoom In](commands.md#zoom-in) |
+| ⌘+ | [Zoom In](commands.md#zoom-in) |
 | ⌘Q | [Quit Plays](commands.md#quit-plays) |
 | ⌘W | [Close Block](commands.md#close-block) |
 | ⌘W | [Close Window](commands.md#close-window) |
@@ -95,8 +98,12 @@ This page shows the keys that commands have by default, at their places on a Mac
 | ⇧⌘V | [Flip Vertically](commands.md#flip-vertically) |
 | ⌘N | [New Window](commands.md#new-window) |
 | ⌘, | [Settings…](commands.md#settings-1) |
+| ⇧⌘↑ | [Look Up](commands.md#look-up) |
 | ⌘← | [Previous File](commands.md#previous-file) |
+| ⇧⌘← | [Look Left](commands.md#look-left) |
+| ⇧⌘↓ | [Look Down](commands.md#look-down) |
 | ⌘→ | [Next File](commands.md#next-file) |
+| ⇧⌘→ | [Look Right](commands.md#look-right) |
 
 ## With ⌥, and with ⌥⇧
 
