@@ -434,9 +434,12 @@ impl Shared {
         self.error.get().is_some()
     }
 
-    /// Say why it can't play, unless a thread that failed first has.
+    /// Say why it can't play, unless a thread that failed first has. Its
+    /// windows are nudged, as for a `report`: failed, it doesn't tick by itself.
     pub(crate) fn fail(&self, why: String) {
         let _ = self.error.set(why);
+        self.nudge.nudge();
+        changed();
     }
 
     /// Start the frame and sound queues again for the seek `serial`: what

@@ -7,6 +7,7 @@ use gpui::{
 
 use super::super::tests::{in_front, next_frame, open, run_on_block, settle};
 use super::{TICK_OFTEN, Ticking, keep_ticking};
+use crate::api::events::{self, Scope};
 use crate::player_window::{PlayerWindow, PlayerWindowHandle, TOOLBAR_SPACE};
 use crate::settings::{Save, Settings, ThemeMode};
 use crate::testing::{self, click, press, view_of, wait_until};
@@ -133,6 +134,63 @@ fn a_window_takes_in_what_its_player_finds_out_without_waiting_for_its_timer(
             "as it ticked, playing: {playing}"
         );
     }
+}
+
+/// The events told once a clip opened in a window, `playing` or not, fails:
+/// from a decoder thread, as the window waits, or right after the block ticked
+/// if it plays.
+fn told_as_it_fails(playing: bool, cx: &mut TestAppContext) -> Vec<&'static str> {
+    let (window, mut cx) = testing::start(cx);
+    open(window, &mut cx, &["clip.mp4"], true);
+    let block = window
+        .read_with(&cx, |player_window, _| player_window.blocks()[0].clone())
+        .unwrap();
+    if !playing {
+        block.update(&mut cx, |block, _| block.pause());
+    }
+    let ticking = move |cx: &mut TestAppContext| {
+        testing::tick(window, cx);
+        window
+            .read_with(cx, |player_window, cx| player_window.ticking(cx))
+            .unwrap()
+    };
+    wait_until(&mut cx, |cx| playing || ticking(cx) == Ticking::Not);
+    // The tick it set as it opened comes, then no more by its timer.
+    cx.executor().advance_clock(Duration::from_secs(60));
+    cx.run_until_parked();
+
+    let mut heard = TestAppContext::update(&cx, |cx| events::listen(Scope::All, false, cx));
+    let fail = block.read_with(&cx, |block, _| block.player().failing("the drive went"));
+    if playing {
+        window
+            .view()
+            .update(&mut cx, |view, _, _| {
+                view.hooks.once_ticked = Some(Box::new(fail));
+            })
+            .unwrap();
+        cx.executor().advance_clock(TICK_OFTEN);
+    } else {
+        fail();
+    }
+    cx.run_until_parked();
+    std::iter::from_fn(|| heard.try_recv().ok())
+        .map(|event| event.kind)
+        .collect()
+}
+
+/// A paused file that fails is told of at once: its window doesn't tick by
+/// itself, nor is it drawn.
+#[gpui::test]
+fn a_window_that_waits_tells_of_a_file_that_fails(cx: &mut TestAppContext) {
+    assert_eq!(told_as_it_fails(false, cx), ["block.playback.failed"]);
+}
+
+/// A file that fails right after its block ticked is told of too, though its
+/// window ticks no more by itself then.
+#[gpui::test]
+fn a_window_tells_of_a_file_that_fails_as_it_ticks(cx: &mut TestAppContext) {
+    let told = told_as_it_fails(true, cx);
+    assert!(told.contains(&"block.playback.failed"), "{told:?}");
 }
 
 /// What a player finds out before its window first waits for that, as one's

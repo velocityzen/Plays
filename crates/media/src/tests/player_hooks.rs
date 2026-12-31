@@ -205,6 +205,13 @@ impl Player {
         move || shared.set_chapters(chapters)
     }
 
+    /// What fails the player for the reason `why`, as a decoder thread does,
+    /// whenever it's called.
+    pub fn failing(&self, why: &str) -> impl FnOnce() + use<> {
+        let (shared, why) = (self.shared.clone(), why.to_owned());
+        move || shared.fail(why)
+    }
+
     /// Have it shown as video with alpha, once its info's known.
     #[cfg(target_os = "macos")]
     pub fn set_alpha(&self) {

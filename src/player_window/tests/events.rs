@@ -759,20 +759,17 @@ fn a_file_that_cant_open_is_told_so_and_where_it_is_isnt(cx: &mut TestAppContext
             player_window.open_paths(vec![broken.clone()], cx);
         })
         .unwrap();
-    let failed = testing::play_until(&mut cx, |cx| {
-        window
-            .read_with(cx, |player_window, cx| {
-                player_window
-                    .blocks()
-                    .first()
-                    .is_some_and(|block| block.read(cx).player().error().is_some())
-            })
-            .unwrap()
+    // Till it's told, not till its player has the error, which is there before
+    // the block ticks and tells of it.
+    let mut events = Vec::new();
+    let failed = testing::play_until(&mut cx, |_| {
+        events.extend(told(&mut heard));
+        (events.iter()).any(|event| event.kind == "block.playback.open_failed")
     });
     std::fs::remove_file(&broken).ok();
-    assert!(failed, "it opened");
+    assert!(failed, "not told: {events:?}");
     look(&mut cx);
-    let events = told(&mut heard);
+    events.extend(told(&mut heard));
     assert_eq!(
         events.iter().map(|event| event.kind).collect::<Vec<_>>(),
         [
