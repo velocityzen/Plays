@@ -1,12 +1,12 @@
 use std::time::Duration;
 
 use gpui::{
-    ExternalPaths, FileDropEvent, ResizeEdge, TestAppContext, Tiling, VisualTestContext,
+    ExternalPaths, FileDropEvent, ResizeEdge, Task, TestAppContext, Tiling, VisualTestContext,
     WindowAppearance, WindowBackgroundAppearance, point, px,
 };
 
 use super::super::tests::{in_front, next_frame, open, run_on_block, settle};
-use super::{TICK_OFTEN, Ticking};
+use super::{TICK_OFTEN, Ticking, keep_ticking};
 use crate::player_window::{PlayerWindow, PlayerWindowHandle, TOOLBAR_SPACE};
 use crate::settings::{Save, Settings, ThemeMode};
 use crate::testing::{self, click, press, view_of, wait_until};
@@ -133,6 +133,42 @@ fn a_window_takes_in_what_its_player_finds_out_without_waiting_for_its_timer(
             "as it ticked, playing: {playing}"
         );
     }
+}
+
+/// What a player finds out before its window first waits for that, as one's
+/// file can be known while the window still opens, is taken in as it starts to
+/// wait, though the window isn't drawn again.
+#[gpui::test]
+fn a_new_window_hears_what_its_player_found_out_before_it_waited(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    open(window, &mut cx, &["clip.mp4"], false);
+    let view = window.view();
+    let chapter = Chapter {
+        start: 0.0,
+        end: 1.0,
+        title: None,
+    };
+    let chapters = |cx: &VisualTestContext| {
+        window
+            .read_with(cx, |player_window, cx| {
+                let info = player_window.blocks()[0].read(cx).player().info();
+                info.unwrap().chapters.len()
+            })
+            .unwrap()
+    };
+    view.update(&mut cx, |view, _, _| view._ticks = Task::ready(()))
+        .unwrap();
+    cx.run_until_parked();
+    // Found out with nothing waiting for it, then the window starts to wait.
+    view.update(&mut cx, |view, window, cx| {
+        let block = view.player_window.read(cx).blocks()[0].clone();
+        (block.read(cx).player()).setting_chapters(vec![chapter; 5])();
+        view._ticks = keep_ticking(window, cx);
+    })
+    .unwrap();
+    let before = chapters(&cx);
+    cx.run_until_parked();
+    assert_eq!((before, chapters(&cx)), (0, 5));
 }
 
 /// A window that isn't drawn, as one that's covered, still takes in what its

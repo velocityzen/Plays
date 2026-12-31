@@ -64,7 +64,11 @@ pub struct DeviceInfo {
 ///
 /// `time` is the clock for the times when the mixer plays nowhere.
 pub fn mixer(time: Time) -> Arc<Mixer> {
-    Mixer::on(FIRST_RATE, time)
+    let mixer = Mixer::on(FIRST_RATE, time);
+    // Before the thread that creates the output runs: a test could move its
+    // time on meanwhile, and nothing would be heard.
+    mixer.hand_to_test();
+    mixer
 }
 
 /// Returns every connected output device that can play.

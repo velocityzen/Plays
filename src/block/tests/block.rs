@@ -888,7 +888,8 @@ fn what_a_sound_file_runs_into_is_let_go_of_as_it_moves_away(cx: &mut TestAppCon
     let block = open_in(window, &BOTH, &mut cx);
     cued(&block, &mut cx);
     block.update(&mut cx, |view, _| view.play());
-    let ran_on = testing::play_until(&mut cx, |cx| {
+    // Before the block ticks, as it can go on to that file then.
+    let ran_on = testing::mix_until(&mut cx, |cx| {
         block.read_with(cx, |view, _| {
             (view.opened_ahead()).is_some_and(|(_, player, _)| player.previous_serial().is_some())
         })

@@ -587,6 +587,23 @@ fn played_nowhere_on_a_time_a_test_steps_it_plays_as_the_test_mixes_it() {
     assert!((queued() - 1.97).abs() < 1e-9, "{} s left", queued());
 }
 
+/// A mixer on a time the test steps is the test's to mix as soon as it's
+/// made: the thread that makes its output, as the app's does, can start
+/// after the test moved that time on. One on the system's time isn't.
+#[test]
+fn a_mixer_on_a_time_a_test_steps_is_mixed_before_its_output_is_made() {
+    let left = |time: Time| {
+        let mixing = mixer(time);
+        let source = playing_in(&mixing, 0.25, 10.0);
+        assert_eq!(source.queued().1, 2.0);
+        mixing.mix_driven(Duration::from_millis(30));
+        source.queued().1
+    };
+    let stepped = left(Time::stepped(Instant::now()));
+    assert!((stepped - 1.97).abs() < 1e-9, "{stepped} s left");
+    assert_eq!(left(Time::System), 2.0);
+}
+
 /// Played nowhere on the system's time, an output sleeps while nothing
 /// plays, mixing nothing, rung or not. A player starting wakes it, and it
 /// plays the sound queued; paused, it sleeps again. Stopped as it sleeps,

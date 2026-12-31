@@ -505,7 +505,8 @@ struct Session<'a> {
     /// It's a live stream, which comes no faster than it plays.
     live: bool,
     /// Timestamp of the start of the media, subtracted from every frame.
-    /// Taken from the first packet when the container doesn't say.
+    /// Taken from the first packet when the container doesn't say, or 0 if a
+    /// seek comes before that packet (`seek_to`).
     start_offset: Option<f64>,
     /// Whether the captions found wait to be numbered, as tracks, until
     /// the subtitles are picked: after the subtitle files beside it, which
@@ -733,14 +734,16 @@ fn run(
         shared.settle_subtitles();
     }
 
-    // Before any seek, as one apart is.
+    // Before any seek, as one apart is. The player may have asked for one by
+    // now, which is taken as it's told of: numbered as that here, what's
+    // decoded till then would count as that one's.
     let mut session = Session {
         live,
         start_offset,
         captions_wait: looking.is_some(),
         leads: true,
         converts_apart: cfg!(target_os = "macos"),
-        ..Session::apart(shared, &name, shared.serial())
+        ..Session::apart(shared, &name, FIRST_SERIAL)
     };
     shared.reset_queues(session.serial);
 
@@ -1056,6 +1059,12 @@ fn seek_to(
             v.retarget();
         }
     } else {
+        // The first packet read from here on isn't the media's first, so it
+        // doesn't say where that starts: a sound file resumed partway, whose
+        // container doesn't either, starts at 0.
+        if !session.live {
+            session.start_offset.get_or_insert(0.0);
+        }
         let target = ((time + session.start_offset()).max(0.0) * AV_TIME_BASE) as i64;
         demuxer.seek(Seek {
             target,

@@ -405,6 +405,22 @@ pub fn play_until<C: Steps>(cx: &mut C, mut done: impl FnMut(&mut C) -> bool) ->
     false
 }
 
+/// Plays like [`play_until`], but calls `done` as soon as the sound of a step
+/// is mixed, before the app runs anything.
+///
+/// Use it for a state that ends when a block ticks. A thread of a player can
+/// make a block tick after each step.
+pub fn mix_until<C: Steps>(cx: &mut C, mut done: impl FnMut(&mut C) -> bool) -> bool {
+    for _ in 0..100 {
+        mix_step(cx.app(), STEP);
+        if done(cx) {
+            return true;
+        }
+        cx.app().run_until_parked();
+    }
+    false
+}
+
 /// Plays for a number of steps of [`STEP`]. Ten steps are one second.
 pub fn play_on(cx: &mut TestAppContext, steps: usize) {
     for _ in 0..steps {
@@ -418,12 +434,18 @@ pub fn play_on(cx: &mut TestAppContext, steps: usize) {
 /// The speed of the machine therefore does not change what plays. The call
 /// also mixes the sound for that time.
 pub fn step_clock(cx: &mut TestAppContext, by: Duration) {
+    mix_step(cx, by);
+    cx.run_until_parked();
+}
+
+/// Moves the clock like [`step_clock`], but runs nothing of the app once the
+/// sound is mixed.
+fn mix_step(cx: &mut TestAppContext, by: Duration) {
     wait_until_caught_up(cx, by);
     cx.executor().advance_clock(by);
     media::clock::executor_moved();
     // Heard meanwhile, as an output playing nowhere hears it.
     cx.update(|cx| crate::audio::AudioEngine::mix_for(by, cx));
-    cx.run_until_parked();
 }
 
 /// Waits until every player has the frame that is due now, and the sound for

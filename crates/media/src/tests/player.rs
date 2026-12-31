@@ -2622,6 +2622,79 @@ fn queued_whole(name: &str, mixer: &Arc<Mixer>, time: &Time) -> Player {
     player
 }
 
+/// A sound file whose container doesn't say where it starts, sought as it
+/// opens, as one that resumes partway is, has the sound from there to its
+/// end, as one sought once it's open has.
+#[test]
+fn a_sound_file_that_resumes_partway_plays_from_there_to_its_end() {
+    let name = "western-tags.wav";
+    let folder = test_folder("resumed-sound");
+    fs::create_dir_all(&folder).unwrap();
+    for from in [0.05, 0.1, 0.15] {
+        // Each its own, as it's held shut.
+        let file = folder.join(format!("{from}.wav"));
+        fs::copy(crate::testing::fixture(name), &file).unwrap();
+        let time = time_of_its_own();
+        let mixer = Mixer::on(48_000, time.clone());
+        let options = PlayerOptions {
+            time: time.clone(),
+            ..stepped(false, false)
+        };
+        // Its file is held shut till it's sought: nothing of it is read.
+        let gate = crate::testing::held_media(file.clone());
+        let source = Source::File(file.clone());
+        let mut resumed = Player::open(source, Some(mixer.clone()), options);
+        resumed.seek(Seconds(from));
+        gate.open();
+        let mut open = queued_whole(name, &mixer, &time);
+        open.seek(Seconds(from));
+        for (mut player, when) in [(resumed, "as it opens"), (open, "once it's open")] {
+            ticked_till(&mut player, |player| {
+                player.shared.audio_ended() || player.error().is_some()
+            });
+            assert_eq!(player.error(), None, "{name}");
+            let audio = player.shared.audio().unwrap();
+            let (start, frames) = audio.chunks(|chunks| {
+                let frames: usize = chunks.iter().map(|c| c.samples.len() / 2).sum();
+                (chunks.front().map(|chunk| chunk.pts), frames)
+            });
+            let start = start.unwrap_or_else(|| panic!("no sound from {from}, sought {when}"));
+            assert!((start - from).abs() < 0.001, "{start} s, sought {when}");
+            let end = start + frames as f64 / 48_000.0;
+            assert!((end - 0.2).abs() < 0.001, "to {end} s, sought {when}");
+        }
+    }
+}
+
+/// Sought as it opens, a player has none of the sound from the start, even
+/// where the decoder has some queued between the seek being numbered and the
+/// decoder being told of it.
+#[test]
+fn a_seek_told_of_once_the_file_has_opened_leaves_no_sound_from_the_start() {
+    let source = Source::File(crate::testing::fixture("western-tags.wav"));
+    let mixer = Mixer::on(48_000, time_of_its_own());
+    let options = PlayerOptions {
+        time: mixer.time().clone(),
+        ..stepped(false, false)
+    };
+    let mut player = Player::open(source, Some(mixer), options);
+    let serial = player.shared.new_serial();
+    let start = |player: &Player| {
+        let audio = player.shared.audio()?;
+        audio.chunks(|chunks| chunks.front().map(|chunk| chunk.pts))
+    };
+    waited_till(&player, |player| start(player).is_some());
+
+    let (time, mode) = (0.1, SeekMode::Exact);
+    player.send(Command::Seek { time, serial, mode });
+    ticked_till(&mut player, |player| {
+        player.shared.audio_ended() || player.error().is_some()
+    });
+    assert_eq!(player.error(), None);
+    let start = start(&player).expect("sound from there");
+    assert!((start - time).abs() < 0.001, "from {start} s");
+}
+
 /// All `player` has queued to be heard, as the mixer adds it in.
 fn queued_sound(player: &Player) -> Vec<f32> {
     let audio = player.shared.audio().unwrap();

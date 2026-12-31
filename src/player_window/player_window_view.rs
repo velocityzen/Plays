@@ -14,7 +14,7 @@ use futures::future::select;
 use gpui::prelude::*;
 use gpui::{
     AnyWindowHandle, App, Background, Context, Div, Entity, ExternalPaths, Hsla, KeyDownEvent,
-    Subscription, Window, WindowBackgroundAppearance, black, div, linear_color_stop,
+    Subscription, Task, Window, WindowBackgroundAppearance, black, div, linear_color_stop,
     linear_gradient, transparent_black,
 };
 use serde_json::Value;
@@ -61,6 +61,8 @@ pub struct PlayerWindowView {
     /// How many times it ticked to keep what's in it going, for tests.
     /// What a test counts of it: nothing outside tests.
     pub(crate) hooks: Hooked,
+    /// Keeps its players moving while it isn't drawn (`keep_ticking`).
+    _ticks: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -82,7 +84,6 @@ impl PlayerWindowView {
             cx.observe_window_appearance(window, |_, window, _| window.refresh()),
             cx.observe_window_bounds(window, |this, window, cx| this.note_size(window, cx)),
         ];
-        keep_ticking(window, cx);
         let now = ui::now(cx);
         Self {
             player_window,
@@ -96,6 +97,7 @@ impl PlayerWindowView {
             drop_glow: Fade::default(),
             sheets: Sheets::default(),
             hooks: Hooked::default(),
+            _ticks: keep_ticking(window, cx),
             _subscriptions: subscriptions,
         }
     }
@@ -173,12 +175,24 @@ const TICK_NOW_AND_THEN: Duration = Duration::from_secs(1);
 
 /// Rendering stops while the window is hidden; keep players moving anyway,
 /// and the window floating while they play.
-fn keep_ticking(window: &mut Window, cx: &mut Context<PlayerWindowView>) {
+fn keep_ticking(window: &mut Window, cx: &mut Context<PlayerWindowView>) -> Task<()> {
     let nudges = Nudge::of(cx);
     cx.spawn_in(window, async move |this, cx| {
         let mut wait = Some(TICK_OFTEN);
         let mut nudged = nudges.listen();
         loop {
+            if wait.is_some() {
+                // What it changed as it ticked doesn't cut its wait short,
+                // but what its players found out meanwhile does; or, as it
+                // starts, before it listened.
+                nudged = nudges.listen();
+                let heard = this.update(cx, |this, cx| {
+                    (this.player_window).update(cx, |player_window, cx| player_window.hear(cx))
+                });
+                if heard.is_ok_and(|heard| heard) {
+                    wait = Some(Duration::ZERO);
+                }
+            }
             match wait {
                 Some(wait) => {
                     select(cx.background_executor().timer(wait), nudged).await;
@@ -207,20 +221,8 @@ fn keep_ticking(window: &mut Window, cx: &mut Context<PlayerWindowView>) {
                 Ticking::NowAndThen => Some(TICK_NOW_AND_THEN),
                 Ticking::Not => None,
             };
-            if wait.is_some() {
-                // What it changed as it ticked doesn't cut its wait short,
-                // but what its players found out meanwhile does.
-                nudged = nudges.listen();
-                let heard = this.update(cx, |this, cx| {
-                    (this.player_window).update(cx, |player_window, cx| player_window.hear(cx))
-                });
-                if heard.is_ok_and(|heard| heard) {
-                    wait = Some(Duration::ZERO);
-                }
-            }
         }
     })
-    .detach();
 }
 
 impl Render for PlayerWindowView {
