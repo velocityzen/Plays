@@ -9506,7 +9506,7 @@ end
 ---@class plays.block.video.set_aspect_ratio.Args: plays.Block.video.set_aspect_ratio.Args, plays.OnBlock
 
 ---@class plays.Block.video.set_crop.Args
----@field crop? "Bars cut"|"1:1"|"4:3"|"16:9"|"1.85:1"|"2.39:1" The shape. With none, the picture has no crop.
+---@field crop? "Black Bars"|"1:1"|"4:3"|"16:9"|"1.85:1"|"2.39:1" The shape. With none, the picture has no crop.
 
 ---@class plays.block.video.set_crop.Args: plays.Block.video.set_crop.Args, plays.OnBlock
 
@@ -9551,7 +9551,7 @@ end
 ---@class plays.window.video.set_aspect_ratio.Args: plays.Window.video.set_aspect_ratio.Args, plays.OnWindow
 
 ---@class plays.Window.video.set_crop.Args
----@field crop? "Bars cut"|"1:1"|"4:3"|"16:9"|"1.85:1"|"2.39:1" The shape. With none, the picture has no crop.
+---@field crop? "Black Bars"|"1:1"|"4:3"|"16:9"|"1.85:1"|"2.39:1" The shape. With none, the picture has no crop.
 
 ---@class plays.window.video.set_crop.Args: plays.Window.video.set_crop.Args, plays.OnWindow
 
@@ -9592,7 +9592,7 @@ end
 ---@field ratio? "1:1"|"4:3"|"16:10"|"16:9"|"1.85:1"|"2.35:1" The aspect ratio. With none, the picture has the aspect ratio of the file.
 
 ---@class plays.app.video.set_crop.Args
----@field crop? "Bars cut"|"1:1"|"4:3"|"16:9"|"1.85:1"|"2.39:1" The shape. With none, the picture has no crop.
+---@field crop? "Black Bars"|"1:1"|"4:3"|"16:9"|"1.85:1"|"2.39:1" The shape. With none, the picture has no crop.
 
 ---@class plays.app.video.set_projection.Args
 ---@field projection? "off"|"360"|"180"|"cube-map"|"fisheye" `off` shows the picture flat. `360` and `180` are for the most frequent projection (equirectangular) of the whole sphere and of its front half. `cube-map` is for six faces of a cube, and `fisheye` is for one lens of 180°. With none, the picture has the projection that the file names.

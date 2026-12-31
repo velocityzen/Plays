@@ -1233,10 +1233,7 @@ fn the_menus_close_copy_maximize_name_and_move_the_block_in_front() {
 #[test]
 fn checks_the_aspect_ratio_and_crop_of_the_block_in_front() {
     let state = MenuState::default();
-    assert_eq!(
-        checked(&aspect_menu(&Value::Null, &state)),
-        ["As the File Is"]
-    );
+    assert_eq!(checked(&aspect_menu(&Value::Null, &state)), ["Original"]);
     let ratio = ASPECT_RATIOS[1];
     assert_eq!(checked(&aspect_menu(&json!(ratio.name), &state)), ["4:3"]);
     assert_eq!(checked(&crop_menu(&Value::Null, &state)), ["None"]);

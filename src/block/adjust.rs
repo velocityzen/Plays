@@ -198,8 +198,8 @@ impl Block {
         // The menus check it once the command that set it has run.
         self.fit = fit;
         let note = match fit {
-            VideoFit::Fit => "Fit",
-            VideoFit::Fill => "Fill",
+            VideoFit::Fit => "Picture Fit",
+            VideoFit::Fill => "Picture Fill",
         };
         self.note_change(note, cx);
     }
@@ -298,9 +298,9 @@ impl Block {
         self.set_deinterlace_quietly(on, cx);
         self.note_change(
             if on {
-                "Deinterlace on"
+                "Deinterlace On"
             } else {
-                "Deinterlace off"
+                "Deinterlace Off"
             },
             cx,
         );
@@ -526,16 +526,11 @@ impl Block {
 /// The reel of the projections, at `projection`, rolling `roll`. The file's
 /// comes first.
 fn projection_reel(projection: Option<Projection>, roll: Roll) -> Reel {
-    let named = |each: Projection| ReelRow::named(format!("Projection {}", in_words(each)));
-    let rows = std::iter::once(ReelRow::named("Projection automatic"))
+    let named = |each: Projection| ReelRow::named(format!("Projection {}", each.name()));
+    let rows = std::iter::once(ReelRow::named("Projection Auto"))
         .chain(Projection::ALL.into_iter().map(named))
         .collect();
     Reel::round(rows, Projection::place(projection), roll)
-}
-
-/// `projection` as it goes on after a word.
-fn in_words(projection: Projection) -> String {
-    projection.name().to_lowercase()
 }
 
 /// The reel of the ways to scale up, at `upscaling`, rolling `roll`.
@@ -546,7 +541,7 @@ fn upscaling_reel(upscaling: Upscaling, roll: Roll) -> Reel {
         .unwrap_or(0);
     let rows = UPSCALINGS
         .iter()
-        .map(|(_, name)| ReelRow::named(format!("{name} upscaling")))
+        .map(|(_, name)| ReelRow::named(format!("{name} Upscaling")))
         .collect();
     Reel::round(rows, at, roll)
 }
@@ -559,7 +554,7 @@ fn deblocking_reel(deblocking: Deblocking, roll: Roll) -> Reel {
         .unwrap_or(0);
     let rows = DEBLOCKINGS
         .iter()
-        .map(|(_, name)| ReelRow::named(format!("Deblocking {}", name.to_lowercase())))
+        .map(|(_, name)| ReelRow::named(format!("Deblocking {name}")))
         .collect();
     Reel::round(rows, at, roll)
 }
@@ -572,7 +567,7 @@ fn debanding_reel(debanding: Debanding, roll: Roll) -> Reel {
         .unwrap_or(0);
     let rows = DEBANDINGS
         .iter()
-        .map(|(_, name)| ReelRow::named(format!("Debanding {}", name.to_lowercase())))
+        .map(|(_, name)| ReelRow::named(format!("Debanding {name}")))
         .collect();
     Reel::round(rows, at, roll)
 }
@@ -584,7 +579,7 @@ fn tone_reel(tone: Tone, offered: Offered, roll: Roll) -> Option<Reel> {
     let at = tone.place(&cycle)?;
     let rows = cycle
         .iter()
-        .map(|tone| ReelRow::named(tone.label(offered)))
+        .map(|tone| ReelRow::named(format!("Tone Mapping {}", tone.label(offered))))
         .collect();
     Some(Reel::round(rows, at, roll))
 }
@@ -599,16 +594,13 @@ enum Shape {
 /// The reel of what X goes through for the aspect ratio, or C for the
 /// crop, at `ratio`, rolling `roll`: as the file is, then each shape.
 fn ratio_reel(shape: Shape, ratio: Option<Ratio>, roll: Roll) -> Reel {
-    let (none, named, ratios) = match shape {
-        Shape::Aspect => ("Aspect as the file is", "Aspect", &ASPECT_RATIOS[..]),
-        Shape::Crop => ("No crop", "Crop", &CROPS[..]),
+    let (shape, none, ratios) = match shape {
+        Shape::Aspect => ("Aspect Ratio", "Original", &ASPECT_RATIOS[..]),
+        Shape::Crop => ("Crop", "None", &CROPS[..]),
     };
-    let rows = std::iter::once(ReelRow::named(none))
-        .chain(
-            ratios
-                .iter()
-                .map(|ratio| ReelRow::named(format!("{named} {}", ratio.name))),
-        )
+    let rows = std::iter::once(none)
+        .chain(ratios.iter().map(|ratio| ratio.name))
+        .map(|name| ReelRow::named(format!("{shape} {name}")))
         .collect();
     Reel::round(rows, ratio_place(ratio, ratios), roll)
 }

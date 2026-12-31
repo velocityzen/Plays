@@ -423,7 +423,7 @@ impl ConsoleWindowView {
             )
             .small(),
             FormRow::new(
-                "Aspect ratio",
+                "Aspect Ratio",
                 Segmented::new("aspect-ratio", &aspects, state.aspect)
                     .small()
                     .on_select(move |&value, _, cx| aspect(video::set_aspect_ratio(value), cx)),
@@ -455,14 +455,14 @@ impl ConsoleWindowView {
         [
             row(
                 "night-mode",
-                "Night mode",
+                "Night Mode",
                 night_mode,
                 false,
                 ["block.audio.night_mode.on", "block.audio.night_mode.off"],
             ),
             row(
                 "dialogue-boost",
-                "Dialogue boost",
+                "Dialogue Boost",
                 dialogue_boost,
                 // One on since the file before still turns off.
                 !state.center && !dialogue_boost,
@@ -473,7 +473,7 @@ impl ConsoleWindowView {
             ),
             row(
                 "same-loudness",
-                "Same loudness",
+                "Same Loudness",
                 same_loudness,
                 false,
                 [
@@ -483,7 +483,7 @@ impl ConsoleWindowView {
             ),
             row(
                 "skip-silence",
-                "Skip silence",
+                "Skip Silence",
                 skip_silence,
                 !state.can_skip_silence && !skip_silence,
                 [

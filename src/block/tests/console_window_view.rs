@@ -384,7 +384,7 @@ fn turns_the_sounds_effects_on_and_off(cx: &mut TestAppContext) {
     assert_eq!(effects(&mut console), (true, false));
     flip(&mut console, "dialogue-boost");
     assert_eq!(effects(&mut console), (true, true));
-    assert!(drawn(&mut console, "night mode · dialogue boost"));
+    assert!(drawn(&mut console, "Night Mode · Dialogue Boost"));
     flip(&mut console, "night-mode");
     assert_eq!(effects(&mut console), (false, true));
     let same_loudness = |console: &mut VisualTestContext| {
@@ -629,10 +629,10 @@ fn at_its_smallest_each_row_fits() {
     let line = drawn_height(&mut console, "Fit").expect("Fit");
     for (group, label, control) in [
         ("Video", "Fit", "fit"),
-        ("Video", "Aspect ratio", "aspect-ratio"),
+        ("Video", "Aspect Ratio", "aspect-ratio"),
         ("Video", "Crop", "crop"),
         ("Audio", DELAY, "audio-reset-delay"),
-        ("Audio", "Dialogue boost", "dialogue-boost"),
+        ("Audio", "Dialogue Boost", "dialogue-boost"),
         ("Subtitles", "Subtitles tracks", "subtitles-track-1"),
     ] {
         scroll_to(&mut console, control);
@@ -654,7 +654,7 @@ fn at_its_smallest_each_row_fits() {
     scroll_to(&mut console, "aspect-ratio");
     let rows = testing::find(&mut console, "fold-Video-rows");
     let aspect = testing::find(&mut console, "aspect-ratio");
-    let label = drawn_height(&mut console, "Aspect ratio");
+    let label = drawn_height(&mut console, "Aspect Ratio");
     assert!(
         aspect.right() > rows.right() || label != Some(line),
         "{narrower:?}: {aspect:?} in {rows:?}, its label {label:?} tall"

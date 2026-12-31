@@ -343,7 +343,7 @@ fn change_size(block: &mut Block, delta: f32, cx: &mut Context<Block>) {
     change_style(block, cx, |style| {
         let size = ((style.size + delta) * 20.0).round() / 20.0;
         style.size = size.clamp(*SUBTITLE_SIZE_RANGE.start(), *SUBTITLE_SIZE_RANGE.end());
-        format!("Subtitle size {}%", (style.size * 100.0).round())
+        format!("Subtitle Size {}%", (style.size * 100.0).round())
     });
 }
 
@@ -354,6 +354,10 @@ fn change_height(block: &mut Block, delta: f32, cx: &mut Context<Block>) {
             *SUBTITLE_POSITION_RANGE.start(),
             *SUBTITLE_POSITION_RANGE.end(),
         );
-        format!("Subtitle height {}%", (style.position * 100.0).round())
+        format!("Subtitle Height {}%", (style.position * 100.0).round())
     });
 }
+
+#[cfg(test)]
+#[path = "tests/subtitles.rs"]
+mod tests;

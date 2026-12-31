@@ -242,7 +242,7 @@ fn only_effects_that_do_something_are_said_to_stay_here(cx: &mut gpui::TestAppCo
             fixture("tone.m4a"),
             vec![
                 "The sound effects stay on this computer",
-                "Skip silence stays on this computer",
+                "Skip Silence stays on this computer",
             ],
         ),
         (silent_clip(), Vec::new()),

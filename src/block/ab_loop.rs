@@ -273,8 +273,8 @@ impl Block {
             None => Err(Refused::Unset),
         };
         let note = match turned {
-            Ok(_) if on => "A-B loop on".to_owned(),
-            Ok(_) => "A-B loop off".to_owned(),
+            Ok(_) if on => "A-B Loop On".to_owned(),
+            Ok(_) => "A-B Loop Off".to_owned(),
             Err(Refused::Unset) => self.how_to_set(cx),
             Err(why) => why.note().to_owned(),
         };

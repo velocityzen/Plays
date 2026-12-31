@@ -65,7 +65,7 @@ impl Projection {
             Self::Flat => "Off",
             Self::Full => "360°",
             Self::Half => "180°",
-            Self::CubeMap => "Cube map",
+            Self::CubeMap => "Cube Map",
             Self::Fisheye => "Fisheye",
         }
     }

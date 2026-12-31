@@ -270,7 +270,7 @@ impl Block {
     pub fn turn_loop(&mut self, turn: impl FnOnce(bool) -> bool, cx: &mut Context<Self>) {
         let looping = turn(self.is_looping());
         self.set_looping(looping);
-        self.note_change(if looping { "Loop on" } else { "Loop off" }, cx);
+        self.note_change(if looping { "Loop On" } else { "Loop Off" }, cx);
     }
 
     /// Changes to the next track of `kind`, and rolls the reel to it.
@@ -296,8 +296,8 @@ impl Block {
         let choices = track_choices(&info, kind);
         if choices.iter().all(|choice| choice.index.is_none()) {
             let note = match kind {
-                TrackKind::Video => "No video tracks",
-                TrackKind::Audio => "No audio tracks",
+                TrackKind::Video => "No video",
+                TrackKind::Audio => "No audio",
                 TrackKind::Subtitle => "No subtitles",
             };
             self.note(note, cx);
@@ -394,9 +394,9 @@ impl Block {
         }
         self.show_forced(alone, cx);
         let note = if alone {
-            "Forced subtitles only"
+            "Forced Subtitles Only"
         } else {
-            "All subtitles"
+            "All Subtitles"
         };
         self.note_change(note, cx);
     }
@@ -414,7 +414,7 @@ impl Block {
         match (shown, turn(shown.is_some())) {
             (Some(_), false) => {
                 self.select_track(TrackKind::Subtitle, None, cx);
-                self.note_change("Subtitles hidden", cx);
+                self.note_change("Subtitles Off", cx);
                 return;
             }
             (None, true) => {}

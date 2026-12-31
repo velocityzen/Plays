@@ -326,10 +326,9 @@ const OPENED: &str = "app.open";
 
 /// What a command's optional choice of words calls none, where it isn't
 /// "None".
-const NONE_CALLED: [(&str, &str); 3] = [
+const NONE_CALLED: [(&str, &str); 2] = [
     ("block.video.set_aspect_ratio", "Original"),
-    ("block.video.set_crop", "No Crop"),
-    ("block.video.set_projection", "Automatic"),
+    ("block.video.set_projection", "Auto"),
 ];
 
 /// The choices of `arg` of `spec`, and what the field says: a block's

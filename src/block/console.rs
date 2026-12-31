@@ -339,17 +339,17 @@ fn audio_rows(facts: &Facts, info: &MediaInfo, audio: &AudioDetails) -> Vec<Row>
 fn effects_row(effects: Effects, audio: &AudioDetails, info: &MediaInfo) -> Option<String> {
     let (loudness, live) = (info.loudness(), info.live);
     let same_loudness = || match loudness {
-        Some(loudness) => format!("same loudness ({loudness:.1} LUFS)"),
-        None => "same loudness (not known yet)".to_owned(),
+        Some(loudness) => format!("Same Loudness ({loudness:.1} LUFS)"),
+        None => "Same Loudness (not known yet)".to_owned(),
     };
     let row = joined(
         [
-            effects.night_mode.then(|| "night mode".to_owned()),
+            effects.night_mode.then(|| "Night Mode".to_owned()),
             // One without a center channel has nothing to boost.
-            (effects.dialogue_boost && audio.center).then(|| "dialogue boost".to_owned()),
+            (effects.dialogue_boost && audio.center).then(|| "Dialogue Boost".to_owned()),
             effects.same_loudness.then(same_loudness),
-            (effects.skip_silence && !live).then(|| "skip silence".to_owned()),
-            effects.equalizer.on.then(|| "equalizer".to_owned()),
+            (effects.skip_silence && !live).then(|| "Skip Silence".to_owned()),
+            effects.equalizer.on.then(|| "Equalizer".to_owned()),
         ]
         .into_iter()
         .flatten(),

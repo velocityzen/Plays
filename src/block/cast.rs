@@ -577,7 +577,7 @@ impl Block {
             bitmap_subtitles.then_some("Bitmap subtitles stay on this computer"),
             (delays && !delayed).then_some("The audio delay stays on this computer"),
             (self.changes_sound() && !changed).then_some("The sound effects stay on this computer"),
-            (pauses && !skips).then_some("Skip silence stays on this computer"),
+            (pauses && !skips).then_some("Skip Silence stays on this computer"),
         ]
         .into_iter()
         .flatten()

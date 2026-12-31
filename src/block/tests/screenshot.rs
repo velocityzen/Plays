@@ -385,7 +385,7 @@ fn a_screenshot_that_fails_leaves_the_clipboard(cx: &mut TestAppContext) {
     let text = cx.read_from_clipboard().and_then(|item| item.text());
     assert_eq!(text.as_deref(), Some("kept"));
     let said = note(&block, &cx).expect("a note");
-    assert!(said.starts_with("Screenshot failed"), "{said}");
+    assert!(said.starts_with("Can't take the screenshot: "), "{said}");
     let _ = fs::remove_dir_all(&folder);
 }
 
@@ -410,7 +410,7 @@ fn a_screenshot_is_copied_though_the_focus_goes_meanwhile(cx: &mut TestAppContex
     let text = cx.read_from_clipboard().and_then(|item| item.text());
     assert_eq!(text.as_deref(), Some("kept"));
     let said = note(&block, &cx).expect("a note");
-    assert!(said.starts_with("Screenshot failed"), "{said}");
+    assert!(said.starts_with("Can't take the screenshot: "), "{said}");
 }
 
 /// A screenshot of 360° video is what the block shows of it, in its shape, and

@@ -37,7 +37,7 @@ fn the_next_sound_in_a_file_without_any_says_so(cx: &mut TestAppContext) {
     block.update(&mut cx, |block, cx| block.next_track(TrackKind::Audio, cx));
     assert_eq!(
         block.read_with(&cx, |block, _| block.noted()),
-        Some("No audio tracks".into())
+        Some("No audio".into())
     );
 }
 
@@ -174,4 +174,31 @@ fn cast_to_a_tv_a_frame_step_says_it_cant(cx: &mut TestAppContext) {
         !calls.iter().any(|call| matches!(call, Call::Step(_))),
         "{calls:?}"
     );
+}
+
+#[gpui::test]
+fn a_block_says_whether_it_loops(cx: &mut TestAppContext) {
+    let (block, mut cx) = playing("clip.mp4", cx);
+    let mut turn = |on: bool| {
+        block.update(&mut cx, |block, cx| {
+            block.turn_loop(|_| on, cx);
+            (block.is_looping(), block.noted())
+        })
+    };
+    assert_eq!(turn(true), (true, Some("Loop On".into())));
+    assert_eq!(turn(false), (false, Some("Loop Off".into())));
+}
+
+#[gpui::test]
+fn subtitles_turned_off_say_so_and_turned_on_name_their_track(cx: &mut TestAppContext) {
+    let (block, mut cx) = playing("clip-languages.mkv", cx);
+    let mut turn = |on: bool| {
+        block.update(&mut cx, |block, cx| {
+            block.turn_subtitles(|_| on, cx);
+            block.noted().unwrap().to_string()
+        })
+    };
+    assert_eq!(turn(true), "Subtitles: English");
+    assert_eq!(turn(false), "Subtitles Off");
+    assert_eq!(turn(false), "Subtitles Off", "off already");
 }

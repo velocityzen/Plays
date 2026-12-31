@@ -406,11 +406,11 @@ fn forced_subtitles_alone_turn_on_and_off_in_bitmap_subtitles(cx: &mut TestAppCo
             noted,
         )
     };
-    let all = (json!(false), json!(false), Some("All subtitles".to_owned()));
+    let all = (json!(false), json!(false), Some("All Subtitles".to_owned()));
     let forced = (
         json!(true),
         json!(true),
-        Some("Forced subtitles only".to_owned()),
+        Some("Forced Subtitles Only".to_owned()),
     );
 
     assert_eq!(run("block.subtitles.forced.toggle", &mut cx), all);
@@ -518,7 +518,7 @@ fn a_file_in_a_playlist_that_cant_play_gives_way_to_the_next(cx: &mut TestAppCon
         });
         assert_eq!(
             block.read_with(&cx, |view, _| view.noted()).as_deref(),
-            Some("Couldn't play broken.mp4"),
+            Some("Can't play broken.mp4"),
             "loops: {loops}"
         );
         close_front(&mut cx);

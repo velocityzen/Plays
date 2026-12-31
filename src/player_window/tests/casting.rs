@@ -721,7 +721,7 @@ fn a_device_that_takes_only_files_keeps_the_delay_and_adjustments_here(cx: &mut 
 }
 
 const EFFECTS_STAY: &str = "The sound effects stay on this computer";
-const PAUSES_STAY: &str = "Skip silence stays on this computer";
+const PAUSES_STAY: &str = "Skip Silence stays on this computer";
 
 /// The sound effects go to a device that plays the picture and to one that
 /// plays the sound alone. Neither skips silence, and the block says so.

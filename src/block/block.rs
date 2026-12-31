@@ -667,7 +667,7 @@ impl Block {
         if let Some(next) = self.around.play_on() {
             self.switch_to(next, true, cx);
             if let Some(title) = failed {
-                self.note(format!("Couldn't play {title}"), cx);
+                self.note(format!("Can't play {title}"), cx);
             }
         }
     }

@@ -1148,12 +1148,12 @@ pub mod console {
     /// none of the fonts before it in the list of preferred fonts is
     /// installed.
     const MIN_WIDTH: Pixels = if cfg!(target_os = "macos") {
-        px(456.)
+        px(460.)
     } else {
-        px(488.)
+        px(492.)
     };
     /// The initial size of the window.
-    pub const WINDOW_SIZE: Size<Pixels> = size(px(488.), px(640.));
+    pub const WINDOW_SIZE: Size<Pixels> = size(px(492.), px(640.));
     /// The minimum size of the window.
     pub const WINDOW_MIN_SIZE: Size<Pixels> = size(MIN_WIDTH, px(240.));
 }

@@ -50,7 +50,7 @@ pub const ASPECT_RATIOS: [Ratio; 6] = [
 ///
 /// The metadata of Dolby Vision (level 5) says which part of the frame the
 /// picture fills. This crop has no fixed shape, so its value is 0.
-pub const BARS_CUT: Ratio = ratio("Bars cut", 0.0);
+pub const BARS_CUT: Ratio = ratio("Black Bars", 0.0);
 
 /// The crops that the user can choose.
 pub const CROPS: [Ratio; 6] = [

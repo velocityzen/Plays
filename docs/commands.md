@@ -2819,7 +2819,7 @@ A block's subtitles show all their events. Before, they showed only their forced
 
 - Acts on a block.
 - Arguments:
-  - `crop` (one of Bars cut, 1:1, 4:3, 16:9, 1.85:1, 2.39:1, optional): The shape. With none, the picture has no crop.
+  - `crop` (one of Black Bars, 1:1, 4:3, 16:9, 1.85:1, 2.39:1, optional): The shape. With none, the picture has no crop.
 - Returns: nothing.
 - Events: none.
 
@@ -3228,7 +3228,7 @@ A block's subtitles show all their events. Before, they showed only their forced
 
 - Acts on every block in a window.
 - Arguments:
-  - `crop` (one of Bars cut, 1:1, 4:3, 16:9, 1.85:1, 2.39:1, optional): The shape. With none, the picture has no crop.
+  - `crop` (one of Black Bars, 1:1, 4:3, 16:9, 1.85:1, 2.39:1, optional): The shape. With none, the picture has no crop.
 - Returns: nothing.
 - Events: none.
 
@@ -3617,7 +3617,7 @@ A block's subtitles show all their events. Before, they showed only their forced
 
 - Acts on every block in every window.
 - Arguments:
-  - `crop` (one of Bars cut, 1:1, 4:3, 16:9, 1.85:1, 2.39:1, optional): The shape. With none, the picture has no crop.
+  - `crop` (one of Black Bars, 1:1, 4:3, 16:9, 1.85:1, 2.39:1, optional): The shape. With none, the picture has no crop.
 - Returns: nothing.
 - Events: none.
 

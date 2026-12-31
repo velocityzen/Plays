@@ -16,11 +16,11 @@ fn the_tone_reel_lists_the_videos_own_then_plays_curves() {
     assert_eq!(
         labels(&reel),
         [
-            "Auto (Dolby Vision)",
-            "BT.2390",
-            "Dolby static",
-            "Dolby static, 203 nits",
-            "Reinhard"
+            "Tone Mapping Auto (Dolby Vision)",
+            "Tone Mapping BT.2390",
+            "Tone Mapping Dolby Static",
+            "Tone Mapping Dolby Static 203",
+            "Tone Mapping Reinhard"
         ]
     );
     assert_eq!((reel.at, reel.roll), (4, Roll::Back));
@@ -36,10 +36,10 @@ fn the_tone_reel_says_where_a_video_has_no_curves_of_its_own() {
         assert_eq!(
             labels(&reel),
             [
-                "Auto (none, so BT.2390)",
-                "Dolby static",
-                "Dolby static, 203 nits",
-                "Reinhard"
+                "Tone Mapping Auto (none, so BT.2390)",
+                "Tone Mapping Dolby Static",
+                "Tone Mapping Dolby Static 203",
+                "Tone Mapping Reinhard"
             ]
         );
         assert_eq!(reel.at, 0, "{tone:?}");
@@ -59,18 +59,21 @@ fn the_shape_reels_list_none_then_each_shape() {
     assert_eq!(
         labels(&reel),
         [
-            "Aspect as the file is",
-            "Aspect 1:1",
-            "Aspect 4:3",
-            "Aspect 16:10",
-            "Aspect 16:9",
-            "Aspect 1.85:1",
-            "Aspect 2.35:1"
+            "Aspect Ratio Original",
+            "Aspect Ratio 1:1",
+            "Aspect Ratio 4:3",
+            "Aspect Ratio 16:10",
+            "Aspect Ratio 16:9",
+            "Aspect Ratio 1.85:1",
+            "Aspect Ratio 2.35:1"
         ]
     );
     assert_eq!((reel.at, reel.roll, reel.ends), (4, Roll::Forward, false));
     let reel = ratio_reel(Shape::Crop, None, Roll::Back);
-    assert_eq!(labels(&reel)[..3], ["No crop", "Crop Bars cut", "Crop 1:1"]);
+    assert_eq!(
+        labels(&reel)[..3],
+        ["Crop None", "Crop Black Bars", "Crop 1:1"]
+    );
     assert_eq!(reel.rows.len(), CROPS.len() + 1);
     assert_eq!((reel.at, reel.roll), (0, Roll::Back));
 }
@@ -82,7 +85,7 @@ fn the_upscaling_reel_lists_smooth_then_sharp_then_nearest() {
     let reel = upscaling_reel(Upscaling::Nearest, Roll::Forward);
     assert_eq!(
         labels(&reel),
-        ["Smooth upscaling", "Sharp upscaling", "Nearest upscaling"]
+        ["Smooth Upscaling", "Sharp Upscaling", "Nearest Upscaling"]
     );
     assert_eq!((reel.at, reel.roll, reel.ends), (2, Roll::Forward, false));
     let reel = upscaling_reel(Upscaling::Smooth, Roll::Back);
@@ -97,12 +100,12 @@ fn the_projection_reel_lists_the_files_then_each() {
     assert_eq!(
         labels(&reel),
         [
-            "Projection automatic",
-            "Projection off",
+            "Projection Auto",
+            "Projection Off",
             "Projection 360°",
             "Projection 180°",
-            "Projection cube map",
-            "Projection fisheye"
+            "Projection Cube Map",
+            "Projection Fisheye"
         ]
     );
     assert_eq!((reel.at, reel.roll, reel.ends), (3, Roll::Forward, false));
@@ -117,7 +120,7 @@ fn the_deblocking_reel_lists_off_then_light_then_strong() {
     let reel = deblocking_reel(Deblocking::Strong, Roll::Forward);
     assert_eq!(
         labels(&reel),
-        ["Deblocking off", "Deblocking light", "Deblocking strong"]
+        ["Deblocking Off", "Deblocking Light", "Deblocking Strong"]
     );
     assert_eq!((reel.at, reel.roll, reel.ends), (2, Roll::Forward, false));
     let reel = deblocking_reel(Deblocking::Off, Roll::Back);
@@ -131,7 +134,7 @@ fn the_debanding_reel_lists_off_then_light_then_strong() {
     let reel = debanding_reel(Debanding::Strong, Roll::Forward);
     assert_eq!(
         labels(&reel),
-        ["Debanding off", "Debanding light", "Debanding strong"]
+        ["Debanding Off", "Debanding Light", "Debanding Strong"]
     );
     assert_eq!((reel.at, reel.roll, reel.ends), (2, Roll::Forward, false));
     let reel = debanding_reel(Debanding::Off, Roll::Back);
@@ -189,10 +192,16 @@ fn a_block_fits_or_fills_as_picked_saying_so_if_it_shows_video(cx: &mut gpui::Te
     assert_eq!(fitting(video, &cx).0, VideoFit::Fit, "as Settings say");
 
     fit(video, VideoFit::Fill, &mut cx);
-    assert_eq!(fitting(video, &cx), (VideoFit::Fill, Some("Fill".into())));
+    assert_eq!(
+        fitting(video, &cx),
+        (VideoFit::Fill, Some("Picture Fill".into()))
+    );
     assert!(video.read_with(&cx, |view, _| view.fills()));
     fit(video, VideoFit::Fit, &mut cx);
-    assert_eq!(fitting(video, &cx), (VideoFit::Fit, Some("Fit".into())));
+    assert_eq!(
+        fitting(video, &cx),
+        (VideoFit::Fit, Some("Picture Fit".into()))
+    );
     assert!(!video.read_with(&cx, |view, _| view.fills()));
 
     fit(sound, VideoFit::Fill, &mut cx);
@@ -240,23 +249,23 @@ fn a_block_scales_its_picture_up_as_picked_rolling_the_reel_if_it_shows_video(
     };
 
     video.update(&mut cx, |view, cx| view.set_upscaling(Nearest, cx));
-    assert_eq!(upscaling(video, &cx), (Nearest, shown("Nearest upscaling")));
+    assert_eq!(upscaling(video, &cx), (Nearest, shown("Nearest Upscaling")));
     assert_eq!(rolled(&cx), Some(Roll::Still), "picked, not stepped to");
     video.update(&mut cx, |view, cx| view.next_upscaling(cx));
     assert_eq!(
         upscaling(video, &cx),
-        (Smooth, shown("Smooth upscaling")),
+        (Smooth, shown("Smooth Upscaling")),
         "round"
     );
     assert_eq!(rolled(&cx), Some(Roll::Forward));
     video.update(&mut cx, |view, cx| view.next_upscaling(cx));
-    assert_eq!(upscaling(video, &cx), (Sharp, shown("Sharp upscaling")));
+    assert_eq!(upscaling(video, &cx), (Sharp, shown("Sharp Upscaling")));
     video.update(&mut cx, |view, cx| view.previous_upscaling(cx));
-    assert_eq!(upscaling(video, &cx), (Smooth, shown("Smooth upscaling")));
+    assert_eq!(upscaling(video, &cx), (Smooth, shown("Smooth Upscaling")));
     video.update(&mut cx, |view, cx| view.previous_upscaling(cx));
     assert_eq!(
         upscaling(video, &cx),
-        (Nearest, shown("Nearest upscaling")),
+        (Nearest, shown("Nearest Upscaling")),
         "back round"
     );
     assert_eq!(rolled(&cx), Some(Roll::Back));
@@ -379,48 +388,48 @@ fn a_block_deinterlaces_and_deblocks_as_picked_saying_so_if_it_shows_video(
     video.update(&mut cx, |view, cx| view.turn_deinterlace(|on| !on, cx));
     assert_eq!(
         filtering(video, &cx),
-        ((true, Off), shown("Deinterlace on"))
+        ((true, Off), shown("Deinterlace On"))
     );
     video.update(&mut cx, |view, cx| view.turn_deinterlace(|_| true, cx));
     assert_eq!(
         filtering(video, &cx),
-        ((true, Off), shown("Deinterlace on")),
+        ((true, Off), shown("Deinterlace On")),
         "on already"
     );
     video.update(&mut cx, |view, cx| view.set_deblocking(Strong, cx));
     assert_eq!(
         filtering(video, &cx),
-        ((true, Strong), shown("Deblocking strong"))
+        ((true, Strong), shown("Deblocking Strong"))
     );
     assert_eq!(rolled(&cx), Some(Roll::Still), "picked, not stepped to");
     video.update(&mut cx, |view, cx| view.next_deblocking(cx));
     assert_eq!(
         filtering(video, &cx),
-        ((true, Off), shown("Deblocking off")),
+        ((true, Off), shown("Deblocking Off")),
         "round"
     );
     assert_eq!(rolled(&cx), Some(Roll::Forward));
     video.update(&mut cx, |view, cx| view.next_deblocking(cx));
     assert_eq!(
         filtering(video, &cx),
-        ((true, Light), shown("Deblocking light"))
+        ((true, Light), shown("Deblocking Light"))
     );
     video.update(&mut cx, |view, cx| view.previous_deblocking(cx));
     assert_eq!(
         filtering(video, &cx),
-        ((true, Off), shown("Deblocking off"))
+        ((true, Off), shown("Deblocking Off"))
     );
     video.update(&mut cx, |view, cx| view.previous_deblocking(cx));
     assert_eq!(
         filtering(video, &cx),
-        ((true, Strong), shown("Deblocking strong")),
+        ((true, Strong), shown("Deblocking Strong")),
         "back round"
     );
     assert_eq!(rolled(&cx), Some(Roll::Back));
     video.update(&mut cx, |view, cx| view.turn_deinterlace(|on| !on, cx));
     assert_eq!(
         filtering(video, &cx),
-        ((false, Strong), shown("Deinterlace off"))
+        ((false, Strong), shown("Deinterlace Off"))
     );
     let asked = video.read_with(&cx, |view, _| view.filters());
     assert_eq!(
@@ -472,18 +481,18 @@ fn a_block_debands_as_picked_saying_so_if_it_shows_video(cx: &mut gpui::TestAppC
     });
     assert_eq!(
         shown(video, &cx),
-        (Strong, said("Debanding strong"), Some(Roll::Still))
+        (Strong, said("Debanding Strong"), Some(Roll::Still))
     );
     video.update(&mut cx, |view, cx| view.next_debanding(cx));
     assert_eq!(
         shown(video, &cx),
-        (Off, said("Debanding off"), Some(Roll::Forward)),
+        (Off, said("Debanding Off"), Some(Roll::Forward)),
         "round"
     );
     video.update(&mut cx, |view, cx| view.previous_debanding(cx));
     assert_eq!(
         shown(video, &cx),
-        (Strong, said("Debanding strong"), Some(Roll::Back)),
+        (Strong, said("Debanding Strong"), Some(Roll::Back)),
         "back round"
     );
     assert_eq!(

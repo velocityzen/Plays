@@ -68,8 +68,8 @@ impl ToneCurve {
     pub fn name(self) -> &'static str {
         match self {
             Self::Bt2390 => "BT.2390",
-            Self::DolbyStatic => "Dolby static",
-            Self::DolbyStatic203 => "Dolby static, 203 nits",
+            Self::DolbyStatic => "Dolby Static",
+            Self::DolbyStatic203 => "Dolby Static 203",
             Self::Reinhard => "Reinhard",
         }
     }

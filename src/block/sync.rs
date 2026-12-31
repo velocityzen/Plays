@@ -158,7 +158,7 @@ impl Block {
             .set_audio_delay(Seconds(to_milliseconds(delay)));
         self.send_cast_changes(cx);
         let note = format!(
-            "Audio delay {}",
+            "Audio Delay {}",
             delay_text(self.playback.local().audio_delay())
         );
         self.note_change(note, cx);
@@ -300,7 +300,7 @@ impl Block {
             .set_subtitle_delay(Seconds(to_milliseconds(delay)));
         self.send_cast_changes(cx);
         let note = format!(
-            "Subtitle delay {}",
+            "Subtitle Delay {}",
             delay_text(self.playback.local().subtitle_delay())
         );
         self.note_change(note, cx);

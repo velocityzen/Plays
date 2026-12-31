@@ -156,7 +156,7 @@ fn effects_for_each_pass_over_blocks_they_dont_change(cx: &mut TestAppContext) {
     assert_eq!(
         run("window.audio.dialogue_boost.toggle", boost),
         [
-            says("Dialogue boost on", true),
+            says("Dialogue Boost On", true),
             nothing.clone(),
             nothing.clone()
         ]
@@ -164,23 +164,23 @@ fn effects_for_each_pass_over_blocks_they_dont_change(cx: &mut TestAppContext) {
     assert_eq!(
         run("window.audio.dialogue_boost.toggle", boost),
         [
-            says("Dialogue boost off", false),
+            says("Dialogue Boost Off", false),
             nothing.clone(),
             nothing.clone()
         ]
     );
     let ways: [(&str, &str, IsOn); 4] = [
-        ("skip_silence", "Skip silence", |effects| {
+        ("skip_silence", "Skip Silence", |effects| {
             effects.skip_silence
         }),
         ("equalizer", "Equalizer", |effects| effects.equalizer.on),
-        ("night_mode", "Night mode", |effects| effects.night_mode),
-        ("same_loudness", "Same loudness", |effects| {
+        ("night_mode", "Night Mode", |effects| effects.night_mode),
+        ("same_loudness", "Same Loudness", |effects| {
             effects.same_loudness
         }),
     ];
     for (command, name, is_on) in ways {
-        for (state, on) in [("on", true), ("off", false)] {
+        for (state, on) in [("On", true), ("Off", false)] {
             let said = says(&format!("{name} {state}"), on);
             assert_eq!(
                 run(&format!("window.audio.{command}.toggle"), is_on),

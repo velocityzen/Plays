@@ -27,7 +27,7 @@ fn never_ready_with_a_frame_shown_says_the_system_cant() {
     );
     assert_eq!(
         never_ready(false, "macOS 26.1"),
-        "Picture in Picture couldn't open",
+        "Can't open Picture in Picture",
         "with no frame to show yet"
     );
 }

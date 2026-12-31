@@ -123,7 +123,7 @@ impl Block {
     /// Logs that a screenshot failed with `err`, and shows it as a note.
     fn note_failure(&mut self, err: &anyhow::Error, cx: &mut Context<Self>) {
         log::warn!("screenshot failed: {err:#}");
-        self.note(format!("Screenshot failed: {err}"), cx);
+        self.note(format!("Can't take the screenshot: {err}"), cx);
     }
 
     /// Returns what a screenshot of the current frame needs, or why there can

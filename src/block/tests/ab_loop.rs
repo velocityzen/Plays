@@ -271,7 +271,7 @@ fn a_block_repeats_the_part_between_its_points(cx: &mut TestAppContext) {
     mark(1.0, 2.0, &mut cx);
     assert_eq!(noted(&block, &cx).as_deref(), Some("A at 0:01, B at 0:02"));
     run("block.playback.ab_loop.on", Value::Null, &mut cx).unwrap();
-    assert_eq!(noted(&block, &cx).as_deref(), Some("A-B loop on"));
+    assert_eq!(noted(&block, &cx).as_deref(), Some("A-B Loop On"));
 
     // Up to B, then from A to B over and over.
     let reached = testing::play_until(&mut cx, |cx| position(&block, cx) >= 1.5);
@@ -284,7 +284,7 @@ fn a_block_repeats_the_part_between_its_points(cx: &mut TestAppContext) {
 
     // Turned off, it plays on past B, and its points stay.
     run("block.playback.ab_loop.off", Value::Null, &mut cx).unwrap();
-    assert_eq!(noted(&block, &cx).as_deref(), Some("A-B loop off"));
+    assert_eq!(noted(&block, &cx).as_deref(), Some("A-B Loop Off"));
     assert!(testing::play_until(&mut cx, |cx| position(&block, cx) > 3.0));
     assert_eq!(ab_loop(&block, &cx), OFF);
 
@@ -396,10 +396,10 @@ fn its_keys_set_each_point_turn_it_on_and_off_and_clear_it(cx: &mut TestAppConte
     assert_eq!(is_on(&mut cx), json!(false), "not by itself");
     assert_eq!(inspected(&mut cx), json!({"a": 2.0, "b": 4.0, "on": false}));
 
-    assert_eq!(press(3.0, "shift-l", &mut cx), "A-B loop on");
+    assert_eq!(press(3.0, "shift-l", &mut cx), "A-B Loop On");
     assert_eq!(is_on(&mut cx), json!(true));
     assert_eq!(inspected(&mut cx), json!({"a": 2.0, "b": 4.0, "on": true}));
-    assert_eq!(press(3.0, "shift-l", &mut cx), "A-B loop off");
+    assert_eq!(press(3.0, "shift-l", &mut cx), "A-B Loop Off");
     assert_eq!(is_on(&mut cx), json!(false));
     assert_eq!(inspected(&mut cx), json!({"a": 2.0, "b": 4.0, "on": false}));
 

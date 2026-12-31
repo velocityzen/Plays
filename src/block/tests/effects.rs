@@ -96,11 +96,11 @@ fn night_mode_turns_on_and_off_saying_so(cx: &mut TestAppContext) {
     let (block, mut cx) = playing(fixture("tone.m4a"), cx);
     assert_eq!(effects(&block, &cx), (NONE, None));
     block.update(&mut cx, |view, cx| view.turn_night_mode(|on| !on, cx));
-    assert_eq!(effects(&block, &cx), (NIGHT, said("Night mode on")));
+    assert_eq!(effects(&block, &cx), (NIGHT, said("Night Mode On")));
     block.update(&mut cx, |view, cx| view.turn_night_mode(|_| true, cx));
     assert_eq!(effects(&block, &cx).0, NIGHT, "on already");
     block.update(&mut cx, |view, cx| view.turn_night_mode(|on| !on, cx));
-    assert_eq!(effects(&block, &cx), (NONE, said("Night mode off")));
+    assert_eq!(effects(&block, &cx), (NONE, said("Night Mode Off")));
 }
 
 #[gpui::test]
@@ -111,9 +111,9 @@ fn the_same_loudness_turns_on_and_off_saying_so(cx: &mut TestAppContext) {
         ..NONE
     };
     block.update(&mut cx, |view, cx| view.turn_same_loudness(|on| !on, cx));
-    assert_eq!(effects(&block, &cx), (same, said("Same loudness on")));
+    assert_eq!(effects(&block, &cx), (same, said("Same Loudness On")));
     block.update(&mut cx, |view, cx| view.turn_same_loudness(|on| !on, cx));
-    assert_eq!(effects(&block, &cx), (NONE, said("Same loudness off")));
+    assert_eq!(effects(&block, &cx), (NONE, said("Same Loudness Off")));
 }
 
 #[gpui::test]
@@ -124,12 +124,12 @@ fn skip_silence_turns_on_and_off_saying_so(cx: &mut TestAppContext) {
         ..NONE
     };
     block.update(&mut cx, |view, cx| view.turn_skip_silence(|on| !on, cx));
-    assert_eq!(effects(&block, &cx), (skips, said("Skip silence on")));
+    assert_eq!(effects(&block, &cx), (skips, said("Skip Silence On")));
     // The next file goes on with it, and one without sound still turns it off.
     play(&block, silent_clip(), &mut cx);
     assert_eq!(effects(&block, &cx).0, skips);
     block.update(&mut cx, |view, cx| view.turn_skip_silence(|on| !on, cx));
-    assert_eq!(effects(&block, &cx), (NONE, said("Skip silence off")));
+    assert_eq!(effects(&block, &cx), (NONE, said("Skip Silence Off")));
 }
 
 /// A live stream comes no faster than it plays, so nothing of it is skipped.
@@ -148,13 +148,13 @@ fn a_live_stream_skips_no_silence(cx: &mut TestAppContext) {
 fn a_dialogue_boost_is_for_sound_with_a_center_channel(cx: &mut TestAppContext) {
     let (block, mut cx) = playing(surround_sound(), cx);
     block.update(&mut cx, |view, cx| view.turn_dialogue_boost(|on| !on, cx));
-    assert_eq!(effects(&block, &cx), (DIALOGUE, said("Dialogue boost on")));
+    assert_eq!(effects(&block, &cx), (DIALOGUE, said("Dialogue Boost On")));
     // It stays on for the files after this one, and turns off in them, but
     // not on again: a stereo file has nothing to boost.
     play(&block, fixture("western-tags.wav"), &mut cx);
     assert_eq!(effects(&block, &cx).0, DIALOGUE);
     block.update(&mut cx, |view, cx| view.turn_dialogue_boost(|on| !on, cx));
-    assert_eq!(effects(&block, &cx), (NONE, said("Dialogue boost off")));
+    assert_eq!(effects(&block, &cx), (NONE, said("Dialogue Boost Off")));
     block.update(&mut cx, |view, cx| view.turn_dialogue_boost(|on| !on, cx));
     assert_eq!(effects(&block, &cx), (NONE, said("No center channel")));
 }
@@ -195,10 +195,10 @@ fn the_equalizer_is_set_saying_so(cx: &mut TestAppContext) {
     let set = (equalized(true, band), said("1 kHz: +3.5 dB"));
     assert_eq!(effects(&block, &cx), set);
     block.update(&mut cx, |view, cx| view.turn_equalizer(|on| !on, cx));
-    let off = (equalized(false, band), said("Equalizer off"));
+    let off = (equalized(false, band), said("Equalizer Off"));
     assert_eq!(effects(&block, &cx), off);
     block.update(&mut cx, |view, cx| view.turn_equalizer(|on| !on, cx));
-    let on = (equalized(true, band), said("Equalizer on"));
+    let on = (equalized(true, band), said("Equalizer On"));
     assert_eq!(effects(&block, &cx), on);
 
     // The other bands stay, and no gain goes past the most there is.

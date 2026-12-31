@@ -929,7 +929,7 @@ fn chapter_menu(chapters: &[String], chapter: &Value) -> Option<Menu> {
 fn aspect_menu(aspect: &Value, state: &MenuState) -> Menu {
     Menu {
         name: title("block.video.set_aspect_ratio").into(),
-        items: [(None, "As the File Is")]
+        items: [(None, "Original")]
             .into_iter()
             .chain(ASPECT_RATIOS.map(|r| (Some(r), r.name)))
             .map(|(ratio, name)| {
@@ -1088,7 +1088,7 @@ fn crop_menu(crop: &Value, state: &MenuState) -> Menu {
 fn projection_menu(projection: &Value, state: &MenuState) -> Menu {
     Menu {
         name: title("block.video.set_projection").into(),
-        items: [(None, "Automatic")]
+        items: [(None, "Auto")]
             .into_iter()
             .chain(Projection::ALL.map(|each| (Some(each), each.name())))
             .map(|(each, name)| {

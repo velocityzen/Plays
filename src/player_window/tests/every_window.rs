@@ -266,14 +266,14 @@ fn forced_subtitles_alone_turn_where_bitmap_subtitles_show(cx: &mut TestAppConte
     run(&mut cx, Invocation::new("window.subtitles.forced.toggle")).unwrap();
     assert_eq!(
         seen(&mut cx),
-        ((false, Some("All subtitles".to_owned())), (true, None)),
+        ((false, Some("All Subtitles".to_owned())), (true, None)),
         "the text left as it is"
     );
     run(&mut cx, Invocation::new("window.subtitles.forced.toggle")).unwrap();
     assert_eq!(
         seen(&mut cx),
         (
-            (true, Some("Forced subtitles only".to_owned())),
+            (true, Some("Forced Subtitles Only".to_owned())),
             (true, None)
         )
     );

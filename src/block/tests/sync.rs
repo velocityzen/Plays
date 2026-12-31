@@ -391,3 +391,29 @@ fn keeps_subtitles_speed_with_their_file_till_reset(cx: &mut TestAppContext) {
         assert_eq!(inspected(&mut cx), Value::Null);
     }
 }
+
+/// A new delay is named with its value; where there's nothing to delay, a
+/// note says what the file lacks.
+#[gpui::test]
+fn names_the_delay_it_sets_or_what_the_file_lacks(cx: &mut TestAppContext) {
+    let (block, mut cx) = playing(fixture("clip-languages.mkv"), cx);
+    let delayed = |by: f64, cx: &mut VisualTestContext| {
+        block.update(cx, |view, cx| {
+            view.set_audio_delay(Seconds(by), cx);
+            let audio = view.noted().unwrap();
+            view.set_subtitle_delay(Seconds(by), cx);
+            [audio, view.noted().unwrap()]
+        })
+    };
+    show(&block, 1, &mut cx);
+    assert_eq!(
+        delayed(0.25, &mut cx),
+        ["Audio Delay +250 ms", "Subtitle Delay +250 ms"]
+    );
+    assert_eq!(
+        delayed(0.0, &mut cx),
+        ["Audio Delay 0 ms", "Subtitle Delay 0 ms"]
+    );
+    play(&block, "clip-ip.mkv", &mut cx);
+    assert_eq!(delayed(0.25, &mut cx), ["No audio", "No subtitles"]);
+}

@@ -567,7 +567,7 @@ fn a_screenshot_saved_is_unsaid_with_notes_hidden_but_one_failed_is_not(cx: &mut
         block.read_with(cx, |view, _| view.noted()).is_some()
     });
     let note = noted(&mut cx).unwrap();
-    assert!(note.starts_with("Screenshot failed"), "{note}");
+    assert!(note.starts_with("Can't take the screenshot: "), "{note}");
 
     shoot(&folder, true, &mut cx);
     testing::wait_until(&mut cx, |cx| {

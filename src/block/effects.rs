@@ -50,7 +50,7 @@ impl Block {
     pub fn turn_night_mode(&mut self, turn: impl FnOnce(bool) -> bool, cx: &mut Context<Self>) {
         if self.has_sound_to_change(cx) {
             let on = turn(self.effects().night_mode);
-            self.switch_effect("Night mode", on, |effects| &mut effects.night_mode, cx);
+            self.switch_effect("Night Mode", on, |effects| &mut effects.night_mode, cx);
         }
     }
 
@@ -62,7 +62,7 @@ impl Block {
         if self.has_sound_to_change(cx) {
             let on = turn(self.effects().same_loudness);
             self.switch_effect(
-                "Same loudness",
+                "Same Loudness",
                 on,
                 |effects| &mut effects.same_loudness,
                 cx,
@@ -91,7 +91,7 @@ impl Block {
             }
             return;
         }
-        self.switch_effect("Skip silence", on, |effects| &mut effects.skip_silence, cx);
+        self.switch_effect("Skip Silence", on, |effects| &mut effects.skip_silence, cx);
     }
 
     /// Returns the equalizer of the block, which can be the one in Settings.
@@ -111,7 +111,7 @@ impl Block {
             let on = turn(self.effects().equalizer.on);
             let settings = cx.global::<Settings>().equalizer;
             self.set_equalizer(self.equalizer.turned(on, settings), cx);
-            self.note_change(format!("Equalizer {}", if on { "on" } else { "off" }), cx);
+            self.note_change(format!("Equalizer {}", if on { "On" } else { "Off" }), cx);
         }
     }
 
@@ -222,7 +222,7 @@ impl Block {
             return;
         }
         self.switch_effect(
-            "Dialogue boost",
+            "Dialogue Boost",
             on,
             |effects| &mut effects.dialogue_boost,
             cx,
@@ -262,7 +262,7 @@ impl Block {
         let mut effects = self.effects();
         *effect(&mut effects) = on;
         self.set_effects(effects, cx);
-        self.note_change(format!("{name} {}", if on { "on" } else { "off" }), cx);
+        self.note_change(format!("{name} {}", if on { "On" } else { "Off" }), cx);
     }
 
     /// Set the effects, here, on the device it casts to, and for the file

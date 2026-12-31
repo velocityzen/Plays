@@ -274,12 +274,12 @@ fn says_the_sounds_effects_where_they_change_it() {
             .map(|(_, value)| value)
     };
     assert_eq!(effects(true, false, false), None);
-    assert_eq!(effects(true, true, false).unwrap(), "night mode");
+    assert_eq!(effects(true, true, false).unwrap(), "Night Mode");
     assert_eq!(
         effects(true, true, true).unwrap(),
-        "night mode · dialogue boost"
+        "Night Mode · Dialogue Boost"
     );
-    assert_eq!(effects(false, true, true).unwrap(), "night mode");
+    assert_eq!(effects(false, true, true).unwrap(), "Night Mode");
     assert_eq!(effects(false, false, true), None);
 }
 
@@ -317,14 +317,14 @@ fn says_the_loudness_of_the_sound_once_its_known() {
     let unknown = MediaInfo::default();
     let known = with_loudness(-9.26);
     let row = |info| effects_row(same, &sound, info).unwrap();
-    assert_eq!(row(&known), "same loudness (-9.3 LUFS)");
-    assert_eq!(row(&unknown), "same loudness (not known yet)");
+    assert_eq!(row(&known), "Same Loudness (-9.3 LUFS)");
+    assert_eq!(row(&unknown), "Same Loudness (not known yet)");
     assert_eq!(effects_row(Effects::default(), &sound, &known), None);
     let mut equalized = same;
     equalized.equalizer.on = true;
     assert_eq!(
         effects_row(equalized, &sound, &known).unwrap(),
-        "same loudness (-9.3 LUFS) · equalizer"
+        "Same Loudness (-9.3 LUFS) · Equalizer"
     );
 }
 
@@ -342,7 +342,7 @@ fn says_its_silence_is_skipped_but_not_a_live_streams() {
         };
         effects_row(skips, &AudioDetails::default(), &info)
     };
-    assert_eq!(row(false).unwrap(), "skip silence");
+    assert_eq!(row(false).unwrap(), "Skip Silence");
     assert_eq!(row(true), None);
 }
 

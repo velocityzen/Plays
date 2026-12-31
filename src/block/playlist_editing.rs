@@ -265,7 +265,7 @@ impl Block {
             this.update(cx, |block, cx| match saved {
                 Ok(()) => {
                     recents::note_source(&Source::File(path), cx);
-                    block.note("Saved its playlist", cx);
+                    block.note_change("Saved its playlist", cx);
                 }
                 Err(err) => {
                     log::warn!("could not save the playlist: {err:#}");

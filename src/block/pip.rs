@@ -296,7 +296,7 @@ impl BlockView {
 }
 
 /// What a block says where Picture in Picture didn't open.
-const COULD_NOT_OPEN: &str = "Picture in Picture couldn't open";
+const COULD_NOT_OPEN: &str = "Can't open Picture in Picture";
 
 /// What a block says where AVKit never got ready to open the window on
 /// `system`: with a frame in the layer, as it wants, the system can't show

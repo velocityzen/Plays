@@ -4,7 +4,7 @@ use gpui::{Entity, TestAppContext, VisualTestContext};
 
 use super::*;
 use crate::files::test_folder;
-use crate::settings::{Save, Settings, SeveralFiles};
+use crate::settings::{OverVideo, Save, Settings, SeveralFiles};
 use crate::testing::{self, fixture};
 
 /// A window's block playing `files` one after another, waiting, once its
@@ -254,6 +254,35 @@ fn saves_its_playlist_to_be_read_back_and_says_why_not(cx: &mut TestAppContext) 
     });
     cx.run_until_parked();
     assert!(!nowhere.exists());
+    let noted = block.read_with(&cx, |block, _| block.noted()).unwrap();
+    assert!(noted.starts_with("Can't save its playlist"), "{noted}");
+}
+
+/// That it's saved is a change, which a block that hides its notes doesn't
+/// say. That it can't be saved shows all the same.
+#[gpui::test]
+fn with_notes_hidden_says_only_why_its_playlist_isnt_saved(cx: &mut TestAppContext) {
+    let (mut cx, block) = playing(cx, &["clip.mp4", "tone.m4a"]);
+    let folder = test_folder("playlist-saved-quietly");
+    fs::create_dir_all(&folder).unwrap();
+    let saved = folder.join("both.m3u8");
+    block.update(&mut cx, |block, cx| {
+        let shown = OverVideo {
+            notes: false,
+            ..OverVideo::default()
+        };
+        block.set_over_video(shown, cx);
+        block.save_playlist(saved.clone(), cx).detach();
+    });
+    cx.run_until_parked();
+    assert!(saved.exists());
+    assert_eq!(block.read_with(&cx, |block, _| block.noted()), None);
+
+    let nowhere = folder.join("gone").join("both.m3u8");
+    block.update(&mut cx, |block, cx| {
+        block.save_playlist(nowhere, cx).detach()
+    });
+    cx.run_until_parked();
     let noted = block.read_with(&cx, |block, _| block.noted()).unwrap();
     assert!(noted.starts_with("Can't save its playlist"), "{noted}");
 }
