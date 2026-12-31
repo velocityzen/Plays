@@ -67,7 +67,7 @@ impl AudioEngine {
         };
         engine.main.mixer.mix_driven(by);
         for other in engine.others() {
-            other.output.lock().mixer.mix_driven(by);
+            other.output.borrow().mixer.mix_driven(by);
         }
     }
 

@@ -23,16 +23,15 @@
 //! they can do through [`Windows`], which the app sets.
 
 use std::cell::RefCell;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui::{App, AppContext as _, Global};
-use parking_lot::Mutex;
 
 use super::bluetooth::{self, Paired};
 use super::speaker_formats::SpeakerFormats;
@@ -397,14 +396,6 @@ impl Devices {
             None => Err(PairingError::Failed(format!("{id} doesn't pair"))),
         }
     }
-
-    /// Call `changed` whenever one comes or goes.
-    fn watch(&self, changed: impl Fn() + Clone + Send + Sync + 'static) {
-        (self.local.watch)(Box::new(changed.clone()));
-        if let Some(speakers) = &self.speakers {
-            speakers.watch(Box::new(changed));
-        }
-    }
 }
 
 /// The output of a device blocks play through instead of the app's: one
@@ -412,7 +403,7 @@ impl Devices {
 /// to. Its leases hold it, and it closes as the last is let go of.
 struct DeviceOutput {
     device: AudioDevice,
-    output: Mutex<Output>,
+    output: RefCell<Output>,
 }
 
 /// A share in the output of a device.
@@ -421,7 +412,7 @@ struct DeviceOutput {
 /// window that follows the speakers of a screen. The output closes when the
 /// last lease is dropped.
 pub struct OutputLease {
-    output: Arc<DeviceOutput>,
+    output: Rc<DeviceOutput>,
     mixer: Arc<Mixer>,
 }
 
@@ -501,12 +492,16 @@ impl AudioEngine {
     pub(crate) fn start(cx: &mut App) {
         let pairings = Arc::clone(&cx.global::<AppPairings>().0);
         let formats = Arc::new(SpeakerFormats::load(&Folder::of(cx)));
+        let (speakers, news) = Speakers::start(pairings, formats).unzip();
         let devices = Devices {
             local: Local::SYSTEM,
             bluetooth: Bluetooth::SYSTEM,
-            speakers: Speakers::start(pairings, formats).map(Arc::new),
+            speakers: speakers.map(Arc::new),
         };
         Self::start_with(devices, cx);
+        if let Some((speakers, news)) = Self::speakers(cx).zip(news) {
+            speakers.watch(news, cx.global::<Self>().on_devices());
+        }
     }
 
     /// `start`, with outputs from `devices`.
@@ -521,16 +516,15 @@ impl AudioEngine {
             listed: Vec::new(),
             listing: 0,
             shown: 0,
-            events: events.clone(),
+            events,
             devices: Some(Arc::new(devices)),
         };
         cx.set_global(engine);
         Self::reroute(cx);
         Self::list_devices(cx);
-        if let Some(devices) = &cx.global::<Self>().devices {
-            devices.watch(move || {
-                events.unbounded_send(Event::Devices).ok();
-            });
+        let engine = cx.global::<Self>();
+        if let Some(devices) = &engine.devices {
+            (devices.local.watch)(engine.on_devices());
         }
 
         cx.spawn(async move |cx| {
@@ -609,7 +603,7 @@ impl AudioEngine {
                 let engine = cx.global_mut::<Self>();
                 let other = engine
                     .others()
-                    .find(|other| other.output.lock().generation == generation);
+                    .find(|other| other.output.borrow().generation == generation);
                 if engine.main.generation == generation {
                     Self::reroute(cx);
                 } else if let Some(other) = other {
@@ -641,7 +635,7 @@ impl AudioEngine {
         } else {
             let other = engine
                 .others()
-                .find(|other| other.output.lock().generation == generation);
+                .find(|other| other.output.borrow().generation == generation);
             // About an output since routed again, or closed.
             let Some(other) = other else {
                 return;
@@ -676,7 +670,7 @@ impl AudioEngine {
         let engine = cx.global_mut::<Self>();
         let wait = engine.main.wanted.wait_for_device;
         for other in engine.others().collect::<Vec<_>>() {
-            let route = other.output.lock().route.clone();
+            let route = other.output.borrow().route.clone();
             if !matches!(route, Route::Device { missing: None, .. }) {
                 engine.route_other(&other, wait);
             }
@@ -703,6 +697,14 @@ impl AudioEngine {
         }
     }
 
+    /// What tells it that an output device came or went, from any thread.
+    fn on_devices(&self) -> Box<dyn Fn() + Send + Sync> {
+        let events = self.events.clone();
+        Box::new(move || {
+            events.unbounded_send(Event::Devices).ok();
+        })
+    }
+
     /// What `then` makes of the output routed as `generation`, if it's
     /// routed so still.
     fn with_output<T>(
@@ -715,14 +717,14 @@ impl AudioEngine {
         }
         let other = self
             .others()
-            .find(|other| other.output.lock().generation == generation)?;
-        let mut output = other.output.lock();
+            .find(|other| other.output.borrow().generation == generation)?;
+        let mut output = other.output.borrow_mut();
         Some(then(&mut output))
     }
 
     /// The device outputs blocks and windows play through, as long as
     /// they're held.
-    fn others(&self) -> impl Iterator<Item = Arc<DeviceOutput>> + '_ {
+    fn others(&self) -> impl Iterator<Item = Rc<DeviceOutput>> + '_ {
         self.others.iter().filter_map(Weak::upgrade)
     }
 
@@ -752,7 +754,7 @@ impl AudioEngine {
         };
         other
             .output
-            .lock()
+            .borrow_mut()
             .route_to(wanted, self.generation, devices);
     }
 
@@ -760,7 +762,7 @@ impl AudioEngine {
     /// playing through theirs go by it.
     fn others_wait_for_devices(&mut self, wait: bool) {
         for other in self.others().collect::<Vec<_>>() {
-            let mut output = other.output.lock();
+            let mut output = other.output.borrow_mut();
             if matches!(output.route, Route::Device { missing: None, .. }) {
                 output.wanted.wait_for_device = wait;
             } else {
@@ -826,16 +828,16 @@ impl AudioEngine {
                 } else {
                     "Not started"
                 };
-                let output = Arc::new(DeviceOutput {
+                let output = Rc::new(DeviceOutput {
                     device: device.clone(),
-                    output: Mutex::new(Output::new(wanted, why, &engine.events, time)),
+                    output: RefCell::new(Output::new(wanted, why, &engine.events, time)),
                 });
-                engine.others.push(Arc::downgrade(&output));
+                engine.others.push(Rc::downgrade(&output));
                 engine.route_other(&output, settings.audio_output.wait_for_device);
                 output
             }
         };
-        let mixer = output.output.lock().mixer.clone();
+        let mixer = output.output.borrow().mixer.clone();
         cx.refresh_windows();
         Some(OutputLease { output, mixer })
     }
@@ -852,7 +854,7 @@ impl AudioEngine {
         engine.main.show(now.as_ref().filter(|_| main));
         for other in engine.others() {
             let here = device.is_some_and(|device| device.id == other.device.id);
-            (other.output.lock()).show(now.as_ref().filter(|_| here));
+            (other.output.borrow()).show(now.as_ref().filter(|_| here));
         }
     }
 
@@ -865,7 +867,7 @@ impl AudioEngine {
             return engine.main.now.borrow().clone();
         };
         let other = engine.others().find(|other| other.device.id == device.id)?;
-        let output = other.output.lock();
+        let output = other.output.borrow();
         output.now.borrow().clone()
     }
 
@@ -974,7 +976,7 @@ impl AudioEngine {
         let main = &engine.main;
         let mut outputs = vec![(described(Some(&main.route)), main.mixer.source_count())];
         outputs.extend(engine.others().map(|other| {
-            let output = other.output.lock();
+            let output = other.output.borrow();
             (described(Some(&output.route)), output.mixer.source_count())
         }));
         outputs

@@ -305,7 +305,7 @@ fn files_of_one_sound_resampled_run_into_each_other_as_one() {
     let frames = (split + rest) * 48_000 / 44_100 - 100;
     let mut mix = vec![0.0; frames * SOURCE_CHANNELS];
     mixer.mix(&mut mix, 0.0, Instant::now());
-    assert!(next_source.started_by_previous.load(Ordering::Relaxed));
+    assert!(next_source.previous_serial().is_some());
     // Each of its samples as near the tone as it moves in a frame: each
     // file is resampled on its own, so the next's may be off by part of
     // one. A sample lost or added at the join is that far off.

@@ -8,9 +8,9 @@
 //! who answers "Use" or "Keep". Before macOS 12, it uses LaunchServices, which
 //! does not ask.
 
+use std::cell::Cell;
 use std::ffi::c_void;
 use std::path::Path;
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use block2::RcBlock;
@@ -290,15 +290,15 @@ fn ask(id: &str) -> Option<oneshot::Receiver<bool>> {
     let content_type = content_type(types, id)?;
     let app = NSBundle::mainBundle().bundleURL();
     let (done, answered) = oneshot::channel();
-    let done = Mutex::new(Some(done));
+    let done = Cell::new(Some(done));
     let callback = RcBlock::new(move |error: *mut NSError| {
-        if let Some(done) = done.lock().ok().and_then(|mut done| done.take()) {
+        if let Some(done) = done.take() {
             done.send(error.is_null()).ok();
         }
     });
     // SAFETY: NSWorkspace's, which it answers, as asked above, on the main
     // thread, where `make` runs; it copies the block and keeps it until it
-    // calls it.
+    // calls it, once.
     let () = unsafe {
         msg_send![&workspace, setDefaultApplicationAtURL: &*app,
             toOpenContentType: &*content_type,

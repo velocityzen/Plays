@@ -4,7 +4,9 @@
 //! It answers the questions of the floating window for the block, and tells
 //! the block about the buttons and the state of the window.
 
-use std::sync::Arc;
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::thread::{self, ThreadId};
 
 use block2::DynBlock;
 use objc2::rc::Retained;
@@ -19,16 +21,19 @@ use objc2_core_media::{
     kCMTimeZero,
 };
 use objc2_foundation::NSError;
-use parking_lot::Mutex;
 
 use super::ffi::{seconds, time};
 use super::{Shared, describe};
-use crate::pip::PipEvent;
+use crate::pip::{PipEvent, Playback};
 use crate::time::Seconds;
 
 /// The delegate's `Shared`, until the block is done with it.
 pub(super) struct Ivars {
-    shared: Mutex<Option<Arc<Shared>>>,
+    /// The thread it was made on, the main one, where AVKit calls it.
+    /// Apple says so nowhere, so each call is asked: `shared` is that
+    /// thread's alone.
+    made_on: ThreadId,
+    shared: RefCell<Option<Rc<Shared>>>,
 }
 
 define_class!(
@@ -50,7 +55,8 @@ define_class!(
         #[unsafe(method(pictureInPictureController:setPlaying:))]
         fn set_playing(&self, _: &AVPictureInPictureController, playing: bool) {
             if let Some(shared) = self.shared() {
-                shared.playback.lock().playing = playing;
+                let told = shared.playback.get();
+                shared.playback.set(Playback { playing, ..told });
                 shared.send(PipEvent::SetPlaying(playing));
             }
         }
@@ -59,7 +65,7 @@ define_class!(
         fn time_range(&self, _: &AVPictureInPictureController) -> CMTimeRange {
             match self
                 .shared()
-                .and_then(|shared| shared.playback.lock().duration)
+                .and_then(|shared| shared.playback.get().duration)
             {
                 Some(duration) => CMTimeRange {
                     // SAFETY: reading CoreMedia's constant.
@@ -81,7 +87,7 @@ define_class!(
         fn is_paused(&self, _: &AVPictureInPictureController) -> bool {
             !self
                 .shared()
-                .is_some_and(|shared| shared.playback.lock().playing)
+                .is_some_and(|shared| shared.playback.get().playing)
         }
 
         /// The window's size in pixels, which `Pip::follow_window` reads
@@ -139,23 +145,28 @@ define_class!(
 );
 
 impl Delegate {
-    pub(super) fn new(shared: Arc<Shared>) -> Retained<Self> {
+    pub(super) fn new(shared: Rc<Shared>) -> Retained<Self> {
         let this = Self::alloc().set_ivars(Ivars {
-            shared: Mutex::new(Some(shared)),
+            made_on: thread::current().id(),
+            shared: RefCell::new(Some(shared)),
         });
         // SAFETY: NSObject's own initializer.
         unsafe { msg_send![super(this), init] }
     }
 
     /// Its `Shared`, while the block has it.
-    fn shared(&self) -> Option<Arc<Shared>> {
-        self.ivars().shared.lock().clone()
+    fn shared(&self) -> Option<Rc<Shared>> {
+        if self.ivars().made_on != thread::current().id() {
+            log::error!("Picture in Picture: AVKit called on another thread");
+            return None;
+        }
+        self.ivars().shared.borrow().clone()
     }
 
     /// Let go of the block's `Shared`: AVKit may keep the delegate, and
     /// call it, after the block is gone.
     pub(super) fn forget(&self) {
-        self.ivars().shared.lock().take();
+        self.ivars().shared.take();
     }
 }
 

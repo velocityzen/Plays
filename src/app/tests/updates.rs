@@ -51,22 +51,24 @@ impl Fake {
 }
 
 impl Source for Fake {
-    fn check(&self) -> Result<Option<Found>, Error> {
+    fn check(self: Arc<Self>) -> Result<Option<(Found, Download)>, Error> {
         self.checked.fetch_add(1, Ordering::Relaxed);
-        self.finds.lock().clone().map_err(|error| error())
-    }
-
-    fn download(&self, progress: &mut dyn FnMut(u64, u64), _: &AtomicBool) -> Result<(), Error> {
-        self.downloaded.fetch_add(1, Ordering::Relaxed);
-        for done in [0, 10, 500, 501, 1_000] {
-            progress(done, 1_000);
-        }
-        self.downloads.lock().map_err(|error| error())
-    }
-
-    fn install(&self) -> Result<(), Error> {
-        self.installed.fetch_add(1, Ordering::Relaxed);
-        self.installs.lock().map_err(|error| error())
+        let found = self.finds.lock().clone().map_err(|error| error())?;
+        Ok(found.map(|found| {
+            let download: Download = Box::new(move |progress, _| {
+                self.downloaded.fetch_add(1, Ordering::Relaxed);
+                for done in [0, 10, 500, 501, 1_000] {
+                    progress(done, 1_000);
+                }
+                self.downloads.lock().map_err(|error| error())?;
+                let swap: Swap = Box::new(move || {
+                    self.installed.fetch_add(1, Ordering::Relaxed);
+                    self.installs.lock().map_err(|error| error())
+                });
+                Ok(swap)
+            });
+            (found, download)
+        }))
     }
 
     fn installed_at(&self) -> PathBuf {
@@ -321,6 +323,18 @@ fn an_update_that_cant_be_installed_says_why_and_plays_goes_on(cx: &mut TestAppC
         state_now(cx),
         State::Failed("can't update: /Applications can't be written to".into())
     );
+    // It isn't tried again, neither by hand nor as Plays quits, until a
+    // check gives another.
+    assert_eq!(
+        cx.update(restart),
+        Err("no update is ready to install".into())
+    );
+    assert_eq!(fake.installed(), 1);
+    *fake.installs.lock() = Ok(());
+    check_now(cx);
+    assert_eq!(state_now(cx), State::Ready(found()));
+    cx.quit();
+    assert_eq!(fake.installed(), 2);
 }
 
 #[gpui::test]

@@ -2524,7 +2524,7 @@ fn frames_shown_between_ticks_are_noted_so_far_only_however_long_the_ticks_are_h
 fn frames_move_on_between_ticks_from_the_tick_playback_starts_in_till_the_one_it_stops_in() {
     let fixture = crate::testing::fixture("clip.mp4");
     let mut player = Player::open(Source::File(fixture), None, stepped(true, false));
-    let running = |player: &Player| player.on_screen.lock().moves == Moves::On;
+    let running = |player: &Player| player.on_screen.read().moves == Moves::On;
     assert!(!running(&player), "still opening");
     ticked_till(&mut player, |player| !player.is_buffering());
     assert_eq!(player.error(), None);
@@ -2544,7 +2544,7 @@ fn frames_move_on_between_ticks_from_the_tick_playback_starts_in_till_the_one_it
 fn between_ticks_a_scrub_shows_what_it_has_decoded_from_when_its_asked_and_a_seek_whats_due() {
     let fixture = crate::testing::fixture("clip.mp4");
     let mut player = Player::open(Source::File(fixture), None, stepped(false, false));
-    let scrubbing = |player: &Player| player.on_screen.lock().scrubbing;
+    let scrubbing = |player: &Player| player.on_screen.read().scrubbing;
     assert!(!scrubbing(&player));
     player.scrub(Seconds(0.5));
     assert!(scrubbing(&player), "no tick yet");
@@ -2557,17 +2557,20 @@ fn a_player_hands_over_the_frame_taken_off_screen_between_ticks_to_let_go_of_wit
     let fixture = crate::testing::fixture("clip.mp4");
     let mut player = Player::open(Source::File(fixture), None, stepped(true, false));
     landed(&mut player);
-    assert!(player.on_screen.lock().retired.is_none());
+    assert!(player.on_screen.read().retired.is_none());
     // The next frame comes due, and is put on screen between ticks once
     // it's decoded.
     let time = time_of(&player);
     time.step(FRAME);
     waited_till(&player, |player| {
-        let mut on_screen = player.on_screen.lock();
+        (player.shared.frames()).is_some_and(|frames| !frames.is_empty())
+    });
+    {
+        let on_screen = &mut *player.on_screen.write();
         let moved = on_screen.move_on(&player.shared, &mut Vec::new(), None);
         on_screen.note_between_ticks(moved, time.now());
-        on_screen.retired.is_some()
-    });
+        assert!(on_screen.retired.is_some());
+    }
     assert_eq!(frame_number(&player), Some(1));
     assert_eq!(
         player.take_pictures().len(),

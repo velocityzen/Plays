@@ -9,7 +9,6 @@ crates/airplay/src/remote.rs 1
 crates/airplay/src/session.rs 1
 crates/decoders/src/decoding.rs 2
 crates/decoders/src/pool.rs 2
-crates/dlna/src/browser.rs 1
 crates/ffmpeg-safe/src/serving.rs 3
 crates/media/src/audio.rs 4
 crates/media/src/clock.rs 1
@@ -17,12 +16,11 @@ crates/media/src/decoder/converting.rs 2
 crates/media/src/decoder/demux.rs 2
 crates/media/src/decoder/downloads.rs 5
 crates/media/src/decoder/segments.rs 2
-crates/media/src/decoder/shared.rs 3
+crates/media/src/decoder/shared.rs 1
 crates/media/src/decoder/timeshift.rs 2
 crates/media/src/decoder/versions.rs 3
 crates/media/src/frame_cache.rs 3
 crates/media/src/player+macos.rs 1
-crates/media/src/player.rs 1
 crates/network/src/events.rs 1
 crates/network/src/listening.rs 1
 crates/network/src/sync.rs 4

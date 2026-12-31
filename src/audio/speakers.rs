@@ -105,8 +105,6 @@ impl Drop for Held {
 pub struct Speakers {
     /// Looking for them until dropped; tests have their fakes instead.
     _browser: Option<Browser>,
-    /// What the browser finds, until watched: listed from then on.
-    news: Mutex<Option<Receiver<Found>>>,
     found: Listed<airplay::Device>,
     pairings: Arc<Pairings>,
     /// The format each played in, kept.
@@ -159,21 +157,28 @@ impl Speakers {
     /// Starts to look for speakers on every network of this computer.
     ///
     /// `pairings` holds the pairings to connect with, and `formats` the format
-    /// to start each speaker with. Returns `None` if the search cannot start.
-    pub fn start(pairings: Arc<Pairings>, formats: Arc<SpeakerFormats>) -> Option<Self> {
+    /// to start each speaker with. The receiver gets what the search finds:
+    /// give it to [`watch`](Self::watch). Returns `None` if the search cannot
+    /// start.
+    pub fn start(
+        pairings: Arc<Pairings>,
+        formats: Arc<SpeakerFormats>,
+    ) -> Option<(Self, Receiver<Found>)> {
         match Browser::start() {
-            Ok((browser, news)) => Some(Self {
-                _browser: Some(browser),
-                news: Mutex::new(Some(news)),
-                found: Listed::default(),
-                pairings,
-                formats,
-                volumes: Arc::default(),
-                held: Mutex::default(),
-                follower: Follower::default(),
-                asked: Mutex::default(),
-                asked_at: Ipv4Addr::UNSPECIFIED,
-            }),
+            Ok((browser, news)) => {
+                let speakers = Self {
+                    _browser: Some(browser),
+                    found: Listed::default(),
+                    pairings,
+                    formats,
+                    volumes: Arc::default(),
+                    held: Mutex::default(),
+                    follower: Follower::default(),
+                    asked: Mutex::default(),
+                    asked_at: Ipv4Addr::UNSPECIFIED,
+                };
+                Some((speakers, news))
+            }
             Err(err) => {
                 log::warn!("can't look for AirPlay speakers: {err}");
                 None
@@ -181,15 +186,11 @@ impl Speakers {
         }
     }
 
-    /// Lists the speakers from now on, and calls `changed` each time one is
-    /// found, changes or disappears.
+    /// Lists the speakers that `news` tells about from now on, and calls
+    /// `changed` each time one is found, changes or disappears.
     ///
     /// The calls come from a separate thread, for as long as the search runs.
-    /// Only the first call of this function has an effect.
-    pub fn watch(&self, changed: Box<dyn Fn() + Send + Sync>) {
-        let Some(news) = self.news.lock().take() else {
-            return;
-        };
+    pub fn watch(&self, news: Receiver<Found>, changed: Box<dyn Fn() + Send + Sync>) {
         if let Err(err) = self.found.follow("airplay speakers", news, changed) {
             log::warn!("can't follow AirPlay speakers: {err}");
         }

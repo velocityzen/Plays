@@ -608,14 +608,14 @@ struct Published {
 /// A decoder thread that can be woken to check for new work.
 pub trait Rung: Send + Sync {
     /// Wakes the thread.
-    fn ring(&self);
-
-    /// Wakes the thread, but does not wait for another thread to do so.
     ///
-    /// The mixer uses this. Returns `false` if the thread cannot be woken now.
-    /// The caller must then try again later.
-    fn try_ring(&self) -> bool;
+    /// The mixer calls this on the real-time thread of the output, so it must
+    /// not wait for a lock, and must not allocate or free memory.
+    fn ring(&self);
 }
+
+/// For a source that no other ran into: more seeks than there can be.
+const NOT_RUN_INTO: u64 = u64::MAX;
 
 /// The connection of one player to a mixer.
 pub struct AudioSource {
@@ -631,8 +631,6 @@ pub struct AudioSource {
     pub clock: Arc<Clock>,
     /// Its decoder, rung as its sound starts to play.
     decoder: OnceLock<Arc<dyn Rung>>,
-    /// The mixer started it and is yet to ring its decoder.
-    unrung: AtomicBool,
     /// Whether the source plays. Change it with [`Mixer::set_playing`], which
     /// also wakes the threads that need to know.
     pub playing: AtomicBool,
@@ -663,12 +661,9 @@ pub struct AudioSource {
     /// the clock passes it, and does not play it. Change the value with
     /// [`set_elsewhere`](Self::set_elsewhere).
     pub elsewhere: AtomicBool,
-    /// Whether the mixer started this source because the previous one ended.
-    ///
-    /// The sound then plays, although the player of this source still waits.
-    pub started_by_previous: AtomicBool,
-    /// The serial that the previous source had when it ended.
-    pub previous_serial: AtomicU64,
+    /// The serial that the previous source had when it ended, if the mixer
+    /// started this one then, or else `NOT_RUN_INTO`.
+    previous_serial: AtomicU64,
     /// It doesn't play, so the output will have played all it was given of it.
     rested: AtomicBool,
     /// It was run into in this mix, after the one before it ran out, and
@@ -695,7 +690,6 @@ impl AudioSource {
             serial,
             clock,
             decoder: OnceLock::new(),
-            unrung: AtomicBool::new(false),
             playing: AtomicBool::new(false),
             volume: AtomicF32::new(volume),
             muted: AtomicBool::new(false),
@@ -705,8 +699,7 @@ impl AudioSource {
             peak: AtomicF32::new(0.0),
             heard: Heard::default(),
             elsewhere: AtomicBool::new(false),
-            started_by_previous: AtomicBool::new(false),
-            previous_serial: AtomicU64::new(0),
+            previous_serial: AtomicU64::new(NOT_RUN_INTO),
             rested: AtomicBool::new(false),
             run_into_now: AtomicBool::new(false),
         }
@@ -731,12 +724,13 @@ impl AudioSource {
         }
     }
 
-    /// As `set_playing`, for the mixer to start it: its decoder is rung
-    /// now, or at a mix after if another thread has its bell.
-    fn start(&self) {
-        self.playing.store(true, Ordering::Relaxed);
-        self.unrung.store(true, Ordering::Relaxed);
-        self.ring_if_due();
+    /// Returns the serial that the previous source had when it ended, if the
+    /// mixer started this source for that reason. Otherwise returns `None`.
+    ///
+    /// The sound then plays, although the player of this source still waits.
+    pub fn previous_serial(&self) -> Option<u64> {
+        let serial = self.previous_serial.load(Ordering::Acquire);
+        (serial != NOT_RUN_INTO).then_some(serial)
     }
 
     /// Returns the volume, or 0 if the source is muted.
@@ -783,15 +777,6 @@ impl AudioSource {
     /// second.
     pub fn set_loudness(&self, loudness: Option<f32>) {
         self.loudness.store(loudness.unwrap_or(f32::NAN));
-    }
-
-    /// Ring its decoder, if the mixer started it and is yet to.
-    fn ring_if_due(&self) {
-        if self.unrung.load(Ordering::Relaxed)
-            && self.decoder.get().is_none_or(|decoder| decoder.try_ring())
-        {
-            self.unrung.store(false, Ordering::Relaxed);
-        }
     }
 
     /// Returns the sample rate that the decoder must use, in Hz.
@@ -1173,7 +1158,6 @@ impl Mixer {
                 source.rested.store(true, Ordering::Relaxed);
                 continue;
             }
-            source.ring_if_due();
             let Some(mut queue) = within_reach(&source.queue, self.reach()) else {
                 source.peak.store(0.0);
                 continue;
@@ -1268,10 +1252,9 @@ fn run_on(next: &AudioSource, ended: &mut AudioQueue, rest: &mut [f32], reach: O
         std::mem::swap(&mut queue.chain, &mut ended.chain);
         queue.chain.start_next_file();
     }
-    next.previous_serial.store(ended.serial, Ordering::Relaxed);
-    next.started_by_previous.store(true, Ordering::Release);
+    next.previous_serial.store(ended.serial, Ordering::Release);
     next.run_into_now.store(true, Ordering::Relaxed);
-    next.start();
+    next.set_playing(true);
     play(next, queue, rest);
 }
 

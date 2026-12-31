@@ -12,7 +12,7 @@ use decoders::Decoder;
 use decoders::decoding::{Decoding, Seen};
 use parking_lot::Mutex;
 
-use super::{Shared, VideoFrame};
+use super::{RUNG, Shared, VideoFrame};
 use crate::clock::Time;
 use crate::decoder::demux::{self, Demuxer, Feed};
 use crate::decoder::hooks::Hooks;
@@ -621,7 +621,7 @@ impl Shared {
     /// Whether the decode thread was woken since this, or its wait, last
     /// looked.
     pub fn rang(&self) -> bool {
-        std::mem::take(&mut *self.wake.rung.lock())
+        self.wake.look() == RUNG
     }
 
     /// Queue `frames` for the seek it's at, after those queued for it, as

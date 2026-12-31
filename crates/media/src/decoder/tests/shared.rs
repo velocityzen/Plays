@@ -413,3 +413,91 @@ fn a_wait_woken_sleeps_on_only_till_it_was_to_end() {
     assert!(till[0].is_some());
     assert_eq!(till, [till[0]; 4]);
 }
+
+/// The decode thread's rung from the moment its player's there, while the
+/// thread is yet to start: its first wait is over at once.
+#[test]
+fn rung_before_its_first_wait_that_one_is_over_at_once_and_only_that_one() {
+    let shared = Shared::new(None, 1.0);
+    shared.ring();
+    shared.ring();
+    std::thread::scope(|scope| {
+        let waiting = scope.spawn(|| {
+            shared.wait(None);
+            assert_eq!((shared.waits(), shared.sleeps()), (1, 0));
+            shared.wait(None);
+        });
+        crate::testing::until(|| waiting.is_finished() || shared.sleeps() == 1);
+        let (waits, sleeps) = (shared.waits(), shared.sleeps());
+        shared.ring();
+        assert_eq!((waits, sleeps), (2, 1), "rung no more");
+    });
+}
+
+/// Rung, then its time moved on, both while it's busy elsewhere: the ring
+/// still ends its next wait.
+#[test]
+fn a_ring_outlasts_its_time_moving_on_after() {
+    let shared = Shared::new(None, 1.0);
+    shared.ring();
+    shared.wake.wake();
+    std::thread::scope(|scope| {
+        let waiting = scope.spawn(|| shared.wait(None));
+        crate::testing::until(|| waiting.is_finished() || shared.sleeps() == 1);
+        shared.ring();
+        assert_eq!(shared.sleeps(), 0, "over at once");
+    });
+}
+
+/// What wakes the decode thread is used up by whatever else it waits for,
+/// such as a channel, and is left behind by that too.
+#[test]
+fn a_wait_goes_by_its_ring_alone_not_by_what_else_wakes_its_thread() {
+    let shared = Shared::new(None, 1.0);
+    shared.ring();
+    shared.wait(None);
+    shared.ring();
+    std::thread::park();
+    shared.wait(None);
+    assert_eq!(
+        (shared.waits(), shared.sleeps()),
+        (2, 0),
+        "rung all the same"
+    );
+
+    let rung = AtomicBool::new(false);
+    let shared = Shared::new(None, 1.0);
+    std::thread::scope(|scope| {
+        let waiting = scope.spawn(|| {
+            std::thread::current().unpark();
+            shared.wait(None);
+            rung.load(Ordering::SeqCst)
+        });
+        crate::testing::until(|| shared.sleeps() == 1);
+        rung.store(true, Ordering::SeqCst);
+        shared.ring();
+        assert!(waiting.join().unwrap(), "it slept on till rung");
+    });
+    assert_eq!(shared.sleeps(), 1);
+}
+
+/// Rung by two threads as it starts to wait for the first time, it misses
+/// neither, nor what each did before it rang.
+#[test]
+fn rung_as_it_starts_its_first_wait_it_sees_what_it_was_rung_for() {
+    for _ in 0..1_000 {
+        let shared = Shared::new(None, 1.0);
+        let did = [AtomicBool::new(false), AtomicBool::new(false)];
+        std::thread::scope(|scope| {
+            for did in &did {
+                scope.spawn(|| {
+                    did.store(true, Ordering::Relaxed);
+                    shared.ring();
+                });
+            }
+            while !did.iter().all(|did| did.load(Ordering::Relaxed)) {
+                shared.wait(None);
+            }
+        });
+    }
+}

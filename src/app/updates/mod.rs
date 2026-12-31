@@ -58,60 +58,49 @@ pub struct Found {
 
 /// The reason that a check, a download or an installation failed.
 #[derive(Debug)]
-pub enum Error {
-    Updater(updater::Error),
-    /// A download started before a check found a new version.
-    NothingFound,
-    /// An installation started before a download was ready.
-    NothingReady,
-}
+pub struct Error(updater::Error);
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Updater(err) => write!(f, "can't update: {err}"),
-            Self::NothingFound => f.write_str("nothing was found to download"),
-            Self::NothingReady => f.write_str("nothing is ready to install"),
-        }
+        write!(f, "can't update: {}", self.0)
     }
 }
 
 impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Updater(err) => Some(err),
-            Self::NothingFound | Self::NothingReady => None,
-        }
+        Some(&self.0)
     }
 }
 
 impl From<updater::Error> for Error {
     fn from(err: updater::Error) -> Self {
-        Self::Updater(err)
+        Self(err)
     }
 }
 
+/// Downloads the version that a check found, and prepares it beside the
+/// installed app.
+///
+/// The first argument receives the number of downloaded bytes and the total
+/// number. The download stops when the second becomes `true`. This can take a
+/// while, so it runs outside the main thread.
+pub type Download =
+    Box<dyn FnOnce(&mut dyn FnMut(u64, u64), &AtomicBool) -> Result<Swap, Error> + Send>;
+
+/// Replaces the installed app with the version that a [`Download`] prepared.
+///
+/// This is quick, because it only renames files.
+pub type Swap = Box<dyn FnOnce() -> Result<(), Error> + Send>;
+
 /// A source of updates: the feed, or a replacement in a test.
 ///
-/// `check` and `download` can take a while, so they run outside the main
-/// thread.
+/// It keeps nothing between the steps of an update: each step returns the
+/// next.
 pub trait Source: Send + Sync + 'static {
-    /// Checks for a newer version, and returns `None` if there is none.
-    fn check(&self) -> Result<Option<Found>, Error>;
-    /// Downloads the version from the last [`check`](Self::check), and
-    /// prepares it beside the installed app.
-    ///
-    /// `progress` receives the number of downloaded bytes and the total
-    /// number. The download stops when `cancel` becomes `true`.
-    fn download(
-        &self,
-        progress: &mut dyn FnMut(u64, u64),
-        cancel: &AtomicBool,
-    ) -> Result<(), Error>;
-    /// Replaces the installed app with the version that
-    /// [`download`](Self::download) prepared. This is quick, because it only
-    /// renames files.
-    fn install(&self) -> Result<(), Error>;
+    /// Checks for a newer version, and returns it with its download, or
+    /// `None` if there is none. This can take a while, so it runs outside the
+    /// main thread.
+    fn check(self: Arc<Self>) -> Result<Option<(Found, Download)>, Error>;
     /// Returns the path of the installed app, for the restart.
     fn installed_at(&self) -> PathBuf;
     /// Returns the time between the start of Plays and the first check. The
@@ -165,6 +154,8 @@ impl State {
 pub struct Updates {
     source: Option<Arc<dyn Source>>,
     state: State,
+    /// What installs the update that's ready, once.
+    swap: Option<Swap>,
     /// When it last checked, by the executor's clock.
     checked: Option<Instant>,
     cancel: Arc<AtomicBool>,
@@ -238,6 +229,7 @@ pub(crate) fn start_with(
     cx.set_global(Updates {
         source,
         state,
+        swap: None,
         checked: None,
         cancel: Arc::default(),
         restart,
@@ -309,13 +301,12 @@ pub fn check(cx: &mut App) {
         updates.state = State::Checking;
         updates.checked = Some(now);
     });
-    let checking = cx.background_executor().spawn({
-        let source = Arc::clone(&source);
-        async move { source.check() }
-    });
+    let checking = cx
+        .background_executor()
+        .spawn(async move { source.check() });
     cx.spawn(async move |cx| {
-        let found = match checking.await {
-            Ok(Some(found)) => found,
+        let (found, download) = match checking.await {
+            Ok(Some(update)) => update,
             Ok(None) => {
                 cx.update(|cx| set(cx, |updates| updates.state = State::UpToDate))
                     .ok();
@@ -343,7 +334,7 @@ pub fn check(cx: &mut App) {
                     told.unbounded_send(done).ok();
                 }
             };
-            source.download(&mut tell, &cancel)
+            download(&mut tell, &cancel)
         });
         while let Some(done) = progress.next().await {
             let came = |updates: &mut Updates| {
@@ -357,7 +348,10 @@ pub fn check(cx: &mut App) {
         }
         let downloaded = downloaded.await;
         cx.update(|cx| match downloaded {
-            Ok(()) => set(cx, |updates| updates.state = State::Ready(found)),
+            Ok(swap) => set(cx, |updates| {
+                updates.state = State::Ready(found);
+                updates.swap = Some(swap);
+            }),
             Err(why) => fail(why.to_string(), cx),
         })
         .ok();
@@ -468,12 +462,11 @@ pub fn restart(cx: &mut App) -> Result<(), String> {
 
 /// Swap the update that's ready in for the install.
 fn install(cx: &mut App) -> Result<(), String> {
-    let updates = cx.global::<Updates>();
-    let (Some(source), State::Ready(found)) = (updates.source.clone(), updates.state.clone())
-    else {
+    let updates = cx.global_mut::<Updates>();
+    let (Some(swap), State::Ready(found)) = (updates.swap.take(), updates.state.clone()) else {
         return Err("no update is ready to install".into());
     };
-    match source.install() {
+    match swap() {
         Ok(()) => {
             log::info!("installed Plays {}", found.version);
             set(cx, |updates| updates.state = State::Installed(found));

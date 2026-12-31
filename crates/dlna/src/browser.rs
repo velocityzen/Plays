@@ -18,16 +18,16 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6, UdpSocket};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use network::claimed;
 use network::clock::{self, Clock};
 use network::events::{Events, Receiver};
 use network::room::{Heard, MAX_KEPT, Room, room};
-use network::{claimed, lock};
 use socket2::{Domain, Protocol, SockRef, Socket, Type};
 
 use crate::device::Device;
@@ -504,6 +504,8 @@ enum Input {
     /// A message, and the address it came from.
     Heard(Message, IpAddr),
     Described {
+        /// Which of the describers read it, free again.
+        by: usize,
         /// What it's kept as.
         key: String,
         location: String,
@@ -530,8 +532,7 @@ struct Browsing {
     /// The interfaces IPv6's group was joined on, by index.
     joined_v6: HashSet<u32>,
     directory: Directory,
-    /// Where the describers take the descriptions to read from.
-    describe: mpsc::SyncSender<Described>,
+    describers: Describers,
     found: Events<Found>,
     /// How long what's found lasts, and when it's searched for again, go
     /// by it.
@@ -541,35 +542,80 @@ struct Browsing {
 /// What a renderer is kept as, and where its description is.
 type Described = (String, String);
 
-/// `DESCRIBERS` threads reading the descriptions asked for, at most
-/// `WAITING` of them waiting, each read told to `inputs`. They end once
-/// what's asked of them is dropped.
-fn describers(inputs: &Inputs) -> io::Result<mpsc::SyncSender<Described>> {
-    let (asks, asked) = mpsc::sync_channel::<Described>(WAITING);
-    let asked = Arc::new(Mutex::new(asked));
-    for _ in 0..DESCRIBERS {
-        let asked = Arc::clone(&asked);
-        let inputs = inputs.clone();
-        thread::Builder::new()
-            .name("dlna describe".into())
-            .spawn(move || {
-                loop {
-                    let Ok((key, location)) = lock(&asked).recv() else {
-                        return;
-                    };
-                    let device = Box::new(Device::describe(&location));
-                    let described = Input::Described {
-                        key,
-                        location,
-                        device,
-                    };
-                    if inputs.send(described).is_err() {
-                        return;
-                    }
-                }
-            })?;
+/// The threads that read descriptions, one each at a time, and what waits
+/// for one of them to be free: the browsing thread's alone. They end once
+/// it's dropped.
+struct Describers {
+    /// Where each takes what to read next from.
+    threads: Vec<mpsc::Sender<Described>>,
+    /// Those reading nothing now, by their place in `threads`.
+    free: Vec<usize>,
+    /// What waits, at most `WAITING`, the first asked for first. Nothing
+    /// does while a thread is free.
+    waiting: VecDeque<Described>,
+}
+
+impl Describers {
+    /// `DESCRIBERS` threads, each description read told to `inputs`.
+    fn start(inputs: &Inputs) -> io::Result<Self> {
+        let threads = (0..DESCRIBERS)
+            .map(|by| {
+                let (asks, asked) = mpsc::channel::<Described>();
+                let inputs = inputs.clone();
+                thread::Builder::new()
+                    .name("dlna describe".into())
+                    .spawn(move || {
+                        for (key, location) in asked {
+                            let device = Box::new(Device::describe(&location));
+                            let described = Input::Described {
+                                by,
+                                key,
+                                location,
+                                device,
+                            };
+                            if inputs.send(described).is_err() {
+                                return;
+                            }
+                        }
+                    })?;
+                Ok(asks)
+            })
+            .collect::<io::Result<_>>()?;
+        Ok(Self::with(threads))
     }
-    Ok(asks)
+
+    /// Those taking what to read from `threads`, all of them free.
+    fn with(threads: Vec<mpsc::Sender<Described>>) -> Self {
+        Self {
+            free: (0..threads.len()).rev().collect(),
+            threads,
+            waiting: VecDeque::new(),
+        }
+    }
+
+    /// Have `described` read, now or once a thread is free; whether it will
+    /// be, as it isn't with too many waiting already.
+    fn ask(&mut self, described: Described) -> bool {
+        if let Some(by) = self.free.pop() {
+            return self.threads[by].send(described).is_ok();
+        }
+        let room = self.waiting.len() < WAITING;
+        if room {
+            self.waiting.push_back(described);
+        }
+        room
+    }
+
+    /// Thread `by` has read what it was given: it's given what waited
+    /// longest, or is free.
+    fn done(&mut self, by: usize) {
+        match self.waiting.pop_front() {
+            // Failing only if the thread is gone, which none is that has
+            // just said it's done.
+            Some(next) => drop(self.threads[by].send(next)),
+            None => self.free.push(by),
+        }
+    }
 }
 
 /// Have `advert`, heard at `now`, described if it needs to be, or, with
@@ -577,14 +623,14 @@ fn describers(inputs: &Inputs) -> io::Result<mpsc::SyncSender<Described>> {
 /// say what's gone to make room for it.
 fn ask_for(
     directory: &mut Directory,
-    describe: &mpsc::SyncSender<Described>,
+    describers: &mut Describers,
     advert: &Advert,
     now: Instant,
 ) -> Vec<Found> {
     if let Some((key, location)) = directory.alive(advert, now)
-        && let Err(err) = describe.try_send((key.clone(), location))
+        && !describers.ask((key.clone(), location))
     {
-        log::debug!("dlna: {key} not described now: {err}");
+        log::debug!("dlna: {key} not described now, as too many wait");
         directory.forget(&key);
     }
     std::mem::take(&mut directory.made_room)
@@ -664,7 +710,9 @@ impl Browsing {
     fn heard(&mut self, message: Message, from: IpAddr) {
         let now = self.now();
         let found = match message {
-            Message::Alive(advert) => ask_for(&mut self.directory, &self.describe, &advert, now),
+            Message::Alive(advert) => {
+                ask_for(&mut self.directory, &mut self.describers, &advert, now)
+            }
             Message::Byebye { udn, .. } => self.directory.byebye_from(&udn, from),
             Message::Search { .. } => return,
         };
@@ -684,10 +732,12 @@ impl Browsing {
             match inputs.recv_within_from(now, TICK) {
                 Ok(Input::Heard(message, from)) => self.heard(message, from),
                 Ok(Input::Described {
+                    by,
                     key,
                     location,
                     device,
                 }) => {
+                    self.describers.done(by);
                     let found = self.directory.described(&key, &location, *device);
                     self.tell(found);
                 }
@@ -897,7 +947,7 @@ impl Browser {
             joined: HashSet::new(),
             joined_v6: HashSet::new(),
             directory: Directory::default(),
-            describe: describers(&inputs)?,
+            describers: Describers::start(&inputs)?,
             found,
             clock,
         };

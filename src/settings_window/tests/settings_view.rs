@@ -17,7 +17,7 @@ use parking_lot::Mutex;
 use crate::api::commands::output;
 use crate::api::{self, Invocation};
 use crate::app::about::{self, REPOSITORY};
-use crate::app::updates::{self, Found, Source};
+use crate::app::updates::{self, Download, Found, Source, Swap};
 use crate::audio::AudioEngine;
 use crate::cast::fake::FakeTarget;
 use crate::cast::pairings::Said;
@@ -886,31 +886,24 @@ fn a_protocol_that_cant_look_says_why_and_tries_again_when_turned_on(cx: &mut Te
 struct Newer;
 
 impl Source for Newer {
-    fn check(&self) -> Result<Option<Found>, updates::Error> {
+    fn check(self: Arc<Self>) -> Result<Option<(Found, Download)>, updates::Error> {
         let release = updater::Release {
             version: updater::Version::new(9, 0, 0),
             published: 0,
             notes: "- Plays **more**.".into(),
             downloads: Default::default(),
         };
-        Ok(Some(Found {
+        let found = Found {
             version: release.version.clone(),
             releases: vec![release],
             size: 2_000_000,
-        }))
-    }
-
-    fn download(
-        &self,
-        progress: &mut dyn FnMut(u64, u64),
-        _: &std::sync::atomic::AtomicBool,
-    ) -> Result<(), updates::Error> {
-        progress(2_000_000, 2_000_000);
-        Ok(())
-    }
-
-    fn install(&self) -> Result<(), updates::Error> {
-        Ok(())
+        };
+        let download: Download = Box::new(|progress, _| {
+            progress(2_000_000, 2_000_000);
+            let swap: Swap = Box::new(|| Ok(()));
+            Ok(swap)
+        });
+        Ok(Some((found, download)))
     }
 
     fn installed_at(&self) -> std::path::PathBuf {

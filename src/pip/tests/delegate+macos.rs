@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::cell::Cell;
 
 use block2::RcBlock;
 use futures::channel::mpsc::{self, UnboundedReceiver};
@@ -9,18 +9,17 @@ use objc2_core_media::{kCMTimeIndefinite, kCMTimeInvalid};
 use objc2_foundation::ns_string;
 
 use super::*;
-use crate::pip::Playback;
 use crate::pip::os::supported;
 
 /// A delegate sharing `playback` with the block, the block's side, and
 /// what it's sent.
-fn delegate(playback: Playback) -> (Retained<Delegate>, Arc<Shared>, UnboundedReceiver<PipEvent>) {
+fn delegate(playback: Playback) -> (Retained<Delegate>, Rc<Shared>, UnboundedReceiver<PipEvent>) {
     let (events, sent) = mpsc::unbounded();
-    let shared = Arc::new(Shared {
-        playback: Mutex::new(playback),
+    let shared = Rc::new(Shared {
+        playback: Cell::new(playback),
         events,
     });
-    (Delegate::new(Arc::clone(&shared)), shared, sent)
+    (Delegate::new(Rc::clone(&shared)), shared, sent)
 }
 
 /// A controller of a layer of its own, showing for `delegate`, as
@@ -43,10 +42,10 @@ fn controller(delegate: &Delegate) -> Retained<AVPictureInPictureController> {
 /// Press `controller`'s skip button for `interval`, as AVKit sends it to
 /// `delegate`, which is done with it at once.
 fn skip(delegate: &Delegate, controller: &AVPictureInPictureController, interval: CMTime) {
-    let skipped = Arc::new(AtomicBool::new(false));
+    let skipped = Rc::new(Cell::new(false));
     let done = RcBlock::new({
-        let skipped = Arc::clone(&skipped);
-        move || skipped.store(true, Ordering::Relaxed)
+        let skipped = Rc::clone(&skipped);
+        move || skipped.set(true)
     });
     // SAFETY: sent as AVKit's protocol declares it.
     let _: () = unsafe {
@@ -57,7 +56,7 @@ fn skip(delegate: &Delegate, controller: &AVPictureInPictureController, interval
             completionHandler: &*done
         ]
     };
-    assert!(skipped.load(Ordering::Relaxed), "done");
+    assert!(skipped.get(), "done");
 }
 
 // Sent each method as AVKit sends it, through the runtime, which checks
@@ -81,7 +80,7 @@ fn the_delegate_answers_for_the_block_and_tells_it_what_the_window_asks() {
             msg_send![&delegate, pictureInPictureControllerIsPlaybackPaused: controller];
         assert!(paused);
         let _: () = msg_send![&delegate, pictureInPictureController: controller, setPlaying: true];
-        assert!(shared.playback.lock().playing);
+        assert!(shared.playback.get().playing);
         assert!(matches!(next(), Some(PipEvent::SetPlaying(true))));
         let paused: bool =
             msg_send![&delegate, pictureInPictureControllerIsPlaybackPaused: controller];
@@ -90,7 +89,11 @@ fn the_delegate_answers_for_the_block_and_tells_it_what_the_window_asks() {
         let range: CMTimeRange =
             msg_send![&delegate, pictureInPictureControllerTimeRangeForPlayback: controller];
         assert_eq!((seconds(range.start), seconds(range.duration)), (0.0, 90.0));
-        shared.playback.lock().duration = None;
+        let told = shared.playback.get();
+        shared.playback.set(Playback {
+            duration: None,
+            ..told
+        });
         let range: CMTimeRange =
             msg_send![&delegate, pictureInPictureControllerTimeRangeForPlayback: controller];
         assert_eq!(
@@ -102,17 +105,17 @@ fn the_delegate_answers_for_the_block_and_tells_it_what_the_window_asks() {
         skip(&delegate, controller, time(-15.0));
         assert!(matches!(next(), Some(PipEvent::Skip(Seconds(-15.0)))));
 
-        let restored = Arc::new(Mutex::new(None));
+        let restored = Rc::new(Cell::new(None));
         let done = RcBlock::new({
-            let restored = Arc::clone(&restored);
-            move |answer: Bool| *restored.lock() = Some(answer.as_bool())
+            let restored = Rc::clone(&restored);
+            move |answer: Bool| restored.set(Some(answer.as_bool()))
         });
         let _: () = msg_send![
             &delegate,
             pictureInPictureController: controller,
             restoreUserInterfaceForPictureInPictureStopWithCompletionHandler: &*done
         ];
-        assert_eq!(*restored.lock(), Some(true));
+        assert_eq!(restored.get(), Some(true));
         assert!(matches!(next(), Some(PipEvent::Restore)));
 
         let _: () =
@@ -135,7 +138,7 @@ fn the_delegate_answers_for_the_block_and_tells_it_what_the_window_asks() {
         // The block gone, it's told nothing, but the window's answered.
         delegate.forget();
         let _: () = msg_send![&delegate, pictureInPictureController: controller, setPlaying: false];
-        assert!(shared.playback.lock().playing, "as it was");
+        assert!(shared.playback.get().playing, "as it was");
         let paused: bool =
             msg_send![&delegate, pictureInPictureControllerIsPlaybackPaused: controller];
         assert!(paused);

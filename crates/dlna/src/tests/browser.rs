@@ -117,17 +117,30 @@ fn renderers_at_one_address_past_the_most_there_are_let_be() {
 fn a_description_too_many_wait_for_is_asked_for_when_next_heard() {
     let mut directory = Directory::default();
     let now = Instant::now();
-    let (describe, asked) = mpsc::sync_channel(1);
+    let (asks, asked) = mpsc::channel();
+    let mut describers = Describers::with(vec![asks]);
     let tv = advert("uuid:tv", MEDIA_RENDERER);
     let speaker = advert("uuid:speaker", MEDIA_RENDERER);
-    ask_for(&mut directory, &describe, &tv, now);
-    ask_for(&mut directory, &describe, &speaker, now);
+    ask_for(&mut directory, &mut describers, &tv, now);
     assert_eq!(
         asked.try_recv(),
         Ok(("uuid:tv".to_owned(), tv.location.clone()))
     );
-    assert!(asked.try_recv().is_err(), "no room for the speaker's");
-    ask_for(&mut directory, &describe, &speaker, now);
+    let busy = || ("busy".to_owned(), String::new());
+    for _ in 0..WAITING {
+        assert!(describers.ask(busy()));
+    }
+    ask_for(&mut directory, &mut describers, &speaker, now);
+    assert!(
+        !directory.entries.contains_key("uuid:speaker"),
+        "no room for the speaker's"
+    );
+    describers.done(0);
+    ask_for(&mut directory, &mut describers, &speaker, now);
+    for _ in 0..WAITING {
+        assert_eq!(asked.try_recv(), Ok(busy()));
+        describers.done(0);
+    }
     assert_eq!(
         asked.try_recv(),
         Ok(("uuid:speaker".to_owned(), speaker.location.clone())),
@@ -141,15 +154,60 @@ fn a_description_too_many_wait_for_is_asked_for_when_next_heard() {
         location: "http://192.0.2.10/moved.xml".into(),
         ..tv.clone()
     };
-    describe.try_send(("busy".into(), String::new())).unwrap();
-    ask_for(&mut directory, &describe, &moved, now);
+    for _ in 0..WAITING {
+        assert!(describers.ask(busy()));
+    }
+    ask_for(&mut directory, &mut describers, &moved, now);
     assert_eq!(directory.devices(), [device("TV")]);
-    asked.try_recv().unwrap();
-    ask_for(&mut directory, &describe, &moved, now);
+    for _ in 0..WAITING {
+        describers.done(0);
+        assert_eq!(asked.try_recv(), Ok(busy()));
+    }
+    ask_for(&mut directory, &mut describers, &moved, now);
+    describers.done(0);
     assert_eq!(
         asked.try_recv(),
         Ok(("uuid:tv".to_owned(), moved.location.clone()))
     );
+}
+
+/// Each thread reads one description at a time, and what waits goes to the
+/// first one free, the first asked for first: a renderer slow to answer
+/// holds up its thread alone.
+#[test]
+fn a_slow_description_holds_up_no_other() {
+    let (threads, reading): (Vec<_>, Vec<_>) = (0..2).map(|_| mpsc::channel()).unzip();
+    let mut describers = Describers::with(threads);
+    let renderer = |name: &str| (name.to_owned(), format!("http://192.0.2.10/{name}.xml"));
+    let given = |by: usize| reading[by].try_recv().ok().map(|(key, _)| key);
+    for name in ["slow", "second", "third", "fourth"] {
+        assert!(describers.ask(renderer(name)), "{name}");
+    }
+    assert_eq!(given(0).as_deref(), Some("slow"));
+    assert_eq!(given(1).as_deref(), Some("second"));
+    assert_eq!((given(0), given(1)), (None, None), "one each at a time");
+    describers.done(1);
+    assert_eq!(given(1).as_deref(), Some("third"));
+    describers.done(1);
+    assert_eq!(given(1).as_deref(), Some("fourth"));
+    // Free, it's given the next at once.
+    describers.done(1);
+    assert_eq!(given(1), None);
+    assert!(describers.ask(renderer("fifth")));
+    assert_eq!(given(1).as_deref(), Some("fifth"));
+    assert_eq!(given(0), None, "still at the first");
+}
+
+/// A description isn't waited for from a thread that's gone.
+#[test]
+fn a_description_no_thread_can_read_is_asked_for_when_next_heard() {
+    let mut directory = Directory::default();
+    let (asks, asked) = mpsc::channel();
+    drop(asked);
+    let mut describers = Describers::with(vec![asks]);
+    let tv = advert("uuid:tv", MEDIA_RENDERER);
+    ask_for(&mut directory, &mut describers, &tv, Instant::now());
+    assert!(directory.entries.is_empty());
 }
 
 #[test]
@@ -769,7 +827,6 @@ fn a_renderer_says_byebye_only_from_where_it_is() {
 /// A byebye heard is taken from where its renderer is, not from elsewhere.
 #[test]
 fn a_byebye_heard_from_elsewhere_is_let_be() {
-    let (describe, _asked) = mpsc::sync_channel(1);
     let (found, mut told) = network::events::events();
     let socket = || UdpSocket::bind("127.0.0.1:0").unwrap();
     let mut browsing = Browsing {
@@ -781,7 +838,7 @@ fn a_byebye_heard_from_elsewhere_is_let_be() {
         joined: HashSet::new(),
         joined_v6: HashSet::new(),
         directory: Directory::default(),
-        describe,
+        describers: Describers::with(Vec::new()),
         found,
         clock: Clock::system(),
     };

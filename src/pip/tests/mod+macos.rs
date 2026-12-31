@@ -32,7 +32,7 @@ fn the_progress_runs_as_playback_does_whichever_buttons_play_it() {
     let timebase = make_timebase().expect("a timebase on the host clock");
     // SAFETY: a timebase, asked its rate.
     let rate = || unsafe { CMTimebaseGetRate(&timebase) };
-    let told = Mutex::new(Playback::default());
+    let told = Cell::new(Playback::default());
     let mut running = None;
     let mut keep = |playing, position| {
         let duration = Some(10.0);
@@ -41,18 +41,29 @@ fn the_progress_runs_as_playback_does_whichever_buttons_play_it() {
             position,
             duration,
         };
-        keep_up(Some(&timebase), &mut running, &told, playback);
+        keep_up(
+            Some(&timebase),
+            &mut running,
+            told.replace(playback),
+            playback,
+        );
     };
     keep(true, 0.0);
     assert_eq!(rate(), 1.0, "running with playback");
     // Paused from the window, which says so first, then the block.
-    told.lock().playing = false;
+    told.set(Playback {
+        playing: false,
+        ..told.get()
+    });
     keep(false, 0.1);
     assert_eq!(rate(), 0.0, "stopped with playback");
     // Played and paused from the block, then played from the window.
     keep(true, 0.1);
     keep(false, 0.2);
-    told.lock().playing = true;
+    told.set(Playback {
+        playing: true,
+        ..told.get()
+    });
     keep(true, 0.2);
     assert_eq!(rate(), 1.0, "running again");
 }

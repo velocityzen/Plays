@@ -27,8 +27,10 @@
 //! When the size of the frames changes, AVKit lays out the video again, too
 //! large. `follow_window` corrects this.
 
+use std::cell::Cell;
 use std::ptr;
-use std::sync::{Arc, OnceLock};
+use std::rc::Rc;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, ensure};
@@ -59,7 +61,6 @@ use objc2_core_media::{
 };
 use objc2_foundation::{NSError, NSProcessInfo};
 use objc2_quartz_core::{CALayer, CATransaction, CATransform3DIdentity};
-use parking_lot::Mutex;
 use ui::appkit::ns_view;
 
 use super::{PipEvent, Playback, Subtitles};
@@ -142,9 +143,10 @@ fn named(major: isize, minor: isize, patch: isize) -> String {
     }
 }
 
-/// What the delegate shares with the block.
+/// What the delegate shares with the block, on the main thread.
 struct Shared {
-    playback: Mutex<Playback>,
+    /// What the window was last told, which its own buttons change first.
+    playback: Cell<Playback>,
     events: UnboundedSender<PipEvent>,
 }
 
@@ -196,7 +198,7 @@ pub struct Pip {
     layer: Retained<AVSampleBufferDisplayLayer>,
     controller: Retained<AVPictureInPictureController>,
     delegate: Retained<Delegate>,
-    shared: Arc<Shared>,
+    shared: Rc<Shared>,
     /// Follows playback, for the window's progress bar, if it could be
     /// made.
     timebase: Option<CFRetained<CMTimebase>>,
@@ -252,11 +254,11 @@ impl Pip {
         // SAFETY: made on the main thread, as AVFoundation's layers are.
         let layer = unsafe { AVSampleBufferDisplayLayer::new() };
         let timebase = make_timebase();
-        let shared = Arc::new(Shared {
-            playback: Mutex::new(Playback::default()),
+        let shared = Rc::new(Shared {
+            playback: Cell::default(),
             events,
         });
-        let delegate = Delegate::new(Arc::clone(&shared));
+        let delegate = Delegate::new(Rc::clone(&shared));
         // SAFETY: AVFoundation's and AVKit's objects, made and set up on the
         // main thread; the controller keeps the source, and `Pip` the rest.
         let controller = unsafe {
@@ -365,7 +367,7 @@ impl Pip {
     /// Updates the buttons and the progress bar of the window with the state
     /// of playback.
     pub fn update(&mut self, playback: Playback) {
-        let told = &self.shared.playback;
+        let told = self.shared.playback.replace(playback);
         let changed = keep_up(self.timebase.as_deref(), &mut self.running, told, playback);
         if changed {
             // SAFETY: on the main thread, as AVKit's controller is used.
@@ -757,13 +759,12 @@ fn place(layer: &CALayer, superlayer: &CALayer, frame: Bounds<Pixels>) {
 fn keep_up(
     timebase: Option<&CMTimebase>,
     running: &mut Option<bool>,
-    told: &Mutex<Playback>,
+    told: Playback,
     playback: Playback,
 ) -> bool {
-    let previous = std::mem::replace(&mut *told.lock(), playback);
-    let mut changed = previous.playing != playback.playing
-        || previous.duration.is_some() != playback.duration.is_some()
-        || previous
+    let mut changed = told.playing != playback.playing
+        || told.duration.is_some() != playback.duration.is_some()
+        || told
             .duration
             .zip(playback.duration)
             .is_some_and(|(a, b)| (a - b).abs() > 0.5);

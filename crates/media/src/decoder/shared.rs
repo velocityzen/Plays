@@ -5,12 +5,13 @@
 //! does not have to check the serial.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering, fence};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, OnceLock, Weak};
+use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
 
-use parking_lot::{Condvar, MappedMutexGuard, Mutex, MutexGuard};
+use parking_lot::{MappedMutexGuard, Mutex, MutexGuard};
 use subtitles::Cue;
 
 use super::hooks::{Hooked, Hooks, changed};
@@ -61,14 +62,28 @@ struct VideoQueue {
     landed: Option<(u64, f64)>,
 }
 
+/// Nothing happened since the decode thread last looked.
+const QUIET: u8 = 0;
+/// A test moved its time on: a wait looks whether it's over by it.
+const MOVED: u8 = 1;
+/// It rang: the wait it's in is over, or its next one.
+const RUNG: u8 = 2;
+
 /// Wakes the decode thread when what it waits for may have come: a
 /// command, packets read, a seek carried out, a frame taken off its queue,
 /// or its time moved on by a test. It carries the player's hooks, as each
 /// ring goes through it.
+///
+/// Ringing it takes no lock, so the mixer may, on the thread of an output.
 #[derive(Default)]
 struct Doorbell {
-    rung: Mutex<bool>,
-    bell: Condvar,
+    /// What happened since the decode thread last looked: `QUIET`, `MOVED`
+    /// or `RUNG`, the last of these that did. Kept apart from the thread
+    /// being unparked, as anything else it waits for, such as a channel,
+    /// takes that.
+    heard: AtomicU8,
+    /// The decode thread, from its first wait on.
+    waiter: OnceLock<Thread>,
     hooks: Hooked,
 }
 
@@ -76,34 +91,35 @@ impl Wake for Doorbell {
     /// Its time moved on, which doesn't ring it: a wait looks whether it's
     /// over by it, as it is by the system's clock.
     fn wake(&self) {
-        // Between a wait's look at the time and its sleep, it would miss it.
-        drop(self.rung.lock());
-        self.bell.notify_one();
+        self.tell(MOVED);
     }
 }
 
 impl Rung for Doorbell {
     fn ring(&self) {
         self.hooks.ringing();
-        *self.rung.lock() = true;
-        self.bell.notify_one();
-    }
-
-    fn try_ring(&self) -> bool {
-        self.hooks.ringing();
-        let Some(mut rung) = self.rung.try_lock() else {
-            return false;
-        };
-        *rung = true;
-        drop(rung);
-        self.bell.notify_one();
-        true
+        self.tell(RUNG);
     }
 }
 
 impl Doorbell {
+    /// Have the decode thread look, now or as it next waits, as `what`
+    /// happened.
+    fn tell(&self, what: u8) {
+        // Never a plain store: over an earlier ring's, the thread might not
+        // see what that one was rung for.
+        self.heard.fetch_max(what, Ordering::Release);
+        // With the one in `wait`: this finds the thread there, or the
+        // thread, waiting for the first time, finds what it's told.
+        fence(Ordering::SeqCst);
+        if let Some(waiter) = self.waiter.get() {
+            waiter.unpark();
+        }
+    }
+
     /// Until it rings, or `most` of `time` passes, if it's said. A ring
-    /// while nobody waited ends the next wait at once.
+    /// while nobody waited ends the next wait at once. Only the decode
+    /// thread waits.
     fn wait(&self, most: Option<Duration>, time: &Time) {
         let until = most.and_then(|most| time.now().checked_add(most));
         // Over by the system's clock too, though a test's time stands
@@ -112,18 +128,32 @@ impl Doorbell {
         // wakes the decoders of them all.
         let over = most.and_then(|most| Instant::now().checked_add(most));
         self.hooks.waiting(most);
-        let mut rung = self.rung.lock();
-        while !*rung && until.is_none_or(|until| time.now() < until) {
-            self.hooks.sleeping(over);
-            match over {
-                Some(over) if self.bell.wait_until(&mut rung, over).timed_out() => break,
-                Some(_) => {}
-                None => self.bell.wait(&mut rung),
+        let waiter = self.waiter.get_or_init(thread::current);
+        debug_assert_eq!(waiter.id(), thread::current().id(), "one thread waits");
+        fence(Ordering::SeqCst);
+        // Its first look is at the time too.
+        let mut heard = self.look().max(MOVED);
+        while heard != RUNG {
+            // Unparked for something else, it sleeps on.
+            if heard == MOVED {
+                if until.is_some_and(|until| time.now() >= until) {
+                    break;
+                }
+                self.hooks.sleeping(over);
             }
+            match over.map(|over| over.saturating_duration_since(Instant::now())) {
+                Some(left) if left.is_zero() => break,
+                Some(left) => thread::park_timeout(left),
+                None => thread::park(),
+            }
+            heard = self.look();
         }
-        *rung = false;
-        drop(rung);
         self.hooks.waited();
+    }
+
+    /// What happened since it last looked, which is `QUIET` from here on.
+    fn look(&self) -> u8 {
+        self.heard.swap(QUIET, Ordering::Acquire)
     }
 }
 

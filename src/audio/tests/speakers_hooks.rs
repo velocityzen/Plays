@@ -15,7 +15,6 @@ impl Speakers {
     pub fn with(fakes: Vec<airplay::Device>, pairings: Arc<Pairings>) -> Self {
         Self {
             _browser: None,
-            news: Mutex::default(),
             found: Listed::of(fakes),
             pairings,
             formats: Arc::new(SpeakerFormats::load(&Folder::default())),

@@ -327,14 +327,14 @@ fn device_outputs_go_by_whether_to_wait_for_their_devices(cx: &mut TestAppContex
             },
             missing: None,
         };
-        tv.output.output.lock().route = playing.clone();
-        desk.output.output.lock().route = Route::Waiting("desk".into());
+        tv.output.output.borrow_mut().route = playing.clone();
+        desk.output.output.borrow_mut().route = Route::Waiting("desk".into());
 
         engine.others_wait_for_devices(wait);
-        let tv = tv.output.output.lock();
+        let tv = tv.output.output.borrow();
         assert_eq!(tv.route, playing, "plays on");
         assert_eq!(tv.wanted.wait_for_device, wait);
-        let desk = desk.output.output.lock();
+        let desk = desk.output.output.borrow();
         assert_eq!(desk.route, Route::Opening("desk".into()), "opened again");
         assert_eq!(desk.wanted.wait_for_device, wait);
     });

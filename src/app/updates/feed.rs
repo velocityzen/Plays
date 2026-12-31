@@ -5,14 +5,12 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use parking_lot::Mutex;
 use serde::Deserialize;
-use updater::{Config, Install, Keys, NotInstalled, Staged, Updater, Url};
+use updater::{Config, Install, Keys, NotInstalled, Updater, Url};
 
-use super::{Error, FIRST_CHECK_DELAY, Found, Source};
+use super::{Download, Error, FIRST_CHECK_DELAY, Found, Source, Swap};
 use crate::files::Folder;
 use ui::sentence::capitalized;
 
@@ -57,10 +55,6 @@ struct Feed {
     updater: Updater,
     install: Install,
     first_check: Duration,
-    /// What the last check found.
-    found: Mutex<Option<updater::Found>>,
-    /// What was downloaded and put together, to swap in.
-    staged: Mutex<Option<Staged>>,
 }
 
 /// Why Plays doesn't update itself here.
@@ -241,42 +235,30 @@ fn made(
         updater: Updater::new(config),
         install,
         first_check,
-        found: Mutex::new(None),
-        staged: Mutex::new(None),
     })
 }
 
 impl Source for Feed {
-    fn check(&self) -> Result<Option<Found>, Error> {
-        let found = self.updater.check()?;
-        let said = found.as_ref().map(|found| Found {
-            version: found.version.clone(),
-            releases: found.releases.clone(),
-            size: found.size(),
+    fn check(self: Arc<Self>) -> Result<Option<(Found, Download)>, Error> {
+        let Some(update) = self.updater.check()? else {
+            return Ok(None);
+        };
+        let found = Found {
+            version: update.version.clone(),
+            releases: update.releases.clone(),
+            size: update.size(),
+        };
+        let download: Download = Box::new(move |progress, cancel| {
+            let staged = self.updater.download(
+                &update,
+                &self.install,
+                &mut |came| progress(came.done, came.total),
+                cancel,
+            )?;
+            let swap: Swap = Box::new(move || Ok(staged.install()?));
+            Ok(swap)
         });
-        *self.found.lock() = found;
-        Ok(said)
-    }
-
-    fn download(
-        &self,
-        progress: &mut dyn FnMut(u64, u64),
-        cancel: &AtomicBool,
-    ) -> Result<(), Error> {
-        let found = self.found.lock().clone().ok_or(Error::NothingFound)?;
-        let staged = self.updater.download(
-            &found,
-            &self.install,
-            &mut |came| progress(came.done, came.total),
-            cancel,
-        )?;
-        *self.staged.lock() = Some(staged);
-        Ok(())
-    }
-
-    fn install(&self) -> Result<(), Error> {
-        let staged = self.staged.lock().take().ok_or(Error::NothingReady)?;
-        Ok(staged.install()?)
+        Ok(Some((found, download)))
     }
 
     fn installed_at(&self) -> PathBuf {

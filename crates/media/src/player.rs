@@ -15,7 +15,6 @@ use std::sync::mpsc::{self, Sender};
 use std::time::{Duration, Instant};
 
 use gpui::RenderImage;
-use parking_lot::Mutex;
 use subtitles::{CueTiming, Showing};
 
 use super::audio::Mixer;
@@ -169,7 +168,7 @@ pub struct Player {
     mixer: Option<Arc<Mixer>>,
     /// The frame on screen, shared with what draws its frames off the main
     /// thread, where there's that (`feed`).
-    on_screen: Arc<Mutex<OnScreen>>,
+    on_screen: os::Screen,
     /// Draws its frames off the main thread, as each comes due.
     #[cfg(target_os = "macos")]
     feed: Arc<os::PlayerFeed>,
@@ -467,7 +466,7 @@ impl Player {
                 options.nudge.clone(),
             )
         });
-        let on_screen = Arc::new(Mutex::new(OnScreen::default()));
+        let on_screen = os::Screen::default();
         #[cfg(target_os = "macos")]
         let feed = Arc::new(os::PlayerFeed::new(shared.clone(), on_screen.clone()));
         let player = Self {
@@ -628,7 +627,7 @@ impl Player {
     /// Returns the picture on screen, or `None` before the first one.
     pub fn frame(&self) -> Option<Picture> {
         self.on_screen
-            .lock()
+            .read()
             .current
             .as_ref()
             .map(|f| f.picture.clone())
@@ -636,7 +635,7 @@ impl Player {
 
     /// Returns the time of the frame on screen in the media, in seconds.
     pub fn frame_pts(&self) -> Option<f64> {
-        self.on_screen.lock().current.as_ref().map(|f| f.pts)
+        self.on_screen.read().current.as_ref().map(|f| f.pts)
     }
 
     /// Returns the time of the frame on screen in the time base of its stream.
@@ -644,7 +643,7 @@ impl Player {
     /// again.
     pub fn frame_timestamp(&self) -> Option<i64> {
         self.on_screen
-            .lock()
+            .read()
             .current
             .as_ref()
             .and_then(|f| f.timestamp)
@@ -653,7 +652,7 @@ impl Player {
     /// Returns `true` if the picture on screen is made of the second field of
     /// its frame, which deinterlacing shows halfway to the next frame.
     pub fn shows_second_field(&self) -> bool {
-        (self.on_screen.lock().current.as_ref()).is_some_and(|f| f.second_field)
+        (self.on_screen.read().current.as_ref()).is_some_and(|f| f.second_field)
     }
 
     /// Returns the object that draws the frames of this player outside the
@@ -742,7 +741,7 @@ impl Player {
     /// the frame from before it.
     pub fn is_seeking(&self) -> bool {
         self.is_buffering()
-            && (self.on_screen.lock().current.as_ref())
+            && (self.on_screen.read().current.as_ref())
                 .is_some_and(|f| f.serial != self.shared.serial())
     }
 
@@ -915,7 +914,7 @@ impl Player {
     pub fn play(&mut self) {
         self.nudge();
         self.moving.play();
-        self.on_screen.lock().moves.end_step();
+        self.on_screen.write().moves.end_step();
         if self.phase.has_ended() {
             self.seek(Seconds(0.0));
         } else if matches!(self.live, Live::AtEdge { paused: true, .. }) {
@@ -1015,7 +1014,7 @@ impl Player {
     /// that has what it plays from, where it's ahead of the frame shown by
     /// no more than `MAX_STEP_ON`. Not from a scrub's (`Moving::step`).
     fn steps_on(&self, time: f64) -> bool {
-        let ahead = (self.on_screen.lock().current.as_ref())
+        let ahead = (self.on_screen.read().current.as_ref())
             .filter(|f| f.serial == self.shared.serial())
             .is_some_and(|f| time > f.pts && time - f.pts <= MAX_STEP_ON);
         ahead && !self.is_set_to_play() && !self.is_live() && matches!(self.phase, Phase::Ready)
@@ -1033,7 +1032,7 @@ impl Player {
         if let Some(audio) = self.shared.audio() {
             audio.pass_over(time);
         }
-        self.on_screen.lock().moves = Moves::Stepped;
+        self.on_screen.write().moves = Moves::Stepped;
         // The sound passed over makes room to decode more.
         self.shared.ring();
     }
@@ -1091,7 +1090,7 @@ impl Player {
 
     /// Seek to `time` as `mode` says, with what moves it noted already.
     fn go_to(&mut self, time: f64, mode: SeekMode) {
-        self.on_screen.lock().moves.end_step();
+        self.on_screen.write().moves.end_step();
         let (time, mode) = if self.is_live() {
             if !self.seeks_back() || mode == SeekMode::Scrub {
                 return;
@@ -1135,7 +1134,7 @@ impl Player {
         // after a seek.
         let scrub = mode == SeekMode::Scrub;
         self.moving.sought(scrub);
-        self.on_screen.lock().scrubbing = scrub;
+        self.on_screen.write().scrubbing = scrub;
         if scrub {
             self.apply_running();
         } else {
@@ -1150,7 +1149,7 @@ impl Player {
         let sent = match kept {
             Some((_, found)) => {
                 let now = self.shared.time().now();
-                self.on_screen.lock().show(found.shown(serial), now);
+                self.on_screen.write().show(found.shown(serial), now);
                 mode != SeekMode::Scrub
             }
             None => true,
@@ -1266,7 +1265,7 @@ impl Player {
             self.seek(Seconds(time));
             return;
         }
-        let shown = (self.on_screen.lock().current.as_ref()).map(|f| (f.pts, f.timestamp));
+        let shown = (self.on_screen.read().current.as_ref()).map(|f| (f.pts, f.timestamp));
         let Some((time, timestamp)) = shown else {
             return;
         };
@@ -1376,10 +1375,7 @@ impl Player {
     /// its sound ran into this one. Returns `None` if that has not happened.
     pub fn previous_serial(&self) -> Option<u64> {
         let audio = self.shared.audio()?;
-        audio
-            .started_by_previous
-            .load(Ordering::Acquire)
-            .then(|| audio.previous_serial.load(Ordering::Relaxed))
+        audio.previous_serial()
     }
 
     /// Returns the subtitles to show since the last [`tick`](Self::tick), or
@@ -1694,7 +1690,7 @@ impl Player {
         let queued_frames = self.next_frame(running, &mut tick);
         Hooked::took_frames();
         let video_drained = queued_frames == Some(0);
-        let current_pts = (self.on_screen.lock().current.as_ref())
+        let current_pts = (self.on_screen.read().current.as_ref())
             .filter(|f| f.serial == serial)
             .map(|f| f.pts);
 
@@ -1744,7 +1740,7 @@ impl Player {
         });
         // Moved on as it now plays, between ticks.
         let running = self.is_set_to_play() && !self.phase.is_waiting();
-        self.on_screen.lock().moves.run(running);
+        self.on_screen.write().moves.run(running);
         tick.animate = self.is_set_to_play() || self.phase.is_waiting() || self.moving.moves_on();
         tick
     }
@@ -1772,15 +1768,16 @@ impl Player {
     fn next_frame(&mut self, running: bool, tick: &mut Tick) -> Option<usize> {
         // Freed once the queue's let go of: the decode thread waits on it.
         let mut passed = Vec::new();
-        let mut on_screen = self.on_screen.lock();
-        on_screen.moves.run(running);
         let Ticked {
             retired,
             shown,
             queued,
             gone,
-        } = on_screen.tick(&self.shared, &mut passed, self.shared.time().now());
-        drop(on_screen);
+        } = {
+            let on_screen = &mut *self.on_screen.write();
+            on_screen.moves.run(running);
+            on_screen.tick(&self.shared, &mut passed, self.shared.time().now())
+        };
         drop(passed);
         drop(gone);
         for (at, lateness, dropped) in shown {
@@ -1880,12 +1877,7 @@ impl Player {
     /// Removes every picture that was possibly drawn, the cover art too, and
     /// returns them. Release them before you drop the player.
     pub fn take_pictures(&mut self) -> Vec<Picture> {
-        let mut on_screen = self.on_screen.lock();
-        let mut pictures: Vec<_> = (on_screen.current.take().map(|f| f.picture))
-            .into_iter()
-            .chain(on_screen.retired.take())
-            .collect();
-        drop(on_screen);
+        let mut pictures = self.on_screen.write().take_pictures();
         pictures.extend(self.contents.take_cover().map(Picture::Image));
         pictures
     }
@@ -1974,6 +1966,14 @@ pub(super) struct Moved {
 }
 
 impl OnScreen {
+    /// The picture on screen, and the one to retire, taken out of it.
+    fn take_pictures(&mut self) -> Vec<Picture> {
+        (self.current.take().map(|f| f.picture))
+            .into_iter()
+            .chain(self.retired.take())
+            .collect()
+    }
+
     /// Move on to the frame due in `shared`'s queue (`take`) at
     /// `shows_at`, when what it's drawn for goes on screen, or now where
     /// that isn't known; those passed over put in `passed`, to be let go
@@ -2217,6 +2217,9 @@ pub(super) fn wait_for(seconds: f64) -> Duration {
 #[cfg(target_os = "macos")]
 #[path = "player+macos.rs"]
 pub mod os;
+#[cfg(not(target_os = "macos"))]
+#[path = "player+linux.rs"]
+mod os;
 
 /// What the telemetry window, and tests, ask of a player.
 #[cfg(any(test, feature = "testing", debug_assertions))]

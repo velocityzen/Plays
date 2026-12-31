@@ -203,7 +203,7 @@ fn a_files_sound_run_out_runs_straight_into_the_next_heard_once() {
             next.playing.load(Ordering::Relaxed),
             "it plays from then on"
         );
-        assert!(next.started_by_previous.load(Ordering::Relaxed));
+        assert_eq!(next.previous_serial(), Some(0));
         // On its own from where it was, once.
         mixer.mix(&mut mix, 0.0, Instant::now());
         assert_eq!([0, 1499].map(|frame| heard(&mix, frame)), [500.0, 1999.0]);
@@ -229,7 +229,7 @@ fn a_files_sound_run_out_at_a_mixs_end_runs_into_the_next_from_the_next_mix() {
         }
         mixer.mix(&mut mix, 0.0, Instant::now());
         assert_eq!(heard(&mix, 999), 999.0);
-        assert_eq!(next.started_by_previous.load(Ordering::Relaxed), finished);
+        assert_eq!(next.previous_serial(), finished.then_some(0));
         assert_eq!(next.playing.load(Ordering::Relaxed), finished);
         // Its player stops it, as it ran out.
         first.playing.store(false, Ordering::Relaxed);
@@ -277,7 +277,7 @@ fn a_sound_runs_into_the_next_only_at_its_files_end_and_once_that_has_some() {
         [0, 1, 1499].map(|frame| heard(&mix, frame)),
         [0.0, 1.0, 1499.0]
     );
-    assert_eq!(next.previous_serial.load(Ordering::Relaxed), 0);
+    assert_eq!(next.previous_serial(), Some(0));
 
     // One playing already isn't run into, but plays on its own.
     let mixer = Mixer::detached(48_000);
@@ -290,7 +290,7 @@ fn a_sound_runs_into_the_next_only_at_its_files_end_and_once_that_has_some() {
         [999, 1001].map(|frame| heard(&mix, frame)),
         [1998.0, 1001.0]
     );
-    assert!(!next.started_by_previous.load(Ordering::Relaxed));
+    assert_eq!(next.previous_serial(), None);
 
     // Sought again after its file's end, it runs dry there for now: not
     // into the next.
@@ -778,31 +778,19 @@ fn whats_queued_is_said_without_the_queues_lock() {
     assert!((said() - 0.1).abs() < 1e-9);
 }
 
-/// A decoder that counts its rings, its bell taken by another thread as a
-/// test says.
+/// A decoder that counts its rings.
 #[derive(Default)]
-struct Bell {
-    rings: AtomicU64,
-    taken: AtomicBool,
-}
+struct Bell(AtomicU64);
 
 impl Bell {
     fn rings(&self) -> u64 {
-        self.rings.load(Ordering::Relaxed)
+        self.0.load(Ordering::Relaxed)
     }
 }
 
 impl Rung for Bell {
     fn ring(&self) {
-        self.rings.fetch_add(1, Ordering::Relaxed);
-    }
-
-    fn try_ring(&self) -> bool {
-        if self.taken.load(Ordering::Relaxed) {
-            return false;
-        }
-        self.ring();
-        true
+        self.0.fetch_add(1, Ordering::Relaxed);
     }
 }
 
@@ -837,25 +825,21 @@ fn set_to_play_it_rings_its_decoder_and_paused_it_does_not() {
 }
 
 #[test]
-fn run_into_it_rings_its_decoder_or_at_a_mix_after_while_its_bell_is_taken() {
+fn run_into_it_rings_its_decoder_once() {
     let mut mix = vec![0.0; 1500 * SOURCE_CHANNELS];
-    for taken in [false, true] {
-        let mixer = Mixer::detached(48_000);
-        let first = queued_in(&mixer, 1000, true);
-        let (next, bell) = belled_in(&mixer);
-        bell.taken.store(taken, Ordering::Relaxed);
-        first.finish(0);
-        mixer.run_into(&first, Some(next.clone()));
+    let mixer = Mixer::detached(48_000);
+    let first = queued_in(&mixer, 1000, true);
+    let (next, bell) = belled_in(&mixer);
+    mixer.run_into(&first, Some(next.clone()));
+    mixer.mix(&mut mix, 0.0, Instant::now());
+    assert_eq!(bell.rings(), 0, "the one before it plays on");
+    let first = queued_in(&mixer, 1000, true);
+    first.finish(0);
+    mixer.run_into(&first, Some(next.clone()));
+    for _ in 0..3 {
         let seen = allocations(|| mixer.mix(&mut mix, 0.0, Instant::now()));
         assert_eq!(seen, 0, "the mixer allocated or freed");
-        assert_eq!(heard(&mix, 1499), 499.0, "heard all the same");
-        assert_eq!(bell.rings(), u64::from(!taken));
-        // Its bell let go of, it's rung at the next mix, and once.
-        bell.taken.store(false, Ordering::Relaxed);
-        for _ in 0..2 {
-            mixer.mix(&mut mix, 0.0, Instant::now());
-            assert_eq!(bell.rings(), 1);
-        }
+        assert_eq!(bell.rings(), 1);
     }
 }
 
@@ -1054,7 +1038,7 @@ fn above_full_volume_a_files_last_sound_is_heard_and_the_next_straight_after() {
         for (at, sample) in sound[..frames].iter().enumerate() {
             assert_eq!(*sample, quiet_at(at) * 2.0, "{at}");
         }
-        assert!(next.started_by_previous.load(Ordering::Relaxed));
+        assert_eq!(next.previous_serial(), Some(0));
         // From its own volume on, once it's there: a fiftieth of a second.
         for (at, sample) in sound[frames..].iter().enumerate() {
             let whole = quiet_at(at);

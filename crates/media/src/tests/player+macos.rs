@@ -31,10 +31,10 @@ fn feed_of(frames: Vec<Queued>) -> (Arc<Shared>, PlayerFeed) {
     let shared = Arc::new(Shared::on(None, 1.0, time));
     shared.clock().set(frames[0].pts);
     shared.queue(frames);
-    let on_screen = Arc::new(Mutex::new(OnScreen {
+    let on_screen = Screen(Arc::new(Mutex::new(OnScreen {
         moves: Moves::On,
         ..OnScreen::default()
-    }));
+    })));
     let feed = PlayerFeed::new(shared.clone(), on_screen);
     (shared, feed)
 }
@@ -58,7 +58,7 @@ fn a_feed_hands_over_each_frame_as_it_comes_due_ready_to_draw() {
         first.is_none(),
         "not painted yet, how to tone map it isn't known"
     );
-    let Some(Picture::Frame(painted)) = feed.on_screen.lock().current().map(|f| f.picture.clone())
+    let Some(Picture::Frame(painted)) = feed.on_screen.read().current().map(|f| f.picture.clone())
     else {
         panic!("the first frame on screen");
     };
@@ -81,7 +81,7 @@ fn a_feed_hands_over_each_frame_as_it_comes_due_ready_to_draw() {
         2,
         "the first was put on screen, not moved on to"
     );
-    let on_screen = feed.on_screen.lock();
+    let on_screen = feed.on_screen.read();
     assert!(on_screen.retired.is_some() && on_screen.gone.len() == 1);
     assert_eq!(
         on_screen.shown.len(),
@@ -112,7 +112,7 @@ fn a_feed_hands_over_nothing_for_a_picture_in_memory_or_none_on_screen() {
         "nothing on screen yet, an image put there"
     );
     assert!(
-        feed.on_screen.lock().current().is_some(),
+        feed.on_screen.read().current().is_some(),
         "on screen all the same"
     );
     shared.queue([surface_at(&mut converter, 0.04)]);
@@ -150,7 +150,7 @@ fn a_feed_hands_over_the_frame_due_when_the_refresh_its_drawn_for_shows() {
     let ids: Vec<u64> = frames.iter().map(id_of).collect();
     let (shared, feed) = feed_of(frames);
     assert!(feed.frame(None).is_none(), "not painted yet");
-    let Some(Picture::Frame(painted)) = feed.on_screen.lock().current().map(|f| f.picture.clone())
+    let Some(Picture::Frame(painted)) = feed.on_screen.read().current().map(|f| f.picture.clone())
     else {
         panic!("the first frame on screen");
     };

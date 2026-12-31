@@ -93,6 +93,10 @@ struct Paired {
     /// What it said of itself as they were kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     said: Option<Said>,
+    /// The code it showed when paired with, while the app runs: never
+    /// saved.
+    #[serde(skip)]
+    code: Option<String>,
 }
 
 /// What a receiver reports about itself: its public key, and whether it
@@ -141,8 +145,6 @@ pub struct Pairings {
     kept: Mutex<Kept>,
     saver: Option<Saver>,
     keys: Option<Arc<dyn Keys>>,
-    /// The code each receiver showed when paired with, by receiver id.
-    codes: Mutex<BTreeMap<String, String>>,
     /// Where what the keychain kept is deleted.
     spawner: Spawner,
 }
@@ -168,7 +170,6 @@ impl Pairings {
             kept: Mutex::new(kept),
             saver: None,
             keys,
-            codes: Mutex::default(),
             spawner: Spawner::Threads,
         }
     }
@@ -215,8 +216,10 @@ impl Pairings {
     /// keychain can ask the user for permission, so do not call this on the UI
     /// thread.
     pub fn credentials(&self, id: &str) -> Option<Credentials> {
-        let credentials = self.kept_credentials(id)?;
-        Some(match self.codes.lock().get(id) {
+        // Not held while the keychain's asked.
+        let paired = self.kept.lock().receivers.get(id)?.clone();
+        let credentials = self.kept_credentials(&paired)?;
+        Some(match paired.code {
             Some(code) => credentials.with_code(code.as_str()),
             None => credentials,
         })
@@ -243,13 +246,13 @@ impl Pairings {
         self.credentials(&receiver.id)
     }
 
-    fn kept_credentials(&self, id: &str) -> Option<Credentials> {
-        // Not held while the keychain's asked.
-        let paired = self.kept.lock().receivers.get(id)?.clone();
+    /// Those kept for `paired`, in the file or in the keychain, without the
+    /// code it showed.
+    fn kept_credentials(&self, paired: &Paired) -> Option<Credentials> {
         if let Some(text) = &paired.credentials {
             return Credentials::from_text(text);
         }
-        let key = paired.key?;
+        let key = paired.key.as_deref()?;
         let Some(keys) = &self.keys else {
             log::info!(
                 "airplay: {} was paired with in the keychain, not used here",
@@ -257,7 +260,7 @@ impl Pairings {
             );
             return None;
         };
-        match keys.get(&key) {
+        match keys.get(key) {
             Ok(text) => text.and_then(|text| Credentials::from_text(&text)),
             Err(err) => {
                 log::warn!("airplay: can't read {}'s pairing: {err}", paired.name);
@@ -273,10 +276,7 @@ impl Pairings {
     /// go into the keychain, or into the file if the keychain does not accept
     /// them. The code that the receiver showed stays in memory only.
     pub fn keep(&self, id: &str, name: &str, said: Said, credentials: &Credentials) {
-        match credentials.code() {
-            Some(code) => self.codes.lock().insert(id.to_owned(), code.to_owned()),
-            None => self.codes.lock().remove(id),
-        };
+        let code = credentials.code().map(str::to_owned);
         let text = credentials.to_text();
         let key = credentials.id().to_owned();
         let label = if credentials.is_password() {
@@ -292,6 +292,7 @@ impl Pairings {
                 credentials: None,
                 password: credentials.is_password(),
                 said: Some(said),
+                code,
             },
             in_keys => {
                 if let Some(Err(err)) = in_keys {
@@ -303,6 +304,7 @@ impl Pairings {
                     credentials: Some(text),
                     password: credentials.is_password(),
                     said: Some(said),
+                    code,
                 }
             }
         };
@@ -322,7 +324,6 @@ impl Pairings {
     /// Removes the pairing with the receiver that has this id. A later
     /// connection needs the PIN or the password again.
     pub fn forget(&self, id: &str) {
-        self.codes.lock().remove(id);
         let removed = {
             let mut kept = self.kept.lock();
             let removed = kept.receivers.remove(id);
