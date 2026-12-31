@@ -44,6 +44,7 @@ GPU-accelerated UI framework of Zed.
 - HDR10, HDR10+, HLG and Dolby Vision. Plays tone maps HDR (fits its brightness to SDR)
 - Automatic tone mapping. HDR10+ and Dolby Vision use their own curves for each scene, and Dolby Vision also uses its trims. Other HDR video uses BT.2390
 - Plays converts the colors of Dolby Vision from the gamut (range of colors) of the mastering display to the gamut of the screen
+- A color format for a file with a wrong label or none (SDR, HDR10, HDR P3, HLG)
 - Gamma for SDR and for HDR
 - Fit or fill, Rotate, flip, aspect ratio and crop
 - Zoom up to 16 times with a pinch, the mouse or the keyboard, and drag the picture

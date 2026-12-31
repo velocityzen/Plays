@@ -920,6 +920,12 @@ impl VideoDecoder {
         };
         let on_gpu = on_gpu && !raw;
         self.report_size(size, session);
+        // Read once: what the frame's kept as goes by what it's labeled as.
+        let look = self.look();
+        // Those of two layers once they're composed, or not.
+        if !raw && self.enhanced.is_none() {
+            relabel(&mut self.decoded, look);
+        }
         // ProRes RAW, and Dolby Vision's two layers, are shown as they
         // are.
         let filters = self.filters.get();
@@ -939,7 +945,6 @@ impl VideoDecoder {
             });
             self.release(session);
         } else {
-            let look = self.look();
             if on_gpu && session.converts_apart {
                 let keep = self.keep_of(after, look, session);
                 let frame = reference(&self.decoded);
@@ -1263,12 +1268,15 @@ impl VideoDecoder {
     /// composed with it, and those whose won't be, without. A scrub
     /// doesn't wait.
     fn release(&mut self, session: &Session) {
-        while let Some((waiting, layer)) =
+        while let Some((mut waiting, layer)) =
             (self.enhanced.as_mut()).and_then(|enhanced| enhanced.take(session.scrub))
         {
-            let (frame, on_gpu) = (&waiting.frame, waiting.on_gpu);
             let look = self.look();
+            relabel(&mut waiting.frame, look);
+            let (frame, on_gpu) = (&waiting.frame, waiting.on_gpu);
+            // The layer is Dolby Vision's, which the format picked replaces.
             let picture = layer
+                .filter(|_| look.colors.is_none())
                 .zip(self.enhanced.as_mut())
                 .and_then(|(layer, enhanced)| {
                     (self.pictures).composed((frame, on_gpu), &layer, enhanced, look, session)
@@ -1373,6 +1381,13 @@ fn superseded(pts: f64, duration: f64, clock: &Clock, refresh: f64) -> bool {
     }
     let slice = |time: f64| ((time + SLICES_FROM * duration) / media).floor();
     slice(pts) == slice(pts + duration)
+}
+
+/// Label `frame` as `look` says its video is read, if that says.
+fn relabel(frame: &mut frame::Video, look: Look) {
+    if let Some(colors) = look.colors {
+        colors.relabel(frame);
+    }
 }
 
 /// Another reference to `frame`'s pictures, which aren't copied.

@@ -312,6 +312,7 @@ fn adjusts_and_fits_a_picture_as_the_cpu_does() {
             aspect: None,
             crop,
             gamma,
+            colors: None,
         };
         let mut encoder = encoder((320, 180), false, None, false);
         let cpu = encoder

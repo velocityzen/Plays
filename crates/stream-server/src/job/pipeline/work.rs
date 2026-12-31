@@ -107,6 +107,8 @@ pub(super) struct VideoWork {
     pub(super) text: Option<Box<TextOverlay>>,
     /// What's done to the picture.
     pub(super) adjustments: Option<Adjustments>,
+    /// The label of its stream, which its frames go by where they say nothing.
+    pub(super) label: ffmpeg_safe::Colors,
     /// Where the picture goes in each frame, black around it.
     pub(super) fitted: Option<[u32; 4]>,
     /// Which frames are encoded, where its frame rate is halved.
@@ -204,9 +206,15 @@ pub(super) fn video_work(
                 media.info.start,
             );
             let info = media.info.video(*stream);
-            let reshapes = info.is_some_and(|video| video.ipt);
-            let colors = kept_colors(Colors::of(&parameters), *ten_bit, *hdr, reshapes);
             let size = info.map_or((*width, *height), |video| (video.width, video.height));
+            let read_as = (media.plan.adjustments).and_then(|adjustments| adjustments.colors);
+            let reshapes = info.is_some_and(|video| video.read_as(read_as).ipt);
+            let label = ffmpeg_safe::Colors::of_parameters(&parameters);
+            let source = match read_as {
+                Some(format) => Colors::read_as(format, label, size.1),
+                None => Colors::of(&parameters),
+            };
+            let colors = kept_colors(source, *ten_bit, *hdr, reshapes);
             // Coded as what's sent is, at its height.
             let coding = Coding::of(colors.as_ref(), *height);
             let ycbcr = text::source_ycbcr(&Tags::of_parameters(&parameters), size.1);
@@ -243,6 +251,7 @@ pub(super) fn video_work(
                     overlay: overlay.map(Box::new),
                     text: text.map(Box::new),
                     adjustments: media.plan.adjustments,
+                    label,
                     fitted: *fitted,
                     kept,
                 })),

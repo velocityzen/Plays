@@ -8,7 +8,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use ::hdr::ToneMapping;
+use ::hdr::{ColorFormat, ToneMapping};
 use ffmpeg::codec::{self, Flags};
 use ffmpeg::ffi;
 use ffmpeg::format::{Pixel, Sample};
@@ -153,6 +153,17 @@ impl Colors {
             primaries: tags.primaries(),
             transfer: tags.transfer(),
             space: tags.space(),
+        }
+    }
+
+    /// Returns the colors of a stream that is read as `format`, whose label
+    /// says `label` and whose pictures have `height` rows.
+    pub fn read_as(format: ColorFormat, label: ffmpeg_safe::Colors, height: u32) -> Self {
+        let colors = format.colors(label, height);
+        Self {
+            primaries: Some(colors.primaries.into()),
+            transfer: Some(colors.transfer.into()),
+            space: Some(colors.space.into()),
         }
     }
 

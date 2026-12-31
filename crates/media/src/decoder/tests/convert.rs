@@ -363,3 +363,33 @@ fn hdr_is_tone_mapped_from_its_own_primaries() {
         }
     }
 }
+
+/// Film masters are often P3 and labeled otherwise, or not at all. Read as
+/// that, their colors are right.
+#[test]
+fn p3_labeled_otherwise_shows_its_colors_once_read_as_it() {
+    use crate::hdr::ColorFormat;
+    use crate::tests::{RED, red_hdr10};
+    use ffmpeg::color::{Primaries, TransferCharacteristic};
+    let mut scaler = None;
+    let mut shown = |frame: &frame::Video| {
+        let (_, _, pixels) = convert_pixels(&mut scaler, None, frame, Look::default()).unwrap();
+        pixels.as_chunks::<4>().0[0]
+    };
+    let [red, green, blue] = RED;
+    let right = [blue, green, red, 255];
+    for (primaries, transfer) in [
+        (Primaries::BT2020, TransferCharacteristic::SMPTE2084),
+        (Primaries::Unspecified, TransferCharacteristic::Unspecified),
+        (Primaries::BT709, TransferCharacteristic::BT709),
+    ] {
+        let mut frame = red_hdr10(Primaries::SMPTE432, Pixel::YUV420P10LE);
+        frame.set_color_primaries(primaries);
+        frame.set_color_transfer_characteristic(transfer);
+        let wrong = shown(&frame);
+        assert!(apart(wrong, right) > 4, "{primaries:?}: {wrong:?}");
+        ColorFormat::HdrP3.relabel(&mut frame);
+        let read = shown(&frame);
+        assert!(apart(read, right) <= 2, "{primaries:?}: {read:?}");
+    }
+}

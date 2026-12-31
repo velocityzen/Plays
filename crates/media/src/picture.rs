@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::thread;
 
-use ::hdr::{ToneCurve, ToneMapping};
+use ::hdr::{ColorFormat, ToneCurve, ToneMapping};
 use gpui::{ImageId, RenderImage};
 use rayon::prelude::*;
 
@@ -132,15 +132,19 @@ pub struct Look {
     pub gamma: [f32; 2],
     /// The tone mapping of HDR video.
     pub tone: ToneMapping,
+    /// The color format that the video is read as. `None` is what its label
+    /// says.
+    pub colors: Option<ColorFormat>,
 }
 
 impl Default for Look {
-    /// Returns a look that leaves the gamma as it is, and that uses the curves
-    /// in the video.
+    /// Returns a look that leaves the gamma as it is, and that uses the label
+    /// and the curves of the video.
     fn default() -> Self {
         Self {
             gamma: [1.0; 2],
             tone: ToneMapping::default(),
+            colors: None,
         }
     }
 }
@@ -331,8 +335,8 @@ impl Offered {
     }
 }
 
-/// A tone mapping choice that players share with their decoder threads, and the
-/// gamma that all players share.
+/// The tone mapping and the color format that the user picked, which players
+/// share with their decoder threads, and the gamma that all players share.
 ///
 /// The decoder threads convert pictures with it, and report which kind of
 /// pictures they convert. Clones share the same values.
@@ -340,6 +344,9 @@ impl Offered {
 pub struct SharedTone {
     /// The choice, then the kind of the pictures converted last.
     bits: Arc<[AtomicU8; 2]>,
+    /// The color format, by its place in `ColorFormat::ALL` from 1; 0 for
+    /// what the video's label says.
+    colors: Arc<AtomicU8>,
     gamma: Gamma,
 }
 
@@ -363,12 +370,43 @@ impl SharedTone {
         self.bits[0].store(tone.bits(), Ordering::Relaxed);
     }
 
-    /// Returns the look of the pictures that are converted now: the gamma, and
-    /// the tone mapping of the current choice.
+    /// Returns the color format that the video is read as. `None` is what its
+    /// label says.
+    pub fn colors(&self) -> Option<ColorFormat> {
+        let place = usize::from(self.colors.load(Ordering::Relaxed));
+        place
+            .checked_sub(1)
+            .and_then(|at| ColorFormat::ALL.get(at))
+            .copied()
+    }
+
+    /// Changes the color format that the video is read as. It applies to the
+    /// frames that are shown from now on.
+    ///
+    /// The format belongs to one file. Set it again when another file opens.
+    pub fn set_colors(&self, colors: Option<ColorFormat>) {
+        self.colors
+            .store(ColorFormat::place(colors) as u8, Ordering::Relaxed);
+    }
+
+    /// Returns the same settings, but with a color format that does not follow
+    /// the changes of this one.
+    pub(crate) fn with_colors(&self, colors: Option<ColorFormat>) -> Self {
+        let own = Self {
+            colors: Arc::default(),
+            ..self.clone()
+        };
+        own.set_colors(colors);
+        own
+    }
+
+    /// Returns the look of the pictures that are converted now: the gamma, the
+    /// tone mapping and the color format.
     pub fn look(&self) -> Look {
         Look {
             gamma: self.gamma.get(),
             tone: self.get().mapping(),
+            colors: self.colors(),
         }
     }
 

@@ -212,3 +212,22 @@ fn the_reel_names_whose_curves_or_says_the_video_has_none() {
     let reinhard = Tone::Curve(ToneCurve::Reinhard);
     assert_eq!(reinhard.label(Offered::DolbyVision), "Reinhard");
 }
+
+/// The color format is of one block, and each of its decoder threads has it;
+/// one apart keeps its own as that changes, but shares all else.
+#[test]
+fn a_color_format_is_shared_by_a_blocks_threads_and_not_by_one_apart() {
+    let block = SharedTone::default();
+    assert_eq!((block.colors(), block.look().colors), (None, None));
+    let decoder = block.clone();
+    let apart = block.with_colors(Some(ColorFormat::Sdr));
+    assert_eq!(block.colors(), None, "as it was");
+    for colors in ColorFormat::ALL.map(Some).into_iter().chain([None]) {
+        block.set_colors(colors);
+        assert_eq!((decoder.colors(), decoder.look().colors), (colors, colors));
+        assert_eq!(apart.colors(), Some(ColorFormat::Sdr));
+    }
+    block.set(Tone::Curve(ToneCurve::Reinhard));
+    assert_eq!(apart.get(), block.get());
+    assert_eq!(SharedTone::default().colors(), None, "another's");
+}

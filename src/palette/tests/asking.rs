@@ -230,6 +230,7 @@ fn inspected(tracks: Value, picked: Value) -> Value {
         "zoom": 100.0,
         "center": {"x": 50.0, "y": 50.0},
         "projection": "off",
+        "color_format": null,
         "facing": {"yaw": 0.0, "pitch": 0.0},
         "upscaling": "auto",
         "deinterlace": false,

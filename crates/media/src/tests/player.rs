@@ -3058,6 +3058,34 @@ fn a_field_decoded_again_stays_that_field() {
     assert!(!player.shows_second_field(), "the frame whole");
 }
 
+/// Paused, the frame on screen is read as the colors picked once it's decoded
+/// again, and as its label says once none are.
+#[test]
+fn a_paused_picture_decoded_again_is_read_as_the_colors_picked() {
+    use crate::hdr::ColorFormat;
+    use crate::picture::Offered;
+
+    let options = stepped(false, false);
+    let tone = options.tone.clone();
+    let path = crate::testing::fixture("clip.mp4");
+    let mut player = Player::open(Source::File(path), None, options);
+    player.step_to(Seconds(0.402));
+    shown_at(&mut player, 0.40);
+    assert_eq!(tone.offered(), Offered::Sdr);
+    for (colors, offered) in [
+        (Some(ColorFormat::Hdr10), Offered::Hdr),
+        (Some(ColorFormat::Sdr), Offered::Sdr),
+        (Some(ColorFormat::Hlg), Offered::Hdr),
+        (None, Offered::Sdr),
+    ] {
+        tone.set_colors(colors);
+        player.refresh();
+        ticked_till(&mut player, |player| !player.is_seeking());
+        assert!((player.frame_pts().unwrap() - 0.40).abs() < 0.001);
+        assert_eq!(tone.offered(), offered, "{colors:?}");
+    }
+}
+
 /// Wait till a frame of its last seek is decoded, without ticking.
 fn decoded_since_seek(player: &Player) {
     let serial = player.shared.serial();

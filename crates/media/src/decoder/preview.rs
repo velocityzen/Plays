@@ -41,6 +41,7 @@ use super::{DecodeOptions, Session, Shared, StreamInfo, VideoFrame, open_input};
 use crate::clock::{Time, Wake};
 use crate::filtering::SharedFilters;
 use crate::frame_cache::Place;
+use crate::hdr::ColorFormat;
 use crate::nudge::Nudge;
 use crate::picture::{Look, Picture, Tone};
 use crate::source::Source;
@@ -150,13 +151,14 @@ impl Control {
 }
 
 /// A spot to ask for: `time`, in the video stream `stream`, the player's
-/// pick `pick` of it, of media that `start`s there on its streams'
-/// timeline and `end`s, if that's known. All in seconds.
+/// pick `pick` of it, read as `colors`, of media that `start`s there on its
+/// streams' timeline and `end`s, if that's known. All in seconds.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Ask {
     pub time: f64,
     pub stream: usize,
     pub pick: u64,
+    pub colors: Option<ColorFormat>,
     pub start: f64,
     pub end: Option<f64>,
 }
@@ -240,13 +242,18 @@ enum Told {
 }
 
 /// How a picture was made: of a frame `duration` long of the video stream
-/// `stream`, with `tone`.
+/// `stream`, read as `colors`, with `tone`.
 #[derive(Clone, Copy)]
 struct Made {
     stream: usize,
+    colors: Option<ColorFormat>,
     tone: Tone,
     duration: f64,
 }
+
+/// What a frame is of: a video stream, by its number, read as those colors,
+/// and how long it is.
+type Of = (usize, Option<ColorFormat>, f64);
 
 /// Why the previewing thread is over.
 enum Over {
@@ -319,6 +326,7 @@ impl Preview {
         self.hear();
         let tone = self.control.options.tone.get();
         if (self.spot.as_ref()).is_none_or(|spot| spot.ask != ask) {
+            self.kept.read_as(ask.colors);
             self.changes += 1;
             let kept = self.kept.find(ask.stream, tone, ask.time);
             self.spot = Some(Spot {
@@ -565,10 +573,10 @@ impl Line {
     /// Whether a picture is kept that is no further from the spot `asked`
     /// than one of the frame at `time` would be.
     fn has_no_further(&self, asked: Asked, time: f64) -> bool {
-        let Ask { stream, .. } = asked.ask;
+        let Ask { stream, colors, .. } = asked.ask;
         let tone = self.control.options.tone.get();
         let made = (self.under_way.iter())
-            .filter(|(_, made, _)| made.stream == stream && made.tone == tone)
+            .filter(|(_, made, _)| (made.stream, made.colors, made.tone) == (stream, colors, tone))
             .map(|(.., at)| *at);
         let off = |at: f64| (at - asked.ask.time).abs();
         (asked.nearest.into_iter().chain(made)).any(|at| off(at) <= off(time))
@@ -592,10 +600,12 @@ impl Line {
     }
 
     /// Show `previewed` for the spot `number`: a frame's picture, made of a
-    /// `frame` of a video stream, its number and how long it is, is kept.
-    fn show(&mut self, number: u64, previewed: Previewed, frame: Option<(usize, f64)>) {
-        let made = frame.map(|(stream, duration)| Made {
+    /// `frame` of a video stream, its number, the colors it was read as and
+    /// how long it is, is kept.
+    fn show(&mut self, number: u64, previewed: Previewed, frame: Option<Of>) {
+        let made = frame.map(|(stream, colors, duration)| Made {
             stream,
+            colors,
             tone: self.control.options.tone.get(),
             duration,
         });
@@ -616,11 +626,13 @@ impl Line {
     }
 }
 
-/// The pictures made, least lately shown first.
+/// The pictures made, least lately shown first: those of the video read as
+/// `colors`.
 #[derive(Default)]
 struct Kept {
     pictures: VecDeque<KeptPicture>,
     bytes: usize,
+    colors: Option<ColorFormat>,
 }
 
 struct KeptPicture {
@@ -647,6 +659,15 @@ impl KeptPicture {
 }
 
 impl Kept {
+    /// The video is read as `colors` from now on: those of it read otherwise
+    /// are let go of.
+    fn read_as(&mut self, colors: Option<ColorFormat>) {
+        if self.colors != colors {
+            self.clear();
+            self.colors = colors;
+        }
+    }
+
     /// The picture of the frame that shows at `time` in video stream
     /// `stream`, as made with `tone`, if it's kept: now the latest shown.
     fn find(&mut self, stream: usize, tone: Tone, time: f64) -> Option<Thumbnail> {
@@ -674,8 +695,11 @@ impl Kept {
     }
 
     /// Keep `thumbnail`, `made` so, letting go of those least lately shown
-    /// past its bound.
+    /// past its bound. Not one of the video read otherwise than it is now.
     fn keep(&mut self, made: Made, thumbnail: Thumbnail) {
+        if made.colors != self.colors {
+            return;
+        }
         let time = thumbnail.time;
         if let Some(index) = (self.pictures.iter())
             .position(|kept| kept.is_of(made.stream, made.tone) && kept.thumbnail.time == time)
@@ -719,6 +743,8 @@ struct Previewer {
 struct Work {
     input: Input,
     stream: usize,
+    /// What its decoder reads the video as, all along.
+    colors: Option<ColorFormat>,
     time_base: f64,
     decoder: VideoDecoder,
     /// Takes the decoder's frames.
@@ -766,8 +792,8 @@ impl Previewer {
         if self.cached(asked) {
             return;
         }
-        let stream = asked.ask.stream;
-        if self.failed == Some(stream) || self.open(stream).is_err() {
+        let Ask { stream, colors, .. } = asked.ask;
+        if self.failed == Some(stream) || self.open(stream, colors).is_err() {
             self.failed = Some(stream);
             self.line.show(asked.number, Previewed::Nothing, None);
             return;
@@ -822,7 +848,7 @@ impl Previewer {
             return false;
         };
         let time = ask.end.map_or(ask.time, |end| ask.time.min(end)).max(0.0);
-        let Some((found, till)) = cache.peek(ask.pick, time) else {
+        let Some((found, till)) = cache.peek(ask.pick, ask.colors, time) else {
             return false;
         };
         let Some(image) = (image_within(&found.picture, LONG_SIDE, control.options.tone.look()))
@@ -836,15 +862,15 @@ impl Previewer {
             image,
             time: found.pts,
         };
-        let frame = Some((ask.stream, till - found.pts));
+        let frame = Some((ask.stream, ask.colors, till - found.pts));
         self.line.show(number, Previewed::Exact(thumbnail), frame);
         true
     }
 
-    /// Open the file and a decoder for video stream `stream`, unless
-    /// they're open.
-    fn open(&mut self, stream: usize) -> Result<()> {
-        if self.work.as_ref().is_some_and(|w| w.stream == stream) {
+    /// Open the file and a decoder for video stream `stream`, read as
+    /// `colors`, unless they're open.
+    fn open(&mut self, stream: usize, colors: Option<ColorFormat>) -> Result<()> {
+        if (self.work.as_ref()).is_some_and(|w| (w.stream, w.colors) == (stream, colors)) {
             return Ok(());
         }
         self.let_go();
@@ -861,13 +887,19 @@ impl Previewer {
         let Some(info) = streams.get(stream) else {
             bail!("no stream {stream}");
         };
+        // Its own, which a change for the player's frames leaves alone.
+        let options = DecodeOptions {
+            tone: options.tone.with_colors(colors),
+            ..options.clone()
+        };
         let decoder =
-            VideoDecoder::on(info, options, Threading::One, &Time::System)?.within(LONG_SIDE);
+            VideoDecoder::on(info, &options, Threading::One, &Time::System)?.within(LONG_SIDE);
         let shared = Arc::new(Shared::new(None, 1.0));
         shared.reset_queues(shared.serial());
         self.work = Some(Work {
             time_base: f64::from(info.time_base),
             stream,
+            colors,
             input,
             decoder,
             shared,
@@ -880,6 +912,11 @@ impl Previewer {
 }
 
 impl Work {
+    /// What its frames are of.
+    fn of(&self) -> Of {
+        (self.stream, self.colors, self.decoder.frame_duration)
+    }
+
     /// Show the frame at the spot `asked` for, or that it won't. Another
     /// spot asked for meanwhile ends it, a picture of a frame on the way
     /// made first where one's due: a pointer that keeps moving would never
@@ -1028,7 +1065,7 @@ impl Work {
             if let Some(frame) = self.take()
                 && let Some(thumbnail) = thumbnail_of(&frame, self.decoder.look())
             {
-                let frame = Some((self.stream, self.decoder.frame_duration));
+                let frame = Some(self.of());
                 line.show(number, Previewed::Near(thumbnail), frame);
                 pictured = Some(1);
             }
@@ -1053,7 +1090,7 @@ impl Work {
     /// near where the pointer is by now.
     fn passed(&self, frame: &VideoFrame, number: u64, line: &mut Line) {
         if let Some(thumbnail) = thumbnail_of(frame, self.decoder.look()) {
-            let frame = Some((self.stream, self.decoder.frame_duration));
+            let frame = Some(self.of());
             line.show(number, Previewed::Near(thumbnail), frame);
         }
     }
@@ -1069,11 +1106,7 @@ impl Work {
             .flatten();
         let shown = thumbnail.is_some();
         match thumbnail {
-            Some(thumbnail) => line.show(
-                number,
-                Previewed::Exact(thumbnail),
-                Some((self.stream, duration)),
-            ),
+            Some(thumbnail) => line.show(number, Previewed::Exact(thumbnail), Some(self.of())),
             None => line.show(number, Previewed::Nothing, None),
         }
         shown

@@ -18,6 +18,7 @@ use crate::cast::{Casting, Shows};
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::Save;
 use crate::testing::{self, fixture, wait_until};
+use media::hdr::ColorFormat;
 use media::testing::http;
 
 /// What was advertised, in turn: `start <instance> <port>`, `rename
@@ -966,6 +967,7 @@ fn changes_tracks_and_subtitles_are_played_as_told(cx: &mut TestAppContext) {
         aspect: Some(f64::from(ASPECT_RATIOS[3].value)),
         // Not one of Plays' shapes: as the file is.
         crop: Some(1.234),
+        colors: "hlg".into(),
         own_curves: false,
         tone_curve: curve.key().into(),
         deinterlace: true,
@@ -992,6 +994,7 @@ fn changes_tracks_and_subtitles_are_played_as_told(cx: &mut TestAppContext) {
         assert_eq!(adjustments.orientation, media::Orientation::new(1, true));
         assert_eq!(adjustments.aspect, Some(ASPECT_RATIOS[3]));
         assert_eq!(adjustments.crop, None);
+        assert_eq!(adjustments.colors, Some(ColorFormat::Hlg));
         assert_eq!(block.player().audio_delay(), 0.25);
         assert_eq!(block.player().subtitle_delay(), -0.5);
         assert_eq!(block.tone(), media::picture::Tone::Curve(curve));
@@ -1011,6 +1014,8 @@ fn changes_tracks_and_subtitles_are_played_as_told(cx: &mut TestAppContext) {
         ..peers::Changes::default()
     };
     theirs.crop = Some(f64::from(CROPS[1].value));
+    // A format this Plays has no name for: as the file is.
+    theirs.colors = "hdr99".into();
     ask(&mut cx, &sender, move |s| s.set_changes(&theirs)).unwrap();
     ask(&mut cx, &sender, |s| {
         s.set_tracks(Pick::Default, Pick::Default)
@@ -1019,6 +1024,7 @@ fn changes_tracks_and_subtitles_are_played_as_told(cx: &mut TestAppContext) {
     ask(&mut cx, &sender, |s| s.set_subtitles(None)).unwrap();
     block.read_with(&cx, |block, _| {
         assert_eq!(block.adjustments().crop, Some(CROPS[1]));
+        assert_eq!(block.adjustments().colors, None);
         assert_eq!(block.tone(), media::picture::Tone::Auto);
         assert_eq!(block.deblocking(), Deblocking::Strong, "left as it was");
         assert_eq!(block.debanding(), Debanding::Light, "left as it was");

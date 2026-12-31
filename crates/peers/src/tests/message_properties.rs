@@ -235,6 +235,7 @@ fn taken(tc: &TestCase) -> Command {
         tone_curve: name(tc),
         deblock: name(tc),
         deband: name(tc),
+        colors: name(tc),
         ..changes(tc, false)
     };
     match tc.draw(gs::integers::<u8>().max_value(5)) {
@@ -310,6 +311,7 @@ fn changes(tc: &TestCase, any: bool) -> Changes {
         deinterlace: tc.draw(gs::booleans()),
         deblock: word(tc),
         deband: word(tc),
+        colors: word(tc),
         effects: Effects {
             night_mode: tc.draw(gs::booleans()),
             dialogue_boost: tc.draw(gs::booleans()),
@@ -496,6 +498,7 @@ fn a_command_checked_is_one_a_receiver_can_act_on(tc: TestCase) {
             && named(&changes.tone_curve)
             && named(&changes.deblock)
             && named(&changes.deband)
+            && named(&changes.colors)
     };
     let on = |video: Pick, audio: Pick| video != Pick::Off && audio != Pick::Off;
     let a_speed = |speed: f64| (0.25..=4.0).contains(&speed);

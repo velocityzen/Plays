@@ -89,7 +89,7 @@ pub use serving::{Reader, Serve, Served, input_stream_serving};
 pub use side_data::{
     Coded, DisplayMatrix, DolbyVision, Framed, Level, Rpu, Spherical, SphericalProjection, Stereo,
     add_dovi_metadata, add_hdr_plus, add_packet_side_data, coded, frame, has_coded,
-    packet_side_data, put_encoder, put_frame, remove_frame, rpu, sys,
+    packet_side_data, put_encoder, put_frame, remove_dolby_vision, remove_frame, rpu, sys,
 };
 pub use stream::{
     CodecDescription, StreamSetup, attached_fonts, chroma_shift, codec_tag, coded_aspect,

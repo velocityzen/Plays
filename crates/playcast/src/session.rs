@@ -249,6 +249,9 @@ fn changed(changes: &Changes) -> String {
     if let Some(crop) = changes.crop {
         said.push(format!("cropped to {crop}"));
     }
+    if !changes.colors.is_empty() {
+        said.push(format!("read as {}", changes.colors));
+    }
     if !changes.own_curves {
         said.push("not by its own curves".into());
     }

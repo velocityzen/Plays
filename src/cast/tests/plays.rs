@@ -16,6 +16,7 @@ use crate::testing::{fixture, wait_until};
 use media::Orientation;
 use media::Tags;
 use media::framing::{ASPECT_RATIOS, Adjustments, CROPS};
+use media::hdr::ColorFormat;
 use media::testing::http;
 
 /// A Plays whose hardware decodes `codecs`, its screen showing `hdr`.
@@ -548,6 +549,7 @@ fn other_tracks_subtitles_and_changes_are_told_and_nothing_is_served_again(
             aspect: None,
             crop: Some(CROPS[5]),
             projection: None,
+            colors: None,
         },
         ..Changes::default()
     };
@@ -705,6 +707,7 @@ fn what_the_block_does_is_what_another_plays_is_told_but_its_gamma() {
             aspect: Some(4.0 / 3.0),
             crop: None,
             gamma: 0.8,
+            colors: Some(ColorFormat::HdrP3),
         }),
         // The viewer's own.
         picture: Adjustments {
@@ -712,6 +715,7 @@ fn what_the_block_does_is_what_another_plays_is_told_but_its_gamma() {
             aspect: Some(ASPECT_RATIOS[1]),
             crop: None,
             projection: None,
+            colors: Some(ColorFormat::HdrP3),
         },
         tone: media::hdr::ToneMapping {
             own: false,
@@ -739,6 +743,7 @@ fn what_the_block_does_is_what_another_plays_is_told_but_its_gamma() {
             mirrored: true,
             aspect: Some(f64::from(ASPECT_RATIOS[1].value)),
             crop: None,
+            colors: "hdr-p3".into(),
             own_curves: false,
             tone_curve: "dolby-static-203".into(),
             deinterlace: true,

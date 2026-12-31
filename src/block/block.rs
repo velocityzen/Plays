@@ -501,11 +501,13 @@ impl Block {
         let settings = cx.global::<Settings>();
         let kept = kept_of(&source, around.has_playlist(), cx);
         let (effects, equalizer) = (effects::opened_with(&kept, cx), kept.equalizer);
+        let colors = kept.picture.colors;
         let wanted = wanted(kept, cx);
         let (picked, added) = (wanted.picked, wanted.added.clone());
         // As Settings start blocks; B and Shift+B change it from there.
         let tone = SharedTone::with_gamma(Resources::of(cx).gamma.clone());
         tone.set(settings.tone_mapping);
+        tone.set_colors(colors);
         let filters = SharedFilters::default();
         filters.set(settings.filters());
         let options = PlayerOptions {
@@ -834,7 +836,9 @@ impl Block {
         let delays = Delays::of(player);
         let effects = self.effects_for(&source, cx);
         self.equalizer = self.equalizer_for(&source, cx);
-        let wanted = wanted(self.kept_of(&source, cx), cx);
+        let kept = self.kept_of(&source, cx);
+        let picture = kept.picture;
+        let wanted = wanted(kept, cx);
         // Those picked in it, not those carried, are kept for it.
         self.picked = wanted.picked;
         self.added.clone_from(&wanted.added);
@@ -865,9 +869,11 @@ impl Block {
         if casting.is_some() && !there {
             self.playback.pass_on_cast();
         }
+        // Before its first frames are decoded.
+        self.tone.set_colors(picture.colors);
         self.playback.reopen(source, options, there);
         self.trust = Trust::New;
-        self.adjustments = Adjustments::default();
+        self.adjustments = picture;
         self.zoom = Zoom::default();
         self.facing = Facing::default();
         self.resume(cx);
@@ -1234,7 +1240,7 @@ impl Block {
             progress::kept(path, in_playlist, cx),
             progress::recall(path, in_playlist, cx),
         );
-        self.adjustments = kept.picture;
+        self.set_adjustments(kept.picture);
         self.playback.set_audio_delay(Seconds(kept.audio_delay));
         self.playback
             .set_subtitle_delay(Seconds(kept.subtitle_delay));

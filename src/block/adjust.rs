@@ -1,9 +1,9 @@
 //! Changes to the picture of a block, for the shortcuts and the menu items.
 //!
 //! These are rotation, mirroring, the aspect ratio, the crop, the projection of
-//! 360° video, the fit, upscaling, deinterlacing, deblocking, debanding and HDR tone mapping. Tone mapping
-//! fits the brightness of HDR video to the screen. Deblocking smooths the
-//! edges of compression blocks.
+//! 360° video, the color format, the fit, upscaling, deinterlacing, deblocking,
+//! debanding and HDR tone mapping. Tone mapping fits the brightness of HDR video
+//! to the screen. Deblocking smooths the edges of compression blocks.
 //!
 //! A shortcut that steps through several values shows them on a reel, which is
 //! a short list that rolls to the new value.
@@ -17,7 +17,7 @@ use crate::settings::fields::{DEBANDINGS, DEBLOCKINGS, UPSCALINGS};
 use crate::settings::{Debanding, Deblocking, Settings, Upscaling, VideoFit};
 use media::decoder::MediaInfo;
 use media::framing::{ASPECT_RATIOS, Adjustments, CROPS, Ratio, ratio_place, step_ratio};
-use media::hdr::ToneMapping;
+use media::hdr::{ColorFormat, ToneMapping};
 use media::picture::{Look, Offered, Tone};
 use media::sphere::{Facing, Projection};
 use media::zoom::Zoom;
@@ -162,6 +162,39 @@ impl Block {
             self.zoom = Zoom::default();
             self.facing = Facing::default();
             self.roll_reel(projection_reel(projection, roll), cx);
+        }
+    }
+
+    /// Reads the video as `colors`, in place of what its label says, and shows
+    /// the reel at that value.
+    ///
+    /// `None` uses the label again. The file does not change.
+    pub fn set_color_format(&mut self, colors: Option<ColorFormat>, cx: &mut Context<Self>) {
+        self.read_as(colors, Roll::Still, cx);
+    }
+
+    /// Changes to the next color format, or to the previous one if `back` is
+    /// `true`, and rolls the reel.
+    ///
+    /// The label of the file comes between the last value and the first.
+    pub fn step_color_format(&mut self, back: bool, cx: &mut Context<Self>) {
+        let colors = ColorFormat::step(self.adjustments.colors, back);
+        self.read_as(colors, Roll::going(back), cx);
+    }
+
+    /// Changes to the next color format, and rolls the reel.
+    pub fn next_color_format(&mut self, cx: &mut Context<Self>) {
+        self.step_color_format(false, cx);
+    }
+
+    /// Changes to the previous color format, and rolls the reel.
+    pub fn previous_color_format(&mut self, cx: &mut Context<Self>) {
+        self.step_color_format(true, cx);
+    }
+
+    fn read_as(&mut self, colors: Option<ColorFormat>, roll: Roll, cx: &mut Context<Self>) {
+        if self.adjust(cx, |a| a.colors = colors) {
+            self.roll_reel(color_format_reel(colors, roll), cx);
         }
     }
 
@@ -430,7 +463,7 @@ impl Block {
             return;
         }
         self.filters.set(filters);
-        self.playback.refilter_picture();
+        self.playback.redecode_picture();
         self.send_cast_changes(cx);
         cx.notify();
     }
@@ -453,9 +486,24 @@ impl Block {
             self.note("No video", cx);
             return false;
         }
-        change(&mut self.adjustments);
+        let mut adjustments = self.adjustments;
+        change(&mut adjustments);
+        self.set_adjustments(adjustments);
         self.send_cast_changes(cx);
         true
+    }
+
+    /// Show the picture with `adjustments` from now on: where they read the
+    /// video as another color format, the picture on screen is decoded again
+    /// if playback is paused, and a file opened ahead, whose player shares
+    /// that, is let go of.
+    pub(super) fn set_adjustments(&mut self, adjustments: Adjustments) {
+        self.adjustments = adjustments;
+        if self.tone.colors() != adjustments.colors {
+            self.playback.let_go_of_next();
+            self.tone.set_colors(adjustments.colors);
+            self.playback.redecode_picture();
+        }
     }
 
     /// Returns how the picture is rotated, mirrored, shaped and cropped.
@@ -531,6 +579,16 @@ fn projection_reel(projection: Option<Projection>, roll: Roll) -> Reel {
         .chain(Projection::ALL.into_iter().map(named))
         .collect();
     Reel::round(rows, Projection::place(projection), roll)
+}
+
+/// The reel of the color formats, at `colors`, rolling `roll`. The label's
+/// comes first.
+fn color_format_reel(colors: Option<ColorFormat>, roll: Roll) -> Reel {
+    let rows = std::iter::once("Auto")
+        .chain(ColorFormat::ALL.map(ColorFormat::name))
+        .map(|name| ReelRow::named(format!("Color Format {name}")))
+        .collect();
+    Reel::round(rows, ColorFormat::place(colors), roll)
 }
 
 /// The reel of the ways to scale up, at `upscaling`, rolling `roll`.

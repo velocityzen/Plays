@@ -7,6 +7,7 @@ use crate::settings::Save;
 use media::Orientation;
 use media::added::AddedKind;
 use media::framing::{ASPECT_RATIOS, CROPS};
+use media::hdr::ColorFormat;
 use media::picking::{Subtitles, Visibility};
 use media::sphere::Projection;
 
@@ -144,6 +145,7 @@ fn adjusted() -> Kept {
             aspect: Some(ASPECT_RATIOS[5]),
             crop: Some(CROPS[5]),
             projection: Some(Projection::Half),
+            colors: Some(ColorFormat::HdrP3),
         },
         audio_delay: 0.25,
         subtitle_delay: -1.5,
@@ -202,7 +204,7 @@ fn the_picture_is_saved_by_the_names_of_its_ratios_and_read_back() {
     let saved = serde_json::to_string(&spot).unwrap();
     assert_eq!(
         saved,
-        r#"{"position":600.0,"played":5,"picture":{"turns":1,"mirrored":true,"aspect_ratio":"2.35:1","crop":"2.39:1","projection":"180"},"audio_delay":0.25,"subtitle_delay":-1.5}"#
+        r#"{"position":600.0,"played":5,"picture":{"turns":1,"mirrored":true,"aspect_ratio":"2.35:1","crop":"2.39:1","projection":"180","color_format":"hdr-p3"},"audio_delay":0.25,"subtitle_delay":-1.5}"#
     );
     assert_eq!(serde_json::from_str::<Spot>(&saved).unwrap(), spot);
     let plain = Spot {
@@ -225,14 +227,15 @@ fn the_picture_is_saved_by_the_names_of_its_ratios_and_read_back() {
             ..Kept::default()
         }
     );
-    // A ratio or a projection the menus no longer name is left out.
-    let renamed = r#"{"played":5,"picture":{"turns":2,"aspect_ratio":"4:3","crop":"3:2","projection":"dome"}}"#;
+    // A ratio, a projection or a format the menus no longer name is left out.
+    let renamed = r#"{"played":5,"picture":{"turns":2,"aspect_ratio":"4:3","crop":"3:2","projection":"dome","color_format":"hdr99"}}"#;
     let renamed: Spot = serde_json::from_str(renamed).unwrap();
     let picture = Adjustments {
         orientation: Orientation::new(2, false),
         aspect: Some(ASPECT_RATIOS[1]),
         crop: None,
         projection: None,
+        colors: None,
     };
     assert_eq!(renamed.kept.picture, picture);
 }

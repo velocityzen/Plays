@@ -34,6 +34,7 @@ fn facts(info: &MediaInfo) -> Facts<'_> {
         subtitle_delay: 0.0,
         subtitle_speed: Speed::AsTimed,
         filters: Filters::default(),
+        colors: None,
         effects: Effects::default(),
         buffering: false,
         network: false,
@@ -391,4 +392,27 @@ fn says_the_subtitles_speed_where_theyre_sped_up_or_slowed_down() {
         .find(|speed| matches!(speed, Speed::Rates { from: "25", .. }))
         .unwrap();
     assert_eq!(subtitles(pal), ["Delay: -0.5 s", "Speed: 25 → 23.976 fps"]);
+}
+
+/// Read as another color format, the video says which, beside what its label
+/// says.
+#[test]
+fn says_what_color_format_the_video_is_read_as() {
+    let info = MediaInfo {
+        has_video: true,
+        video_details: Some(VideoDetails::default()),
+        ..MediaInfo::default()
+    };
+    let read_as = |colors| {
+        let facts = Facts {
+            colors,
+            ..facts(&info)
+        };
+        (sections(&facts).into_iter())
+            .flat_map(|(_, rows)| rows)
+            .find(|(label, _)| *label == "Read as")
+            .map(|(_, value)| value)
+    };
+    assert_eq!(read_as(None), None);
+    assert_eq!(read_as(Some(ColorFormat::HdrP3)).as_deref(), Some("HDR P3"));
 }

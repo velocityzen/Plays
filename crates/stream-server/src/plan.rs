@@ -616,7 +616,7 @@ fn planned(media: &MediaInfo, request: &CastRequest, asked: Asked) -> Result<Pla
         audio_delay: if delayed { request.audio_delay } else { 0.0 },
         effects,
         adjustments: adjusted(video.as_ref(), adjustments),
-        tone: fitted_tone(media, video.as_ref(), request.tone),
+        tone: fitted_tone(media, video.as_ref(), adjustments, request.tone),
         filters: filtered(media, video.as_ref(), request.filters),
         video,
     })
@@ -798,7 +798,12 @@ fn delivery(
 /// as HDR10+'s curves and Dolby Vision's fit it (HDR10, Dolby Vision's
 /// HDR10 base layer, or its IPT reshaped); as by default where nothing is
 /// fitted, so that asking otherwise changes nothing.
-fn fitted_tone(media: &MediaInfo, video: Option<&VideoPlan>, asked: ToneMapping) -> ToneMapping {
+fn fitted_tone(
+    media: &MediaInfo,
+    video: Option<&VideoPlan>,
+    adjustments: Option<Adjustments>,
+    asked: ToneMapping,
+) -> ToneMapping {
     let Some(VideoPlan::Encode {
         stream, hdr: None, ..
     }) = video
@@ -808,6 +813,7 @@ fn fitted_tone(media: &MediaInfo, video: Option<&VideoPlan>, asked: ToneMapping)
     let Some(info) = media.video(*stream) else {
         return ToneMapping::default();
     };
+    let info = info.read_as(adjustments.and_then(|adjustments| adjustments.colors));
     if !info.ipt && info.base_hdr.is_none() {
         return ToneMapping::default();
     }
@@ -1207,7 +1213,8 @@ pub(crate) fn for_a_clip(
         ..
     } = &mut video
     {
-        if hdr.is_none() && info.hdr.is_some() {
+        let read_as = adjustments.and_then(|adjustments| adjustments.colors);
+        if hdr.is_none() && info.read_as(read_as).hdr.is_some() {
             return None;
         }
         // A file is not cut into HLS's segments, nor sent over a network.
@@ -1319,7 +1326,7 @@ pub(crate) fn ladder(media: &MediaInfo, request: &CastRequest, top: &Plan) -> Ve
             audio_delay: top.audio_delay,
             effects: top.effects,
             adjustments: adjusted(video.as_ref(), adjustments),
-            tone: fitted_tone(media, video.as_ref(), request.tone),
+            tone: fitted_tone(media, video.as_ref(), adjustments, request.tone),
             filters: filtered(media, video.as_ref(), request.filters),
             video,
         })
@@ -1383,6 +1390,7 @@ fn encoded_video(
         halved,
         encoders,
     } = encoding;
+    let info = &*info.read_as(adjustments.and_then(|adjustments| adjustments.colors));
     let rate = info.frame_rate.map(|rate| {
         if by_field(info, filters) {
             rate * 2.0

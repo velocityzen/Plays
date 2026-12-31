@@ -19,6 +19,7 @@ use crate::block::{Block, Towards};
 use crate::player_window::all::Blocks;
 use crate::settings::{Debanding, Deblocking, Upscaling, VideoFit};
 use media::framing::{ASPECT_RATIOS, CROPS, Ratio};
+use media::hdr::ColorFormat;
 use media::picture::Tone;
 use media::source::address;
 use media::sphere::Projection;
@@ -243,16 +244,56 @@ pub const COMMANDS: &[Spec] = &[
         set_projection_of_each,
     ),
     Spec::block(
+        "block.video.next_color_format",
+        "Next Color Format",
+        "Read the colors of the video as the next format. From the last one, go to what the file says, then to SDR.",
+        |block, _, cx| block.next_color_format(cx),
+    )
+    .keywords(COLOR_FORMAT)
+    .in_window(
+        "Read the colors of every video in {window} as the next format.",
+    ),
+    Spec::block(
+        "block.video.previous_color_format",
+        "Previous Color Format",
+        "Read the colors of the video as the previous format. From SDR, go to what the file says, then to the last format.",
+        |block, _, cx| block.previous_color_format(cx),
+    )
+    .keywords(COLOR_FORMAT)
+    .in_window(
+        "Read the colors of every video in {window} as the previous format.",
+    ),
+    Spec::block_with(
+        "block.video.set_color_format",
+        "Color Format",
+        "Say how the colors of the video are coded, if the file does not say it or is wrong. Use it for an HDR video that looks gray, or for an SDR video that looks too bright. The file does not change. Plays keeps the choice for the file.",
+        READ_AS,
+        |args, block, _, cx| {
+            block.set_color_format(color_format(args)?, cx);
+            done()
+        },
+    )
+    .keywords(COLOR_FORMAT)
+    .state(|target, cx| {
+        target::read_block(target, cx, |block, _| {
+            json!(block.adjustments().colors.map(ColorFormat::key))
+        })
+    })
+    .in_window_with(
+        "Say how the colors of every video in {window} are coded, in place of what the files say.",
+        set_color_format_of_each,
+    ),
+    Spec::block(
         "block.video.reset_picture",
         "Reset Picture",
-        "Show the picture as it is in the file: not turned, flipped, reshaped, cropped or zoomed, and with the projection that the file names. Fit it in the block or fill the block, as Settings say.",
+        "Show the picture as it is in the file: not turned, flipped, reshaped, cropped or zoomed, and with the projection and the colors that the file names. Fit it in the block or fill the block, as Settings say.",
         |block, _, cx| block.reset_picture(cx),
     )
     .keywords(&["undo", "original"])
     .keys(&["secondary-0"])
     .in_window(
         "Show the picture of every file in {window} as it is in the file: not turned, flipped, \
-         reshaped, cropped or zoomed, and with the projection that the file names. Fit it in its \
+         reshaped, cropped or zoomed, and with the projection and the colors that the file names. Fit it in its \
          block or fill the block, as Settings say.",
     ),
     Spec::block(
@@ -618,6 +659,21 @@ const PROJECTION: &[&str] = &[
     "look around",
 ];
 
+const COLOR_FORMAT: &[&str] = &[
+    "hdr",
+    "sdr",
+    "hdr10",
+    "hlg",
+    "pq",
+    "p3",
+    "bt.2020",
+    "colour",
+    "color space",
+    "label",
+    "washed out",
+    "gray",
+];
+
 const DEINTERLACING: &[&str] = &[
     "interlaced",
     "interlacing",
@@ -750,6 +806,13 @@ const PROJECT: &[Arg] = &[Arg::optional(
     "`off` shows the picture flat. `360` and `180` are for the most frequent projection (equirectangular) of the whole sphere and of its front half. `cube-map` is for six faces of a cube, and `fisheye` is for one lens of 180°. With none, the picture has the projection that the file names.",
 )];
 
+/// How the colors of the video are coded.
+const READ_AS: &[Arg] = &[Arg::optional(
+    "color_format",
+    Kind::Choice(|| ColorFormat::ALL.map(ColorFormat::key).to_vec()),
+    "`sdr` ignores an HDR label. `hdr10` is PQ in BT.2020, `hdr-p3` is PQ in P3, as in many film masters, and `hlg` is HLG in BT.2020. With none, the colors are as the file says.",
+)];
+
 /// How far to zoom into the picture.
 const ZOOM_TO: &[Arg] = &[Arg::required(
     "zoom",
@@ -808,6 +871,11 @@ struct Crop {
 #[derive(Deserialize)]
 struct ProjectionArgs {
     projection: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ColorFormatArgs {
+    color_format: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -902,6 +970,19 @@ fn projection(args: Args) -> Result<Option<Projection>, Error> {
 fn set_projection_of_each(args: Args, blocks: &Blocks, cx: &mut App) -> Outcome {
     let projection = projection(args)?;
     blocks.each(cx, |block, cx| block.set_projection(projection, cx));
+    done()
+}
+
+/// The color format `args` name; none for the file's label.
+fn color_format(args: Args) -> Result<Option<ColorFormat>, Error> {
+    let ColorFormatArgs { color_format } = args.read()?;
+    Ok(color_format.and_then(|key| ColorFormat::from_key(&key)))
+}
+
+/// Read each as the color format `args` name.
+fn set_color_format_of_each(args: Args, blocks: &Blocks, cx: &mut App) -> Outcome {
+    let colors = color_format(args)?;
+    blocks.each(cx, |block, cx| block.set_color_format(colors, cx));
     done()
 }
 
@@ -1004,6 +1085,15 @@ pub fn set_projection(projection: Option<Projection>) -> Run {
     Run::with(
         "block.video.set_projection",
         json!({"projection": projection.map(Projection::key)}),
+    )
+}
+
+/// Returns the action that sets the color format that the video of the active
+/// block is read as. `None` is what the file says.
+pub fn set_color_format(colors: Option<ColorFormat>) -> Run {
+    Run::with(
+        "block.video.set_color_format",
+        json!({"color_format": colors.map(ColorFormat::key)}),
     )
 }
 

@@ -45,6 +45,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering as Atomic};
 use std::sync::{Arc, Weak};
 
 use super::decoder::{EXACT_SKIP, VideoFrame};
+use super::hdr::ColorFormat;
 use super::picture::{Look, Picture};
 use super::source::Source;
 use test_hooks::{Count, Counting as _, Unhooked, changed};
@@ -688,13 +689,16 @@ impl FrameCache {
     /// Returns the frame that an exact seek to `time` shows, and the media
     /// time when it ends.
     ///
-    /// `pick` is the number of the video track selection. The frame can have
-    /// any look, because a preview, which uses this, applies its own. The call
-    /// does not change how important the frame is.
-    pub fn peek(&self, pick: u64, time: f64) -> Option<(Found, f64)> {
+    /// `pick` is the number of the video track selection, and `colors` is the
+    /// color format that the frame was read as. The frame can have any gamma
+    /// and tone mapping, because a preview, which uses this, applies its own.
+    /// The call does not change how important the frame is.
+    pub fn peek(&self, pick: u64, colors: Option<ColorFormat>, time: f64) -> Option<(Found, f64)> {
         let kept = self.lock();
         (0..kept.mades.len())
-            .filter(|&slot| kept.mades[slot].is_some_and(|made| made.pick == pick))
+            .filter(|&slot| {
+                kept.mades[slot].is_some_and(|made| made.pick == pick && made.look.colors == colors)
+            })
             .find_map(|slot| {
                 let at = kept.shown_at(slot, time)?;
                 let entry = kept.frames.get(&(slot, at))?;

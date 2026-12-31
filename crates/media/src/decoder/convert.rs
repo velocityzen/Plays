@@ -340,11 +340,7 @@ pub(crate) fn set_colors(frame: &mut frame::Video, file: Colors) {
     if own.space == color::Space::RGB && !ffmpeg_safe::is_rgb(frame.format()) {
         own.space = color::Space::Unspecified;
     }
-    let colors = own.or(file);
-    frame.set_color_range(colors.range);
-    frame.set_color_space(colors.space);
-    frame.set_color_primaries(colors.primaries);
-    frame.set_color_transfer_characteristic(colors.transfer);
+    own.or(file).label(frame);
 }
 
 /// Use the right YUV matrix and range so colors match other players.

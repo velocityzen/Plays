@@ -8,6 +8,7 @@ use crate::time::Seconds;
 use hdr::ActiveArea;
 use media::details::VideoDetails;
 use media::framing::{ASPECT_RATIOS, BARS_CUT, CROPS};
+use media::hdr::ColorFormat;
 use media::picking::Wanted;
 use media::probe::DolbyVision;
 use media::tracks::{FileStream, Track};
@@ -50,6 +51,7 @@ fn adjusts_the_picture_there_as_it_shows_here() {
         aspect: Some(ASPECT_RATIOS[1]),
         crop: Some(CROPS[1]),
         projection: None,
+        colors: None,
     };
     let there = picture_adjustments(&adjusted, &info, &plain, None).unwrap();
     let shown = adjusted.orientation.after(info.orientation);
@@ -67,6 +69,37 @@ fn adjusts_the_picture_there_as_it_shows_here() {
         ..Adjustments::default()
     };
     assert_eq!(picture_adjustments(&projected, &info, &plain, None), None);
+}
+
+/// Read as another color format, video is sent as that, and bent by the gamma
+/// for that, not by the one for what its label says.
+#[test]
+fn video_read_as_another_color_format_goes_there_as_that() {
+    let settings = gamma(1.5, 0.8);
+    let (sdr, hdr) = (sideways(Some("bt709")), sideways(Some("smpte2084")));
+    let sent = |colors, info: &MediaInfo, settings: &Settings| {
+        let read_as = Adjustments {
+            colors,
+            ..Adjustments::default()
+        };
+        picture_adjustments(&read_as, info, settings, None).map(|there| (there.colors, there.gamma))
+    };
+    for info in [&sdr, &hdr] {
+        for format in ColorFormat::ALL {
+            let bent = f64::from(match format {
+                ColorFormat::Sdr => settings.sdr_gamma,
+                _ => settings.hdr_gamma,
+            });
+            assert_eq!(
+                sent(Some(format), info, &settings),
+                Some((Some(format), bent))
+            );
+            // With nothing else to do, for that alone.
+            let plain = gamma(1.0, 1.0);
+            assert_eq!(sent(Some(format), info, &plain), Some((Some(format), 1.0)));
+        }
+        assert_eq!(sent(None, info, &gamma(1.0, 1.0)), None);
+    }
 }
 
 /// Cutting the bars, a device is told to crop to the shape of the shot on
@@ -839,6 +872,49 @@ fn a_block_ticked_as_a_tv_goes_on_goes_on_first(cx: &mut gpui::TestAppContext) {
     assert_eq!(cast.playing(&mut cx).0, "clip-subs.mkv");
     assert_eq!(cast.given().len(), 1, "nor is it given again");
     assert_eq!(cast.loaded().len(), 1);
+}
+
+/// The next file is opened ahead as its own label says, or as it was set to
+/// be: not as the one before it is read. As that changes, it's opened and
+/// given again.
+#[gpui::test]
+fn a_next_file_is_not_read_as_the_one_before_it(cx: &mut gpui::TestAppContext) {
+    // This test's own, as it's held shut.
+    let none: [(&str, &[u8]); 0] = [];
+    let next = fixture("clip-subs.mkv");
+    let next = media::testing::made::in_own_folder(&next, "cast-next-colors", &none);
+    let files = [fixture("clip.mp4"), next.clone()];
+    let (cast, mut cx) = Playlist::cast(cx, &files, Shows::Video);
+    assert_eq!(cast.next(&mut cx, 1).as_deref(), Some("clip-subs.mkv"));
+    // Open at once, it would be asked for along with nothing, and the TV is
+    // told only the last of those.
+    let opening = media::testing::held_media(next);
+    cast.block.update(&mut cx, |block, cx| {
+        assert!(block.opened_ahead().is_some());
+        block.set_color_format(Some(ColorFormat::HdrP3), cx);
+        assert!(block.opened_ahead().is_none(), "let go of");
+    });
+    cast.at(&mut cx, 80.0);
+    let clip = || Some("clip-subs.mkv".to_owned());
+    assert_eq!(cast.titles_given(), [clip(), None], "while it opens");
+    opening.open();
+    cast.settled(&mut cx);
+    assert_eq!(cast.titles_given(), [clip(), None, clip()]);
+    cast.goes_on(&mut cx);
+    assert_eq!(cast.playing(&mut cx).0, "clip-subs.mkv");
+    // Opened anew, as what was opened ahead was read as HDR.
+    let settled = |cx: &gpui::TestAppContext| {
+        (cast.block).read_with(cx, |block, _| block.player().frame().is_some())
+    };
+    crate::testing::wait_until(&mut cx, |cx| {
+        crate::testing::tick(cast.window, cx);
+        settled(cx)
+    });
+    cast.block.read_with(&cx, |block, _| {
+        assert_eq!(block.adjustments().colors, None);
+        assert_eq!(block.tone.colors(), None);
+        assert_eq!(block.tone.offered(), media::picture::Offered::Sdr);
+    });
 }
 
 /// A next file that fails here, though what's in it is known, isn't given.

@@ -417,7 +417,7 @@ fn block_inspect_says_how_a_block_plays(cx: &mut TestAppContext) {
     expected["saving_clip"] = Value::Null;
     expected["picture"] = json!({
         "turns": 1, "mirrored": true, "aspect_ratio": "4:3", "crop": "16:9", "fit": "fill",
-        "zoom": 200.0, "center": {"x": 50.0, "y": 50.0}, "projection": "off", "facing": {"yaw": 0.0, "pitch": 0.0}, "upscaling": "nearest", "deinterlace": true, "deblocking": "light",
+        "zoom": 200.0, "center": {"x": 50.0, "y": 50.0}, "projection": "off", "color_format": null, "facing": {"yaw": 0.0, "pitch": 0.0}, "upscaling": "nearest", "deinterlace": true, "deblocking": "light",
         "debanding": "strong", "tone_mapping": "reinhard",
     });
     expected["effects"] = night_mode_alone();

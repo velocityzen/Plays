@@ -976,6 +976,18 @@ pub fn remove_frame<T: Framed>(frame: &mut frame::Video) {
     unsafe { ffi::av_frame_remove_side_data(frame.as_mut_ptr(), T::KIND) }
 }
 
+/// Removes the Dolby Vision metadata from a frame. The samples do not change.
+pub fn remove_dolby_vision(frame: &mut frame::Video) {
+    for kind in [
+        ffi::AVFrameSideDataType::AV_FRAME_DATA_DOVI_METADATA,
+        ffi::AVFrameSideDataType::AV_FRAME_DATA_DOVI_RPU_BUFFER,
+    ] {
+        // SAFETY: the frame is valid while borrowed, and FFmpeg frees what it
+        // takes away.
+        unsafe { ffi::av_frame_remove_side_data(frame.as_mut_ptr(), kind) }
+    }
+}
+
 /// Adds `value` to an encoder as side data for all its frames, and returns
 /// `true` if this succeeded.
 ///

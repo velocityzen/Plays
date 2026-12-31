@@ -448,6 +448,7 @@ fn numbers_out_of_their_range_are_refused() {
     assert!(load(|load| load.changes.tone_curve = "../../x".into()).is_err());
     assert!(load(|load| load.changes.deblock = "a".repeat(33)).is_err());
     assert!(load(|load| load.changes.deband = "very strong".into()).is_err());
+    assert!(load(|load| load.changes.colors = "hdr p3".into()).is_err());
     fn loud(lufs: f32) -> Option<Loudness> {
         Some(Loudness { stream: 1, lufs })
     }
@@ -476,6 +477,7 @@ fn numbers_out_of_their_range_are_refused() {
             load.changes.tone_curve = "bt2390".into();
             load.changes.deblock = "strong_1".into();
             load.changes.deband = "a".repeat(32);
+            load.changes.colors = "hdr-p3".into();
         })
         .is_ok()
     );

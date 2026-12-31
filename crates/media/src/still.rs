@@ -23,7 +23,7 @@ use super::decoder::{
     set_colors, set_colorspace, thread_count,
 };
 use super::dovi::{self, Reshaping};
-use super::hdr::{self, Primaries, ToneMapper, Transfer};
+use super::hdr::{self, ColorFormat, Primaries, ToneMapper, Transfer};
 use super::picture::{self, Look, Picture, rows};
 use super::raw::Developer;
 use super::source::Source;
@@ -178,7 +178,8 @@ impl Shot {
 /// Decodes the frame of `shot`, or the nearest frame, and returns it at its
 /// display size.
 ///
-/// The picture has the gamma and the tone mapping of `look`. HDR video is tone
+/// The picture has the gamma and the tone mapping of `look`, and is read as its
+/// color format. HDR video is tone
 /// mapped for an SDR screen, unless `keep_hdr` is `true`. As in a player,
 /// ProRes RAW and Dolby Vision profile 7 with both layers are not filtered.
 ///
@@ -187,7 +188,7 @@ impl Shot {
 /// Returns an error if the source cannot be opened, if it does not have the
 /// stream, or if the frame cannot be found or converted.
 pub fn grab(shot: &Shot, look: Look, keep_hdr: bool) -> Result<Still> {
-    of_frame(&decode(shot)?, look, keep_hdr)
+    of_frame(&decode(shot, look.colors)?, look, keep_hdr)
 }
 
 /// Copies the picture that a player shows, at the size that it plays at.
@@ -302,8 +303,9 @@ fn from_bgra(width: u32, height: u32, bgra: &[u8], alpha: bool) -> Still {
     }
 }
 
-/// Decode the frame of `shot`, or the nearest one, filtered as it says.
-fn decode(shot: &Shot) -> Result<frame::Video> {
+/// Decode the frame of `shot`, or the nearest one, filtered as it says and
+/// labeled as `colors`, or as its file says.
+fn decode(shot: &Shot, colors: Option<ColorFormat>) -> Result<frame::Video> {
     let &Shot {
         ref source,
         ref certificates,
@@ -347,11 +349,18 @@ fn decode(shot: &Shot) -> Result<frame::Video> {
             } else {
                 [None, None]
             };
-            let mut frame = reading.composed(found.frame);
+            // The layer is Dolby Vision's, which the format picked replaces.
+            let mut frame = match colors {
+                Some(_) => found.frame,
+                None => reading.composed(found.frame),
+            };
             let mut developer = Developer::default();
             let raw = developer.develop(&mut frame)?.is_some();
             set_aspect(&mut frame, aspect);
             set_colors(&mut frame, Colors::of_parameters(&parameters));
+            if !raw && let Some(colors) = colors {
+                colors.relabel(&mut frame);
+            }
             if filtered && !raw {
                 frame = filter(frame, around, filtering);
             }

@@ -113,6 +113,26 @@ fn the_projection_reel_lists_the_files_then_each() {
     assert_eq!((reel.at, reel.roll), (0, Roll::Back));
 }
 
+/// The reel of the color formats lists the label's, then each, at the one
+/// picked, rolling the way it went.
+#[test]
+fn the_color_format_reel_lists_the_labels_then_each() {
+    let reel = color_format_reel(Some(ColorFormat::HdrP3), Roll::Forward);
+    assert_eq!(
+        labels(&reel),
+        [
+            "Color Format Auto",
+            "Color Format SDR",
+            "Color Format HDR10",
+            "Color Format HDR P3",
+            "Color Format HLG"
+        ]
+    );
+    assert_eq!((reel.at, reel.roll, reel.ends), (3, Roll::Forward, false));
+    let reel = color_format_reel(None, Roll::Back);
+    assert_eq!((reel.at, reel.roll), (0, Roll::Back));
+}
+
 /// The reel the deblocking shortcuts roll lists each way, at the one
 /// picked, rolling the way it went.
 #[test]
@@ -637,4 +657,75 @@ fn a_block_steps_through_the_projections_if_it_shows_video(cx: &mut gpui::TestAp
     assert_eq!(picked(sound, &cx), (None, flat));
     let noted = sound.read_with(&cx, |view, _| view.noted());
     assert_eq!(noted.as_deref(), Some("No video"));
+}
+
+#[gpui::test]
+fn a_block_steps_through_the_color_formats_if_it_shows_video(cx: &mut gpui::TestAppContext) {
+    let (blocks, mut cx) = opened(&["clip.mp4", "tone.m4a"], cx);
+    let [video, sound] = &blocks[..] else {
+        panic!("two blocks");
+    };
+    // As its decoder threads have it too.
+    let picked = |block: &gpui::Entity<Block>, cx: &gpui::VisualTestContext| {
+        block.read_with(cx, |view, _| {
+            assert_eq!(view.tone.colors(), view.adjustments().colors);
+            view.adjustments().colors
+        })
+    };
+    assert_eq!(picked(video, &cx), None, "as its file says");
+    for format in ColorFormat::ALL.map(Some).into_iter().chain([None]) {
+        video.update(&mut cx, |view, cx| view.next_color_format(cx));
+        assert_eq!(picked(video, &cx), format);
+    }
+    video.update(&mut cx, |view, cx| view.previous_color_format(cx));
+    assert_eq!(picked(video, &cx), Some(ColorFormat::Hlg), "back round");
+    video.update(&mut cx, |view, cx| view.reset_picture(cx));
+    assert_eq!(picked(video, &cx), None);
+
+    sound.update(&mut cx, |view, cx| view.next_color_format(cx));
+    assert_eq!(picked(sound, &cx), None);
+    let noted = sound.read_with(&cx, |view, _| view.noted());
+    assert_eq!(noted.as_deref(), Some("No video"));
+}
+
+/// Paused, the picture on screen is read as the colors picked at once. They
+/// are of one file: another is read as its label says, and the first as it was
+/// set to be when it opens again.
+#[gpui::test]
+fn a_files_colors_are_read_as_picked_at_once_and_when_it_opens_again(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (blocks, mut cx) = opened(&["clip.mp4"], cx);
+    let block = &blocks[0];
+    block.update(&mut cx, |view, _| view.pause());
+    let shows = |cx: &mut gpui::VisualTestContext, colors, offered| {
+        crate::testing::wait_until(cx, |cx| {
+            block.update(cx, |view, _| {
+                view.playback.tick();
+                view.playback.local().frame().is_some() && view.tone.offered() == offered
+            })
+        });
+        block.read_with(cx, |view, _| {
+            assert_eq!(view.adjustments().colors, colors);
+            assert_eq!(view.tone.colors(), colors);
+        });
+    };
+    shows(&mut cx, None, Offered::Sdr);
+    let hdr10 = Some(ColorFormat::Hdr10);
+    block.update(&mut cx, |view, cx| view.set_color_format(hdr10, cx));
+    shows(&mut cx, hdr10, Offered::Hdr);
+
+    let switch = |cx: &mut gpui::VisualTestContext, file| {
+        let source = media::source::Source::File(crate::testing::fixture(file));
+        block.update(cx, |view, cx| {
+            view.switch_to(source, false, cx);
+            view.pause();
+        });
+    };
+    switch(&mut cx, "clip-one-key.mp4");
+    shows(&mut cx, None, Offered::Sdr);
+    switch(&mut cx, "clip.mp4");
+    shows(&mut cx, hdr10, Offered::Hdr);
+    block.update(&mut cx, |view, cx| view.set_color_format(None, cx));
+    shows(&mut cx, None, Offered::Sdr);
 }

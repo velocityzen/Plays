@@ -32,7 +32,7 @@ use crate::time::Seconds;
 use media::decoder;
 use media::fitting::{Speed, speeds};
 use media::framing::{ASPECT_RATIOS, Adjustments, CROPS, Ratio};
-use media::hdr::ToneCurve;
+use media::hdr::{ColorFormat, ToneCurve};
 use media::loudness::Measured;
 use media::picture::Tone;
 use media::tracks::TrackKind;
@@ -777,6 +777,7 @@ fn played_as(changes: &peers::Changes, tone: Tone, filters: Filters) -> PlayedAs
             crop: among(changes.crop, &CROPS),
             // A Plays that casts leaves 360° video as its file says.
             projection: None,
+            colors: ColorFormat::from_key(&changes.colors),
         },
         audio_delay: changes.audio_delay,
         subtitle_delay: changes.subtitle_delay,

@@ -6,6 +6,7 @@ use ffmpeg_next as ffmpeg;
 use super::tests::*;
 use super::*;
 use crate::testing::encodes_here;
+use enhancement::testing::pq_media;
 
 /// Dolby Vision in IPT, profile 20 here, shows green and purple without
 /// its RPU, so a device it's repackaged for gets it reshaped: HDR10 for an
@@ -113,7 +114,7 @@ fn reshapes_dolby_visions_ipt_for_a_device() {
 #[test]
 fn casts_dolby_vision_profile_7_composed() {
     use crate::Hdr;
-    use enhancement::testing::{Layout, pq_media, profile_7_media};
+    use enhancement::testing::{Layout, profile_7_media};
 
     if !(encodes_here(VideoCodec::Hevc, true) && encodes_here(VideoCodec::H264, false)) {
         return;
@@ -197,6 +198,62 @@ fn casts_dolby_vision_profile_7_composed() {
                 "{what}: raised {raised} from {base}"
             );
         }
+    }
+}
+
+/// To a TV without HDR, a picture goes as the colors picked say: tone mapped
+/// where they're HDR, whatever its label, and as it is where they're SDR.
+#[test]
+fn a_tv_without_hdr_gets_the_picture_as_the_colors_picked() {
+    use crate::Adjustments;
+    use ::hdr::ColorFormat;
+    if !encodes_here(VideoCodec::H264, false) {
+        return;
+    }
+    let mut server = server();
+    // The mean luma of the first picture sent, in 8-bit codes.
+    let mut sent = |path: &std::path::Path, colors: Option<ColorFormat>| {
+        let request = CastRequest {
+            adjustments: Some(Adjustments {
+                colors,
+                ..Adjustments::default()
+            }),
+            ..CastRequest::new(Source::File(path.to_owned()), hls(Segments::Ts))
+        };
+        let cast = server.add(request, LOCALHOST).unwrap();
+        let frame = first_frame(&cast, Segments::Ts);
+        assert_eq!(
+            ffmpeg_safe::Tags::of_frame(&frame),
+            crate::hdr::tests::sdr_tags()
+        );
+        let (data, stride) = ffmpeg_safe::plane(&frame, 0).unwrap();
+        let (width, height) = (frame.width() as usize, frame.height() as usize);
+        let sum: usize = (0..height)
+            .flat_map(|y| &data[stride * y..][..width])
+            .map(|&code| usize::from(code))
+            .sum();
+        i32::try_from(sum / (width * height)).unwrap()
+    };
+    for (name, file, hdr) in [
+        ("PQ", pq_media(), true),
+        ("SDR", fixture("clip.mp4"), false),
+    ] {
+        let labeled = sent(&file, None);
+        let [as_sdr, as_hdr10] =
+            [ColorFormat::Sdr, ColorFormat::Hdr10].map(|colors| sent(&file, Some(colors)));
+        let (same, other) = if hdr {
+            (as_hdr10, as_sdr)
+        } else {
+            (as_sdr, as_hdr10)
+        };
+        assert!(
+            same.abs_diff(labeled) <= 1,
+            "{name}: {same}, not {labeled} as its label says"
+        );
+        assert!(
+            other.abs_diff(labeled) > 10,
+            "{name}: {other}, near {labeled} as its label says"
+        );
     }
 }
 

@@ -54,7 +54,7 @@ pub const COMMANDS: &[Spec] = &[
          default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, \
          subtitle_speed: {from, to} or null, effects: {night_mode, dialogue_boost, same_loudness, \
          equalizer: {on, bands}, skip_silence}, picture: {turns, mirrored, aspect_ratio, crop, fit, \
-         zoom, center: {x, y}, projection, \
+         zoom, center: {x, y}, projection, color_format, \
          facing: {yaw, pitch}, upscaling, deinterlace, deblocking, debanding, tone_mapping}, \
          chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, \
          output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, \
@@ -76,7 +76,8 @@ pub const COMMANDS: &[Spec] = &[
          fit or fill, as block.fit takes it. `zoom` is in percent, as block.video.set_zoom takes it, \
          and `center` is the point of the picture in the middle of the block, in percent of the \
          picture. `projection` is as block.video.set_projection takes it, from the file if the user \
-         set none. `facing` is where the view of 360° video looks, in degrees to the right and up \
+         set none. `color_format` is as block.video.set_color_format takes it, or null if the block \
+         uses the label of the file. `facing` is where the view of 360° video looks, in degrees to the right and up \
          from the front. `upscaling` is as block.video.set_upscaling takes it. \
          `deinterlace` tells whether the block deinterlaces its video (block.video.deinterlace.on), \
          `deblocking` is as block.video.set_deblocking takes it, `debanding` is as \

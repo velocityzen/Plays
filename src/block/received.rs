@@ -66,7 +66,7 @@ impl Block {
     /// Sets how the block plays from now on. The delays are rounded to whole
     /// milliseconds.
     pub fn play_as(&mut self, played: PlayedAs, cx: &mut Context<Self>) {
-        self.adjustments = played.picture;
+        self.set_adjustments(played.picture);
         // To the millisecond, as the shortcuts set them.
         let milliseconds = |seconds: f64| Seconds((seconds * 1000.0).round() / 1000.0);
         self.playback

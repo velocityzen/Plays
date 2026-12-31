@@ -1241,6 +1241,55 @@ fn checks_the_aspect_ratio_and_crop_of_the_block_in_front() {
     assert_eq!(checked(&crop_menu(&json!(crop.name), &state)), [crop.name]);
 }
 
+/// Its Video menu picks a color format, the one of the block in front
+/// checked: as the file says where it has none picked.
+#[test]
+fn the_video_menu_picks_the_color_format_checking_the_block_in_fronts() {
+    let formats = |state: Value| {
+        let mut menu_state = MenuState::default();
+        (menu_state.states).insert("block.video.set_color_format", state);
+        (video_menu(&menu_state).items.into_iter())
+            .find_map(|item| match item {
+                MenuItem::Submenu(menu) if menu.name == "Color Format" => Some(menu),
+                _ => None,
+            })
+            .expect("a Color Format menu")
+    };
+    let picks = [("Auto", None)]
+        .into_iter()
+        .chain(ColorFormat::ALL.map(|each| (each.name(), Some(each))));
+    for (name, format) in picks {
+        let menu = formats(json!(format.map(ColorFormat::key)));
+        assert_eq!(checked(&menu), [name]);
+        let runs = menu.items.iter().any(|item| match item {
+            MenuItem::Action {
+                name: named,
+                action,
+                ..
+            } => named == name && action.partial_eq(&video::set_color_format(format)),
+            _ => false,
+        });
+        assert!(runs, "{name} picks it");
+    }
+    let names: Vec<_> = (listed(&formats(Value::Null)).into_iter())
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "Auto",
+            "SDR",
+            "HDR10",
+            "HDR P3",
+            "HLG",
+            "Next Color Format",
+            "Previous Color Format"
+        ]
+    );
+    // One that Plays has none of: none checked.
+    assert_eq!(checked(&formats(json!("hdr99"))), Vec::<String>::new());
+}
+
 #[test]
 fn checks_fit_or_fill_for_the_block_in_front() {
     let items = |fit: Value| Menu {

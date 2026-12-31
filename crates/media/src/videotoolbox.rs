@@ -141,7 +141,8 @@ pub struct Surface {
 // with the buffer (`for_drawing`), as gpui reads attachments off the main
 // thread without retaining them. What a frame attaches is its colors'
 // tags, CoreVideo's own constants, which live as long as the process, the
-// same each time. The one written later is the clean aperture, by
+// same each time but where the user picked another color format in between,
+// as which a draw may then show it. The one written later is the clean aperture, by
 // Picture in Picture's scaler (`Scaler::scale` in src/pip/frames+macos.rs),
 // for as long as it scales the buffer, then put back: gpui doesn't read it,
 // and CoreVideo locks attachments.

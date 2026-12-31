@@ -581,6 +581,7 @@ impl Player {
             time,
             stream: info.selected(TrackKind::Video)?,
             pick: self.contents.pick_number(TrackKind::Video),
+            colors: self.decoding.tone.colors(),
             start: self.shared.start_offset()?,
             end: self.duration(),
         })

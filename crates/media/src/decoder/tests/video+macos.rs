@@ -943,3 +943,58 @@ fn every_frame_is_out_once_none_is_held_and_the_second_decoder_has_none_of_the_r
 
 #[path = "video_samples+macos.rs"]
 mod samples;
+
+/// On the GPU, a surface is tagged as the colors its video is read as by its
+/// time, and with nothing left of those before.
+#[test]
+fn surfaces_are_tagged_as_the_colors_picked_by_their_time() {
+    use crate::hdr::ColorFormat;
+    use crate::picture::Offered;
+    use crate::videotoolbox::tests::attachments;
+
+    if !crate::testing::gpu_decodes() {
+        return;
+    }
+    let block = SharedTone::default();
+    let options = DecodeOptions {
+        tone: block.clone(),
+        ..decoding(None, true)
+    };
+    let (stream, packets) = video(&crate::testing::fixture("clip.mp4"));
+    let mut decoder = VideoDecoder::timed(&stream, &options, &Time::System).unwrap();
+    let shared = Arc::new(Shared::new(None, 1.0));
+    let session = session(&shared);
+    let mut packets = packets.iter();
+    let mut shown = |colors| {
+        block.set_colors(colors);
+        loop {
+            decoder.decode(packets.next().expect("another frame"), &session);
+            // The latest, with none from before left.
+            let mut frames = shared.frames().unwrap();
+            let latest = frames.pop_back();
+            frames.clear();
+            drop(frames);
+            let Some(frame) = latest else {
+                continue;
+            };
+            let Picture::Frame(surface) = &frame.picture else {
+                panic!("not on the GPU");
+            };
+            return (block.offered(), attachments(surface.buffer()));
+        }
+    };
+    let says = |tags: &Vec<(String, String)>, what: &str| {
+        (tags.iter()).any(|(_, value)| value.contains(what))
+    };
+    let (offered, label) = shown(None);
+    assert_eq!(offered, Offered::Sdr);
+    assert!(!says(&label, "2084"), "{label:?}");
+    let (offered, p3) = shown(Some(ColorFormat::HdrP3));
+    assert_eq!(offered, Offered::Hdr);
+    assert!(says(&p3, "2084") && says(&p3, "P3_D65"), "{p3:?}");
+    let (offered, hlg) = shown(Some(ColorFormat::Hlg));
+    assert_eq!(offered, Offered::Hdr);
+    assert!(says(&hlg, "HLG") && says(&hlg, "2020"), "{hlg:?}");
+    assert!(!says(&hlg, "P3_D65"), "{hlg:?}");
+    assert_eq!(shown(None), (Offered::Sdr, label));
+}

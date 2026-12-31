@@ -12,6 +12,7 @@ use crate::time::Seconds;
 use media::decoder::MediaInfo;
 use media::details::{AudioDetails, VideoDetails};
 use media::fitting::Speed;
+use media::hdr::ColorFormat;
 use media::picture::Frame;
 use media::player::PlaybackStats;
 use media::raw::Developed;
@@ -84,6 +85,7 @@ impl Block {
             subtitle_delay: player.subtitle_delay(),
             subtitle_speed: player.subtitle_speed(),
             filters: self.filters(),
+            colors: self.adjustments().colors,
             effects: self.effects(),
             buffering: player.is_buffering(),
             network: player.is_network(),
@@ -107,6 +109,8 @@ pub(in crate::block) struct Facts<'a> {
     pub(in crate::block) subtitle_speed: Speed,
     /// How frames are deinterlaced, deblocked and debanded as they're decoded.
     pub(in crate::block) filters: Filters,
+    /// The color format picked in place of the label's.
+    pub(in crate::block) colors: Option<ColorFormat>,
     /// How the sound is changed as it's played.
     pub(in crate::block) effects: Effects,
     pub(in crate::block) buffering: bool,
@@ -203,6 +207,9 @@ fn video_rows(facts: &Facts, info: &MediaInfo, video: &VideoDetails) -> Vec<Row>
     ));
     if !color.is_empty() {
         rows.push(("Color", color));
+    }
+    if let Some(colors) = facts.colors {
+        rows.push(("Read as", colors.name().to_owned()));
     }
     if let Some(developed) = &video.developed {
         rows.push(("Developed", developed_row(developed)));

@@ -31,6 +31,7 @@ use crate::screens::{self, Screen};
 use crate::settings::fields::{DEBANDINGS, DEBLOCKINGS, FITS, TONE_MAPPINGS, UPSCALINGS};
 use crate::settings::{AudioDevice, Settings};
 use media::framing::{ASPECT_RATIOS, CROPS, Ratio};
+use media::hdr::ColorFormat;
 use media::output::DeviceInfo;
 use media::sphere::Projection;
 use media::tempo::{SPEEDS, speed_text};
@@ -359,6 +360,10 @@ fn video_menu(state: &MenuState) -> Menu {
         MenuItem::submenu(crop_menu(state.state("block.video.set_crop"), state)),
         MenuItem::submenu(projection_menu(
             state.state("block.video.set_projection"),
+            state,
+        )),
+        MenuItem::submenu(color_format_menu(
+            state.state("block.video.set_color_format"),
             state,
         )),
     ]);
@@ -1100,6 +1105,30 @@ fn projection_menu(projection: &Value, state: &MenuState) -> Menu {
                     "",
                     "block.video.next_projection",
                     "block.video.previous_projection",
+                ],
+                state,
+            ))
+            .collect(),
+    }
+}
+
+/// The color formats a video can be read as, the block in front's, `colors`
+/// (by key), checked; then Next and Previous Color Format.
+fn color_format_menu(colors: &Value, state: &MenuState) -> Menu {
+    Menu {
+        name: title("block.video.set_color_format").into(),
+        items: [(None, "Auto")]
+            .into_iter()
+            .chain(ColorFormat::ALL.map(|each| (Some(each), each.name())))
+            .map(|(each, name)| {
+                MenuItem::action(name, video::set_color_format(each))
+                    .checked(colors.as_str() == each.map(ColorFormat::key))
+            })
+            .chain(items(
+                &[
+                    "",
+                    "block.video.next_color_format",
+                    "block.video.previous_color_format",
                 ],
                 state,
             ))

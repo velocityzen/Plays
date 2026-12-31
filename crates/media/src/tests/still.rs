@@ -501,3 +501,60 @@ fn a_still_has_its_frames_color_from_any_primaries() {
         assert!(near, "{primaries:?} mapped: {shown:?}");
     }
 }
+
+/// What a still of the frame half a second into the fixture `name` is, read
+/// as `colors`, in HDR if it's that and `keep_hdr`.
+fn read_as(name: &str, colors: Option<ColorFormat>, keep_hdr: bool) -> Still {
+    let source = Source::File(crate::testing::fixture(name));
+    let look = Look {
+        colors,
+        ..Look::default()
+    };
+    grab(&Shot::new(source, 0, 500), look, keep_hdr).unwrap()
+}
+
+/// The colors picked replace the label, whichever way it's wrong: HDR said to
+/// be SDR, SDR said to be HDR. Those the file names itself change nothing.
+#[test]
+fn a_still_is_read_as_the_colors_picked() {
+    let (sdr, hdr10) = ("clip.mp4", "clip-hdr10.mkv");
+    for (name, label) in [(sdr, None), (hdr10, Some(Transfer::Pq))] {
+        assert_eq!(read_as(name, None, true).hdr, label, "{name}");
+        for format in ColorFormat::ALL {
+            let still = read_as(name, Some(format), true);
+            assert_eq!(still.hdr, format.transfer(), "{name}, {format:?}");
+        }
+    }
+    let same = |name, format| {
+        let [label, picked] = [None, Some(format)].map(|colors| read_as(name, colors, false));
+        label.pixels == picked.pixels
+    };
+    assert!(same(hdr10, ColorFormat::Hdr10));
+    assert!(same(sdr, ColorFormat::Sdr));
+    // Its grey is the same in the primaries of P3.
+    for format in [ColorFormat::Sdr, ColorFormat::Hlg] {
+        assert!(!same(hdr10, format), "{format:?}");
+    }
+    for format in [ColorFormat::Hdr10, ColorFormat::HdrP3, ColorFormat::Hlg] {
+        assert!(!same(sdr, format), "{format:?}");
+    }
+}
+
+/// Dolby Vision's enhancement layer is for the colors that its label says:
+/// read as others, the picture is its base layer as it is.
+#[test]
+fn a_still_of_dolby_vision_read_otherwise_is_not_composed() {
+    use crate::tests::{green, plain_green};
+    use enhancement::testing::{Layout, profile_7_media};
+
+    let source = Source::File(profile_7_media(Layout::OneTrack));
+    let greener = |colors| {
+        let look = Look {
+            colors,
+            ..Look::default()
+        };
+        green(&grab(&Shot::new(source.clone(), 0, 500), look, true).unwrap()) - plain_green()
+    };
+    assert!(greener(None) > 0.1);
+    assert!(greener(Some(ColorFormat::Hdr10)) < 0.1);
+}

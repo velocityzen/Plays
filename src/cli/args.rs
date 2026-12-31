@@ -8,7 +8,7 @@ use std::time::Duration;
 use clap::{Args, Parser, Subcommand, ValueEnum, ValueHint};
 
 use crate::time::{Seconds, parse_whole_number};
-use media::hdr::ToneCurve;
+use media::hdr::{self, ToneCurve};
 use media::picture::Tone;
 use media::still::At;
 
@@ -159,6 +159,10 @@ pub enum Command {
         /// by default.
         #[arg(long, value_name = "CURVE")]
         tone_mapping: Option<ToneMapping>,
+        /// Read the colors as this format, where the file doesn't say how
+        /// they're coded or is wrong. As the file says by default.
+        #[arg(long, value_name = "FORMAT")]
+        color_format: Option<ColorFormat>,
         /// Keep HDR as it is, in a 16-bit PNG.
         #[arg(long)]
         hdr: bool,
@@ -251,6 +255,31 @@ impl ToneMapping {
             Self::DolbyStatic => Tone::Curve(ToneCurve::DolbyStatic),
             Self::DolbyStatic203 => Tone::Curve(ToneCurve::DolbyStatic203),
             Self::Reinhard => Tone::Curve(ToneCurve::Reinhard),
+        }
+    }
+}
+
+/// How the colors of a video are coded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum ColorFormat {
+    /// SDR, whatever HDR label it has.
+    Sdr,
+    /// PQ in BT.2020.
+    Hdr10,
+    /// PQ in P3, as in many film masters.
+    HdrP3,
+    /// HLG in BT.2020.
+    Hlg,
+}
+
+impl ColorFormat {
+    /// As a block reads the video.
+    pub fn colors(self) -> hdr::ColorFormat {
+        match self {
+            Self::Sdr => hdr::ColorFormat::Sdr,
+            Self::Hdr10 => hdr::ColorFormat::Hdr10,
+            Self::HdrP3 => hdr::ColorFormat::HdrP3,
+            Self::Hlg => hdr::ColorFormat::Hlg,
         }
     }
 }

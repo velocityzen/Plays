@@ -349,3 +349,50 @@ fn a_frames_hdr10_values_are_its_own_or_its_rpus() {
     assert!(Hdr10::default().put(&mut made));
     assert_eq!(Hdr10::of(&made, false), Hdr10::default());
 }
+
+/// The colors picked are those of the encoding, by the numbers that FFmpeg
+/// has for them, where the source's label says nothing.
+#[test]
+fn an_encoding_has_the_colors_its_source_is_read_as() {
+    use ::hdr::ColorFormat;
+    use ffi::AVColorPrimaries::*;
+    use ffi::AVColorSpace::*;
+    use ffi::AVColorTransferCharacteristic::*;
+    let unlabeled = ffmpeg_safe::Colors {
+        range: ffmpeg::color::Range::MPEG,
+        space: ffmpeg::color::Space::Unspecified,
+        primaries: ffmpeg::color::Primaries::Unspecified,
+        transfer: ffmpeg::color::TransferCharacteristic::Unspecified,
+    };
+    for (format, primaries, transfer, space) in [
+        (
+            ColorFormat::Sdr,
+            AVCOL_PRI_BT709,
+            AVCOL_TRC_BT709,
+            AVCOL_SPC_BT709,
+        ),
+        (
+            ColorFormat::Hdr10,
+            AVCOL_PRI_BT2020,
+            AVCOL_TRC_SMPTE2084,
+            AVCOL_SPC_BT2020_NCL,
+        ),
+        (
+            ColorFormat::HdrP3,
+            AVCOL_PRI_SMPTE432,
+            AVCOL_TRC_SMPTE2084,
+            AVCOL_SPC_BT709,
+        ),
+        (
+            ColorFormat::Hlg,
+            AVCOL_PRI_BT2020,
+            AVCOL_TRC_ARIB_STD_B67,
+            AVCOL_SPC_BT2020_NCL,
+        ),
+    ] {
+        let colors = Colors::read_as(format, unlabeled, 2160);
+        assert_eq!(colors.primaries, Some(primaries), "{format:?}");
+        assert_eq!(colors.transfer, Some(transfer), "{format:?}");
+        assert_eq!(colors.space, Some(space), "{format:?}");
+    }
+}

@@ -10,6 +10,7 @@ use crate::api::events::{BlockSeen, TRACKS};
 use crate::cast::Device;
 use media::Source;
 use media::fitting::Speed;
+use media::hdr::ColorFormat;
 use media::tracks::{Track, TrackKind};
 
 /// The kinds of track, as `block.inspect` names them.
@@ -143,6 +144,7 @@ impl Block {
                 // percent of the picture.
                 "center": {"x": in_percent(across), "y": in_percent(down)},
                 "projection": self.projection().key(),
+                "color_format": adjustments.colors.map(ColorFormat::key),
                 // Degrees from the front of 360° video, right and up.
                 "facing": {"yaw": facing.yaw.round(), "pitch": facing.pitch.round()},
                 "upscaling": self.upscaling().key(),

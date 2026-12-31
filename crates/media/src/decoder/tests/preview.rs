@@ -32,6 +32,7 @@ impl Previewing {
                 time: 0.0,
                 stream,
                 pick,
+                colors: None,
                 start: 0.0,
                 end: Some(end),
             },
@@ -154,6 +155,7 @@ impl ByHand {
             time,
             stream: 0,
             pick: 0,
+            colors: None,
             start: 0.0,
             end: Some(end),
         }
@@ -184,7 +186,7 @@ impl ByHand {
             };
             self.orders.0.send(Order::Show(another)).unwrap();
         }
-        self.previewer.open(0).unwrap();
+        self.previewer.open(0, None).unwrap();
         let work = self.previewer.work.as_mut().unwrap();
         work.preview(asked, &mut self.previewer.line, "by hand");
         self.preview.hear();
@@ -503,6 +505,7 @@ fn a_picture_shown_again_shows_at_once() {
 fn made(stream: usize, tone: Tone) -> Made {
     Made {
         stream,
+        colors: None,
         tone,
         duration: 0.04,
     }
@@ -852,7 +855,7 @@ fn a_picture_on_its_way_counts_as_one_kept() {
     let line = &mut by_hand.previewer.line;
     assert!(!line.has_no_further(asked, 0.0), "none is kept");
     let near = Previewed::Near(picture(2, 2, 2.0));
-    line.show(asked.number, near, Some((0, 0.04)));
+    line.show(asked.number, near, Some((0, None, 0.04)));
     assert!(line.has_no_further(asked, 0.0) && !line.has_no_further(asked, 2.5));
     let of_another = Asked {
         ask: Ask {
@@ -867,4 +870,51 @@ fn a_picture_on_its_way_counts_as_one_kept() {
     assert_eq!((asked.nearest, asked.taken), (Some(2.0), 1));
     let line = &by_hand.previewer.line;
     assert!(line.under_way.is_empty() && line.has_no_further(asked, 0.0));
+}
+
+/// Read as another color format, a spot has another picture, made anew, and
+/// what was kept of it before is let go of.
+#[test]
+fn a_preview_is_read_as_the_colors_picked() {
+    let mut previewing = previewing("clip.mp4", 2.0, false);
+    let shown = |previewing: &Previewing| {
+        let thumbnail = exact(previewing, 0.5);
+        assert_eq!(frame(&thumbnail), 12);
+        thumbnail.image.as_bytes(0).unwrap().to_vec()
+    };
+    let label = shown(&previewing);
+    let kept = previewing.kept();
+    let starts = previewing.starts();
+    previewing.of.colors = Some(ColorFormat::Hdr10);
+    let hdr10 = shown(&previewing);
+    assert!(hdr10 != label, "tone mapped");
+    assert_eq!(previewing.kept(), kept, "none of those before");
+    assert!(previewing.starts() > starts);
+    previewing.of.colors = Some(ColorFormat::HdrP3);
+    assert!(shown(&previewing) != hdr10);
+    previewing.of.colors = None;
+    assert!(shown(&previewing) == label, "as labeled again");
+}
+
+/// A frame the player's cache keeps is of the colors it was read as: none
+/// shows for a spot asked for in others.
+#[test]
+fn a_frame_kept_in_other_colors_is_not_the_preview() {
+    let mut previewing = previewing_kept(keeping_one(), 7, (IDLE, Time::System));
+    previewing.of.colors = Some(ColorFormat::Hlg);
+    assert_eq!(frame(&exact(&previewing, 0.5)), 12);
+    assert_eq!((previewing.cached(), previewing.starts()), (0, 1));
+}
+
+/// A picture that comes after the video is read otherwise isn't kept.
+#[test]
+fn a_picture_made_in_other_colors_is_not_kept() {
+    let mut kept = Kept::default();
+    kept.keep(made(0, Tone::Auto), picture(2, 2, 1.0));
+    kept.read_as(None);
+    assert_eq!(kept.pictures.len(), 1, "as before");
+    kept.read_as(Some(ColorFormat::Sdr));
+    assert_eq!((kept.pictures.len(), kept.bytes), (0, 0));
+    kept.keep(made(0, Tone::Auto), picture(2, 2, 1.0));
+    assert!(kept.nearest(0, Tone::Auto, 1.0).is_none());
 }

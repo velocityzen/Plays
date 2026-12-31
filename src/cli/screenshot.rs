@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Context as _;
 use serde_json::json;
 
-use super::args::ToneMapping;
+use super::args::{ColorFormat, ToneMapping};
 use super::{Done, Stop, info, show};
 use crate::block::screenshot::{self, encoded, file_name};
 use crate::files::Folder;
@@ -28,6 +28,8 @@ pub struct Asked {
     pub at: Option<At>,
     pub output: Option<PathBuf>,
     pub tone_mapping: Option<ToneMapping>,
+    /// The color format to read the video as. `None` uses its label.
+    pub color_format: Option<ColorFormat>,
     /// Whether to keep HDR instead of tone mapping it to SDR. `None` uses the
     /// settings.
     pub keep_hdr: Option<bool>,
@@ -77,6 +79,7 @@ pub fn screenshot(out: &mut dyn Write, err: &mut dyn Write, json: bool, asked: A
     let look = Look {
         gamma: settings.gamma(),
         tone: tone.mapping(),
+        colors: asked.color_format.map(ColorFormat::colors),
     };
     let filtering = Filtering {
         filters: settings.filters(),

@@ -9,7 +9,7 @@
 //! 360° and 180° video shows a view out of the middle of a sphere instead,
 //! which fills the block ([`Sphere`]).
 
-use ::hdr::ActiveArea;
+use ::hdr::{ActiveArea, ColorFormat};
 use gpui::{Bounds, Content, ContentTransform, Pixels, px, size};
 use subtitles::YCbCr;
 
@@ -100,6 +100,9 @@ pub struct Adjustments {
     /// How the picture covers the sphere around the viewer. `None` is what the
     /// file says.
     pub projection: Option<Projection>,
+    /// The color format that the video is read as. `None` is what its label
+    /// says.
+    pub colors: Option<ColorFormat>,
 }
 
 /// How a picture of a certain size is shown, with all adjustments.

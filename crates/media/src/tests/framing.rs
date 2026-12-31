@@ -10,6 +10,7 @@ fn framing(orientation: Orientation, aspect: Option<Ratio>, crop: Option<Ratio>)
         aspect,
         crop,
         projection: None,
+        colors: None,
     };
     Framing::new(HD, Orientation::UPRIGHT, &adjustments).unwrap()
 }

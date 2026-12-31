@@ -710,6 +710,7 @@ fn encode(
         overlay,
         text,
         adjustments,
+        label,
         fitted,
         kept,
     } = video;
@@ -723,7 +724,12 @@ fn encode(
         _ => ts,
     };
     *last = Some(pts);
-    let prepared = encoder.prepare(reference(&frame.frame)?, adjustments.as_ref(), *fitted)?;
+    let mut source = reference(&frame.frame)?;
+    if let Some(format) = (*adjustments).and_then(|adjustments| adjustments.colors) {
+        (ffmpeg_safe::Colors::of_frame(&source).or(*label)).label(&mut source);
+        format.relabel(&mut source);
+    }
+    let prepared = encoder.prepare(source, adjustments.as_ref(), *fitted)?;
     // Where the subtitles are on their own timeline.
     let cue_time = (frame.time - delay) / speed;
     if let Some(overlay) = overlay {

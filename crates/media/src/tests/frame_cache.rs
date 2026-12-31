@@ -15,6 +15,7 @@ pub fn made(pick: u64) -> Made {
         look: Look {
             gamma: [1.0, 1.0],
             tone: ::hdr::ToneMapping::default(),
+            colors: None,
         },
     }
 }
@@ -431,10 +432,24 @@ fn a_preview_peeks_at_a_frame_of_its_pick_however_its_made() {
     };
     cache.open_for(1, other);
     assert!(cache.keep(other, decoded(1.0, None, 400), of(1, 1, 1.0)));
-    let (found, till) = cache.peek(0, 1.01).unwrap();
+    let (found, till) = cache.peek(0, None, 1.01).unwrap();
     assert_eq!((found.pts, till), (1.0, 1.0 + FRAME));
-    assert!(cache.peek(1, 1.01).is_none(), "another pick");
-    assert!(cache.peek(0, 3.0).is_none(), "none kept there");
+    assert!(cache.peek(1, None, 1.01).is_none(), "another pick");
+    assert!(cache.peek(0, None, 3.0).is_none(), "none kept there");
+    let hlg = Some(ColorFormat::Hlg);
+    assert!(cache.peek(0, hlg, 1.01).is_none(), "read otherwise");
+    // Those kept as they were read before go as it's read otherwise.
+    let read_as = Made {
+        look: Look {
+            colors: hlg,
+            ..other.look
+        },
+        ..other
+    };
+    cache.open_for(1, read_as);
+    assert!(cache.keep(read_as, decoded(1.0, None, 400), of(1, 1, 1.0)));
+    assert!(cache.peek(0, hlg, 1.01).is_some());
+    assert!(cache.peek(0, None, 1.01).is_none(), "read as labeled");
 }
 
 /// For `taker` playing, its playhead at `around` after its seek `seek`.

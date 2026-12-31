@@ -1,5 +1,6 @@
 //! The source of a cast, and the information about its streams.
 
+use std::borrow::Cow;
 use std::io::Read as _;
 use std::path::Path;
 use std::sync::Arc;
@@ -12,6 +13,7 @@ use ffmpeg::format::context::Input;
 use ffmpeg::media::Type;
 use ffmpeg_next as ffmpeg;
 use ffmpeg_safe::{DisplayMatrix, DolbyVision, tag};
+use hdr::{ColorFormat, Transfer};
 
 use crate::Error;
 use crate::adjust::Adjustments;
@@ -560,6 +562,31 @@ fn container(name: &str, path: &str) -> Container {
         "wav" => Container::Wav,
         "hls" => Container::Hls,
         _ => Container::Other,
+    }
+}
+
+impl VideoInfo {
+    /// Returns what the video is if it is read as `colors`, in place of what
+    /// its label says. `None` keeps the label.
+    ///
+    /// It is then no Dolby Vision, whose metadata is for the colors of the
+    /// label.
+    pub(crate) fn read_as(&self, colors: Option<ColorFormat>) -> Cow<'_, Self> {
+        let Some(colors) = colors else {
+            return Cow::Borrowed(self);
+        };
+        let hdr = colors.transfer().map(|transfer| match transfer {
+            Transfer::Pq => Hdr::Hdr10,
+            Transfer::Hlg => Hdr::Hlg,
+        });
+        Cow::Owned(Self {
+            hdr,
+            base_hdr: hdr,
+            ipt: false,
+            dolby_vision: None,
+            enhanced: false,
+            ..self.clone()
+        })
     }
 }
 

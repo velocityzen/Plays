@@ -811,6 +811,9 @@ function plays.exec.start(argv, options) end
 ---| "block.video.next_projection" # Next Projection
 ---| "block.video.previous_projection" # Previous Projection
 ---| "block.video.set_projection" # Projection
+---| "block.video.next_color_format" # Next Color Format
+---| "block.video.previous_color_format" # Previous Color Format
+---| "block.video.set_color_format" # Color Format
 ---| "block.video.reset_picture" # Reset Picture
 ---| "block.video.zoom_in" # Zoom In
 ---| "block.video.zoom_out" # Zoom Out
@@ -854,6 +857,9 @@ function plays.exec.start(argv, options) end
 ---| "window.video.next_projection" # Next Projection in Window
 ---| "window.video.previous_projection" # Previous Projection in Window
 ---| "window.video.set_projection" # Projection in Window
+---| "window.video.next_color_format" # Next Color Format in Window
+---| "window.video.previous_color_format" # Previous Color Format in Window
+---| "window.video.set_color_format" # Color Format in Window
 ---| "window.video.reset_picture" # Reset Picture in Window
 ---| "window.video.zoom_in" # Zoom In in Window
 ---| "window.video.zoom_out" # Zoom Out in Window
@@ -896,6 +902,9 @@ function plays.exec.start(argv, options) end
 ---| "app.video.next_projection" # Next Projection in Every Window
 ---| "app.video.previous_projection" # Previous Projection in Every Window
 ---| "app.video.set_projection" # Projection in Every Window
+---| "app.video.next_color_format" # Next Color Format in Every Window
+---| "app.video.previous_color_format" # Previous Color Format in Every Window
+---| "app.video.set_color_format" # Color Format in Every Window
 ---| "app.video.reset_picture" # Reset Picture in Every Window
 ---| "app.video.zoom_in" # Zoom In in Every Window
 ---| "app.video.zoom_out" # Zoom Out in Every Window
@@ -2167,9 +2176,31 @@ do
   ---@return string? why Why not, if it failed.
   function node.set_projection(args) end
 
+  ---**Next Color Format in Every Window**
+  ---
+  ---Read the colors of every video in every window as the next format.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.next_color_format() end
+
+  ---**Previous Color Format in Every Window**
+  ---
+  ---Read the colors of every video in every window as the previous format.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.previous_color_format() end
+
+  ---**Color Format in Every Window**
+  ---
+  ---Say how the colors of every video in every window are coded, in place of what the files say.
+  ---@param args? plays.app.video.set_color_format.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_color_format(args) end
+
   ---**Reset Picture in Every Window**
   ---
-  ---Show the picture of every file in every window as it is in the file: not turned, flipped, reshaped, cropped or zoomed, and with the projection that the file names. Fit it in its block or fill the block, as Settings say.
+  ---Show the picture of every file in every window as it is in the file: not turned, flipped, reshaped, cropped or zoomed, and with the projection and the colors that the file names. Fit it in its block or fill the block, as Settings say.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.reset_picture() end
@@ -2393,7 +2424,7 @@ do
   ---
   ---Tell all about the block: what it plays, where it is, and how it is set to play.
   ---@param args? plays.OnBlock
-  ---@return plays.block.inspect.Result? result {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, speed, behind_live, looping, ab_loop: {a, b, on} or null, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, effects: {night_mode, dialogue_boost, same_loudness, equalizer: {on, bands}, skip_silence}, picture: {turns, mirrored, aspect_ratio, crop, fit, zoom, center: {x, y}, projection, facing: {yaw, pitch}, upscaling, deinterlace, deblocking, debanding, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays, saving_clip}: the fields of block.ls, and the id and title of its window. Times are in seconds, and the duration is null for a live stream. The frame rate is in frames a second, or null for sound alone. `buffering` tells whether the block waits for data to play from. It does so just after it opens or seeks, or after a stream runs out of data. The volume is in percent, from 0 to 200. The speed is 1 at the file's own speed, as block.playback.set_speed takes it. `behind_live` is how many seconds a live stream plays behind its live edge, and null for a file. `ab_loop` gives the points of the A-B loop, each null if it is not set, and whether the loop is on. Without points, it is null. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives the frame rate that the subtitles were timed for, and the frame rate of the video. It is null for subtitles that play as timed. `effects` tells which sound effects are on (block.audio.night_mode.on, block.audio.dialogue_boost.on, block.audio.same_loudness.on, block.audio.equalizer.on, block.audio.skip_silence.on), and gives the gain of each band of the equalizer in decibels, also while it is off. `turns` counts quarter turns clockwise. `fit` is fit or fill, as block.fit takes it. `zoom` is in percent, as block.video.set_zoom takes it, and `center` is the point of the picture in the middle of the block, in percent of the picture. `projection` is as block.video.set_projection takes it, from the file if the user set none. `facing` is where the view of 360° video looks, in degrees to the right and up from the front. `upscaling` is as block.video.set_upscaling takes it. `deinterlace` tells whether the block deinterlaces its video (block.video.deinterlace.on), `deblocking` is as block.video.set_deblocking takes it, `debanding` is as block.video.set_debanding takes it, and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the output of its own that the block plays through. `visible` lists the panels over its video that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in the countdown to it. `countdown` is null while it does not count down. `stays` tells whether going on to the next file is canceled (block.playback.stay). `saving_clip` is how much of a clip came from its stream, or then how much is saved, from 0 to 1, or null if neither goes on (block.playback.save_clip).
+  ---@return plays.block.inspect.Result? result {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, speed, behind_live, looping, ab_loop: {a, b, on} or null, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, effects: {night_mode, dialogue_boost, same_loudness, equalizer: {on, bands}, skip_silence}, picture: {turns, mirrored, aspect_ratio, crop, fit, zoom, center: {x, y}, projection, color_format, facing: {yaw, pitch}, upscaling, deinterlace, deblocking, debanding, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays, saving_clip}: the fields of block.ls, and the id and title of its window. Times are in seconds, and the duration is null for a live stream. The frame rate is in frames a second, or null for sound alone. `buffering` tells whether the block waits for data to play from. It does so just after it opens or seeks, or after a stream runs out of data. The volume is in percent, from 0 to 200. The speed is 1 at the file's own speed, as block.playback.set_speed takes it. `behind_live` is how many seconds a live stream plays behind its live edge, and null for a file. `ab_loop` gives the points of the A-B loop, each null if it is not set, and whether the loop is on. Without points, it is null. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives the frame rate that the subtitles were timed for, and the frame rate of the video. It is null for subtitles that play as timed. `effects` tells which sound effects are on (block.audio.night_mode.on, block.audio.dialogue_boost.on, block.audio.same_loudness.on, block.audio.equalizer.on, block.audio.skip_silence.on), and gives the gain of each band of the equalizer in decibels, also while it is off. `turns` counts quarter turns clockwise. `fit` is fit or fill, as block.fit takes it. `zoom` is in percent, as block.video.set_zoom takes it, and `center` is the point of the picture in the middle of the block, in percent of the picture. `projection` is as block.video.set_projection takes it, from the file if the user set none. `color_format` is as block.video.set_color_format takes it, or null if the block uses the label of the file. `facing` is where the view of 360° video looks, in degrees to the right and up from the front. `upscaling` is as block.video.set_upscaling takes it. `deinterlace` tells whether the block deinterlaces its video (block.video.deinterlace.on), `deblocking` is as block.video.set_deblocking takes it, `debanding` is as block.video.set_debanding takes it, and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the output of its own that the block plays through. `visible` lists the panels over its video that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in the countdown to it. `countdown` is null while it does not count down. `stays` tells whether going on to the next file is canceled (block.playback.stay). `saving_clip` is how much of a clip came from its stream, or then how much is saved, from 0 to 1, or null if neither goes on (block.playback.save_clip).
   ---@return string? why Why not, if it failed.
   function node.inspect(args) end
 
@@ -3938,9 +3969,33 @@ do
   ---@return string? why Why not, if it failed.
   function node.set_projection(args) end
 
+  ---**Next Color Format**
+  ---
+  ---Read the colors of the video as the next format. From the last one, go to what the file says, then to SDR.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.next_color_format(args) end
+
+  ---**Previous Color Format**
+  ---
+  ---Read the colors of the video as the previous format. From SDR, go to what the file says, then to the last format.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.previous_color_format(args) end
+
+  ---**Color Format**
+  ---
+  ---Say how the colors of the video are coded, if the file does not say it or is wrong. Use it for an HDR video that looks gray, or for an SDR video that looks too bright. The file does not change. Plays keeps the choice for the file.
+  ---@param args? plays.block.video.set_color_format.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_color_format(args) end
+
   ---**Reset Picture**
   ---
-  ---Show the picture as it is in the file: not turned, flipped, reshaped, cropped or zoomed, and with the projection that the file names. Fit it in the block or fill the block, as Settings say.
+  ---Show the picture as it is in the file: not turned, flipped, reshaped, cropped or zoomed, and with the projection and the colors that the file names. Fit it in the block or fill the block, as Settings say.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -5488,9 +5543,33 @@ do
   ---@return string? why Why not, if it failed.
   function node.set_projection(args) end
 
+  ---**Next Color Format in Window**
+  ---
+  ---Read the colors of every video in the window as the next format.
+  ---@param args? plays.OnWindow
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.next_color_format(args) end
+
+  ---**Previous Color Format in Window**
+  ---
+  ---Read the colors of every video in the window as the previous format.
+  ---@param args? plays.OnWindow
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.previous_color_format(args) end
+
+  ---**Color Format in Window**
+  ---
+  ---Say how the colors of every video in the window are coded, in place of what the files say.
+  ---@param args? plays.window.video.set_color_format.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_color_format(args) end
+
   ---**Reset Picture in Window**
   ---
-  ---Show the picture of every file in the window as it is in the file: not turned, flipped, reshaped, cropped or zoomed, and with the projection that the file names. Fit it in its block or fill the block, as Settings say.
+  ---Show the picture of every file in the window as it is in the file: not turned, flipped, reshaped, cropped or zoomed, and with the projection and the colors that the file names. Fit it in its block or fill the block, as Settings say.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -6985,9 +7064,31 @@ do
   ---@return string? why Why not, if it failed.
   function node.set_projection(args) end
 
+  ---**Next Color Format**
+  ---
+  ---Read the colors of the video as the next format. From the last one, go to what the file says, then to SDR.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.next_color_format() end
+
+  ---**Previous Color Format**
+  ---
+  ---Read the colors of the video as the previous format. From SDR, go to what the file says, then to the last format.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.previous_color_format() end
+
+  ---**Color Format**
+  ---
+  ---Say how the colors of the video are coded, if the file does not say it or is wrong. Use it for an HDR video that looks gray, or for an SDR video that looks too bright. The file does not change. Plays keeps the choice for the file.
+  ---@param args? plays.Block.video.set_color_format.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_color_format(args) end
+
   ---**Reset Picture**
   ---
-  ---Show the picture as it is in the file: not turned, flipped, reshaped, cropped or zoomed, and with the projection that the file names. Fit it in the block or fill the block, as Settings say.
+  ---Show the picture as it is in the file: not turned, flipped, reshaped, cropped or zoomed, and with the projection and the colors that the file names. Fit it in the block or fill the block, as Settings say.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.reset_picture() end
@@ -7283,7 +7384,7 @@ do
   ---**Inspect Block**
   ---
   ---Tell all about the block: what it plays, where it is, and how it is set to play.
-  ---@return plays.block.inspect.Result? result {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, speed, behind_live, looping, ab_loop: {a, b, on} or null, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, effects: {night_mode, dialogue_boost, same_loudness, equalizer: {on, bands}, skip_silence}, picture: {turns, mirrored, aspect_ratio, crop, fit, zoom, center: {x, y}, projection, facing: {yaw, pitch}, upscaling, deinterlace, deblocking, debanding, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays, saving_clip}: the fields of block.ls, and the id and title of its window. Times are in seconds, and the duration is null for a live stream. The frame rate is in frames a second, or null for sound alone. `buffering` tells whether the block waits for data to play from. It does so just after it opens or seeks, or after a stream runs out of data. The volume is in percent, from 0 to 200. The speed is 1 at the file's own speed, as block.playback.set_speed takes it. `behind_live` is how many seconds a live stream plays behind its live edge, and null for a file. `ab_loop` gives the points of the A-B loop, each null if it is not set, and whether the loop is on. Without points, it is null. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives the frame rate that the subtitles were timed for, and the frame rate of the video. It is null for subtitles that play as timed. `effects` tells which sound effects are on (block.audio.night_mode.on, block.audio.dialogue_boost.on, block.audio.same_loudness.on, block.audio.equalizer.on, block.audio.skip_silence.on), and gives the gain of each band of the equalizer in decibels, also while it is off. `turns` counts quarter turns clockwise. `fit` is fit or fill, as block.fit takes it. `zoom` is in percent, as block.video.set_zoom takes it, and `center` is the point of the picture in the middle of the block, in percent of the picture. `projection` is as block.video.set_projection takes it, from the file if the user set none. `facing` is where the view of 360° video looks, in degrees to the right and up from the front. `upscaling` is as block.video.set_upscaling takes it. `deinterlace` tells whether the block deinterlaces its video (block.video.deinterlace.on), `deblocking` is as block.video.set_deblocking takes it, `debanding` is as block.video.set_debanding takes it, and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the output of its own that the block plays through. `visible` lists the panels over its video that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in the countdown to it. `countdown` is null while it does not count down. `stays` tells whether going on to the next file is canceled (block.playback.stay). `saving_clip` is how much of a clip came from its stream, or then how much is saved, from 0 to 1, or null if neither goes on (block.playback.save_clip).
+  ---@return plays.block.inspect.Result? result {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, speed, behind_live, looping, ab_loop: {a, b, on} or null, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, effects: {night_mode, dialogue_boost, same_loudness, equalizer: {on, bands}, skip_silence}, picture: {turns, mirrored, aspect_ratio, crop, fit, zoom, center: {x, y}, projection, color_format, facing: {yaw, pitch}, upscaling, deinterlace, deblocking, debanding, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays, saving_clip}: the fields of block.ls, and the id and title of its window. Times are in seconds, and the duration is null for a live stream. The frame rate is in frames a second, or null for sound alone. `buffering` tells whether the block waits for data to play from. It does so just after it opens or seeks, or after a stream runs out of data. The volume is in percent, from 0 to 200. The speed is 1 at the file's own speed, as block.playback.set_speed takes it. `behind_live` is how many seconds a live stream plays behind its live edge, and null for a file. `ab_loop` gives the points of the A-B loop, each null if it is not set, and whether the loop is on. Without points, it is null. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives the frame rate that the subtitles were timed for, and the frame rate of the video. It is null for subtitles that play as timed. `effects` tells which sound effects are on (block.audio.night_mode.on, block.audio.dialogue_boost.on, block.audio.same_loudness.on, block.audio.equalizer.on, block.audio.skip_silence.on), and gives the gain of each band of the equalizer in decibels, also while it is off. `turns` counts quarter turns clockwise. `fit` is fit or fill, as block.fit takes it. `zoom` is in percent, as block.video.set_zoom takes it, and `center` is the point of the picture in the middle of the block, in percent of the picture. `projection` is as block.video.set_projection takes it, from the file if the user set none. `color_format` is as block.video.set_color_format takes it, or null if the block uses the label of the file. `facing` is where the view of 360° video looks, in degrees to the right and up from the front. `upscaling` is as block.video.set_upscaling takes it. `deinterlace` tells whether the block deinterlaces its video (block.video.deinterlace.on), `deblocking` is as block.video.set_deblocking takes it, `debanding` is as block.video.set_debanding takes it, and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the output of its own that the block plays through. `visible` lists the panels over its video that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in the countdown to it. `countdown` is null while it does not count down. `stays` tells whether going on to the next file is canceled (block.playback.stay). `saving_clip` is how much of a clip came from its stream, or then how much is saved, from 0 to 1, or null if neither goes on (block.playback.save_clip).
   ---@return string? why Why not, if it failed.
   function node.inspect() end
 
@@ -8489,9 +8590,31 @@ do
   ---@return string? why Why not, if it failed.
   function node.set_projection(args) end
 
+  ---**Next Color Format in Window**
+  ---
+  ---Read the colors of every video in the window as the next format.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.next_color_format() end
+
+  ---**Previous Color Format in Window**
+  ---
+  ---Read the colors of every video in the window as the previous format.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.previous_color_format() end
+
+  ---**Color Format in Window**
+  ---
+  ---Say how the colors of every video in the window are coded, in place of what the files say.
+  ---@param args? plays.Window.video.set_color_format.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_color_format(args) end
+
   ---**Reset Picture in Window**
   ---
-  ---Show the picture of every file in the window as it is in the file: not turned, flipped, reshaped, cropped or zoomed, and with the projection that the file names. Fit it in its block or fill the block, as Settings say.
+  ---Show the picture of every file in the window as it is in the file: not turned, flipped, reshaped, cropped or zoomed, and with the projection and the colors that the file names. Fit it in its block or fill the block, as Settings say.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.reset_picture() end
@@ -9016,6 +9139,7 @@ end
 ---@field zoom any
 ---@field center plays.block.inspect.Result.picture.center
 ---@field projection any
+---@field color_format any
 ---@field facing plays.block.inspect.Result.picture.facing
 ---@field upscaling any
 ---@field deinterlace any
@@ -9515,6 +9639,11 @@ end
 
 ---@class plays.block.video.set_projection.Args: plays.Block.video.set_projection.Args, plays.OnBlock
 
+---@class plays.Block.video.set_color_format.Args
+---@field color_format? "sdr"|"hdr10"|"hdr-p3"|"hlg" `sdr` ignores an HDR label. `hdr10` is PQ in BT.2020, `hdr-p3` is PQ in P3, as in many film masters, and `hlg` is HLG in BT.2020. With none, the colors are as the file says.
+
+---@class plays.block.video.set_color_format.Args: plays.Block.video.set_color_format.Args, plays.OnBlock
+
 ---@class plays.Block.video.set_zoom.Args
 ---@field zoom number The size in percent. 100 is the picture as it fits the block, or fills it. From 100 to 1600.
 
@@ -9560,6 +9689,11 @@ end
 
 ---@class plays.window.video.set_projection.Args: plays.Window.video.set_projection.Args, plays.OnWindow
 
+---@class plays.Window.video.set_color_format.Args
+---@field color_format? "sdr"|"hdr10"|"hdr-p3"|"hlg" `sdr` ignores an HDR label. `hdr10` is PQ in BT.2020, `hdr-p3` is PQ in P3, as in many film masters, and `hlg` is HLG in BT.2020. With none, the colors are as the file says.
+
+---@class plays.window.video.set_color_format.Args: plays.Window.video.set_color_format.Args, plays.OnWindow
+
 ---@class plays.Window.video.set_zoom.Args
 ---@field zoom number The size in percent. 100 is the picture as it fits the block, or fills it. From 100 to 1600.
 
@@ -9596,6 +9730,9 @@ end
 
 ---@class plays.app.video.set_projection.Args
 ---@field projection? "off"|"360"|"180"|"cube-map"|"fisheye" `off` shows the picture flat. `360` and `180` are for the most frequent projection (equirectangular) of the whole sphere and of its front half. `cube-map` is for six faces of a cube, and `fisheye` is for one lens of 180°. With none, the picture has the projection that the file names.
+
+---@class plays.app.video.set_color_format.Args
+---@field color_format? "sdr"|"hdr10"|"hdr-p3"|"hlg" `sdr` ignores an HDR label. `hdr10` is PQ in BT.2020, `hdr-p3` is PQ in P3, as in many film masters, and `hlg` is HLG in BT.2020. With none, the colors are as the file says.
 
 ---@class plays.app.video.set_zoom.Args
 ---@field zoom number The size in percent. 100 is the picture as it fits the block, or fills it. From 100 to 1600.

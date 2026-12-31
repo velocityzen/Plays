@@ -542,6 +542,9 @@ pub(crate) fn changes(changes: &Changes) -> peers::Changes {
         deinterlace: changes.filters.deinterlace,
         deblock: Deblocking::of(changes.filters.deblock).key().to_owned(),
         deband: Debanding::of(changes.filters.deband).key().to_owned(),
+        colors: (picture.colors)
+            .map(|colors| colors.key().to_owned())
+            .unwrap_or_default(),
         effects: changes.effects,
         loudness: changes.loudness.and_then(|measured| {
             Some(peers::Loudness {

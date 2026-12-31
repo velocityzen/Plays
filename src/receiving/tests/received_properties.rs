@@ -4,7 +4,7 @@ use hegel::generators as gs;
 
 use super::*;
 use crate::cast::Changes;
-use media::hdr::ToneMapping;
+use media::hdr::{ColorFormat, ToneMapping};
 use media::{Bands, Effects, Equalizer};
 
 /// Whether `name` is one a file is kept by: of letters, digits, dots,
@@ -114,6 +114,8 @@ fn what_a_block_does_another_plays_does_the_same(tc: TestCase) {
         aspect: ratio(&tc, &ASPECT_RATIOS),
         crop: ratio(&tc, &CROPS),
         projection: None,
+        colors: (tc.draw(gs::booleans()))
+            .then(|| tc.draw(gs::sampled_from(ColorFormat::ALL.to_vec()))),
     };
     let speed = tc.draw(gs::sampled_from(speeds()));
     let tone = ToneMapping {

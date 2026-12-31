@@ -5,6 +5,7 @@ use super::*;
 use crate::api::{self, Error, Invocation};
 use crate::testing::{self, fixture, press};
 use media::Source;
+use media::hdr::ColorFormat;
 use media::zoom::MAX_ZOOM;
 
 /// A window that plays `file`, paused, and its block.
@@ -323,4 +324,34 @@ fn what_is_no_projection_or_has_no_picture_is_refused(cx: &mut TestAppContext) {
     assert_eq!(zoomed(&sound, &cx), (100., none.clone()));
     run(&mut cx, "block.video.look_to_front", Value::Null).unwrap();
     assert_eq!(zoomed(&sound, &cx), (100., none));
+}
+
+#[gpui::test]
+fn a_color_format_is_set_by_name_and_told(cx: &mut TestAppContext) {
+    let (mut cx, block) = open("clip.mp4", cx);
+    let set = |cx: &mut VisualTestContext, format: Value| {
+        run(
+            cx,
+            "block.video.set_color_format",
+            json!({"color_format": format}),
+        )
+    };
+    let told = |cx: &mut VisualTestContext| {
+        let told = run(cx, "block.inspect", Value::Null).unwrap();
+        told["picture"]["color_format"].clone()
+    };
+    assert_eq!(told(&mut cx), Value::Null);
+    for format in ["sdr", "hdr10", "hdr-p3", "hlg"] {
+        set(&mut cx, json!(format)).unwrap();
+        assert_eq!(told(&mut cx), json!(format));
+        let read_as = block.read_with(&cx, |block, _| block.adjustments().colors);
+        assert_eq!(read_as.map(ColorFormat::key), Some(format));
+    }
+    // What is none of them is refused, and nothing changes.
+    for wrong in [json!("p3"), json!("HLG"), json!(""), json!(10)] {
+        assert!(set(&mut cx, wrong).is_err());
+        assert_eq!(told(&mut cx), json!("hlg"));
+    }
+    set(&mut cx, Value::Null).unwrap();
+    assert_eq!(told(&mut cx), Value::Null);
 }

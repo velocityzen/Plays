@@ -7,7 +7,7 @@ use crate::settings::{Save, Settings};
 use crate::testing::{self, fixture};
 use media::fitting::speeds;
 use media::framing::{ASPECT_RATIOS, CROPS};
-use media::hdr::ToneCurve;
+use media::hdr::{ColorFormat, ToneCurve};
 use media::testing::held_media;
 use media::{Bands, Equalizer, Orientation};
 
@@ -43,6 +43,7 @@ fn played_as_asked_a_block_takes_it_all_at_once_with_no_note(cx: &mut TestAppCon
             aspect: Some(ASPECT_RATIOS[3]),
             crop: Some(CROPS[2]),
             projection: None,
+            colors: Some(ColorFormat::Sdr),
         },
         audio_delay: 0.2504,
         subtitle_delay: -1.0,
@@ -60,6 +61,7 @@ fn played_as_asked_a_block_takes_it_all_at_once_with_no_note(cx: &mut TestAppCon
     block.update(&mut cx, |block, cx| block.play_as(played, cx));
     block.read_with(&cx, |block, _| {
         assert_eq!(block.adjustments(), played.picture);
+        assert_eq!(block.tone.colors(), played.picture.colors);
         // To the millisecond, as the shortcuts set it.
         assert_eq!(block.player().audio_delay(), 0.25);
         assert_eq!(block.player().subtitle_delay(), -1.0);

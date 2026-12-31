@@ -64,6 +64,7 @@ mod curve;
 mod detail;
 #[cfg(feature = "frames")]
 mod dovi;
+mod format;
 mod gamut;
 mod light;
 #[cfg(feature = "frames")]
@@ -92,6 +93,7 @@ pub use constants::*;
 pub use curve::{Fitted, MAX_ANCHORS, SCENE_PARAMS, SceneCurve};
 #[cfg(feature = "frames")]
 pub use dovi::{Reshaping, ShaderParams, hdr10_values, mastered_peak, rpu_peak};
+pub use format::ColorFormat;
 pub use gamut::{D65, Gamut, GamutSqueeze, HUES, INTENSITIES, Squeezes, primaries_code};
 pub use light::{
     bt709_to_bt2020, bt2020_to_bt709, by_rows, decode, encode, hlg_nits_to_scene,

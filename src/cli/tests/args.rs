@@ -36,3 +36,16 @@ fn tone_mapping_is_named_as_commands_name_it() {
     }
     assert_eq!(ToneMapping::value_variants().len(), Tone::all().count());
 }
+
+/// `--color-format` names each format a block reads video as, as its commands
+/// do.
+#[test]
+fn a_color_format_is_named_as_commands_name_it() {
+    for format in hdr::ColorFormat::ALL {
+        let named = ColorFormat::from_str(format.key(), false).map(ColorFormat::colors);
+        assert_eq!(named, Ok(format), "{}", format.key());
+    }
+    let count = ColorFormat::value_variants().len();
+    assert_eq!(count, hdr::ColorFormat::ALL.len());
+    assert!(ColorFormat::from_str("auto", false).is_err());
+}

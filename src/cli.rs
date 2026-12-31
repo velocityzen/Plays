@@ -308,6 +308,7 @@ impl Session<'_> {
                 at,
                 output,
                 tone_mapping,
+                color_format,
                 hdr,
                 sdr,
             } => {
@@ -316,6 +317,7 @@ impl Session<'_> {
                     at,
                     output,
                     tone_mapping,
+                    color_format,
                     keep_hdr: (hdr || sdr).then_some(hdr),
                 };
                 screenshot::screenshot(self.out, self.err, self.options.json, asked)

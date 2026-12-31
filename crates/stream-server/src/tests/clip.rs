@@ -110,6 +110,18 @@ pub(super) const H264: [&str; 8] = [
     "scenecut=0:b-adapt=0:b-pyramid=normal",
 ];
 
+/// HEVC in HDR10.
+const HDR10: [&str; 6] = [
+    "-pix_fmt",
+    "yuv420p10le",
+    "-c:v",
+    "libx265",
+    "-x265-params",
+    "log-level=none:keyint=25:hdr10=1:colorprim=bt2020:transfer=smpte2084:\
+     colormatrix=bt2020nc:master-display=\
+     G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1):max-cll=1000,400",
+];
+
 pub(super) fn args<'a>(parts: &[&[&'a str]]) -> Vec<&'a str> {
     parts.concat()
 }
@@ -617,17 +629,7 @@ fn a_codec_of_avi_goes_in_mkv() {
 #[test]
 fn hevc_goes_in_mp4_as_players_want_it() {
     let folder = Folder::new("hevc");
-    let hevc = [
-        "-pix_fmt",
-        "yuv420p10le",
-        "-c:v",
-        "libx265",
-        "-x265-params",
-        "log-level=none:keyint=25:hdr10=1:colorprim=bt2020:transfer=smpte2084:\
-         colormatrix=bt2020nc:master-display=\
-         G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1):max-cll=1000,400",
-    ];
-    let file = folder.made("a.mkv", &args(&[&PICTURE, &hevc]));
+    let file = folder.made("a.mkv", &args(&[&PICTURE, &HDR10]));
     let clip = opened(ClipRequest::new(file, 1.0, 2.0));
     let (_, path) = saved(&folder, &clip, ClipWay::AsItIs);
     let input = ffmpeg_safe::input_file(&path).unwrap();
@@ -827,4 +829,40 @@ fn a_format_without_room_for_the_video_is_refused() {
     let saved = clip.save(ClipWay::AsItIs, ClipFormat::Mp4, bytes.clone(), |_| {});
     assert!(saved.is_err());
     assert!(bytes.0.lock().unwrap().get_ref().is_empty());
+}
+
+/// An exact clip of a video read as other colors has their label, whatever
+/// the file's own is. A copy has the file's.
+#[test]
+fn an_exact_clip_has_the_colors_its_video_is_read_as() {
+    use ::hdr::ColorFormat;
+    if !(encodes_here(VideoCodec::H264, false) && encodes_here(VideoCodec::Hevc, true)) {
+        return;
+    }
+    let folder = Folder::new("read-as");
+    let label = |path: &Path| {
+        let input = ffmpeg_safe::input_file(path).unwrap();
+        let video = input.streams().best(media::Type::Video).unwrap();
+        ffmpeg_safe::Colors::of_parameters(&video.parameters())
+    };
+    let sdr = video(&folder, "sdr.mp4");
+    let hdr10 = folder.made("hdr10.mkv", &args(&[&PICTURE, &HDR10]));
+    for (name, file) in [("SDR", sdr), ("HDR10", hdr10)] {
+        let own = label(&file);
+        for format in ColorFormat::ALL {
+            let clip = opened(ClipRequest {
+                adjustments: Some(Adjustments {
+                    colors: Some(format),
+                    ..Adjustments::default()
+                }),
+                ..ClipRequest::new(file.clone(), 1.0, 1.5)
+            });
+            let (_, exact) = saved(&folder, &clip, ClipWay::Exact);
+            let (exact, want) = (label(&exact), format.colors(own, 360));
+            assert_eq!(exact.primaries, want.primaries, "{name}, {format:?}");
+            assert_eq!(exact.transfer, want.transfer, "{name}, {format:?}");
+            let (_, copy) = saved(&folder, &clip, ClipWay::AsItIs);
+            assert_eq!(label(&copy).transfer, own.transfer, "{name}, copied");
+        }
+    }
 }

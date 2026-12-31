@@ -137,6 +137,7 @@ fn dolby_vision_read_back_is_reshaped_and_kept_or_tone_mapped() {
             own: false,
             curve: hdr::ToneCurve::Reinhard,
         },
+        colors: None,
     };
     let shows = os::reshaped(&frame, &reshaping, look, false).unwrap();
     assert_eq!(shows.hdr, None);

@@ -16,8 +16,8 @@ use ffmpeg::frame;
 use ffmpeg_next as ffmpeg;
 
 pub use ::hdr::{
-    Primaries, SceneCurve, ShotCurve, ToneCurve, ToneMapper, ToneMapping, Transfer, by_rows,
-    decode, encode, peak_nits, sdr_to_hdr,
+    ColorFormat, Primaries, SceneCurve, ShotCurve, ToneCurve, ToneMapper, ToneMapping, Transfer,
+    by_rows, decode, encode, peak_nits, sdr_to_hdr,
 };
 
 /// Exported for tests.

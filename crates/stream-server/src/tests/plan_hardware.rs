@@ -1545,3 +1545,92 @@ fn only_video_is_encoded_for_a_clip() {
         assert!(plan.is_none(), "stream {stream}");
     }
 }
+
+/// Read as other colors than its label says, a video is encoded with those,
+/// also for a device that would play its file: HDR where the device shows
+/// that kind, else fitted to SDR. It is no Dolby Vision then.
+#[test]
+fn re_encodes_video_read_as_other_colors_than_its_label() {
+    use ::hdr::ColorFormat;
+    if !(encodes_here(VideoCodec::H264, false) && encodes_here(VideoCodec::Hevc, true)) {
+        return;
+    }
+    let device = |hdr: &[Hdr]| Profile {
+        files: vec![Container::Matroska],
+        video: vec![VideoCodec::H264, VideoCodec::Hevc],
+        audio: vec![AudioCodec::Aac],
+        max_bit_depth: 10,
+        hdr: hdr.to_vec(),
+        ..Profile::default()
+    };
+    let every = [Hdr::Hdr10, Hdr::Hlg, Hdr::DolbyVision];
+    let by = |own| ToneMapping {
+        own,
+        curve: ToneCurve::Reinhard,
+    };
+    let as_by_default = ToneMapping::default();
+    let planned = |media: &MediaInfo, hdr: &[Hdr], format| {
+        let adjustments = Some(Adjustments {
+            colors: Some(format),
+            ..Adjustments::default()
+        });
+        let request = CastRequest {
+            tone: by(true),
+            ..asking(device(hdr), adjustments)
+        };
+        let plan = plan(media, &request).unwrap();
+        assert_eq!(plan.adjustments, adjustments);
+        match plan.video {
+            Some(VideoPlan::Encode {
+                hdr,
+                ten_bit,
+                composed,
+                ..
+            }) => {
+                assert!(!composed);
+                (hdr, ten_bit, plan.tone)
+            }
+            other => panic!("{other:?}"),
+        }
+    };
+    let sdr = with_pictures(VideoCodec::H264);
+    let hdr10 = hdr_media(VideoCodec::Hevc, Hdr::Hdr10, Some(Hdr::Hdr10), false);
+    let ipt = hdr_media(VideoCodec::Hevc, Hdr::DolbyVision, None, true);
+    let layered = dolby_vision_media(7, Some(Hdr::Hdr10), false);
+    for media in [&sdr, &hdr10, &ipt, &layered] {
+        for (format, kind) in [
+            (ColorFormat::Hdr10, Hdr::Hdr10),
+            (ColorFormat::HdrP3, Hdr::Hdr10),
+            (ColorFormat::Hlg, Hdr::Hlg),
+        ] {
+            let kept = (Some(kind), true, as_by_default);
+            assert_eq!(planned(media, &every, format), kept, "{format:?}");
+            // Fitted to SDR, by its own curves too where it's PQ.
+            let fitted = (None, true, by(kind == Hdr::Hdr10));
+            assert_eq!(planned(media, &[], format), fitted, "{format:?}");
+        }
+        let (hdr, _, tone) = planned(media, &every, ColorFormat::Sdr);
+        assert_eq!((hdr, tone), (None, as_by_default), "nothing to fit");
+    }
+    // As its label says, it's sent as it is.
+    let plain = plan(&sdr, &asking(device(&every), None)).unwrap();
+    assert_eq!(plain.delivery, Delivery::File);
+}
+
+/// A device whose video can't be encoded here gets it as its label says.
+#[test]
+fn copies_video_read_as_other_colors_where_it_cant_be_re_encoded() {
+    use ::hdr::ColorFormat;
+    let vp9 = Profile {
+        hls: Some(Segments::Fmp4),
+        video: vec![VideoCodec::Vp9],
+        ..Profile::default()
+    };
+    let read_as = Adjustments {
+        colors: Some(ColorFormat::Hdr10),
+        ..Adjustments::default()
+    };
+    let copied = plan(&with_pictures(VideoCodec::Vp9), &asking(vp9, Some(read_as))).unwrap();
+    assert!(matches!(copied.video, Some(VideoPlan::Copy { .. })));
+    assert_eq!(copied.adjustments, None);
+}

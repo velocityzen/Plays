@@ -135,6 +135,7 @@ mod picture {
 
     use media::Orientation;
     use media::framing::{ASPECT_RATIOS, Adjustments, CROPS, Ratio};
+    use media::hdr::ColorFormat;
     use media::sphere::Projection;
 
     #[derive(Default, Serialize, Deserialize)]
@@ -150,6 +151,8 @@ mod picture {
         crop: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         projection: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        color_format: Option<String>,
     }
 
     fn is_upright<T: Default + PartialEq>(value: &T) -> bool {
@@ -168,6 +171,7 @@ mod picture {
             aspect_ratio: name(adjustments.aspect),
             crop: name(adjustments.crop),
             projection: (adjustments.projection).map(|projection| projection.key().to_owned()),
+            color_format: (adjustments.colors).map(|colors| colors.key().to_owned()),
         }
         .serialize(to)
     }
@@ -183,6 +187,7 @@ mod picture {
             aspect: named(saved.aspect_ratio, &ASPECT_RATIOS),
             crop: named(saved.crop, &CROPS),
             projection: (saved.projection).and_then(|key| Projection::from_key(&key)),
+            colors: (saved.color_format).and_then(|key| ColorFormat::from_key(&key)),
         })
     }
 }

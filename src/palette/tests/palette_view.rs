@@ -1098,8 +1098,9 @@ fn lists_offer_what_there_is_with_what_is_picked_now(cx: &mut TestAppContext) {
     assert!(labels(&ratios).contains(&"16:9".to_owned()));
     let crops = labels(&choices("block.video.set_crop", &mut cx));
     assert_eq!(crops[..3], ["None", "Black Bars", "1:1"]);
-    let projections = choices("block.video.set_projection", &mut cx);
-    assert_eq!(projections[0].label, "Auto");
+    for command in ["block.video.set_projection", "block.video.set_color_format"] {
+        assert_eq!(choices(command, &mut cx)[0].label, "Auto", "{command}");
+    }
 
     let panels = choices("block.set_ui", &mut cx);
     assert_eq!(

@@ -1,10 +1,12 @@
 //! Changes to the picture of a cast whose video is re-encoded.
 //!
-//! The changes are turns, mirroring, another aspect ratio, a crop and a gamma.
+//! The changes are turns, mirroring, another aspect ratio, a crop, a gamma and
+//! another color format in place of the label.
 //! A frame is cropped before it is scaled, and turned after that. A table then
 //! changes its brightness (luma). `pad` puts a frame into a larger one with
 //! black borders.
 
+use ::hdr::ColorFormat;
 use ffmpeg::format::Pixel;
 use ffmpeg::{ffi, frame};
 use ffmpeg_next as ffmpeg;
@@ -38,6 +40,11 @@ pub struct Adjustments {
     /// The new signal is `signal^(1/gamma)`. A value above 1 makes the picture
     /// brighter, and 1 changes nothing. Black and white always stay the same.
     pub gamma: f64,
+    /// The color format to read the video as, in place of what its label says.
+    ///
+    /// The re-encoded video has the label of this format, or is fitted to SDR
+    /// from it. `None` keeps the label.
+    pub colors: Option<ColorFormat>,
 }
 
 impl Default for Adjustments {
@@ -49,6 +56,7 @@ impl Default for Adjustments {
             aspect: None,
             crop: None,
             gamma: 1.0,
+            colors: None,
         }
     }
 }
@@ -109,9 +117,12 @@ impl Adjustments {
         [side, top, side, top]
     }
 
-    /// Whether frames come out as they went in.
+    /// Whether frames come out as they went in, but for their label.
     fn is_none(&self) -> bool {
-        *self == Self::default()
+        Self {
+            colors: None,
+            ..*self
+        } == Self::default()
     }
 }
 

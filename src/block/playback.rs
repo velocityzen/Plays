@@ -27,6 +27,7 @@ use crate::cast::{Changes, Device, Phase, Request};
 use crate::time::Seconds;
 use media::decoder::Previewed;
 use media::fitting::Speed;
+use media::hdr::ColorFormat;
 use media::loudness::Measured;
 use media::player::Tick;
 use media::tracks::{Track, TrackKind};
@@ -60,6 +61,8 @@ impl Direction {
 /// or, while it casts, for its device to be given it.
 struct Next {
     source: Source,
+    /// What its video is read as.
+    colors: Option<ColorFormat>,
     /// None once it was seen to have a picture: only sound here runs on
     /// into sound, so it was let go of, and it opens as any file does.
     player: Option<Player>,
@@ -149,6 +152,9 @@ impl Playback {
     /// position. The mixer and the speed stay the same. The A-B loop is
     /// cleared. The cast ends, unless the device already plays the new file
     /// (`there`). To cast the new file, call `Block::cast_once_known`.
+    ///
+    /// The file opens again if its video was read as another color format
+    /// until now.
     pub fn reopen(&mut self, source: Source, options: PlayerOptions, there: bool) {
         self.cast.take_if(|_| !there);
         self.next_cast = None;
@@ -160,7 +166,7 @@ impl Playback {
         let speed = self.player.speed();
         self.player.run_into(None);
         let ahead = (self.next.take())
-            .filter(|next| next.source == source)
+            .filter(|next| next.source == source && next.colors == options.tone.colors())
             .and_then(|next| next.player);
         self.player = match ahead {
             Some(mut player) => {
@@ -189,11 +195,13 @@ impl Playback {
     /// opened ahead before.
     pub fn open_next(&mut self, source: &Source, options: PlayerOptions) {
         self.let_go_of_next();
+        let colors = options.tone.colors();
         let mut player = Player::open(source.clone(), self.player.mixer(), options);
         player.set_speed(self.player.speed());
         player.set_muted(self.player.is_muted());
         self.next = Some(Next {
             source: source.clone(),
+            colors,
             player: Some(player),
             cued: false,
         });
@@ -1004,9 +1012,9 @@ impl Playback {
 
     /// Decodes the current picture again if playback is paused.
     ///
-    /// Call it when the video filters change. The picture of a cast device is
-    /// filtered when it is encoded for the device.
-    pub fn refilter_picture(&mut self) {
+    /// Call it when the video filters or the color format change. The picture
+    /// of a cast device changes when it is encoded for the device.
+    pub fn redecode_picture(&mut self) {
         if !self.player.is_playing() && self.player.frame().is_some() {
             self.player.refresh();
         }

@@ -1306,3 +1306,46 @@ fn ending_with_the_queue_full_but_the_frame_made_apart_none_more_comes_out() {
     assert_eq!(steps, 1);
     assert_eq!(shared.queued_frames(), most, "that one alone");
 }
+
+/// Frames are read as the colors picked by the time each is shown, and kept
+/// as made so.
+#[test]
+fn a_decoder_reads_its_frames_as_the_colors_picked_by_then() {
+    use crate::hdr::ColorFormat;
+    use crate::picture::Offered;
+
+    for (name, label, other, read) in [
+        ("clip.mp4", Offered::Sdr, ColorFormat::HdrP3, Offered::Hdr),
+        (
+            "clip-hdr10.mkv",
+            Offered::Hdr,
+            ColorFormat::Sdr,
+            Offered::Sdr,
+        ),
+    ] {
+        let block = SharedTone::default();
+        let options = DecodeOptions {
+            tone: block.clone(),
+            ..decoding(None, false)
+        };
+        let (stream, packets) = video(&crate::testing::fixture(name));
+        let mut decoder = VideoDecoder::timed(&stream, &options, &Time::System).unwrap();
+        let shared = Arc::new(Shared::new(None, 1.0));
+        let session = session(&shared);
+        let mut packets = packets.iter();
+        let mut offered = |decoder: &mut VideoDecoder| {
+            let count = |shared: &Shared| shared.frames().unwrap().len();
+            let before = count(&shared);
+            while count(&shared) == before {
+                decoder.decode(packets.next().expect("another frame"), &session);
+            }
+            block.offered()
+        };
+        assert_eq!(offered(&mut decoder), label, "{name}");
+        block.set_colors(Some(other));
+        assert_eq!(decoder.made().look.colors, Some(other));
+        assert_eq!(offered(&mut decoder), read, "{name}");
+        block.set_colors(None);
+        assert_eq!(offered(&mut decoder), label, "{name}, as labeled again");
+    }
+}

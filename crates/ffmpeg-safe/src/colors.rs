@@ -156,6 +156,14 @@ impl Colors {
         Tags::of_parameters(parameters).named()
     }
 
+    /// Writes the color properties to a frame. The samples do not change.
+    pub fn label(self, frame: &mut frame::Video) {
+        frame.set_color_range(self.range);
+        frame.set_color_space(self.space);
+        frame.set_color_primaries(self.primaries);
+        frame.set_color_transfer_characteristic(self.transfer);
+    }
+
     /// Returns these properties, with each unspecified one replaced by the one
     /// of `fallback`.
     pub fn or(self, fallback: Colors) -> Colors {

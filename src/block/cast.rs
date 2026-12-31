@@ -703,7 +703,8 @@ fn bars(player: &Player) -> Option<ActiveArea> {
 
 /// What the viewer does to the picture, for a device re-encoding it to do
 /// too: turned and mirrored after the file's own orientation, at its
-/// aspect ratio and crop, and bent by the gamma for its kind of video.
+/// aspect ratio and crop, read as the color format picked, and bent by the
+/// gamma for its kind of video.
 /// Cutting the bars (`BARS_CUT`), it's cropped to the shape of the shot's
 /// picture on screen, which fills `bars` of the frame, and not at all
 /// without. `None` while it shows as it is, or without a picture.
@@ -717,7 +718,10 @@ fn picture_adjustments(
         return None;
     }
     // The gamma for the video as it shows here.
-    let hdr = info.video_details.as_ref().is_some_and(VideoDetails::hdr);
+    let hdr = match adjustments.colors {
+        Some(colors) => colors.transfer().is_some(),
+        None => info.video_details.as_ref().is_some_and(VideoDetails::hdr),
+    };
     let gamma = settings.gamma()[usize::from(hdr)];
     let crop = match adjustments.crop {
         Some(BARS_CUT) => info
@@ -745,6 +749,7 @@ fn picture_adjustments(
         aspect: adjustments.aspect.map(|ratio| f64::from(ratio.value)),
         crop,
         gamma: f64::from(gamma),
+        colors: adjustments.colors,
     })
 }
 
