@@ -21,9 +21,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
+use ffmpeg_safe::Connection;
 use url::Url;
 
-use super::fetch::Connection;
 use super::segments::{Ffmpeg, Files, Network};
 use crate::certificates::Certificates;
 use crate::source::Source;

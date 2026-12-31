@@ -192,9 +192,11 @@ pub struct Profile {
     /// of Plays.
     ///
     /// The server sends the file as it is, or gives the player the URL of the
-    /// stream. The player chooses the streams itself. It also applies the
-    /// subtitles, the sound delay and the picture adjustments. A file goes
-    /// over TLS, see [`Cast::certificate_of`](crate::Cast::certificate_of).
+    /// stream. If the stream has a certificate, the server fetches it and
+    /// sends it as it is. The player chooses the streams itself. It also
+    /// applies the subtitles, the sound delay and the picture adjustments. A
+    /// file goes over TLS, see
+    /// [`Cast::certificate_of`](crate::Cast::certificate_of).
     pub is_player: bool,
     /// Whether the server sends every file as it is, without a comparison with
     /// this profile.
@@ -205,7 +207,7 @@ pub struct Profile {
     /// - The request picks no sound, or not the default sound.
     /// - The stream is an HLS playlist.
     /// - The URL has a user name or a password.
-    /// - The stream has a certificate, which the device would not get.
+    /// - The stream has a certificate.
     ///
     /// If the device refuses the media, add the cast again with this field set
     /// to `false`.

@@ -468,10 +468,11 @@ fn a_stream_goes_to_another_plays_by_its_own_url(cx: &mut TestAppContext) {
     );
 }
 
-/// A stream that another Plays casts here goes on to a third one with the
-/// certificate of the first, which the third needs to open the URL.
+/// A stream that another Plays casts here goes on to a third one through the
+/// stream server here, with its certificate. The first answers only this
+/// computer.
 #[gpui::test]
-fn a_stream_with_a_certificate_goes_to_another_plays_with_it(cx: &mut TestAppContext) {
+fn a_stream_that_another_plays_casts_here_goes_on_to_a_third(cx: &mut TestAppContext) {
     let casts = Arc::default();
     let mut sender = server_of(&casts);
     let clip = Source::File(fixture("clip.mp4"));
@@ -483,6 +484,7 @@ fn a_stream_with_a_certificate_goes_to_another_plays_with_it(cx: &mut TestAppCon
         .unwrap();
     let url = received.url();
     let certificate = received.certificate_of(&url).map(str::to_owned);
+    assert!(certificate.is_some());
     let stream = Source::Stream {
         url: url.clone(),
         certificate: certificate.clone(),
@@ -493,11 +495,11 @@ fn a_stream_with_a_certificate_goes_to_another_plays_with_it(cx: &mut TestAppCon
     let played = fake.wait_until(|played| played.loaded.is_some());
     let loaded = played.loaded.clone().unwrap();
     drop(played);
-    assert_eq!((&loaded.url, &loaded.certificate), (&url, &certificate));
-    assert_eq!(
-        served.lock().casts()[0].plan().delivery,
-        stream_server::Delivery::Direct
-    );
+    let cast = served.lock().casts().remove(0);
+    assert_eq!(cast.plan().delivery, stream_server::Delivery::File);
+    assert_eq!(loaded.url, cast.url());
+    assert_ne!(loaded.url, url);
+    assert_ne!(loaded.certificate, certificate);
     let clip = get_proven(&loaded.url, loaded.certificate.as_deref());
     assert_eq!(clip, std::fs::read(fixture("clip.mp4")).unwrap());
 }

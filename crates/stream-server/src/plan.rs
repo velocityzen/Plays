@@ -54,7 +54,8 @@ pub enum Delivery {
     /// The device fetches the stream from its own URL.
     Direct,
     /// The server sends the file without changes, and the device can request
-    /// byte ranges.
+    /// byte ranges. The server also passes a stream with a certificate on to
+    /// a player in this way.
     File,
     /// The server sends an HLS playlist, and makes the segments while the
     /// device plays.
@@ -686,18 +687,23 @@ fn as_it_is(
 }
 
 /// The plan for a player of its own (`Profile::is_player`): the file, or the
-/// stream's URL, as it is, whatever is asked, with the streams picked,
+/// stream or its URL, as it is, whatever is asked, with the streams picked,
 /// which it plays as it picks them itself. It shows the subtitles, sound
 /// delay and picture changes asked for itself, so none is drawn here.
 fn to_a_player(media: &MediaInfo, request: &CastRequest) -> Result<Plan, Error> {
     let video = pick(media, request.video, Track::Video)?;
     let audio = pick(media, request.audio, Track::Audio)?;
-    let delivery = match request.source {
+    let delivery = match &request.source {
         Source::File(_) => Delivery::File,
+        // Another Plays casts it here, and its server answers only this
+        // computer. The server here passes it on (`Relay`).
+        Source::Stream {
+            certificate: Some(_),
+            ..
+        } => Delivery::File,
         // Its own URL, a user and password in it too: unlike a TV told
         // over plain HTTP, another Plays is told over the connection that
-        // pairing encrypts, and fetches the stream itself. It is also told
-        // the certificate of the stream's server (`Cast::certificate_of`).
+        // pairing encrypts, and fetches the stream itself.
         Source::Stream { .. } => Delivery::Direct,
     };
     Ok(sent_as_it_is(media, delivery, video, audio))

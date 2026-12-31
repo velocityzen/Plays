@@ -776,11 +776,11 @@ fn a_device_sent_all_as_it_is_fetches_a_stream_that_is_one_file_itself() {
 
 /// A stream whose server proves its identity with a certificate that no
 /// authority signed goes to a device through the server here, because the
-/// device gets no certificate and cannot open the URL. Without a
-/// certificate, the device gets the URL. Another player gets the URL in both
-/// cases, because it also gets the certificate.
+/// device gets no certificate and cannot open the URL. A player gets such a
+/// stream as it is, also through the server here. Without a certificate, both
+/// get the URL.
 #[test]
-fn a_stream_with_a_certificate_goes_through_the_server_to_all_but_a_player() {
+fn a_stream_with_a_certificate_goes_through_the_server() {
     let delivery = |media: &MediaInfo, certificate: Option<&str>, profile: Profile| {
         let source = Source::Stream {
             url: "https://192.168.1.9:4000/token/media".into(),
@@ -814,10 +814,10 @@ fn a_stream_with_a_certificate_goes_through_the_server_to_all_but_a_player() {
             served,
             "{container:?}"
         );
-        for certificate in [None, Some("PEM")] {
+        for (certificate, sent) in [(None, Delivery::Direct), (Some("PEM"), Delivery::File)] {
             assert_eq!(
                 delivery(media, certificate, Profile::player()),
-                Delivery::Direct,
+                sent,
                 "{container:?}"
             );
         }

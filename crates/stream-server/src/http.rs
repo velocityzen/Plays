@@ -90,15 +90,16 @@ pub(crate) enum Body {
     /// Of no known length, sent until the stream ends; the connection
     /// closes after it.
     Stream(Chunks),
-    /// Of a known length, but made as it's sent, from where it's asked for.
+    /// Of a known length, but made, or fetched, as it's sent, from where
+    /// it's asked for.
     Made {
         len: u64,
         make: Make,
     },
 }
 
-/// Makes so many bytes from one on, of what's made as it's sent.
-pub(crate) type Make = Box<dyn FnOnce(u64, u64) -> Chunks + Send>;
+/// Makes so many bytes from one on, of what's made as it's sent, in chunks.
+pub(crate) type Make = Box<dyn FnOnce(u64, u64) -> Box<dyn Iterator<Item = Vec<u8>>> + Send>;
 
 impl Body {
     fn len(&self) -> Option<u64> {

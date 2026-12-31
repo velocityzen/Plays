@@ -28,6 +28,7 @@ use crate::mux::OFFSET;
 use crate::plan::{self, Delivery, Pick, Plan, VideoPlan};
 use crate::playlist::{self, SubtitlesRendition, Variant};
 use crate::profile::{Container, HLS_MIME, Profile, Segments};
+use crate::relay::Relay;
 use crate::served::{Served, Serving, Table};
 use crate::subtitles::{self, Reading, SubtitleSource, Timing};
 use crate::text::{DrawnText, TextDrawing};
@@ -320,6 +321,7 @@ impl Server {
                 request.source.location()
             )));
         }
+        let relay = relay(&request.source, plan.delivery, cancel)?;
         let text = drawn_text(&info, &plan, &request, &opener, &stop);
         let subtitle_style = subtitle_style(&request);
         let media_of = |info: MediaInfo, plan: Plan, hvcc: Option<Vec<u8>>| {
@@ -343,7 +345,7 @@ impl Server {
             .map(|version| media_of(info.clone(), version, None))
             .collect();
         let media = media_of(info, plan, hvcc);
-        let output = output(&media, versions, cuts);
+        let output = output(&media, versions, cuts, relay);
         // What's read for it stops, should it not be served after all.
         let given_up = |err: Error| {
             stop.store(true, Ordering::Relaxed);
@@ -628,7 +630,7 @@ impl Cast {
         let state = &self.state;
         match &state.output {
             Output::Direct => state.media.source.location(),
-            Output::File(_) => format!("{}{}", state.base(), state.file_name),
+            Output::File(_) | Output::Relay(_) => format!("{}{}", state.base(), state.file_name),
             Output::Vod(_) | Output::Live(_) => format!("{}master.m3u8", state.base()),
             Output::Stream => format!("{}stream.ts", state.base()),
             Output::Sound(container) => format!("{}{}", state.base(), sound_name(*container)),
@@ -636,27 +638,15 @@ impl Cast {
         }
     }
 
-    /// Returns the certificate of the server at one of the URLs of this cast,
+    /// Returns the certificate of the server for one of the URLs of this cast,
     /// in PEM format.
     ///
     /// A complete media player gets its media over TLS, see
     /// [`Profile::player()`]. Give it this certificate, and let it trust no
-    /// other. If the player fetches the stream itself, the certificate for
-    /// [`url`](Self::url) is that of the [`Source::Stream`], if it has one.
-    /// Returns `None` for other devices, and for a URL that is not part of
-    /// this cast.
+    /// other. Returns `None` for other devices, and for a URL that is not part
+    /// of this cast.
     pub fn certificate_of(&self, url: &str) -> Option<&str> {
         let state = &self.state;
-        if state.is_direct()
-            && let Source::Stream {
-                url: own,
-                certificate,
-                ..
-            } = &state.media.source
-            && own == url
-        {
-            return certificate.as_deref();
-        }
         let ours = state.secure && url.starts_with(&state.base());
         let certificate = state.told.certificate().filter(|_| ours)?;
         Some(certificate.pem())
@@ -762,6 +752,8 @@ enum Output {
     /// The device fetches the source's own URL.
     Direct,
     File(PathBuf),
+    /// Another server's stream, passed on as it is.
+    Relay(Relay),
     /// A file's segments: of each version of its video, the cast's own
     /// first, then lighter ones.
     Vod(Vec<Vod>),
@@ -878,7 +870,7 @@ impl CastState {
         let info = &self.media.info;
         let has_video = self.media.plan.video.is_some();
         match self.output {
-            Output::Direct | Output::File(_) => info.container.mime(has_video),
+            Output::Direct | Output::File(_) | Output::Relay(_) => info.container.mime(has_video),
             Output::Vod(_) | Output::Live(_) => HLS_MIME,
             Output::Stream => "video/mp2t",
             Output::Sound(container) => container.mime(false),
@@ -890,7 +882,9 @@ impl CastState {
     /// time, and whether it is made as it is sent.
     fn features(&self) -> String {
         match self.output {
-            Output::File(_) => format!("DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS={DLNA_FLAGS}"),
+            Output::File(_) | Output::Relay(_) => {
+                format!("DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS={DLNA_FLAGS}")
+            }
             Output::Wav(_) => format!("DLNA.ORG_OP=01;DLNA.ORG_CI=1;DLNA.ORG_FLAGS={DLNA_FLAGS}"),
             Output::Stream | Output::Sound(_) => {
                 format!("DLNA.ORG_OP=10;DLNA.ORG_CI=1;DLNA.ORG_FLAGS={DLNA_FLAGS}")
@@ -987,6 +981,9 @@ impl Asked {
                     None => Response::status(404),
                 }
             }
+            Output::Relay(relay) if name == state.file_name => {
+                self.media_response(self.relay_response(relay), request)
+            }
             Output::Vod(versions) => {
                 self.respond_vod(versions, name, request.method == http::Method::Head)
             }
@@ -1009,11 +1006,23 @@ impl Asked {
         let (state, table) = (Arc::clone(&self.state), self.table.clone());
         let make = move |from, count| {
             let media = Arc::clone(&state.media);
-            job::wav(media, wav, (from, count), table.new_stream(&state.token))
+            let chunks = job::wav(media, wav, (from, count), table.new_stream(&state.token));
+            Box::new(chunks) as Box<dyn Iterator<Item = Vec<u8>>>
         };
         let body = Body::Made {
             len: wav.len(),
             make: Box::new(make),
+        };
+        Response::new(200, body).with("Content-Type", self.state.mime())
+    }
+
+    /// The stream of `relay`, fetched from where it's asked for as it's sent,
+    /// till the cast ends.
+    fn relay_response(&self, relay: &Relay) -> Response {
+        let (relay, stop) = (relay.clone(), Arc::clone(&self.state.stop));
+        let body = Body::Made {
+            len: relay.len(),
+            make: Box::new(move |from, count| Box::new(relay.bytes(from, count, stop))),
         };
         Response::new(200, body).with("Content-Type", self.state.mime())
     }
@@ -1364,16 +1373,23 @@ fn token() -> io::Result<String> {
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
-/// The name `source` is served by: a file's extension kept.
+/// The name `source` is served by: the extension of a file, or of the path of
+/// a stream's URL, kept.
 fn file_name(source: &Source) -> String {
     let extension = match source {
         Source::File(path) => extension_in_url(path),
-        Source::Stream { .. } => None,
+        Source::Stream { url, .. } => path_of(url).and_then(|path| extension_in_url(path.as_ref())),
     };
     match extension {
         Some(extension) => format!("media.{extension}"),
         None => "media".into(),
     }
+}
+
+/// The path of `url`, without the first slash and what follows the path.
+fn path_of(url: &str) -> Option<&str> {
+    let (_, path) = url.split_once("://")?.1.split_once('/')?;
+    path.split(['?', '#']).next()
 }
 
 /// The extension of the file at `path`, to go into a URL as it is: a short
@@ -1448,18 +1464,40 @@ fn subtitle_style(request: &CastRequest) -> SubtitleStyle {
     (request.text.as_ref()).map_or_else(SubtitleStyle::default, |drawing| drawing.style.clone())
 }
 
+/// What passes the stream at `source` on, if it goes to a player as it is
+/// (`Delivery::File`). It asks the stream's server, till `cancel` is set.
+fn relay(
+    source: &Source,
+    delivery: Delivery,
+    cancel: &Arc<AtomicBool>,
+) -> Result<Option<Relay>, Error> {
+    match (source, delivery) {
+        (
+            Source::Stream {
+                url,
+                certificate: Some(certificate),
+                ..
+            },
+            Delivery::File,
+        ) => Relay::open(url, certificate, cancel).map(Some),
+        _ => Ok(None),
+    }
+}
+
 /// How `media` is served: over HLS cut where `cuts` says, its lighter
-/// `versions` with it, or live without them.
+/// `versions` with it, or live without them; a stream passed on as it is by
+/// `relay`.
 fn output(
     media: &Arc<Media>,
     versions: Vec<Arc<Media>>,
     cuts: Option<Arc<segments::Cuts>>,
+    relay: Option<Relay>,
 ) -> Output {
     match (media.plan.delivery, cuts) {
         (Delivery::Direct, _) => Output::Direct,
         (Delivery::File, _) => match &media.source {
             Source::File(path) => Output::File(path.clone()),
-            Source::Stream { .. } => Output::Direct,
+            Source::Stream { .. } => relay.map_or(Output::Direct, Output::Relay),
         },
         (Delivery::Hls(_), Some(cuts)) => Output::Vod(Vod::versions(
             std::iter::once(Arc::clone(media)).chain(versions),

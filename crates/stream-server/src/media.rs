@@ -28,6 +28,9 @@ pub enum Source {
         url: String,
         /// The certificate of the server at the URL, in PEM format, if no
         /// certificate authority has signed it.
+        ///
+        /// No device gets the URL of such a stream. The server fetches the
+        /// stream for it.
         certificate: Option<String>,
         /// Whether the stream is live, so that it has no end and a device
         /// cannot seek in it.

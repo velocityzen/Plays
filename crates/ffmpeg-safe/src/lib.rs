@@ -8,7 +8,8 @@
 //! not have:
 //!
 //! - [`input_file`], [`input_stream`] and [`input_stream_serving`] open media
-//!   and limit what it can reach. [`Pinned`] keeps the certificate of a server.
+//!   and limit what it can reach. [`Connection`] reads the bytes of a file on
+//!   the network. [`Pinned`] keeps the certificate of a server.
 //! - [`tag()`], [`language`], [`frame_rate`], [`coded_size`] and similar
 //!   functions describe a stream.
 //! - [`Colors`], [`plane()`] and [`frame()`] read a video frame. [`coded`]
@@ -55,6 +56,7 @@ mod bitstream;
 mod captions;
 mod channel;
 mod colors;
+mod connection;
 mod init;
 mod input;
 mod layout;
@@ -72,6 +74,7 @@ pub use bitstream::BitstreamFilter;
 pub use captions::{CaptionPacket, caption_parameters};
 pub use channel::only_channel;
 pub use colors::{Colors, Tags, is_rgb};
+pub use connection::Connection;
 pub use init::init;
 pub use input::{
     FILE_PROTOCOLS, NETWORK_PROTOCOLS, forget_length, input_file, input_file_with, input_stream,

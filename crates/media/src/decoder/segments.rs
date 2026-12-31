@@ -22,11 +22,12 @@ use std::time::{Duration, Instant};
 
 use abr::{Abr, Buffer, Fetch, Throughput};
 use ffmpeg_next as ffmpeg;
+use ffmpeg_safe::Connection;
 use hls::MediaPlaylist;
 use parking_lot::Mutex;
 
 use super::downloads::{Connect, Downloads};
-use super::fetch::{Connection, Fetched, fetch};
+use super::fetch::{Fetched, fetch};
 use super::media_playlist::cut;
 use crate::certificates::Certificates;
 use crate::clock::Time;

@@ -98,6 +98,7 @@ mod overlay;
 mod plan;
 mod playlist;
 mod profile;
+mod relay;
 mod seeking;
 mod segments;
 mod served;

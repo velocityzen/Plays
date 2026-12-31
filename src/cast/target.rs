@@ -245,8 +245,7 @@ impl fmt::Display for Error {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Load {
     pub url: String,
-    /// The certificate of the server at `url` in PEM format, if no certificate
-    /// authority has signed it. Only another Plays gets one.
+    /// The certificate of the stream server in PEM format, if `url` uses TLS.
     pub certificate: Option<String>,
     pub mime: String,
     /// The `protocolInfo` of the media, which UPnP devices need.

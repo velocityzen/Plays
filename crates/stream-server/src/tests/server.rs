@@ -1556,6 +1556,21 @@ fn a_files_extension_is_in_its_url_only_where_it_can_be() {
     ] {
         assert_eq!(named(name), "media", "{name}");
     }
+    for (path, name) in [
+        ("/token/film.mkv", "media.mkv"),
+        ("/film.MP4?from=a.b#c.d", "media.mp4"),
+        ("/live", "media"),
+        ("/film.mkv/live", "media"),
+        ("/", "media"),
+        ("", "media"),
+    ] {
+        let stream = Source::Stream {
+            url: format!("https://example.com{path}"),
+            certificate: None,
+            live: false,
+        };
+        assert_eq!(file_name(&stream), name, "{path}");
+    }
 
     let folder = std::env::temp_dir().join(format!("extension-in-url-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
@@ -1915,10 +1930,11 @@ fn a_stream_with_a_certificate_is_cast_on_to_a_device_by_the_server_here() {
     assert!(matches!(played(&url, None), Ok(1..)));
 }
 
-/// Another player gets the URL of such a stream and the certificate of its
-/// server, and it can play the stream with them.
+/// Another player gets such a stream from the server here, as it is and with
+/// the certificate of the server here, because the sender answers only this
+/// computer.
 #[test]
-fn a_stream_with_a_certificate_is_cast_on_to_a_player_with_the_certificate() {
+fn a_stream_with_a_certificate_is_passed_on_to_a_player() {
     let (_sender, received, certificate) = to_a_player(fixture());
     let mut server = crate::tests::serving((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
     let here = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
@@ -1930,16 +1946,44 @@ fn a_stream_with_a_certificate_is_cast_on_to_a_player_with_the_certificate() {
     let cast = server
         .add(CastRequest::new(stream, Profile::player()), here)
         .unwrap();
+    assert_eq!(cast.plan().delivery, Delivery::File);
+    assert_eq!(cast.plan().describe(), "as is");
     let url = cast.url();
-    assert_eq!(url, received.url());
-    assert_eq!(cast.certificate_of(&url), Some(certificate.as_str()));
-    assert!(matches!(played(&url, cast.certificate_of(&url)), Ok(1..)));
-
-    // What is served here beside it has the certificate of this server.
-    let beside = server.add_picture(&cast, b"\x89PNG\r\n\x1a\n").unwrap();
-    let ours = cast.certificate_of(&beside).unwrap();
+    let port = port_of(&server).expect("served here");
+    assert!(
+        url.starts_with(&format!("https://127.0.0.1:{port}/")) && url.ends_with("/media.mp4"),
+        "{url}"
+    );
+    let ours = cast.certificate_of(&url).unwrap();
     assert_ne!(ours, certificate);
-    assert_eq!(cast.certificate_of("https://example.com/a.mp4"), None);
+
+    let reply = crate::tests::get_from(&cast, &url);
+    assert_eq!(reply.status, 200);
+    assert!(reply.body == std::fs::read(fixture()).unwrap());
+    let mut input = ffmpeg_safe::input_stream(&url, Some(ours), || false).unwrap();
+    let all = input.packets().count();
+    assert_eq!(played(&received.url(), Some(&certificate)), Ok(all));
+    input.seek(0, ..).unwrap();
+    assert_eq!(input.packets().count(), all, "again from its start");
+    assert!(played(&url, Some(&certificate)).is_err());
+}
+
+/// A stream whose sender ended the cast is not passed on, and nothing is
+/// listened for it.
+#[test]
+fn a_stream_that_is_over_is_not_passed_on_to_a_player() {
+    let (mut sender, received, certificate) = to_a_player(fixture());
+    let stream = Source::Stream {
+        url: received.url(),
+        certificate: Some(certificate),
+        live: false,
+    };
+    sender.remove(&received);
+    let mut server = crate::tests::serving((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let here = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+    let cast = server.add(CastRequest::new(stream, Profile::player()), here);
+    assert!(matches!(cast, Err(Error::Source(_))), "{cast:?}");
+    assert_eq!(port_of(&server), None);
 }
 
 /// A cast that ends keeps no HLS segment that it made, and makes no more: a
