@@ -21,6 +21,11 @@ use crate::{Hardware, KEEPS_REFERENCES, ONE_AT_A_TIME, download, is_hardware_fra
 /// each frame of the codec can be decoded alone.
 pub const ERROR_LIMIT: u32 = 8;
 
+/// The most packets it keeps for a decoder in software, while the GPU gives
+/// no frame: more than a decoder holds back before its first one, with the
+/// errors that give it up.
+const KEPT_LIMIT: usize = 32;
+
 /// The settings that a [`Decoder`] uses each time it opens.
 #[derive(Clone, Copy, Debug)]
 pub struct Setup {
@@ -69,8 +74,9 @@ impl Threads {
 /// Decodes the video of one stream.
 ///
 /// The decoder uses the GPU if possible. It changes to software if the GPU
-/// cannot open the stream or keeps failing. In the second case, decoding
-/// continues at the next keyframe.
+/// cannot open the stream or keeps failing. If the GPU gave no frame since the
+/// keyframe that decoding started at, software starts at that keyframe, and no
+/// frame is lost. Otherwise decoding continues at the next keyframe.
 ///
 /// After a seek, call [`reset`](Self::reset). A decoder on the GPU can still
 /// have pictures from before the seek. If the next keyframe depends on them,
@@ -98,6 +104,10 @@ pub struct Decoder {
     stale: bool,
     /// Errors in a row its decoder on the GPU made.
     errors: u32,
+    /// The packets it got on the GPU from a keyframe on, while no frame has
+    /// come out since: what one in software starts with if the GPU fails on
+    /// all of them. The next keyframe can be far away, or never come.
+    unshown: Option<Vec<Packet>>,
     /// Given up for one in software: packets passed over till a keyframe.
     keyframe_wanted: bool,
     /// The next packet is the first it decodes since it opened or let go
@@ -159,6 +169,7 @@ impl Decoder {
             hardware,
             base,
             errors: 0,
+            unshown: None,
             keyframe_wanted: false,
             starting: true,
             leading_before: None,
@@ -219,6 +230,7 @@ impl Decoder {
     pub fn reset(&mut self) {
         self.decoder.flush();
         self.drained.clear();
+        self.unshown = None;
         self.stale = self.hardware.is_some() && KEEPS_REFERENCES;
         self.starting = true;
     }
@@ -234,8 +246,8 @@ impl Decoder {
     ///
     /// Take all available frames first. The packet is ignored if the decoder
     /// still holds frames that nobody took, or if [`send_eof`](Self::send_eof)
-    /// was called before. After a change to software, all packets before the
-    /// next keyframe are also ignored.
+    /// was called before. If the decoder changed to software after the GPU gave
+    /// frames, all packets before the next keyframe are also ignored.
     ///
     /// If the packet cannot be decoded, the function logs the error. Too many
     /// errors on the GPU make the decoder change to software.
@@ -246,6 +258,7 @@ impl Decoder {
             }
             self.keyframe_wanted = false;
         }
+        let starting = self.starting;
         if self.leading(packet) {
             return;
         }
@@ -258,6 +271,7 @@ impl Decoder {
             self.stale = false;
             self.refresh(packet);
         }
+        self.keep(packet, starting);
         if let Err(err) = self.sent(packet) {
             let full = matches!(err, ffmpeg::Error::Other { errno } if errno == EAGAIN);
             if full || err == ffmpeg::Error::Eof {
@@ -267,9 +281,8 @@ impl Decoder {
             }
             log::debug!("video decode error: {err}");
             // The decoder in its place starts with the packet this one
-            // failed on, where it's a keyframe: the first, where the GPU
-            // can't decode the stream at all.
-            if self.failed() && packet.is_key() {
+            // failed on, where it's a keyframe.
+            if self.failed() && !self.start_over() && packet.is_key() {
                 self.keyframe_wanted = false;
                 if let Err(err) = self.sent(packet) {
                     log::debug!("video decode error: {err}");
@@ -297,17 +310,25 @@ impl Decoder {
         match self.decoder.receive_frame(frame) {
             Ok(()) => {
                 self.errors = 0;
+                self.unshown = None;
                 if self.hardware.is_some() && !is_hardware_frame(frame) {
                     self.declined();
                 }
                 true
             }
-            Err(ffmpeg::Error::Eof) => false,
+            Err(ffmpeg::Error::Eof) => {
+                // All there is, too little to reach the limit of errors.
+                let nothing = self.errors > 0 && self.unshown.is_some();
+                if !(nothing && self.give_up_gpu() && self.start_over()) {
+                    return false;
+                }
+                self.send_eof();
+                self.receive(frame)
+            }
             Err(ffmpeg::Error::Other { errno }) if errno == EAGAIN => false,
             Err(err) => {
                 log::debug!("video decode error: {err}");
-                self.failed();
-                false
+                self.failed() && self.start_over() && self.receive(frame)
             }
         }
     }
@@ -358,6 +379,7 @@ impl Decoder {
         if self.reopened() {
             self.keyframe_wanted = true;
             self.starting = true;
+            self.unshown = None;
             self.errors = 0;
         }
     }
@@ -438,6 +460,39 @@ impl Decoder {
         }
     }
 
+    /// Keep `packet` for a decoder in software, while the GPU gives no frame:
+    /// from the keyframe it starts at, `starting`, or one after an error.
+    fn keep(&mut self, packet: &Packet, starting: bool) {
+        if self.hardware.is_none() {
+            return;
+        }
+        match &mut self.unshown {
+            Some(kept) if kept.len() < KEPT_LIMIT => kept.push(packet.clone()),
+            Some(_) => self.unshown = None,
+            None if packet.is_key() && (starting || self.errors > 0) => {
+                self.unshown = Some(vec![packet.clone()]);
+            }
+            None => {}
+        }
+    }
+
+    /// Given up for a decoder in software: give that one the packets that
+    /// the GPU made no frame of, its frames to be given out first. Says
+    /// whether there were any; else it goes on at the next keyframe.
+    fn start_over(&mut self) -> bool {
+        let Some(kept) = self.unshown.take() else {
+            return false;
+        };
+        self.keyframe_wanted = false;
+        for packet in &kept {
+            if let Err(err) = self.sent(packet) {
+                log::debug!("video decode error: {err}");
+            }
+            self.take_out();
+        }
+        true
+    }
+
     /// Give its decoder `packet`, or its base layer alone where it takes
     /// only that.
     fn sent(&mut self, packet: &Packet) -> Result<(), ffmpeg::Error> {
@@ -485,9 +540,13 @@ impl Decoder {
     /// Take every frame its decoder holds, to give out before those of one
     /// in its place.
     fn drain(&mut self) {
-        if self.decoder.send_eof().is_err() {
-            return;
+        if self.decoder.send_eof().is_ok() {
+            self.take_out();
         }
+    }
+
+    /// Take the frames its decoder has ready, to give out first.
+    fn take_out(&mut self) {
         let mut frame = frame::Video::empty();
         while self.decoder.receive_frame(&mut frame).is_ok() {
             let frame = std::mem::replace(&mut frame, frame::Video::empty());

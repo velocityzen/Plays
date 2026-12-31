@@ -50,3 +50,26 @@ fn where_the_gpu_declines_a_stream_whose_keyframes_never_close_off_those_before_
     let threads = unsafe { (*decoder.as_ptr()).thread_count };
     assert_eq!(threads, 1, "never opened again");
 }
+
+/// FFmpeg's sample of 360° video, H.264 in 4:4:4 with one keyframe:
+/// VideoToolbox takes it and then fails on each frame.
+#[test]
+fn a_real_stream_that_the_gpu_takes_and_fails_on_shows_every_frame() {
+    for name in ["360/ffmpeg/spherical.mov", "360/ffmpeg/spherical.mkv"] {
+        let Some(path) = ignored(name) else {
+            return;
+        };
+        let (parameters, time_base, packets) = packets(&path);
+        assert_eq!(packets.iter().filter(|packet| packet.is_key()).count(), 1);
+        let setup = setup(&parameters, time_base);
+        let decode = |on_gpu: bool| {
+            let pool = Pool::new(Policy::NONE);
+            let mut decoder = Decoder::open(&pool, &parameters, on_gpu, setup).unwrap();
+            let frames = decoded(&mut decoder, &packets, true);
+            frames.iter().map(|f| f.pts()).collect::<Vec<_>>()
+        };
+        let wanted = decode(false);
+        assert_eq!(wanted.len(), 120, "{name}");
+        assert_eq!(decode(true), wanted, "{name}");
+    }
+}

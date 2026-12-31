@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Once};
 
@@ -236,46 +237,40 @@ fn on_the_gpu_it_decodes_on_the_threads_in_software_but_one_where_frames_stand_a
     assert_eq!(Threads::of(&of(id), in_software), want, "{id:?}");
 }
 
-/// How a decoder said to be on a GPU it lacks fared: where it went on in
-/// software, by the packet it was given, and whether as it was given, and
-/// the frames it gave.
+/// How a decoder said to be on a GPU it lacks fared: whether it went on in
+/// software before the end, and the frames it gave.
 struct Fared {
-    given_up: Option<(usize, bool)>,
+    given_up: bool,
     frames: Vec<Option<i64>>,
 }
 
 /// A decoder of the AV1 clip said to be on a GPU it lacks, decoding `only`
-/// there or not, given its packets from `start` to their end, one call at
-/// a time, each checked by `check` with its errors and whether it was on
-/// the GPU before.
-fn fared(only: bool, start: usize, mut check: impl FnMut(&Decoder, u32, bool)) -> Fared {
+/// there or not, given its packets in `run` and then the end, one call at
+/// a time, each before the end checked by `check` with its errors and
+/// whether it was on the GPU before.
+fn fared(only: bool, run: Range<usize>, mut check: impl FnMut(&Decoder, u32, bool)) -> Fared {
     let (parameters, time_base, packets) = stream(&av1_clip());
     let mut decoder = without_its_gpu(&parameters, time_base, only);
     let mut fared = Fared {
-        given_up: None,
+        given_up: false,
         frames: Vec::new(),
     };
     let mut frame = frame::Video::empty();
-    for (at, packet) in packets.iter().enumerate().skip(start) {
+    for packet in &packets[run] {
         let before = (decoder.errors, decoder.hardware().is_some());
         decoder.send(packet);
         check(&decoder, before.0, before.1);
-        if before.1 && decoder.hardware().is_none() {
-            fared.given_up = Some((at, true));
-        }
         loop {
             let before = (decoder.errors, decoder.hardware().is_some());
             let got = decoder.receive(&mut frame);
             check(&decoder, before.0, before.1);
-            if before.1 && decoder.hardware().is_none() {
-                fared.given_up = Some((at, false));
-            }
             if !got {
                 break;
             }
             fared.frames.push(frame.pts());
         }
     }
+    fared.given_up = decoder.hardware().is_none();
     decoder.send_eof();
     while decoder.receive(&mut frame) {
         fared.frames.push(frame.pts());
@@ -303,7 +298,8 @@ fn on_a_gpu_it_lacks_it_goes_on_in_software_at_the_limit_of_errors_in_a_row(tc: 
     let only = tc.draw(gs::booleans());
     let start = tc.draw(from_any_packet());
     let limit = if only { 1 } else { ERROR_LIMIT };
-    let fared = fared(only, start, |decoder, before, was_on| {
+    let all = stream(&av1_clip()).2.len();
+    let fared = fared(only, start..all, |decoder, before, was_on| {
         if decoder.hardware().is_some() {
             assert!(
                 decoder.errors < limit,
@@ -314,7 +310,7 @@ fn on_a_gpu_it_lacks_it_goes_on_in_software_at_the_limit_of_errors_in_a_row(tc: 
             assert_eq!(before + 1, limit, "given up at the limit");
         }
     });
-    if fared.given_up.is_some() {
+    if fared.given_up {
         tc.event("given up");
     }
 }
@@ -372,29 +368,31 @@ fn on_the_gpu_one_whose_frames_stand_alone_goes_on_in_software_at_its_first_erro
     }
 }
 
-/// Said to be on a GPU it lacks, from any packet, once it goes on in
-/// software it gives the frames a decoder in software gives from the
-/// keyframe it failed on, where it was given it, else from the next.
+/// Said to be on a GPU it lacks, given any run of packets, it gives the
+/// frames that a decoder in software gives from the first keyframe of the
+/// run, however few packets it got.
 #[hegel::test(test_cases = 60)]
-fn on_a_gpu_it_lacks_once_given_up_it_gives_what_software_does_from_a_keyframe(tc: TestCase) {
+fn on_a_gpu_it_lacks_it_gives_what_software_does_from_the_first_keyframe(tc: TestCase) {
     let only = tc.draw(gs::booleans());
     let (parameters, time_base, packets) = stream(&av1_clip());
     let start = tc.draw(from_any_packet());
-    let fared = fared(only, start, |_, _, _| {});
-    let Some((at, as_given)) = fared.given_up else {
-        assert!(fared.frames.is_empty());
-        return;
-    };
-    let from = if as_given && packets[at].is_key() {
-        tc.event("from the keyframe it failed on");
-        Some(at)
+    let left = packets.len() - start;
+    let count = tc.draw(hegel::one_of!(
+        gs::integers::<usize>().min_value(1).max_value(left),
+        gs::just(left)
+    ));
+    let run = start..start + count;
+    let fared = fared(only, run.clone(), |_, _, _| {});
+    tc.event(if fared.given_up {
+        "given up on the way"
     } else {
-        (at + 1..packets.len()).find(|&next| packets[next].is_key())
-    };
+        "on the GPU to the end"
+    });
+    let from = run.clone().find(|&at| packets[at].is_key());
     let want = from.map_or_else(Vec::new, |from| {
         let setup = setup(&parameters, time_base);
         let mut software = Decoder::open(&FRESH, &parameters, false, setup).unwrap();
-        let frames = decoded(&mut software, &packets[from..], true);
+        let frames = decoded(&mut software, &packets[from..run.end], true);
         frames.iter().map(|frame| frame.pts()).collect()
     });
     assert_eq!(fared.frames, want);

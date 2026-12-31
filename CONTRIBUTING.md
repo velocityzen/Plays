@@ -283,6 +283,13 @@ the repository. Tests skip the files that are missing:
   `webvtt/rendering/cues-with-video/processing-model/support/` from
   web-platform-tests
 
+Files of 360° video go into `ignore/360`:
+
+- `ffmpeg/spherical.mov`, `ffmpeg/spherical.mkv`: `mov/spherical.mov` and
+  `mkv/spherical.mkv` from `fate-suite.ffmpeg.org`
+- `videojs-vr/eagle-360.mp4`, `videojs-vr/video_180.mp4`: `samples/` from
+  videojs-vr
+
 ### Smoke runs
 
 A smoke run starts the real app and controls it:

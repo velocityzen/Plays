@@ -181,11 +181,106 @@ fn one_that_decodes_in_software_too_gets_a_few_tries_on_a_gpu_it_lacks() {
         "{}",
         decoder.errors
     );
-    // Given up past them, it goes on in software from the next keyframe.
-    let second = packets.iter().skip(1).position(Packet::is_key).unwrap() + 1;
+    // Given up past them, it starts in software with the first packet.
     let after = decoded(&mut decoder, &packets[2..], true);
     assert_eq!(decoder.hardware(), None);
-    assert_eq!(after.len(), packets.len() - second);
+    assert_eq!(times(&after), times_in_software(&packets));
+}
+
+/// The times of `frames`.
+fn times(frames: &[frame::Video]) -> Vec<Option<i64>> {
+    frames.iter().map(|frame| frame.pts()).collect()
+}
+
+/// The times of the frames that software makes of `packets`, of the AV1
+/// clip.
+fn times_in_software(packets: &[Packet]) -> Vec<Option<i64>> {
+    let (parameters, time_base, _) = crate::testing::packets(&av1_clip());
+    let setup = setup(&parameters, time_base);
+    let mut software = Decoder::open(&Pool::new(Policy::NONE), &parameters, false, setup).unwrap();
+    times(&decoded(&mut software, packets, true))
+}
+
+/// The packets of the AV1 clip up to its second keyframe, and those from it
+/// on.
+fn two_runs(packets: &[Packet]) -> (&[Packet], &[Packet]) {
+    packets.split_at(packets.iter().skip(1).position(Packet::is_key).unwrap() + 1)
+}
+
+#[test]
+fn a_stream_with_one_keyframe_that_the_gpu_fails_on_shows_every_frame() {
+    let (parameters, time_base, packets) = packets(&av1_clip());
+    let (run, _) = two_runs(&packets);
+    assert!(run.len() > ERROR_LIMIT as usize);
+    let mut decoder = without_its_gpu(&parameters, time_base, false);
+    let frames = decoded(&mut decoder, run, true);
+    assert_eq!(decoder.hardware(), None);
+    assert_eq!(frames.len(), run.len());
+    assert_eq!(times(&frames), times_in_software(run));
+}
+
+#[test]
+fn a_stream_too_short_for_all_tries_on_the_gpu_shows_every_frame_at_its_end() {
+    let (parameters, time_base, packets) = packets(&av1_clip());
+    for count in [1, 3] {
+        let mut decoder = without_its_gpu(&parameters, time_base, false);
+        assert!(decoded(&mut decoder, &packets[..count], false).is_empty());
+        assert!(decoder.hardware().is_some(), "not given up yet");
+        assert_eq!(decoded(&mut decoder, &[], true).len(), count);
+        assert_eq!(decoder.hardware(), None);
+    }
+}
+
+#[test]
+fn after_a_seek_software_starts_with_the_keyframe_that_the_seek_went_to() {
+    let (parameters, time_base, packets) = packets(&av1_clip());
+    let (before, after) = two_runs(&packets);
+    let mut decoder = without_its_gpu(&parameters, time_base, false);
+    assert!(decoded(&mut decoder, &before[..2], false).is_empty());
+    decoder.reset();
+    let frames = decoded(&mut decoder, after, true);
+    assert_eq!(decoder.hardware(), None);
+    assert_eq!(times(&frames), times_in_software(after), "none from before");
+}
+
+#[test]
+fn a_keyframe_among_the_errors_is_where_software_starts() {
+    let (parameters, time_base, packets) = packets(&av1_clip());
+    let (before, after) = two_runs(&packets);
+    let mut decoder = without_its_gpu(&parameters, time_base, false);
+    // No keyframe to start with: nothing here can be shown.
+    let lost = &before[before.len() - 3..];
+    assert!(decoded(&mut decoder, lost, false).is_empty());
+    let frames = decoded(&mut decoder, after, true);
+    assert_eq!(decoder.hardware(), None);
+    assert_eq!(times(&frames), times_in_software(after));
+}
+
+#[test]
+fn packets_are_kept_only_until_the_gpu_gives_a_frame_and_never_many() {
+    let (parameters, time_base, packets) = packets(&clip());
+    let mut decoder = decoder(&Pool::new(Policy::NONE), &parameters, time_base);
+    if decoder.hardware().is_some() {
+        assert!(!decoded(&mut decoder, &packets[..20], false).is_empty());
+        if !refused(&decoder) {
+            assert!(decoder.unshown.is_none(), "a frame came out");
+            assert!(decoder.hardware().is_some(), "on the GPU still");
+        }
+    }
+    // One that gives neither a frame nor an error.
+    let (parameters, time_base, packets) = crate::testing::packets(&av1_clip());
+    let mut silent = without_its_gpu(&parameters, time_base, false);
+    let mut most = 0;
+    for packet in packets.iter().cycle().take(KEPT_LIMIT + 1) {
+        silent.keep(packet, most == 0);
+        most = most.max(silent.unshown.as_ref().map_or(0, Vec::len));
+    }
+    assert_eq!(most, KEPT_LIMIT);
+    assert!(silent.unshown.is_none(), "let go past the limit");
+    // In software there is no other decoder to keep them for.
+    assert!(silent.give_up_gpu());
+    silent.keep(&packets[0], true);
+    assert!(silent.unshown.is_none());
 }
 
 #[test]
