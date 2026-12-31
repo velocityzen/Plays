@@ -389,7 +389,7 @@ impl Pipeline {
                 packet = first;
                 Ok(())
             }
-            None => packet.read(&mut self.input),
+            None => ffmpeg_safe::read_packet(&mut self.input).map(|next| packet = next),
         };
         #[cfg(test)]
         let read = match &mut self.reads_left {

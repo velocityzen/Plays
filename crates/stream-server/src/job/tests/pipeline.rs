@@ -302,6 +302,51 @@ fn pictures_that_wait_as_reading_ends_are_passed_on() {
     assert_eq!(times, [(Some(0), Some(-80))]);
 }
 
+/// The URL of `file` on a server that says it sends byte ranges, but sends all
+/// of it to its one client, without its length.
+fn unsized_at(file: &std::path::Path) -> String {
+    use std::io::{BufRead as _, Write as _};
+    let host = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let url = format!("http://{}/film.mkv", host.local_addr().unwrap());
+    let body = std::fs::read(file).unwrap();
+    std::thread::spawn(move || {
+        let (mut stream, _) = host.accept().unwrap();
+        let mut lines = std::io::BufReader::new(stream.try_clone().unwrap()).lines();
+        while lines
+            .next()
+            .is_some_and(|line| line.is_ok_and(|line| !line.is_empty()))
+        {}
+        let head = "HTTP/1.1 200 OK\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n";
+        // Its client may go before it's all sent.
+        stream.write_all(head.as_bytes()).ok();
+        stream.write_all(&body).ok();
+    });
+    url
+}
+
+/// Where a file whose server says no length ends is its end, not a read that
+/// failed.
+#[test]
+fn a_file_of_no_length_is_read_through() {
+    let mut media = crate::job::tests::copied_in("clip-chapters.mkv", 2.0);
+    let read = |media: &Media| {
+        let (keys, stop) = (Keys::At(Vec::new(), 0), Arc::default());
+        let start = Start::Beginning;
+        let mut pipeline = Pipeline::open(media, start, keys, Domain::Pts, stop).unwrap();
+        let mut outs = Vec::new();
+        while pipeline.step(&mut outs, Broken::Fails).unwrap() {}
+        outs.len()
+    };
+    let whole = read(&media);
+    assert!(whole > 0);
+    media.source = crate::media::Source::Stream {
+        url: unsized_at(&fixture("clip-chapters.mkv")),
+        certificate: None,
+        live: false,
+    };
+    assert_eq!(read(&media), whole);
+}
+
 /// Opened between two keyframes, a stream isn't read from there, though the
 /// sound beside its picture could be.
 #[test]

@@ -78,7 +78,7 @@ pub use connection::Connection;
 pub use init::init;
 pub use input::{
     FILE_PROTOCOLS, NETWORK_PROTOCOLS, forget_length, input_file, input_file_with, input_stream,
-    network_options, read_error, read_only,
+    network_options, read_error, read_only, read_packet,
 };
 pub use layout::Layout;
 pub use nal::{extradata, nal_units, with_extradata};

@@ -362,7 +362,7 @@ fn a_live_stream_goes_on_from_its_first_keyframe_opened_again() {
     let (mut input, picture) = stream();
     let read = read_on(&mut input, picture, 200);
     let mut fresh = stream().0;
-    let start = read_to(|| next_packet(&mut fresh), picture, true)
+    let start = read_to(|| ffmpeg_safe::read_packet(&mut fresh), picture, true)
         .keyframe
         .unwrap();
     assert!(read > start + 1.0, "read on from {start} to {read}");

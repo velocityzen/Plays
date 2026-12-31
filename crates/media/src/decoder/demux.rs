@@ -635,7 +635,7 @@ pub(super) struct Opened<F> {
 
 impl<F: Fn() -> anyhow::Result<Input>> Feed for Opened<F> {
     fn read(&mut self) -> Result<Packet, ffmpeg::Error> {
-        next_packet(&mut self.input)
+        ffmpeg_safe::read_packet(&mut self.input)
     }
 
     fn seek_before(&mut self, target: i64, by: Option<usize>) -> Result<(), ffmpeg::Error> {
@@ -653,12 +653,6 @@ impl<F: Fn() -> anyhow::Result<Input>> Feed for Opened<F> {
     fn go_live(&mut self, first: Option<(usize, f64)>, name: &str) -> Landing {
         go_live(&mut self.input, &self.reopen, first, name)
     }
-}
-
-/// The next packet of `input`.
-pub(super) fn next_packet(input: &mut Input) -> Result<Packet, ffmpeg::Error> {
-    let mut packet = Packet::empty();
-    packet.read(input).map(|()| packet)
 }
 
 /// The next packet of `input`'s `stream`; none at the end, or on an error.
@@ -1110,7 +1104,7 @@ fn go_live(
         }
     }
     first.map_or_else(Landing::default, |first| {
-        read_to(|| next_packet(input), first, true)
+        read_to(|| ffmpeg_safe::read_packet(input), first, true)
     })
 }
 

@@ -171,6 +171,84 @@ fn respond_unsized(
     write!(stream, "\r\n0\r\n\r\n")
 }
 
+/// Serves `file` at each path, and accepts byte ranges, but the first response
+/// breaks off after the first `share` of the file, from 0 to 1. Each response
+/// states its length. Returns the first byte that each request asks for.
+///
+/// # Panics
+///
+/// Panics if the server cannot start.
+pub fn serve_breaking_off(file: PathBuf, share: f64) -> (SocketAddr, Arc<Mutex<Vec<usize>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let noting = asked.clone();
+    std::thread::spawn(move || {
+        let body = std::fs::read(file).unwrap();
+        let mut ends = (body.len() as f64 * share) as usize;
+        for mut stream in listener.incoming().flatten() {
+            let from = asked_from(&stream).min(body.len());
+            noting.lock().unwrap().push(from);
+            let (last, length) = (body.len() - 1, body.len() - from);
+            let head = format!(
+                "HTTP/1.1 206 Partial Content\r\nAccept-Ranges: bytes\r\n\
+                 Content-Range: bytes {from}-{last}/{}\r\nContent-Length: {length}\r\n\
+                 Connection: close\r\n\r\n",
+                body.len()
+            );
+            // Its client may go before it's all sent.
+            stream.write_all(head.as_bytes()).ok();
+            stream.write_all(&body[from..ends.max(from)]).ok();
+            ends = body.len();
+        }
+    });
+    (addr, asked)
+}
+
+/// The first byte that the request on `stream` asks for, which is read to its
+/// end.
+fn asked_from(stream: &TcpStream) -> usize {
+    let lines = BufReader::new(stream).lines().map_while(Result::ok);
+    lines
+        .take_while(|line| !line.is_empty())
+        .filter_map(|line| {
+            let range = line.strip_prefix("Range: bytes=")?;
+            range.split('-').next()?.parse().ok()
+        })
+        .last()
+        .unwrap_or(0)
+}
+
+/// Serves `parts` as a live stream that breaks off after each of them: each
+/// client gets the next one. No response has a length. After the last part,
+/// the server keeps the connection open without data.
+///
+/// # Panics
+///
+/// Panics if the server cannot start.
+pub fn serve_live_parts(parts: Vec<Vec<u8>>) -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        let last = parts.len().saturating_sub(1);
+        for (at, part) in parts.into_iter().enumerate() {
+            let (mut stream, _) = listener.accept().unwrap();
+            asked_from(&stream);
+            // Its client may go before it's all sent.
+            stream
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nConnection: close\r\n\r\n",
+                )
+                .ok();
+            stream.write_all(&part).ok();
+            if at == last {
+                let _ = stream.read(&mut [0; 1]);
+            }
+        }
+    });
+    addr
+}
+
 /// Serves the first `share` of `file`, from 0 to 1, to the first client, and
 /// is then gone. Later connections are refused.
 ///

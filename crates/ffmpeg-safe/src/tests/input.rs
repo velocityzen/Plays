@@ -15,7 +15,7 @@ use ffmpeg_next::{Dictionary, Error, ffi, format};
 
 use super::{
     FILE_PROTOCOLS, NETWORK_PROTOCOLS, forget_length, input_file, input_file_with, input_stream,
-    network_options, read_error, read_only,
+    network_options, read_error, read_only, read_packet,
 };
 use crate::tag;
 
@@ -612,5 +612,50 @@ fn a_read_that_broke_off_is_told_from_the_end_of_the_file() {
         }
         assert!(read > 0);
         assert_eq!(read_error(&input).is_some(), breaks);
+    }
+}
+
+/// The URL of the fixture `name` on a server that answers one request, with
+/// the headers `says`, and says no length.
+fn served_unsized(name: &str, says: &str) -> String {
+    let body = fs::read(fixture(name)).unwrap();
+    let head = format!("HTTP/1.1 200 OK\r\n{says}Connection: close\r\n\r\n");
+    let listening = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listening.local_addr().unwrap().port();
+    thread::spawn(move || {
+        let (mut stream, _) = listening.accept().unwrap();
+        let request = BufReader::new(stream.try_clone().unwrap()).lines();
+        request
+            .take_while(|line| line.as_ref().is_ok_and(|line| !line.is_empty()))
+            .for_each(drop);
+        // Its client may go before it's all sent.
+        stream.write_all(head.as_bytes()).ok();
+        stream.write_all(&body).ok();
+    });
+    url(port, name)
+}
+
+/// How many packets `input` has, and the error that they end with.
+fn read_through(mut input: Input) -> (usize, Error, Option<Error>) {
+    let mut read = 0;
+    loop {
+        match read_packet(&mut input) {
+            Ok(_) => read += 1,
+            Err(err) => return (read, err, read_error(&input)),
+        }
+    }
+}
+
+/// Whether or not its server says that it sends byte ranges.
+#[test]
+fn a_file_whose_server_says_no_length_ends_with_its_response() {
+    for name in ["clip-subs.mkv", "tune.flac"] {
+        let whole = read_through(input_file(&fixture(name)).unwrap());
+        assert_eq!((whole.1, whole.2), (Error::Eof, None), "{name}");
+        for ranges in ["", "Accept-Ranges: bytes\r\n"] {
+            let url = served_unsized(name, ranges);
+            let input = input_stream(&url, None, || false).unwrap();
+            assert_eq!(read_through(input), whole, "{name}, {ranges:?}");
+        }
     }
 }

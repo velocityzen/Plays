@@ -11,6 +11,7 @@ use crate::added::{Added, AddedKind};
 use crate::audio::Mixer;
 use crate::decoder::{MediaInfo, Prefetch, Previewed, Shared};
 use crate::still::{self, Still};
+use crate::testing::http::Unsized;
 use crate::testing::test_folder;
 use crate::testing::{Gate, changes, until, wait_for_change};
 use crate::testing::{fixture, forced_media, http, made, stream_media};
@@ -560,6 +561,104 @@ fn a_part_is_read_again_only_of_a_stream_that_someone_keeps() {
     ticked_till(&mut player, |player| player.is_known());
     let (first, last) = read_again(&player, (1.5, 2.5)).unwrap();
     assert!(first <= 1.5 && last >= 2.5, "{first} to {last}");
+}
+
+/// A film of 4 seconds, whose file says how long it is, and is longer than
+/// what FFmpeg keeps of what it read.
+fn film() -> PathBuf {
+    let stream = stream_media().join("stream.ts");
+    let args = ["-i", stream.to_str().unwrap(), "-c:v", "copy"];
+    made::media("film.mkv", &[&args[..], &["-c:a", "pcm_s16le"]].concat())
+}
+
+/// A player of `film` as a server at `addr` sends it, and what it plays its
+/// sound to.
+fn playing_film(film: &Path, addr: std::net::SocketAddr) -> (Player, Arc<Mixer>) {
+    let name = film.file_name().unwrap().to_str().unwrap();
+    let source = Source::parse_url(&format!("http://{addr}/{name}")).unwrap();
+    let mixer = Mixer::patient(48_000);
+    let player = Player::open(source, Some(mixer.clone()), stepped(true, false));
+    (player, mixer)
+}
+
+/// Play `player` out: the seconds of sound heard till then.
+fn played_out(player: &mut Player, mixer: &Mixer) -> f64 {
+    let mut heard = 0;
+    let ended = play_on(player, Some(mixer), STEP, |player, sound| {
+        heard += heard_in(sound);
+        player.has_played_out() || player.error().is_some()
+    });
+    assert_eq!(player.error(), None);
+    assert!(ended, "it plays on, at {:?}", player.frame_pts());
+    heard as f64 / f64::from(mixer.sample_rate())
+}
+
+#[test]
+fn a_file_whose_server_says_no_length_plays_once_to_its_end() {
+    let film = film();
+    let folder = film.parent().unwrap();
+    for ends in [Unsized::Chunked, Unsized::Closed] {
+        for ranges in [false, true] {
+            let case = format!("{ends:?}, ranges {ranges}");
+            let (addr, asked) = http::serve_unsized(folder.to_owned(), ends, ranges);
+            let (mut player, mixer) = playing_film(&film, addr);
+            let heard = played_out(&mut player, &mixer);
+            assert!(!player.is_live(), "{case}");
+            assert!((heard - 4.0).abs() < 0.1, "{case}: heard {heard} s");
+            assert_eq!(asked.lock().unwrap().len(), 1, "{case}: asked for once");
+        }
+    }
+}
+
+/// An FLV file says it only in its first packets.
+#[test]
+fn a_file_that_says_late_how_long_it_is_ends_once_too() {
+    let stream = stream_media().join("stream.ts");
+    let film = made::media("film.flv", &["-i", stream.to_str().unwrap(), "-c", "copy"]);
+    let folder = film.parent().unwrap().to_owned();
+    let (addr, asked) = http::serve_unsized(folder, Unsized::Closed, false);
+    let (mut player, mixer) = playing_film(&film, addr);
+    let heard = played_out(&mut player, &mixer);
+    assert!((heard - 4.0).abs() < 0.1, "heard {heard} s");
+    assert_eq!(asked.lock().unwrap().len(), 1, "asked for once");
+}
+
+/// Nothing tells it from one that ended.
+#[test]
+fn a_file_of_no_length_that_breaks_off_plays_to_there() {
+    let film = film();
+    let folder = film.parent().unwrap().to_owned();
+    let (addr, asked) = http::serve_unsized(folder, Unsized::BrokenOff, false);
+    let (mut player, mixer) = playing_film(&film, addr);
+    let heard = played_out(&mut player, &mixer);
+    assert!((1.0..3.0).contains(&heard), "heard {heard} s");
+    assert_eq!(asked.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn a_file_whose_server_says_its_length_plays_on_where_it_broke_off() {
+    let film = film();
+    let length = fs::metadata(&film).unwrap().len() as usize;
+    let (addr, asked) = http::serve_breaking_off(film.clone(), 0.5);
+    let (mut player, mixer) = playing_film(&film, addr);
+    let heard = played_out(&mut player, &mixer);
+    assert!((heard - 4.0).abs() < 0.1, "heard {heard} s");
+    let asked = asked.lock().unwrap();
+    assert!(asked.contains(&(length / 2)), "{length} bytes: {asked:?}");
+}
+
+/// Neither its server nor the stream itself says how long it is.
+#[test]
+fn a_live_stream_that_breaks_off_plays_on_once_it_is_connected_again() {
+    let stream = fs::read(stream_media().join("stream.ts")).unwrap();
+    // Between two of its packets, each of 188 bytes.
+    let (first, rest) = stream.split_at(stream.len() / 188 / 2 * 188);
+    let addr = http::serve_live_parts(vec![first.to_vec(), rest.to_vec()]);
+    let source = Source::parse_url(&format!("http://{addr}/live.ts")).unwrap();
+    let mut player = Player::open(source, None, stepped(true, false));
+    started(&mut player);
+    played_to(&mut player, 3.0);
+    assert!(player.is_live());
 }
 
 #[test]

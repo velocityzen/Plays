@@ -13,7 +13,7 @@ use ffmpeg::format::context::Input;
 use ffmpeg_next as ffmpeg;
 use ffmpeg_safe::StreamSetup;
 
-use super::demux::{Feed as _, MAX_DAMAGED, READ_AGAIN_WAIT, next_packet, seek_before};
+use super::demux::{Feed as _, MAX_DAMAGED, READ_AGAIN_WAIT, seek_before};
 use super::ladder;
 use super::open::{best_video, open, open_ladders};
 use super::timeshift::{Past, Recording, Unread};
@@ -222,7 +222,7 @@ impl Part {
                     read
                 }
                 Reads::Input(input) => {
-                    let read = next_packet(input);
+                    let read = ffmpeg_safe::read_packet(input);
                     let ended = matches!(read, Err(ffmpeg::Error::Eof));
                     if let Some(err) = ffmpeg_safe::read_error(input).filter(|_| ended) {
                         return Err(broke_off(err));

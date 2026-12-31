@@ -9,6 +9,10 @@ use ffmpeg_next::{Dictionary, Error, ffi};
 
 use crate::pinned::Pinned;
 
+/// The option of HTTP that says whether FFmpeg connects again after a response
+/// ends before the file does, or before it is known to.
+pub(crate) const RECONNECT: &CStr = c"reconnect";
+
 /// FFmpeg's interrupt callback: whether to stop, as the closure `opaque`
 /// points to says.
 unsafe extern "C" fn stopped<S: Fn() -> bool>(opaque: *mut c_void) -> c_int {
@@ -105,7 +109,8 @@ impl<S: Fn() -> bool> Connection<S> {
         };
         if connection.size().is_none() {
             connection.sized = false;
-            connection.set_option(c"reconnect", c"0");
+            // SAFETY: the connection is open.
+            unsafe { set_option(context, RECONNECT, c"0") };
         }
         Ok(connection)
     }
@@ -166,52 +171,15 @@ impl<S> Connection<S> {
     /// Returns the address of the file after all redirects, or `None` if the
     /// protocol does not give it.
     pub fn location(&self) -> Option<String> {
-        self.option(c"location")
+        // SAFETY: the connection is open.
+        unsafe { option(self.context, c"location") }
     }
 
     /// Returns the content type that the server gives, or `None` if the
     /// protocol has none.
     pub fn mime_type(&self) -> Option<String> {
-        self.option(c"mime_type")
-    }
-
-    /// Set the protocol's option `name` to `value`, if it has it.
-    fn set_option(&mut self, name: &CStr, value: &CStr) {
-        // SAFETY: the connection is open; FFmpeg copies the value, and only
-        // says so where no protocol has the option.
-        unsafe {
-            ffi::av_opt_set(
-                self.context.cast(),
-                name.as_ptr(),
-                value.as_ptr(),
-                ffi::AV_OPT_SEARCH_CHILDREN,
-            );
-        }
-    }
-
-    /// The value of the protocol's option `name`, when it has one.
-    fn option(&self, name: &CStr) -> Option<String> {
-        let mut value: *mut u8 = ptr::null_mut();
-        // SAFETY: the connection is open; FFmpeg puts a copy of the
-        // option's value in `value`, for us to free.
-        let found = unsafe {
-            ffi::av_opt_get(
-                self.context.cast(),
-                name.as_ptr(),
-                ffi::AV_OPT_SEARCH_CHILDREN,
-                &raw mut value,
-            )
-        };
-        if found < 0 || value.is_null() {
-            return None;
-        }
-        // SAFETY: FFmpeg's copy is a nul-terminated string.
-        let read = unsafe { CStr::from_ptr(value.cast()) }
-            .to_string_lossy()
-            .into_owned();
-        // SAFETY: FFmpeg allocated it, and it's read.
-        unsafe { ffi::av_free(value.cast()) };
-        (!read.is_empty()).then_some(read)
+        // SAFETY: the connection is open.
+        unsafe { option(self.context, c"mime_type") }
     }
 }
 
@@ -222,6 +190,53 @@ impl<S> Drop for Connection<S> {
         // as already closed.
         unsafe { ffi::avio_closep(&raw mut self.context) };
     }
+}
+
+/// Set the option `name` of the protocol that `context` reads to `value`, if
+/// it has it.
+///
+/// # Safety
+/// `context` is open.
+pub(crate) unsafe fn set_option(context: *mut ffi::AVIOContext, name: &CStr, value: &CStr) {
+    // SAFETY: as the caller promises; FFmpeg copies the value, and only says
+    // so where no protocol has the option.
+    unsafe {
+        ffi::av_opt_set(
+            context.cast(),
+            name.as_ptr(),
+            value.as_ptr(),
+            ffi::AV_OPT_SEARCH_CHILDREN,
+        );
+    }
+}
+
+/// The value of the option `name` of the protocol that `context` reads, when
+/// it has one.
+///
+/// # Safety
+/// `context` is open.
+pub(crate) unsafe fn option(context: *mut ffi::AVIOContext, name: &CStr) -> Option<String> {
+    let mut value: *mut u8 = ptr::null_mut();
+    // SAFETY: as the caller promises; FFmpeg puts a copy of the option's value
+    // in `value`, for us to free.
+    let found = unsafe {
+        ffi::av_opt_get(
+            context.cast(),
+            name.as_ptr(),
+            ffi::AV_OPT_SEARCH_CHILDREN,
+            &raw mut value,
+        )
+    };
+    if found < 0 || value.is_null() {
+        return None;
+    }
+    // SAFETY: FFmpeg's copy is a nul-terminated string.
+    let read = unsafe { CStr::from_ptr(value.cast()) }
+        .to_string_lossy()
+        .into_owned();
+    // SAFETY: FFmpeg allocated it, and it's read.
+    unsafe { ffi::av_free(value.cast()) };
+    (!read.is_empty()).then_some(read)
 }
 
 #[cfg(test)]

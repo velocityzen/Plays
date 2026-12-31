@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::*;
+use crate::testing::http::Unsized;
 use crate::testing::{ffmpeg, fixture, http, made, stream_media, test_folder};
 
 /// The length of a picture of the stream, in seconds.
@@ -170,6 +171,21 @@ fn a_stream_that_breaks_off_says_so() {
     part.seek(0.0, 0.0).unwrap();
     let why = breaks_off(&mut part);
     assert!(why.starts_with("the stream broke off"), "{why}");
+}
+
+/// Nothing tells it from one that ended.
+#[test]
+fn a_file_of_no_length_is_read_to_where_its_server_ends_it() {
+    let folder = fixture("clip-ip.mkv").parent().unwrap().to_owned();
+    for ends in [Unsized::Chunked, Unsized::Closed] {
+        for ranges in [false, true] {
+            let (addr, _) = http::serve_unsized(folder.clone(), ends, ranges);
+            let mut part = at(addr, "clip-ip.mkv").open(never).unwrap();
+            part.seek(0.0, 0.0).unwrap();
+            let pictures = shown(&mut part, usize::MAX);
+            assert_whole(&pictures, 0.0, 50);
+        }
+    }
 }
 
 #[test]

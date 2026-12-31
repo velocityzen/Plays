@@ -12,10 +12,11 @@ use std::path::Path;
 use std::ptr;
 
 use ffmpeg_next::format::context::Input;
-use ffmpeg_next::util::error::{EINVAL, ENOMEM};
+use ffmpeg_next::util::error::{EINVAL, EIO, ENOMEM};
 use ffmpeg_next::util::interrupt::{self, Interrupt};
-use ffmpeg_next::{Dictionary, Error, ffi};
+use ffmpeg_next::{Dictionary, Error, Packet, ffi};
 
+use crate::connection::{RECONNECT, option, set_option};
 use crate::serving::input_pinned;
 
 /// The protocols that a file on disk can use: other files, encrypted HLS
@@ -112,6 +113,9 @@ pub(crate) unsafe fn open_context(
     if opened < 0 {
         return Err(Error::from(opened));
     }
+    // Before the streams are found, as that may read a small file to its end.
+    // SAFETY: the context is open.
+    unsafe { end_with_its_response(context) };
     // SAFETY: the context is open.
     let found = unsafe { ffi::avformat_find_stream_info(context, ptr::null_mut()) };
     if found < 0 {
@@ -119,9 +123,75 @@ pub(crate) unsafe fn open_context(
         unsafe { ffi::avformat_close_input(&raw mut context) };
         return Err(Error::from(found));
     }
+    // Some formats say how long they play only in their first packets.
+    // SAFETY: the context is open.
+    unsafe { end_with_its_response(context) };
     // SAFETY: the context is open, and the input closes it before it drops
     // the closure its reads ask.
     Ok(unsafe { Input::wrap_with_interrupt(context, stops.guard) })
+}
+
+/// Take the end of the response that `context` reads as the end of the file,
+/// where the file says how long it plays and its server does not say how many
+/// bytes it has.
+///
+/// FFmpeg cannot tell the end of such a response from a lost connection. It
+/// would connect again, read the file from its start, and so go on for ever.
+/// Only a live stream, which plays for no known time, still connects again.
+///
+/// # Safety
+/// `context` is open, and nothing else has it.
+unsafe fn end_with_its_response(context: *mut ffi::AVFormatContext) {
+    // SAFETY: as the caller promises. The streams, `nb_streams` of them, live
+    // as long as the context, and so does its reader.
+    unsafe {
+        let streams = (*context).nb_streams as usize;
+        let plays = (*context).duration > 0
+            || (0..streams).any(|at| (**(*context).streams.add(at)).duration > 0);
+        let reader = (*context).pb;
+        if plays && is_unsized(reader) {
+            set_option(reader, RECONNECT, c"0");
+        }
+    }
+}
+
+/// Whether the last read of `input` came to the end of a response that is
+/// taken as the end of the file (`end_with_its_response`). FFmpeg says so as
+/// it says that a read failed.
+fn ended_with_its_response(input: &Input) -> bool {
+    // SAFETY: the context is valid. Its reader is null for a format that opens
+    // its own connections, and else lives as long as it does.
+    unsafe {
+        let reader = (*input.as_ptr()).pb;
+        is_unsized(reader)
+            && (*reader).error == ffi::AVERROR(EIO)
+            && option(reader, RECONNECT).as_deref() == Some("false")
+    }
+}
+
+/// Whether `reader` reads a response that does not say how many bytes it has.
+///
+/// # Safety
+/// `reader` is open, or null as for a format that opens its own connections.
+unsafe fn is_unsized(reader: *mut ffi::AVIOContext) -> bool {
+    // SAFETY: as the caller promises.
+    !reader.is_null() && unsafe { ffi::avio_size(reader) } < 0
+}
+
+/// Reads the next packet of `input`.
+///
+/// # Errors
+///
+/// Returns [`Error::Eof`] at the end of the input. That includes the end of a
+/// file on the network whose server does not state its length, which FFmpeg
+/// reports as a failed read. Returns the error of FFmpeg if the read fails.
+pub fn read_packet(input: &mut Input) -> Result<Packet, Error> {
+    let mut packet = Packet::empty();
+    match packet.read(input) {
+        Ok(()) => Ok(packet),
+        Err(_) if ended_with_its_response(input) => Err(Error::Eof),
+        Err(err) => Err(err),
+    }
 }
 
 /// The protocols that a network stream can use. The list has all supported
@@ -161,6 +231,11 @@ pub fn network_options() -> Dictionary<'static> {
 /// If there is a `certificate`, in PEM format, the server at `url` must prove
 /// its identity with it. It has no effect on the other addresses that the
 /// stream refers to. It is kept in a file until the input is dropped.
+///
+/// If the server does not state the length of a file, FFmpeg cannot tell the
+/// end of the file from a lost connection. A file that says how long it plays
+/// then ends where the server ends it, and [`read_packet`] says so. Any other
+/// input is taken as a live stream, and FFmpeg connects again.
 ///
 /// # Errors
 ///
@@ -207,7 +282,9 @@ pub fn forget_length(input: &mut Input) {
 /// `None` if there was none.
 ///
 /// Many formats report the end of the file for both an end and a broken
-/// connection. This function tells them apart.
+/// connection. This function tells them apart. It cannot do so for a file on
+/// the network whose server does not state its length: what came is then
+/// taken as the whole file.
 pub fn read_error(input: &Input) -> Option<Error> {
     // SAFETY: the context is valid. Its reader is null for a format that opens
     // its own connections, and else lives as long as it does.
@@ -215,7 +292,7 @@ pub fn read_error(input: &Input) -> Option<Error> {
         let reader = (*input.as_ptr()).pb;
         if reader.is_null() { 0 } else { (*reader).error }
     };
-    (error < 0)
+    (error < 0 && !ended_with_its_response(input))
         .then(|| Error::from(error))
         .filter(|error| *error != Error::Eof)
 }

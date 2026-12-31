@@ -39,7 +39,7 @@ use hls::MediaPlaylist;
 use parking_lot::Mutex;
 use url::Url;
 
-use super::demux::{Feed, Landing, ends_before, next_packet, read_to, seek_before};
+use super::demux::{Feed, Landing, ends_before, read_to, seek_before};
 use super::downloads::Downloads;
 use super::ladder::{Ladder, Reach};
 use super::open::{Listed as ListedSegments, Place};
@@ -736,7 +736,7 @@ impl Versions {
 impl Feed for Versions {
     fn read(&mut self) -> Result<Packet, ffmpeg::Error> {
         loop {
-            let read = next_packet(&mut self.input);
+            let read = ffmpeg_safe::read_packet(&mut self.input);
             let ending = self.reading.lock().ending;
             match (read, ending) {
                 (Ok(packet), _) => {
