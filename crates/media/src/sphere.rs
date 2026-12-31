@@ -163,7 +163,8 @@ pub struct Sphere {
     eye: [f32; 4],
     /// The width and height of that part, in pixels.
     size: (f32, f32),
-    /// The degrees by which the sphere is turned: yaw, pitch and roll.
+    /// The degrees by which the sphere is turned: yaw to the right, pitch
+    /// upwards and roll clockwise, as [`axes`] has them.
     turned: [f32; 3],
 }
 
@@ -181,7 +182,11 @@ impl Sphere {
         let projection = choice.unwrap_or(named);
         // The file knows more about its own projection than the choice says.
         let own = file.spherical.filter(|_| projection == named);
-        let turned = own.map_or([0.; 3], |spherical| spherical.turned);
+        // A file has yaw and roll the other way.
+        let turned = own.map_or([0.; 3], |spherical| {
+            let [yaw, pitch, roll] = spherical.turned;
+            [-yaw, pitch, -roll]
+        });
         let covers = match (projection, own.map(|own| own.projection)) {
             (_, Some(SphericalProjection::Equirectangular { covers })) => covers,
             (Projection::Half, _) => [0.25, 0., 0.5, 1.],
@@ -550,6 +555,10 @@ fn cube_point([x, y, z]: [f32; 3]) -> ([f32; 2], [f32; 2]) {
 #[cfg(test)]
 #[path = "tests/sphere.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/sphere_samples.rs"]
+mod samples;
 
 #[cfg(test)]
 #[path = "tests/sphere_properties.rs"]

@@ -84,10 +84,17 @@ pub mod sys {
         /// The rotation around the up vector in degrees, with 16 fraction
         /// bits. This field and the next two turn the sphere after the picture
         /// is on it: first yaw, then pitch, then roll.
+        ///
+        /// A positive value turns the front of the sphere to the left. The
+        /// comment in `spherical.h` says "right", but FFmpeg copies the number
+        /// from the file, and the format has it to the left.
         pub yaw: i32,
-        /// The rotation around the right vector.
+        /// The rotation around the right vector. A positive value turns the
+        /// front upwards.
         pub pitch: i32,
-        /// The rotation around the forward vector.
+        /// The rotation around the forward vector. A positive value turns the
+        /// picture counterclockwise, as the viewer sees it, and not as
+        /// `spherical.h` says.
         pub roll: i32,
         /// The distance from the left edge of the whole sphere to the picture,
         /// with 32 fraction bits. Only a tile has the four distances.
@@ -1197,7 +1204,8 @@ pub struct Spherical {
     /// How the picture is mapped on the sphere.
     pub projection: SphericalProjection,
     /// The degrees by which the sphere is turned after the picture is on it:
-    /// yaw to the right, then pitch upwards, then roll to the right.
+    /// yaw to the left, then pitch upwards, then roll counterclockwise, as the
+    /// viewer sees it.
     pub turned: [f32; 3],
 }
 

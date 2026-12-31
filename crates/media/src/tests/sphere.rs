@@ -133,19 +133,19 @@ const COVERS_ALL: SphericalProjection = SphericalProjection::Equirectangular {
 
 #[test]
 fn a_file_turns_its_sphere_and_a_choice_of_another_projection_does_not() {
-    // Its middle is 90 degrees to the right, or 30 degrees up.
+    // Its middle is 90 degrees to the left, or 30 degrees up.
     for (turned, there) in [
-        ([90., 0., 0.], facing(90., 0.)),
+        ([90., 0., 0.], facing(-90., 0.)),
         ([0., 30., 0.], facing(0., 30.)),
-        ([-60., 20., 0.], facing(-60., 20.)),
+        ([-60., 20., 0.], facing(60., 20.)),
     ] {
         let sphere = Sphere::new(None, &file(COVERS_ALL, turned), WHOLE).unwrap();
         assert_near(in_the_middle(&sphere, there).position, [0.5, 0.5]);
     }
-    // Rolled to the right, its right side is below its middle.
+    // Rolled counterclockwise, its right side is above its middle.
     let rolled = Sphere::new(None, &file(COVERS_ALL, [0., 0., 90.]), WHOLE).unwrap();
-    let below = in_the_middle(&rolled, facing(0., -45.));
-    assert_near(below.position, [0.625, 0.5]);
+    let above = in_the_middle(&rolled, facing(0., 45.));
+    assert_near(above.position, [0.625, 0.5]);
 
     // The same projection chosen is still the file's.
     let turned = file(COVERS_ALL, [90., 0., 0.]);
