@@ -3,29 +3,14 @@
 
 use crate::{Bounds, Hsla, Pixels, Point, SharedString, Window, WrappedLine};
 
-/// A line of text a frame drew.
-struct PaintedLine {
+/// A line of text a frame drew, which it keeps in the order it drew them.
+#[derive(Clone)]
+pub(crate) struct PaintedLine {
     text: SharedString,
     bounds: Bounds<Pixels>,
     clip: Bounds<Pixels>,
     baseline: Pixels,
     color: Hsla,
-}
-
-/// Each line of text a frame drew, in the order it drew them.
-#[derive(Default)]
-pub(crate) struct PaintedText(Vec<PaintedLine>);
-
-impl PaintedText {
-    pub(crate) fn clear(&mut self) {
-        self.0.clear();
-    }
-
-    /// Each line's text, with what `read` reads of it.
-    fn read<T>(&self, read: impl Fn(&PaintedLine) -> T) -> Vec<(SharedString, T)> {
-        let lines = self.0.iter();
-        lines.map(|line| (line.text.clone(), read(line))).collect()
-    }
 }
 
 impl Window {
@@ -48,31 +33,38 @@ impl Window {
             baseline: origin.y + padding_top + layout.ascent,
             color: line.decoration_runs.first().map_or(color, |run| run.color),
         };
-        self.next_frame.painted_text.0.push(painted);
+        self.next_frame.painted_text.push(painted);
+    }
+
+    /// The text of each line the window drew last, with what `read` reads
+    /// of it.
+    fn read_painted_text<T>(&self, read: impl Fn(&PaintedLine) -> T) -> Vec<(SharedString, T)> {
+        let lines = self.rendered_frame.painted_text.iter();
+        lines.map(|line| (line.text.clone(), read(line))).collect()
     }
 
     /// Each line of text the window drew last, for tests, with the bounds
     /// of its line: after any truncation, as it reads on screen.
     pub fn painted_text(&self) -> Vec<(SharedString, Bounds<Pixels>)> {
-        self.rendered_frame.painted_text.read(|line| line.bounds)
+        self.read_painted_text(|line| line.bounds)
     }
 
     /// Each line of text the window drew last, as `painted_text` has them,
     /// with what it was clipped to, for tests.
     pub fn painted_text_clips(&self) -> Vec<(SharedString, Bounds<Pixels>)> {
-        self.rendered_frame.painted_text.read(|line| line.clip)
+        self.read_painted_text(|line| line.clip)
     }
 
     /// Each line of text the window drew last, as `painted_text` has them,
     /// with where its first row's baseline is, for tests.
     pub fn painted_text_baselines(&self) -> Vec<(SharedString, Pixels)> {
-        self.rendered_frame.painted_text.read(|line| line.baseline)
+        self.read_painted_text(|line| line.baseline)
     }
 
     /// Each line of text the window drew last, as `painted_text` has them,
     /// with the color it starts in, for tests.
     pub fn painted_text_colors(&self) -> Vec<(SharedString, Hsla)> {
-        self.rendered_frame.painted_text.read(|line| line.color)
+        self.read_painted_text(|line| line.color)
     }
 }
 

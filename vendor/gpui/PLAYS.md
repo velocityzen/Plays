@@ -581,7 +581,10 @@ a test can tell; `Window::painted_text_clips`, what each was clipped to;
 `Window::painted_text_colors`, the color it starts in.
 `Window::painted_svgs` (test builds only, `src/window/painted_svgs.rs`,
 hooked into `src/window.rs`) lists each SVG drawn last, by its path, where
-and in what color, one the assets don't have too.
+and in what color, one the assets don't have too. A cached view drawn again
+from the last frame (`Window::reuse_paint`) brings its text, its SVGs and
+its `debug_bounds` with it, as it does its scene; before, a test found such
+a view gone while it showed.
 
 Text drawn into memory, for Plays' screenshots with subtitles:
 `WrappedLine::glyphs` (`src/text_system/line/glyphs.rs`, hooked into

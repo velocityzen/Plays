@@ -192,6 +192,27 @@ fn each_can_be_asked_for_again_as_it_fades_out(cx: &mut TestAppContext) {
     }
 }
 
+/// Up, each still shows once the window is drawn again for something else,
+/// as for a block that has more of its file, and not the sheet.
+#[gpui::test]
+fn each_still_shows_as_the_window_around_it_is_drawn_again(cx: &mut TestAppContext) {
+    let (window, mut cx) = start(cx);
+    for case in cases() {
+        let sheet = case.sheet;
+        (case.ask)(window, &mut cx);
+        let up = testing::find(&mut cx, sheet);
+        for _ in 0..2 {
+            (window.view())
+                .update(&mut cx, |_, _, cx| cx.notify())
+                .unwrap();
+            cx.run_until_parked();
+            assert_eq!(cx.debug_bounds(sheet), Some(up), "{sheet}");
+        }
+        press(&mut cx, "escape");
+        assert!(!shows(&mut cx, sheet), "{sheet}: gone");
+    }
+}
+
 /// A name that's taken keeps the sheet up, which fades out only once one
 /// that will do is given; Return pressed again as it does names nothing.
 #[gpui::test]

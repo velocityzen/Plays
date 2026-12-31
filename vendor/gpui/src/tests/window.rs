@@ -1,5 +1,8 @@
 use super::*;
-use crate::{ScrollDelta, ScrollWheelEvent, TestAppContext, VisualTestContext, div, point, px};
+use crate::{
+    AnyView, ScrollDelta, ScrollWheelEvent, StyleRefinement, TestAppContext, VisualTestContext,
+    deferred, div, point, px, red, svg,
+};
 
 /// How long a 120 Hz display's refresh lasts.
 const REFRESH: Duration = Duration::from_micros(8_333);
@@ -86,4 +89,84 @@ fn a_window_given_no_input_stands_still_with_another_window_active(cx: &mut Test
         Some(1),
         "stepped on with nothing to do"
     );
+}
+
+/// A line of text, an SVG and what's drawn after the rest, each tagged but
+/// the text, and how many times it was asked for them.
+struct Kept {
+    renders: usize,
+}
+
+impl Render for Kept {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        self.renders += 1;
+        let icon = svg().path("kept.svg").size(px(10.)).text_color(red());
+        let late = div().debug_selector(|| "late".into()).size(px(5.));
+        div()
+            .debug_selector(|| "kept".into())
+            .size_full()
+            .child("Kept")
+            .child(icon.debug_selector(|| "icon".into()))
+            .child(deferred(late))
+    }
+}
+
+/// Lines of text under a cached view, while that's `shown`.
+struct Around {
+    lines: usize,
+    kept: Entity<Kept>,
+    shown: bool,
+}
+
+impl Render for Around {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let whole = StyleRefinement::default().absolute().top_0().left_0();
+        let kept = AnyView::from(self.kept.clone()).cached(whole.size_full());
+        div()
+            .size_full()
+            .children((0..self.lines).map(|_| "Around"))
+            .children(self.shown.then_some(kept))
+    }
+}
+
+/// A cached view the window draws again as it was, though it isn't asked
+/// for its elements, is still there for tests to read, frame after frame,
+/// wherever in the frame it comes; and gone once the window leaves it out.
+#[crate::test]
+fn a_view_drawn_again_from_the_last_frame_is_still_there_for_tests(cx: &mut TestAppContext) {
+    let (around, cx) = cx.add_window_view(|_, cx| Around {
+        lines: 1,
+        kept: cx.new(|_| Kept { renders: 0 }),
+        shown: true,
+    });
+    cx.run_until_parked();
+    let kept = around.read_with(cx, |around, _| around.kept.clone());
+    let read = |cx: &mut VisualTestContext| {
+        let tagged = ["kept", "icon", "late"].map(|tag| cx.debug_bounds(tag));
+        let (mut text, svgs) =
+            cx.update(|window, _| (window.painted_text(), window.painted_svgs()));
+        text.retain(|(text, _)| text == "Kept");
+        (tagged, text, svgs)
+    };
+    let first = read(cx);
+    assert!(first.0.iter().all(Option::is_some), "{first:?}");
+    assert_eq!((first.1.len(), first.2.len()), (1, 1), "{first:?}");
+    let renders = kept.read_with(cx, |kept, _| kept.renders);
+
+    for lines in [3, 2, 2] {
+        around.update(cx, |around, cx| {
+            around.lines = lines;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(read(cx), first, "{lines} lines around it");
+        assert_eq!(kept.read_with(cx, |kept, _| kept.renders), renders);
+    }
+
+    around.update(cx, |around, cx| {
+        around.shown = false;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_eq!(read(cx), ([None; 3], Vec::new(), Vec::new()));
 }

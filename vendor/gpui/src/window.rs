@@ -752,14 +752,16 @@ pub(crate) struct Frame {
     pub(crate) input_handlers: Vec<Option<PlatformInputHandler>>,
     pub(crate) tooltip_requests: Vec<Option<TooltipRequest>>,
     pub(crate) cursor_styles: Vec<CursorStyleRequest>,
+    /// Plays: in the order they were drawn, for `reuse_paint`; the last of
+    /// a selector is the one it has.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) debug_bounds: FxHashMap<String, Bounds<Pixels>>,
+    pub(crate) debug_bounds: Vec<(String, Bounds<Pixels>)>,
     /// Plays: each line of text drawn (see `Window::painted_text`).
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) painted_text: painted_text::PaintedText,
+    pub(crate) painted_text: Vec<painted_text::PaintedLine>,
     /// Plays: each SVG drawn (see `Window::painted_svgs`).
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) painted_svgs: painted_svgs::PaintedSvgs,
+    pub(crate) painted_svgs: Vec<painted_svgs::PaintedSvg>,
     #[cfg(any(feature = "inspector", debug_assertions))]
     pub(crate) next_inspector_instance_ids: FxHashMap<Rc<crate::InspectorElementPath>, usize>,
     #[cfg(any(feature = "inspector", debug_assertions))]
@@ -786,6 +788,13 @@ pub(crate) struct PaintIndex {
     accessed_element_states_index: usize,
     tab_handle_index: usize,
     line_layout_index: LineLayoutIndex,
+    /// Plays: into what the frame notes for tests.
+    #[cfg(any(test, feature = "test-support"))]
+    debug_bounds_index: usize,
+    #[cfg(any(test, feature = "test-support"))]
+    painted_text_index: usize,
+    #[cfg(any(test, feature = "test-support"))]
+    painted_svgs_index: usize,
 }
 
 impl Frame {
@@ -806,11 +815,11 @@ impl Frame {
             cursor_styles: Vec::new(),
 
             #[cfg(any(test, feature = "test-support"))]
-            debug_bounds: FxHashMap::default(),
+            debug_bounds: Vec::new(),
             #[cfg(any(test, feature = "test-support"))]
-            painted_text: Default::default(),
+            painted_text: Vec::new(),
             #[cfg(any(test, feature = "test-support"))]
-            painted_svgs: Default::default(),
+            painted_svgs: Vec::new(),
 
             #[cfg(any(feature = "inspector", debug_assertions))]
             next_inspector_instance_ids: FxHashMap::default(),
@@ -2428,6 +2437,12 @@ impl Window {
             accessed_element_states_index: self.next_frame.accessed_element_states.len(),
             tab_handle_index: self.next_frame.tab_stops.paint_index(),
             line_layout_index: self.text_system.layout_index(),
+            #[cfg(any(test, feature = "test-support"))]
+            debug_bounds_index: self.next_frame.debug_bounds.len(),
+            #[cfg(any(test, feature = "test-support"))]
+            painted_text_index: self.next_frame.painted_text.len(),
+            #[cfg(any(test, feature = "test-support"))]
+            painted_svgs_index: self.next_frame.painted_svgs.len(),
         }
     }
 
@@ -2467,6 +2482,21 @@ impl Window {
             range.start.scene_index..range.end.scene_index,
             &self.rendered_frame.scene,
         );
+        // Plays: what's drawn again as it was is noted for tests again, or
+        // they'd find a cached view gone while it shows.
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            let (next, last) = (&mut self.next_frame, &self.rendered_frame);
+            next.debug_bounds.extend_from_slice(
+                &last.debug_bounds[range.start.debug_bounds_index..range.end.debug_bounds_index],
+            );
+            next.painted_text.extend_from_slice(
+                &last.painted_text[range.start.painted_text_index..range.end.painted_text_index],
+            );
+            next.painted_svgs.extend_from_slice(
+                &last.painted_svgs[range.start.painted_svgs_index..range.end.painted_svgs_index],
+            );
+        }
     }
 
     /// Push a text style onto the stack, and call a function with that style active.

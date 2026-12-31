@@ -1052,7 +1052,11 @@ impl VisualTestContext {
 
     /// debug_bounds returns the bounds of the element with the given selector.
     pub fn debug_bounds(&mut self, selector: &'static str) -> Option<Bounds<Pixels>> {
-        self.update(|window, _| window.rendered_frame.debug_bounds.get(selector).copied())
+        self.update(|window, _| {
+            let mut drawn = window.rendered_frame.debug_bounds.iter().rev();
+            let found = drawn.find(|(drawn, _)| drawn == selector);
+            found.map(|&(_, bounds)| bounds)
+        })
     }
 
     /// Draw an element to the window. Useful for simulating events or actions
