@@ -478,7 +478,7 @@ fn a_refused_load_says_so() {
 
 #[test]
 fn the_cast_ends_when_the_device_goes_away() {
-    let (fake, mut session) = casting();
+    let (mut fake, mut session) = casting();
     fake.go_away();
     assert_eq!(ended(&mut session), Some(Ended::Gone));
     assert!(matches!(session.play(), Err(Error::Ended)));

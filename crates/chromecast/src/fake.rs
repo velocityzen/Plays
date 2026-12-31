@@ -4,6 +4,7 @@
 //! all the ways that a real device does.
 
 use std::net::{Ipv4Addr, SocketAddr};
+use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -16,7 +17,8 @@ use crate::media::{PlayerState, Volume};
 use crate::proto::{HEARTBEAT, PLATFORM, RECEIVER, kind};
 pub use crate::receiver::{App, Received};
 use crate::receiver::{
-    Certificate, Config, Heard, Identity, Loaded, Owner, Playback, Receiver, Refused, Told,
+    Certificate, Config, Core, Heard, Identity, Keeper, Loaded, Owner, Playback, Receiver, Refused,
+    Told,
 };
 
 /// The kind of device to imitate.
@@ -143,7 +145,9 @@ impl State {
             playing.position = playing.media["duration"].as_f64().unwrap_or(0.0);
         }
     }
+}
 
+impl Owner for State {
     fn told(&mut self, told: Told) -> Result<(), Refused> {
         match told {
             Told::Load(_) if self.refuse_load => return Err(Refused),
@@ -173,73 +177,88 @@ impl State {
         }
         Ok(())
     }
-}
-
-/// Its state, which those waiting on it look at again as it changes.
-struct Pretend(Watched<State>);
-
-impl Owner for Pretend {
-    fn told(&self, told: Told) -> Result<(), Refused> {
-        self.0.lock().told(told)
-    }
 
     fn playback(&self) -> Playback {
-        let state = self.0.lock();
-        let (now, position) =
-            state
-                .playing
+        let (state, position) =
+            self.playing
                 .as_ref()
                 .map_or((PlayerState::Idle(None), 0.0), |playing| {
-                    let now = PlayerState::named(playing.state, playing.idle_reason);
-                    (now, playing.position)
+                    let state = PlayerState::named(playing.state, playing.idle_reason);
+                    (state, playing.position)
                 });
         Playback {
-            state: now,
+            state,
             position,
             duration: None,
         }
     }
 
     fn volume(&self) -> Volume {
-        let state = self.0.lock();
         Volume {
-            level: state.volume as f32,
-            muted: state.muted,
+            level: self.volume as f32,
+            muted: self.muted,
         }
     }
 
-    fn heard(&self, heard: Heard) {
-        let mut state = self.0.lock();
+    fn heard(&mut self, heard: Heard) {
         match heard {
             Heard::Message(message) => {
                 if message.namespace == HEARTBEAT
                     && kind(&message.payload) == "PONG"
-                    && !state.silent
+                    && !self.silent
                 {
-                    state.pongs += 1;
+                    self.pongs += 1;
                 }
-                state.received.push(message);
+                self.received.push(message);
             }
-            Heard::Launched(app) => state.app = Some(app),
-            Heard::Closed => state.app = None,
-            Heard::Gone { .. } => state.ended += 1,
+            Heard::Launched(app) => self.app = Some(app),
+            Heard::Closed => self.app = None,
+            Heard::Gone { .. } => self.ended += 1,
             Heard::Connected { .. } => {}
         }
     }
 
     fn queues(&self) -> bool {
-        !self.0.lock().refuse_queue
+        !self.refuse_queue
     }
 
     fn answers(&self) -> bool {
-        !self.0.lock().silent
+        !self.silent
     }
 
-    fn starting(&self) -> bool {
-        let mut state = self.0.lock();
-        let starting = state.starting > 0;
-        state.starting = state.starting.saturating_sub(1);
+    fn is_starting(&mut self) -> bool {
+        let starting = self.starting > 0;
+        self.starting = self.starting.saturating_sub(1);
         starting
+    }
+}
+
+/// The receiver's core, which those waiting on its state look at again as
+/// it changes.
+struct Kept(Watched<Core<State>>);
+
+impl Keeper for Kept {
+    type Owner = State;
+
+    fn with<T>(&self, act: impl FnOnce(&mut Core<State>) -> T) -> T {
+        act(&mut self.0.lock())
+    }
+}
+
+/// The locked state of a [`FakeDevice`].
+pub struct Locked<'a>(Changing<'a, Core<State>>);
+
+impl Deref for Locked<'_> {
+    type Target = State;
+
+    fn deref(&self) -> &State {
+        &self.0.owner
+    }
+}
+
+impl DerefMut for Locked<'_> {
+    fn deref_mut(&mut self) -> &mut State {
+        &mut self.0.owner
     }
 }
 
@@ -247,9 +266,10 @@ impl Owner for Pretend {
 ///
 /// The device stops when this value is dropped.
 pub struct FakeDevice {
-    kind: Kind,
-    pretend: Arc<Pretend>,
-    receiver: Receiver,
+    device: Device,
+    kept: Arc<Kept>,
+    /// On the network, till it goes away.
+    receiver: Option<Receiver>,
 }
 
 impl FakeDevice {
@@ -273,7 +293,7 @@ impl FakeDevice {
     }
 
     fn with(kind: Kind, identity: Option<Identity>) -> Self {
-        let pretend = Arc::new(Pretend(Watched::new(State {
+        let kept = Arc::new(Kept(Watched::new(Core::new(State {
             received: Vec::new(),
             app: None,
             volume: 0.5,
@@ -285,7 +305,7 @@ impl FakeDevice {
             starting: 0,
             pongs: 0,
             ended: 0,
-        })));
+        }))));
         let config = Config {
             id: kind.id().to_owned(),
             model: kind.model().to_owned(),
@@ -297,37 +317,32 @@ impl FakeDevice {
             // however long a test takes.
             clock: Clock::stepped(Instant::now()),
         };
-        let owner = Arc::clone(&pretend);
-        let receiver = Receiver::start(config, owner).expect("a port for the fake");
+        let receiver = Receiver::start(config, Arc::clone(&kept)).expect("a port for the fake");
+        let service = receiver.service(kind.name());
+        let record = Record {
+            instance: service.instance,
+            addresses: vec![receiver.address().ip()],
+            port: service.port,
+            txt: service.txt.into_iter().collect(),
+        };
         Self {
-            kind,
-            pretend,
-            receiver,
+            device: Device::from_record(&record).expect("the fake is a device"),
+            kept,
+            receiver: Some(receiver),
         }
     }
 
     /// Returns the device as a [`Browser`](crate::Browser) finds it.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the device cannot describe itself.
     pub fn device(&self) -> Device {
-        let service = self.receiver.service(self.kind.name());
-        let record = Record {
-            instance: service.instance,
-            addresses: vec![self.receiver.address().ip()],
-            port: service.port,
-            txt: service.txt.into_iter().collect(),
-        };
-        Device::from_record(&record).expect("the fake is a device")
+        self.device.clone()
     }
 
     /// Locks the state and returns it.
     ///
     /// When the lock is released, each thread that waits in
     /// [`wait_for`](Self::wait_for) looks at the state again.
-    pub fn state(&self) -> Changing<'_, State> {
-        self.pretend.0.lock()
+    pub fn state(&self) -> Locked<'_> {
+        Locked(self.kept.0.lock())
     }
 
     /// Waits until `done` returns `true` for the state.
@@ -335,25 +350,26 @@ impl FakeDevice {
     /// There is no time limit. The result is always `true`, so a test can pass
     /// it to `assert!`.
     pub fn wait_for(&self, done: impl Fn(&State) -> bool) -> bool {
-        drop(self.pretend.0.wait_until(done));
+        drop(self.kept.0.wait_until(|core| done(&core.owner)));
         true
     }
 
-    /// Ends the current media. The senders know about it when this function
-    /// returns.
+    /// Ends the current media, and tells the senders.
     pub fn finish(&self) {
-        self.receiver.change_and_tell(|| self.state().finish());
+        self.kept.with(|core| {
+            core.owner.finish();
+            core.changed();
+        });
     }
 
-    /// Ends the current media and starts the queued media. The senders know
-    /// about it when this function returns.
+    /// Ends the current media and starts the queued media, and tells the
+    /// senders.
     ///
     /// # Panics
     ///
     /// Panics if no media is queued.
     pub fn go_on(&self) {
-        let went_on = self.receiver.go_on_and_tell(false);
-        assert!(went_on, "something to go on to");
+        assert!(self.kept.with(Core::go_on), "something to go on to");
     }
 
     /// Does the same as [`go_on`](Self::go_on), but starts the queued media in
@@ -363,50 +379,51 @@ impl FakeDevice {
     ///
     /// Panics if no media is queued.
     pub fn go_on_anew(&self) {
-        let went_on = self.receiver.go_on_and_tell(true);
-        assert!(went_on, "something to go on to");
+        assert!(self.kept.with(Core::go_on_anew), "something to go on to");
     }
 
     /// Imitates another sender that plays something else in the same
     /// application.
     pub fn replace(&self) {
-        self.receiver
-            .load(json!({"contentId": "http://192.0.2.9/other.mp4", "duration": 30.0}));
+        let other = json!({"contentId": "http://192.0.2.9/other.mp4", "duration": 30.0});
+        self.kept.with(|core| core.load_media(other));
     }
 
     /// Closes the application, as the home button of the remote control does.
     /// The application sends a `CLOSE` message.
     pub fn close_app(&self) {
-        self.receiver.close_app(true);
-        self.receiver.told();
+        self.kept.with(|core| core.close_app(true));
     }
 
     /// Imitates another sender that starts a different application. Only the
     /// status of the device shows this.
     pub fn launch_another_app(&self) {
-        self.receiver.close_app(false);
-        let mut status = self.receiver.status();
-        status["status"]["applications"] = json!([{
-            "appId": "233637DE",
-            "displayName": "Another App",
-            "sessionId": "another-session",
-            "transportId": "another-transport",
-        }]);
-        self.receiver.say(PLATFORM, RECEIVER, &status);
+        self.kept.with(|core| {
+            core.close_app(false);
+            let mut status = core.status();
+            status["status"]["applications"] = json!([{
+                "appId": "233637DE",
+                "displayName": "Another App",
+                "sessionId": "another-session",
+                "transportId": "another-transport",
+            }]);
+            core.say_to_all(PLATFORM, RECEIVER, &status);
+        });
     }
 
     /// Sends `payload` from the application in this `namespace`.
     pub fn say(&self, namespace: &str, payload: &Value) {
-        let transport = self.state().app.as_ref().map(|app| app.transport.clone());
-        if let Some(transport) = transport {
-            self.receiver.say(&transport, namespace, payload);
-        }
+        self.kept.with(|core| {
+            if let Some(app) = &core.owner.app {
+                core.say_to_all(&app.transport, namespace, payload);
+            }
+        });
     }
 
     /// Removes the device from the network. All connections and the listener
     /// are closed when this function returns.
-    pub fn go_away(&self) {
-        self.receiver.stop();
+    pub fn go_away(&mut self) {
+        self.receiver = None;
     }
 }
 

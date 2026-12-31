@@ -4,18 +4,18 @@
 //! starts the Default Media Receiver, and handles the messages of senders. It
 //! does not play media itself. Your implementation of [`Owner`] gets each
 //! command, carries it out or refuses it, and reports what plays.
+//!
+//! The state of the receiver is a [`Core`], which contains your owner. You
+//! hold the core behind a lock of your own, and implement [`Keeper`] so that
+//! the threads of the receiver can reach it.
 
 use std::collections::VecDeque;
-use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::RecvTimeoutError;
-use std::sync::{Arc, Mutex};
-use std::thread::{self, JoinHandle};
-use std::time::Instant;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
 use std::{io, iter};
 
-use network::clock::{self, Clock};
-use network::lock;
+use network::clock::Clock;
+use network::listening::{Connections, Limits, Listening, Taken};
 use network::mdns::Service;
 use rustls::{ServerConfig, ServerConnection};
 use serde_json::{Value, json};
@@ -30,10 +30,15 @@ use crate::media::{IdleReason, Media, PlayerState, Volume};
 use crate::proto::{
     CONNECTION, CastMessage, DEVICE_AUTH, HEARTBEAT, MEDIA, PLATFORM, RECEIVER, kind,
 };
-use crate::session::{DEFAULT_MEDIA_RECEIVER, HEARTBEAT_EVERY, SILENCE};
+use crate::session::{Beat, DEFAULT_MEDIA_RECEIVER, Heartbeat};
 
 /// Who a message to every sender is for.
 const EVERYONE: &str = "*";
+/// Senders connected at once.
+const LIMITS: Limits = Limits {
+    all: 32,
+    from_one: 16,
+};
 
 /// The description of a receiver.
 #[derive(Clone, Debug)]
@@ -162,15 +167,15 @@ pub struct Playback {
 /// Carries out the commands of senders.
 ///
 /// The receiver calls these methods on the thread of the sender, one command
-/// at a time. If a method locks data of the owner, do not call the receiver
-/// while the lock is held, because this can cause a deadlock.
-pub trait Owner: Send + Sync + 'static {
+/// at a time, while the [`Keeper`] holds the lock of the [`Core`]. Do not lock
+/// the core in them, because this causes a deadlock.
+pub trait Owner: Send + 'static {
     /// Carries out a command.
     ///
     /// # Errors
     ///
     /// Returns [`Refused`] if the command is not possible.
-    fn told(&self, told: Told) -> Result<(), Refused>;
+    fn told(&mut self, told: Told) -> Result<(), Refused>;
 
     /// Returns the current state of the loaded media.
     fn playback(&self) -> Playback;
@@ -180,7 +185,7 @@ pub trait Owner: Send + Sync + 'static {
 
     /// Gets a report about something that happened. The default implementation
     /// does nothing.
-    fn heard(&self, _heard: Heard) {}
+    fn heard(&mut self, _heard: Heard) {}
 
     /// Returns `true` if senders can queue the next media. If it is `false`,
     /// the receiver refuses such requests.
@@ -194,15 +199,27 @@ pub trait Owner: Send + Sync + 'static {
         true
     }
 
-    /// Runs after a request is done and before its answer is sent. The answer
-    /// waits until this method returns.
-    fn deliver(&self) {}
-
     /// Returns `true` if a launched application is not ready yet. The receiver
     /// calls this method before it sends a status.
-    fn starting(&self) -> bool {
+    fn is_starting(&mut self) -> bool {
         false
     }
+}
+
+/// Holds the [`Core`] of a receiver behind a lock.
+///
+/// The threads of the receiver reach the core only through this trait.
+pub trait Keeper: Send + Sync + 'static {
+    /// The owner in the core.
+    type Owner: Owner;
+
+    /// Locks the core, calls `act` with it, and returns the result of `act`.
+    fn with<T>(&self, act: impl FnOnce(&mut Core<Self::Owner>) -> T) -> T;
+
+    /// Runs after a request is done and before its answer is sent. The answer
+    /// waits until this method returns. The receiver does not hold the core
+    /// meanwhile.
+    fn deliver(&self) {}
 }
 
 /// The app running, and what's loaded in it.
@@ -319,16 +336,14 @@ struct Sender {
     outgoing: Outgoing,
     /// Who on its end is connected to what on ours: the platform, or the
     /// app.
-    links: Mutex<Vec<(String, String)>>,
-    /// When it last said anything, by the clock.
-    heard: Mutex<Instant>,
+    links: Vec<(String, String)>,
     /// The last it was told of what's loaded, but for where that was.
-    told: Mutex<Value>,
+    told: Value,
 }
 
 impl Sender {
     fn is_linked(&self, to: &str) -> bool {
-        lock(&self.links).iter().any(|(_, ours)| ours == to)
+        self.links.iter().any(|(_, ours)| ours == to)
     }
 
     fn say(&self, from: &str, to: &str, namespace: &str, payload: &Value) {
@@ -340,54 +355,40 @@ impl Sender {
 
     /// Say `payload`, a media status, if `needed` or if it says something
     /// else than it was last told: where it is isn't.
-    fn say_media(&self, from: &str, to: &str, payload: &Value, needed: bool) {
+    fn say_media(&mut self, from: &str, to: &str, payload: &Value, needed: bool) {
         let mut said = payload["status"][0].clone();
         if let Some(position) = said.get_mut("currentTime") {
             position.take();
         }
-        // Held as it's sent, so what's kept is the last sent.
-        let mut told = lock(&self.told);
-        if needed || *told != said {
+        if needed || self.told != said {
             self.say(from, to, MEDIA, payload);
-            *told = said;
+            self.told = said;
         }
     }
 }
 
-/// What the thread that tells senders is sent.
-enum Tell {
-    /// What's loaded may do something else now: tell each sender that
-    /// wasn't told so; and all but the one `by` which it did.
-    Changed { by: Option<u64> },
-    /// The app at a transport closed, which every sender is told but the
-    /// one that closed it.
-    Closed { transport: String, by: Option<u64> },
-    /// Say `payload` to every sender connected to `from`, but the one given.
-    Say {
-        from: String,
-        namespace: &'static str,
-        payload: Value,
-        but: Option<u64>,
-    },
-    /// Say so once what's before it is told.
-    #[cfg(any(test, feature = "fake"))]
-    Told(std::sync::mpsc::Sender<()>),
-    /// Nothing more: it's stopped.
-    Stop,
+/// The state of a [`Receiver`]: what runs on it, what is loaded and queued,
+/// and the senders that are connected.
+///
+/// You hold it, behind a lock that a [`Keeper`] opens for the threads of the
+/// receiver. The receiver tells its senders each change while the lock is
+/// held, so they learn of the changes in the order in which they happen.
+pub struct Core<O> {
+    /// Your part of the state, which carries out the commands of senders.
+    ///
+    /// After you change what it does by yourself, call
+    /// [`changed`](Self::changed).
+    pub owner: O,
+    running: Running,
+    senders: Vec<Sender>,
 }
 
-struct Shared {
-    config: Config,
-    /// Where it takes senders.
-    address: SocketAddr,
-    tls: Arc<ServerConfig>,
-    owner: Arc<dyn Owner>,
-    running: Mutex<Running>,
-    senders: Mutex<Vec<Arc<Sender>>>,
-    connected: AtomicU64,
-    telling: clock::Sender<Tell>,
-    /// Set as it stops, for its threads to end.
-    stopping: AtomicBool,
+/// What a message is answered with: said as `from`, to `to`.
+struct Reply {
+    from: String,
+    to: String,
+    namespace: &'static str,
+    answer: Answer,
 }
 
 /// What a command is answered with, and what else comes of it.
@@ -417,6 +418,11 @@ impl Answer {
 
     fn refused(request: &Value, why: &str) -> Self {
         Self::says(json!({"type": "INVALID_REQUEST", "requestId": request, "reason": why}))
+    }
+
+    /// Whether it says what's loaded, not why it wasn't done.
+    fn is_status(&self) -> bool {
+        kind(&self.payload) == "MEDIA_STATUS"
     }
 }
 
@@ -477,22 +483,56 @@ fn media_status(request: &Value, status: Option<Value>) -> Value {
     json!({"type": "MEDIA_STATUS", "requestId": request, "status": status})
 }
 
-impl Shared {
-    fn stopping(&self) -> bool {
-        self.stopping.load(Ordering::Relaxed)
+impl<O: Owner> Core<O> {
+    /// Creates the state of a receiver without an application and without
+    /// senders.
+    pub fn new(owner: O) -> Self {
+        Self {
+            owner,
+            running: Running::default(),
+            senders: Vec::new(),
+        }
     }
 
-    /// Have the telling thread do `tell`, while there's one.
-    fn have_told(&self, tell: Tell) {
-        let _ = self.telling.send(tell);
+    /// Sends the state of the [`Owner`] to all senders, if it changed.
+    pub fn changed(&mut self) {
+        self.tell_changed(None);
     }
 
-    fn receiver_status(&self, request: &Value) -> Value {
-        let app = lock(&self.running).app.clone();
-        let applications: Vec<Value> = app
-            .iter()
+    /// Loads the next media from the queue, because the current media ended,
+    /// and tells all senders.
+    ///
+    /// Returns `false` if the queue is empty, or if the [`Owner`] refuses the
+    /// media.
+    pub fn go_on(&mut self) -> bool {
+        let Some(playing) = &mut self.running.loaded else {
+            return false;
+        };
+        let Some(next) = self.running.queue.pop_front() else {
+            return false;
+        };
+        let loaded = Loaded {
+            media_session: playing.media_session,
+            media: next.media,
+            said: next.said.clone(),
+            start: next.start,
+            autoplay: next.autoplay,
+            active_tracks: next.active_tracks.clone(),
+        };
+        if self.owner.told(Told::Load(Box::new(loaded))).is_err() {
+            return false;
+        }
+        playing.item = next.item;
+        playing.said = next.said;
+        playing.active_tracks = next.active_tracks;
+        self.changed();
+        true
+    }
+
+    fn receiver_status(&mut self, request: &Value) -> Value {
+        let applications: Vec<Value> = (self.running.app.iter())
             .map(|app| {
-                let transport = match self.owner.starting() {
+                let transport = match self.owner.is_starting() {
                     true => Value::Null,
                     false => app.transport.as_str().into(),
                 };
@@ -516,64 +556,30 @@ impl Shared {
         })
     }
 
-    /// Serve the sender on `tcp` till it's gone.
-    fn serve(&self, tcp: TcpStream, at: SocketAddr) {
-        let started = ServerConnection::new(Arc::clone(&self.tls))
-            .map_err(io::Error::other)
-            .and_then(|tls| Channel::start(tcp, tls.into(), &Clock::system()));
-        let (outgoing, channel) = match started {
-            Ok(started) => started,
-            Err(err) => {
-                log::debug!("chromecast receiver: from {at}: {err}");
-                return;
-            }
-        };
-        let sender = Arc::new(Sender {
-            id: self.connected.fetch_add(1, Ordering::Relaxed),
+    /// Take the sender numbered `id`, at `at`, which is told by `outgoing`.
+    fn connected(&mut self, id: u64, at: IpAddr, outgoing: Outgoing) {
+        self.senders.push(Sender {
+            id,
             outgoing,
-            links: Mutex::default(),
-            heard: Mutex::new(self.config.clock.now()),
-            told: Mutex::default(),
+            links: Vec::new(),
+            told: Value::Null,
         });
-        lock(&self.senders).push(Arc::clone(&sender));
-        self.owner.heard(Heard::Connected {
-            id: sender.id,
-            at: at.ip(),
-        });
-        // Closed as it stops, which ends the reading.
-        if self.stopping() {
-            sender.outgoing.close();
-        }
-        self.read(&sender, channel);
-        lock(&self.senders).retain(|it| it.id != sender.id);
-        self.owner.heard(Heard::Gone { id: sender.id });
+        self.owner.heard(Heard::Connected { id, at });
     }
 
-    /// Take what `sender` says till it's gone.
-    fn read(&self, sender: &Sender, mut channel: Channel) {
-        loop {
-            match channel.next(None) {
-                Ok(Came::Message(message)) => {
-                    *lock(&sender.heard) = self.config.clock.now();
-                    self.take(sender, &message);
-                }
-                Ok(Came::Late | Came::Closed) => return,
-                Err(err) if err.kind() == io::ErrorKind::InvalidData => {
-                    log::info!("chromecast receiver: not a message: {err}");
-                }
-                Err(err) => {
-                    log::debug!("chromecast receiver: from sender {}: {err}", sender.id);
-                    return;
-                }
-            }
-        }
+    /// Let go of the sender numbered `id`, whose connection ended.
+    fn gone(&mut self, id: u64) {
+        self.senders.retain(|sender| sender.id != id);
+        self.owner.heard(Heard::Gone { id });
     }
 
-    /// Do what `message` asks, and answer it.
-    fn take(&self, sender: &Sender, message: &CastMessage) {
-        if message.namespace == DEVICE_AUTH {
-            return self.prove(sender, message);
-        }
+    fn sender(&mut self, id: u64) -> Option<&mut Sender> {
+        self.senders.iter_mut().find(|sender| sender.id == id)
+    }
+
+    /// Do what `message` of the sender numbered `id` asks: the answer to
+    /// it, to be sent with `reply`; none where it has none.
+    fn receive(&mut self, id: u64, message: &CastMessage) -> Option<Reply> {
         let payload = message.payload();
         let (from, to) = (message.source_id.as_str(), message.destination_id.as_str());
         let namespace = message.namespace.as_str();
@@ -584,89 +590,101 @@ impl Shared {
             payload: payload.clone(),
         }));
         if !self.owner.answers() {
-            return;
+            return None;
         }
-        let reply = |namespace: &str, payload: &Value| {
-            self.owner.deliver();
-            sender.say(to, from, namespace, payload);
+        let reply = |namespace, answer| {
+            Some(Reply {
+                from: to.to_owned(),
+                to: from.to_owned(),
+                namespace,
+                answer,
+            })
         };
+        let says = |namespace, payload| reply(namespace, Answer::says(payload));
         match (namespace, kind(&payload)) {
-            (HEARTBEAT, "PING") => reply(HEARTBEAT, &json!({"type": "PONG"})),
+            (HEARTBEAT, "PING") => says(HEARTBEAT, json!({"type": "PONG"})),
             (CONNECTION, "CONNECT") => {
                 let there = to == PLATFORM
-                    || (lock(&self.running).app.as_ref()).is_some_and(|app| app.transport == to);
+                    || (self.running.app.as_ref()).is_some_and(|app| app.transport == to);
                 if !there {
-                    return reply(CONNECTION, &json!({"type": "CLOSE"}));
+                    return says(CONNECTION, json!({"type": "CLOSE"}));
                 }
                 let link = (from.to_owned(), to.to_owned());
-                let mut links = lock(&sender.links);
-                if !links.contains(&link) {
-                    links.push(link);
+                if let Some(sender) = self.sender(id)
+                    && !sender.links.contains(&link)
+                {
+                    sender.links.push(link);
                 }
-                drop(links);
                 // As devices do, and every so often from then on.
-                if to == PLATFORM {
-                    reply(HEARTBEAT, &json!({"type": "PING"}));
+                match to == PLATFORM {
+                    true => says(HEARTBEAT, json!({"type": "PING"})),
+                    false => None,
                 }
             }
             (CONNECTION, "CLOSE") => {
-                lock(&sender.links).retain(|(theirs, ours)| theirs != from || ours != to);
+                if let Some(sender) = self.sender(id) {
+                    (sender.links).retain(|(theirs, ours)| theirs != from || ours != to);
+                }
+                None
             }
             // What isn't connected to isn't heard.
-            (RECEIVER | MEDIA, asked) if !sender.is_linked(to) => {
+            (RECEIVER | MEDIA, asked) if !self.sender(id).is_some_and(|it| it.is_linked(to)) => {
                 log::info!("chromecast receiver: {asked} to {to}, which it isn't connected to");
+                None
             }
             (RECEIVER, asked) if to == PLATFORM => {
-                if let Some(answer) = self.platform(sender, asked, &payload) {
-                    reply(RECEIVER, &answer);
-                }
+                says(RECEIVER, self.platform(id, asked, &payload)?)
             }
             (MEDIA, asked) if to != PLATFORM => {
-                let Some(answer) = self.app(to, asked, &payload) else {
-                    return;
-                };
-                if kind(&answer.payload) != "MEDIA_STATUS" {
+                let answer = self.app(to, asked, &payload)?;
+                if !answer.is_status() {
                     log::info!("chromecast receiver: refused {asked}: {}", answer.payload);
-                    return reply(MEDIA, &answer.payload);
                 }
-                self.owner.deliver();
-                sender.say_media(to, from, &answer.payload, true);
-                if let Some(then) = &answer.then {
-                    sender.say(to, from, MEDIA, then);
-                    self.have_told(Tell::Say {
-                        from: to.to_owned(),
-                        namespace: MEDIA,
-                        payload: then.clone(),
-                        but: Some(sender.id),
-                    });
-                }
-                // It may do something else than it was answered by now.
-                self.have_told(Tell::Changed {
-                    by: answer.changed.then_some(sender.id),
-                });
+                reply(MEDIA, answer)
             }
-            (_, asked) => log::debug!("chromecast receiver: {namespace} {asked:?}, not answered"),
+            (_, asked) => {
+                log::debug!("chromecast receiver: {namespace} {asked:?}, not answered");
+                None
+            }
         }
     }
 
-    /// Prove which device it is, as `asked`, if it can.
-    fn prove(&self, sender: &Sender, asked: &CastMessage) {
-        let Config {
-            certificate,
-            identity,
-            ..
-        } = &self.config;
-        if self.owner.answers()
-            && let Some(answer) = identity::answer(asked, identity.as_ref(), certificate.der())
-            && let Err(err) = sender.outgoing.send(&answer)
-        {
-            log::debug!("chromecast receiver: to sender {}: {err}", sender.id);
+    /// Answer the sender numbered `id` with `reply`, and tell the others
+    /// what came of what it asked.
+    fn reply(&mut self, id: u64, reply: Reply) {
+        let Reply {
+            from,
+            to,
+            namespace,
+            answer,
+        } = reply;
+        let is_status = answer.is_status();
+        let Answer {
+            payload,
+            then,
+            changed,
+        } = answer;
+        if let Some(sender) = self.sender(id) {
+            match is_status {
+                true => sender.say_media(&from, &to, &payload, true),
+                false => sender.say(&from, &to, namespace, &payload),
+            }
+            if let Some(then) = &then {
+                sender.say(&from, &to, MEDIA, then);
+            }
+        }
+        if let Some(then) = &then {
+            self.say(&from, MEDIA, then, Some(id));
+        }
+        if is_status {
+            // It may do something else than it was answered by now.
+            self.tell_changed(changed.then_some(id));
         }
     }
 
-    /// What the platform answers `asked` of it; none to what it doesn't
-    /// know.
-    fn platform(&self, sender: &Sender, asked: &str, payload: &Value) -> Option<Value> {
+    /// What the platform answers `asked` of it by the sender numbered `id`,
+    /// the others told what it changed; none to what it doesn't know.
+    fn platform(&mut self, id: u64, asked: &str, payload: &Value) -> Option<Value> {
         let request = &payload["requestId"];
         let changed = match asked {
             "GET_STATUS" => false,
@@ -681,13 +699,10 @@ impl Shared {
                 self.launch()
             }
             "STOP" => {
-                let ours = (lock(&self.running).app.as_ref())
+                let ours = (self.running.app.as_ref())
                     .is_some_and(|app| Some(app.session.as_str()) == payload["sessionId"].as_str());
                 if ours && let Some(app) = self.end_app() {
-                    self.have_told(Tell::Closed {
-                        transport: app.transport,
-                        by: Some(sender.id),
-                    });
+                    self.tell_closed(&app.transport, Some(id));
                 }
                 ours
             }
@@ -701,65 +716,52 @@ impl Shared {
         if changed {
             let mut payload = status.clone();
             payload["requestId"] = 0.into();
-            self.have_told(Tell::Say {
-                from: PLATFORM.into(),
-                namespace: RECEIVER,
-                payload,
-                but: Some(sender.id),
-            });
+            self.say(PLATFORM, RECEIVER, &payload, Some(id));
         }
         Some(status)
     }
 
     /// Launch the app, unless it runs: whether it wasn't running.
-    fn launch(&self) -> bool {
-        let app = {
-            let mut running = lock(&self.running);
-            if running.app.is_some() {
-                return false;
-            }
-            running.launched += 1;
-            let app = App {
-                session: format!("session-{}", running.launched),
-                transport: format!("transport-{}", running.launched),
-            };
-            running.app = Some(app.clone());
-            app
+    fn launch(&mut self) -> bool {
+        let running = &mut self.running;
+        if running.app.is_some() {
+            return false;
+        }
+        running.launched += 1;
+        let app = App {
+            session: format!("session-{}", running.launched),
+            transport: format!("transport-{}", running.launched),
         };
+        running.app = Some(app.clone());
         self.owner.heard(Heard::Launched(app));
         true
     }
 
     /// End the app, and stop what plays in it: the app that ran, if one
     /// did. Nobody's told.
-    fn end_app(&self) -> Option<App> {
-        let app = {
-            let mut running = lock(&self.running);
-            let app = running.app.take()?;
-            if running.loaded.take().is_some() {
-                let _ = self.owner.told(Told::Stop);
-            }
-            app
-        };
+    fn end_app(&mut self) -> Option<App> {
+        let app = self.running.app.take()?;
+        if self.running.loaded.take().is_some() {
+            let _ = self.owner.told(Told::Stop);
+        }
         self.owner.heard(Heard::Closed);
         Some(app)
     }
 
     /// What the app at `transport` answers `asked` of it; none to what's no
     /// command, or once it's closed.
-    fn app(&self, transport: &str, asked: &str, payload: &Value) -> Option<Answer> {
+    fn app(&mut self, transport: &str, asked: &str, payload: &Value) -> Option<Answer> {
         let request = &payload["requestId"];
         let refused = |why: &str| Some(Answer::refused(request, why));
-        let mut running = lock(&self.running);
-        let runs = (running.app.as_ref()).is_some_and(|app| app.transport == transport);
+        let runs = (self.running.app.as_ref()).is_some_and(|app| app.transport == transport);
         if asked.is_empty() || !runs {
             return None;
         }
         if asked == "LOAD" {
-            return Some(self.load(&mut running, payload));
+            return Some(self.load(payload));
         }
         let id = payload["mediaSessionId"].as_u64();
-        let running = &mut *running;
+        let running = &mut self.running;
         let Some(playing) = &mut running.loaded else {
             return match asked {
                 "GET_STATUS" => Some(Answer::says(media_status(request, None))),
@@ -844,12 +846,13 @@ impl Shared {
 
     /// Load what LOAD's `payload` says in place of what's loaded, which is
     /// then said to have been interrupted.
-    fn load(&self, running: &mut Running, payload: &Value) -> Answer {
+    fn load(&mut self, payload: &Value) -> Answer {
         let request = &payload["requestId"];
         let said = payload["media"].clone();
         let Some(media) = Media::read(&said) else {
             return Answer::refused(request, "INVALID_PARAMS");
         };
+        let running = &mut self.running;
         let media_session = running.media_sessions + 1;
         let active_tracks = tracks(&payload["activeTrackIds"]);
         let before = self.owner.playback();
@@ -889,46 +892,11 @@ impl Shared {
         }
     }
 
-    /// Go on to the first of what's queued: whether there was one, and its
-    /// owner took it.
-    fn go_on(&self, running: &mut Running) -> bool {
-        let Some(playing) = &mut running.loaded else {
-            return false;
-        };
-        let Some(next) = running.queue.pop_front() else {
-            return false;
-        };
-        let loaded = Loaded {
-            media_session: playing.media_session,
-            media: next.media,
-            said: next.said.clone(),
-            start: next.start,
-            autoplay: next.autoplay,
-            active_tracks: next.active_tracks.clone(),
-        };
-        if self.owner.told(Told::Load(Box::new(loaded))).is_err() {
-            return false;
-        }
-        playing.item = next.item;
-        playing.said = next.said;
-        playing.active_tracks = next.active_tracks;
-        true
-    }
-
-    /// The senders connected to `to`.
-    fn linked(&self, to: &str) -> Vec<Arc<Sender>> {
-        lock(&self.senders)
-            .iter()
-            .filter(|sender| sender.is_linked(to))
-            .cloned()
-            .collect()
-    }
-
     /// Say `payload` to every sender connected to `from`, but the one
     /// given.
     fn say(&self, from: &str, namespace: &str, payload: &Value, but: Option<u64>) {
-        for sender in self.linked(from) {
-            if Some(sender.id) != but {
+        for sender in &self.senders {
+            if sender.is_linked(from) && Some(sender.id) != but {
                 sender.say(from, EVERYONE, namespace, payload);
             }
         }
@@ -936,106 +904,160 @@ impl Shared {
 
     /// Tell each sender what's loaded does now, unless it was told so; and
     /// all but the one `by` which it does.
-    fn tell_changed(&self, by: Option<u64>) {
-        let transport = (lock(&self.running).app.as_ref()).map(|app| app.transport.clone());
-        let Some(transport) = transport else {
+    fn tell_changed(&mut self, by: Option<u64>) {
+        let Some(app) = &self.running.app else {
             return;
         };
-        for sender in self.linked(&transport) {
-            let status = lock(&self.running).status(self.owner.playback());
-            let Some(status) = status else {
-                return;
-            };
-            let status = media_status(&0.into(), Some(status));
-            let needed = by.is_some_and(|by| by != sender.id);
-            sender.say_media(&transport, EVERYONE, &status, needed);
-        }
-    }
-
-    /// Have `change` change what's loaded, or what its owner does with it,
-    /// and senders told in the same step: what one asks is done before or
-    /// after, not between them, where it could undo the change unsaid.
-    #[cfg(any(test, feature = "fake"))]
-    fn change_and_tell<T>(&self, change: impl FnOnce(&mut Running) -> T) -> T {
-        let mut running = lock(&self.running);
-        let changed = change(&mut running);
-        let app = running.app.as_ref().map(|app| app.transport.clone());
-        if let Some((transport, status)) = app.zip(running.status(self.owner.playback())) {
-            let status = media_status(&0.into(), Some(status));
-            for sender in self.linked(&transport) {
-                sender.say_media(&transport, EVERYONE, &status, false);
+        let Some(status) = self.running.status(self.owner.playback()) else {
+            return;
+        };
+        let status = media_status(&0.into(), Some(status));
+        for sender in &mut self.senders {
+            if sender.is_linked(&app.transport) {
+                let needed = by.is_some_and(|by| by != sender.id);
+                sender.say_media(&app.transport, EVERYONE, &status, needed);
             }
         }
-        changed
     }
 
     /// Tell every sender connected to the app at `transport` that it
     /// closed, but the one `by` which it did.
-    fn tell_closed(&self, transport: &str, by: Option<u64>) {
-        let close = json!({"type": "CLOSE"});
-        for sender in self.linked(transport) {
-            if Some(sender.id) != by {
-                sender.say(transport, EVERYONE, CONNECTION, &close);
-            }
-            lock(&sender.links).retain(|(_, ours)| ours != transport);
+    fn tell_closed(&mut self, transport: &str, by: Option<u64>) {
+        self.say(transport, CONNECTION, &json!({"type": "CLOSE"}), by);
+        for sender in &mut self.senders {
+            sender.links.retain(|(_, ours)| ours != transport);
+        }
+    }
+}
+
+/// What a fake does by itself.
+#[cfg(any(test, feature = "fake"))]
+impl<O: Owner> Core<O> {
+    /// As `go_on`, in a media session of its own.
+    pub(crate) fn go_on_anew(&mut self) -> bool {
+        if let Some(loaded) = &mut self.running.loaded {
+            self.running.media_sessions += 1;
+            loaded.media_session = self.running.media_sessions;
+        }
+        self.go_on()
+    }
+
+    /// Say `payload` to every sender connected to `from`.
+    pub(crate) fn say_to_all(&self, from: &str, namespace: &str, payload: &Value) {
+        self.say(from, namespace, payload, None);
+    }
+
+    /// Close the app, as a remote's home button does, and tell senders if
+    /// `told`.
+    pub(crate) fn close_app(&mut self, told: bool) {
+        if let Some(app) = self.end_app()
+            && told
+        {
+            self.tell_closed(&app.transport, None);
         }
     }
 
-    /// Ping every sender, and close the connections of those silent for
-    /// too long.
-    fn beat(&self) {
-        let now = self.config.clock.now();
-        let senders = lock(&self.senders).clone();
-        for sender in senders {
-            if now >= *lock(&sender.heard) + SILENCE {
-                log::info!(
-                    "chromecast receiver: sender {} stopped answering",
-                    sender.id
-                );
-                sender.outgoing.close();
-            } else {
-                sender.say(PLATFORM, EVERYONE, HEARTBEAT, &json!({"type": "PING"}));
-            }
-        }
+    /// Its status.
+    pub(crate) fn status(&mut self) -> Value {
+        self.receiver_status(&0.into())
     }
 
-    /// Tell senders what they're to be told, and ping them, till it's
-    /// stopped.
-    fn tell(&self, telling: &clock::Receiver<Tell>) {
-        let mut beat = self.config.clock.now() + HEARTBEAT_EVERY;
-        loop {
-            let now = self.config.clock.now();
-            match telling.recv_within_from(now, beat.saturating_duration_since(now)) {
-                Ok(Tell::Changed { by }) => self.tell_changed(by),
-                Ok(Tell::Closed { transport, by }) => self.tell_closed(&transport, by),
-                Ok(Tell::Say {
-                    from,
-                    namespace,
-                    payload,
-                    but,
-                }) => self.say(&from, namespace, &payload, but),
-                #[cfg(any(test, feature = "fake"))]
-                Ok(Tell::Told(told)) => {
-                    let _ = told.send(());
-                }
-                Ok(Tell::Stop) | Err(RecvTimeoutError::Disconnected) => return,
-                Err(RecvTimeoutError::Timeout) => {
-                    beat = self.config.clock.now() + HEARTBEAT_EVERY;
-                    self.beat();
+    /// Load `media`, as another sender has it do, and tell senders.
+    pub(crate) fn load_media(&mut self, media: Value) {
+        let answer = self.load(&json!({"type": "LOAD", "media": media}));
+        assert!(answer.is_status());
+        self.changed();
+    }
+}
+
+/// Serve the sender on the connection `taken` till it's gone.
+fn serve<K: Keeper>(
+    taken: &Taken,
+    keeper: &K,
+    config: &Config,
+    tls: &Arc<ServerConfig>,
+) -> io::Result<()> {
+    let id = taken.number();
+    let tls = ServerConnection::new(Arc::clone(tls)).map_err(io::Error::other)?;
+    let tcp = taken.stream.try_clone()?;
+    let (outgoing, channel) = Channel::start(tcp, tls.into(), &config.clock)?;
+    keeper.with(|core| core.connected(id, taken.from, outgoing.clone()));
+    let read = read(id, channel, &outgoing, keeper, config);
+    keeper.with(|core| core.gone(id));
+    read
+}
+
+/// Take what the sender numbered `id` says over `channel`, and ping it, till
+/// it's gone, or silent for too long.
+fn read<K: Keeper>(
+    id: u64,
+    mut channel: Channel,
+    outgoing: &Outgoing,
+    keeper: &K,
+    config: &Config,
+) -> io::Result<()> {
+    let clock = channel.clock().clone();
+    let mut heartbeat = Heartbeat::new(clock.now());
+    loop {
+        match heartbeat.beat(clock.now()) {
+            Beat::Silent => {
+                log::info!("chromecast receiver: sender {id} stopped answering");
+                channel.close();
+                return Ok(());
+            }
+            Beat::Ping => {
+                let ping = json!({"type": "PING"});
+                outgoing.send(&CastMessage::json(PLATFORM, EVERYONE, HEARTBEAT, &ping))?;
+            }
+            Beat::None => {}
+        }
+        match channel.next(Some(heartbeat.until())) {
+            Ok(Came::Message(message)) => {
+                heartbeat.heard(clock.now());
+                if message.namespace == DEVICE_AUTH {
+                    if keeper.with(|core| core.owner.answers()) {
+                        prove(&message, config, outgoing)?;
+                    }
+                } else if let Some(reply) = keeper.with(|core| core.receive(id, &message)) {
+                    keeper.deliver();
+                    keeper.with(|core| core.reply(id, reply));
                 }
             }
+            Ok(Came::Late) => {}
+            Ok(Came::Closed) => return Ok(()),
+            Err(err) if err.kind() == io::ErrorKind::InvalidData => {
+                log::info!("chromecast receiver: not a message: {err}");
+            }
+            Err(err) => return Err(err),
         }
+    }
+}
+
+/// Prove which device it is, as `asked`, if it can.
+fn prove(asked: &CastMessage, config: &Config, outgoing: &Outgoing) -> io::Result<()> {
+    let Config {
+        certificate,
+        identity,
+        ..
+    } = config;
+    match identity::answer(asked, identity.as_ref(), certificate.der()) {
+        Some(answer) => outgoing.send(&answer),
+        None => Ok(()),
     }
 }
 
 /// A Cast device that accepts senders until it is dropped.
+///
+/// When you drop it, it leaves the network. All connections and the listener
+/// are closed after the drop. The [`Core`] stays with you.
 pub struct Receiver {
-    shared: Arc<Shared>,
-    accepting: Mutex<Option<JoinHandle<()>>>,
+    config: Arc<Config>,
+    listening: Listening,
 }
 
 impl Receiver {
-    /// Starts to accept senders, and sends their commands to `owner`.
+    /// Starts to accept senders, and reaches the state of the receiver with
+    /// `keeper`.
     ///
     /// Senders cannot find the receiver yet. Announce the
     /// [`service`](Self::service) with [`network::mdns`] for that.
@@ -1044,44 +1066,29 @@ impl Receiver {
     ///
     /// Returns an error if the address cannot be used, or if a thread cannot
     /// start.
-    pub fn start(config: Config, owner: Arc<dyn Owner>) -> io::Result<Self> {
+    pub fn start<K: Keeper>(config: Config, keeper: Arc<K>) -> io::Result<Self> {
         let tls = config.certificate.config()?;
-        let listener = TcpListener::bind(config.address)?;
-        let address = listener.local_addr()?;
-        let (telling, tells) = clock::channel(&config.clock);
-        let shared = Arc::new(Shared {
-            config,
-            address,
-            tls,
-            owner,
-            running: Mutex::default(),
-            senders: Mutex::default(),
-            connected: AtomicU64::new(1),
-            telling,
-            stopping: AtomicBool::new(false),
-        });
-        let sharing = Arc::clone(&shared);
-        thread::Builder::new()
-            .name("chromecast tell".into())
-            .spawn(move || sharing.tell(&tells))?;
-        let taking = Arc::clone(&shared);
-        let accepting = thread::Builder::new()
-            .name("chromecast receiver".into())
-            .spawn(move || accept(&taking, &listener))?;
-        Ok(Self {
-            shared,
-            accepting: Mutex::new(Some(accepting)),
-        })
+        let config = Arc::new(config);
+        let connections = (Connections::new(LIMITS), config.clock.clone());
+        let serving = Arc::clone(&config);
+        let serve = move |taken: Taken| {
+            if let Err(err) = serve(&taken, &*keeper, &serving, &tls) {
+                log::debug!("chromecast receiver: from {}: {err}", taken.from);
+            }
+        };
+        let name = "chromecast receiver";
+        let listening = Listening::start(config.address, name, connections, |_| true, serve)?;
+        Ok(Self { config, listening })
     }
 
     /// Returns the address of the receiver, with the port that is in use.
     pub fn address(&self) -> SocketAddr {
-        self.shared.address
+        self.listening.address()
     }
 
     /// Returns the id of the receiver.
     pub fn id(&self) -> &str {
-        &self.shared.config.id
+        &self.config.id
     }
 
     /// Returns the mDNS service that announces the receiver under this `name`.
@@ -1091,7 +1098,7 @@ impl Receiver {
             model,
             capabilities,
             ..
-        } = &self.shared.config;
+        } = &*self.config;
         let txt = [
             ("id", id.as_str()),
             ("ve", "05"),
@@ -1104,147 +1111,11 @@ impl Receiver {
         Service {
             kind: SERVICE.to_owned(),
             instance: format!("{}-{id}", model.replace(' ', "-")),
-            port: self.shared.address.port(),
+            port: self.address().port(),
             txt: txt
                 .iter()
                 .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
                 .collect(),
-        }
-    }
-
-    /// Sends the state of the [`Owner`] to all senders, if it changed.
-    pub fn changed(&self) {
-        self.shared.have_told(Tell::Changed { by: None });
-    }
-
-    /// Loads the next media from the queue, because the current media ended.
-    ///
-    /// Returns `false` if the queue is empty, or if the [`Owner`] refuses the
-    /// media. Do not call this method while you hold a lock of the owner.
-    pub fn go_on(&self) -> bool {
-        let went_on = self.shared.go_on(&mut lock(&self.shared.running));
-        if went_on {
-            self.changed();
-        }
-        went_on
-    }
-
-    /// Wait till senders are told all they're to be so far.
-    #[cfg(any(test, feature = "fake"))]
-    pub(crate) fn told(&self) {
-        let (told, all_told) = std::sync::mpsc::channel();
-        self.shared.have_told(Tell::Told(told));
-        // Stopped, it tells no one.
-        let _ = all_told.recv();
-    }
-
-    /// Have `change` change what its owner does with what's loaded, by
-    /// itself, and senders told in the same step: back once they were.
-    #[cfg(any(test, feature = "fake"))]
-    pub(crate) fn change_and_tell(&self, change: impl FnOnce()) {
-        self.shared.change_and_tell(|_| change());
-        self.told();
-    }
-
-    /// As `go_on`, in a media session of its own if `anew`, and senders told
-    /// in the same step: back once they were.
-    #[cfg(any(test, feature = "fake"))]
-    pub(crate) fn go_on_and_tell(&self, anew: bool) -> bool {
-        let went_on = self.shared.change_and_tell(|running| {
-            if anew && let Some(loaded) = &mut running.loaded {
-                running.media_sessions += 1;
-                loaded.media_session = running.media_sessions;
-            }
-            self.shared.go_on(running)
-        });
-        self.told();
-        went_on
-    }
-
-    /// Say `payload` to every sender connected to `from`.
-    #[cfg(any(test, feature = "fake"))]
-    pub(crate) fn say(&self, from: &str, namespace: &str, payload: &Value) {
-        self.shared.say(from, namespace, payload, None);
-    }
-
-    /// Close the app, as a remote's home button does, and tell senders if
-    /// `told`.
-    #[cfg(any(test, feature = "fake"))]
-    pub(crate) fn close_app(&self, told: bool) {
-        if let Some(app) = self.shared.end_app()
-            && told
-        {
-            self.shared.have_told(Tell::Closed {
-                transport: app.transport,
-                by: None,
-            });
-        }
-    }
-
-    /// Its status.
-    #[cfg(any(test, feature = "fake"))]
-    pub(crate) fn status(&self) -> Value {
-        self.shared.receiver_status(&0.into())
-    }
-
-    /// Load `media`, as another sender has it do, and senders told in the
-    /// same step: back once they were.
-    #[cfg(any(test, feature = "fake"))]
-    pub(crate) fn load(&self, media: Value) {
-        let payload = json!({"type": "LOAD", "media": media});
-        let load = |running: &mut Running| self.shared.load(running, &payload);
-        let answer = self.shared.change_and_tell(load);
-        assert_eq!(kind(&answer.payload), "MEDIA_STATUS");
-        self.told();
-    }
-
-    /// Removes the receiver from the network. All connections and the listener
-    /// are closed when this function returns.
-    pub fn stop(&self) {
-        if self.shared.stopping.swap(true, Ordering::Relaxed) {
-            return;
-        }
-        let senders = lock(&self.shared.senders).clone();
-        for sender in senders {
-            sender.outgoing.close();
-        }
-        // Each of its threads waits for what comes next: a connection, and
-        // what to tell.
-        let _ = TcpStream::connect(self.shared.address);
-        self.shared.have_told(Tell::Stop);
-        if let Some(accepting) = lock(&self.accepting).take() {
-            let _ = accepting.join();
-        }
-    }
-}
-
-impl Drop for Receiver {
-    fn drop(&mut self) {
-        self.stop();
-    }
-}
-
-/// Serve each connection `listener` takes, on a thread of its own, till
-/// it's stopped.
-fn accept(shared: &Arc<Shared>, listener: &TcpListener) {
-    loop {
-        let taken = listener.accept();
-        if shared.stopping() {
-            return;
-        }
-        let (tcp, at) = match taken {
-            Ok(taken) => taken,
-            Err(err) => {
-                log::debug!("chromecast receiver: {err}");
-                continue;
-            }
-        };
-        let serving = Arc::clone(shared);
-        let served = thread::Builder::new()
-            .name("chromecast sender".into())
-            .spawn(move || serving.serve(tcp, at));
-        if let Err(err) = served {
-            log::warn!("chromecast receiver: can't serve {at}: {err}");
         }
     }
 }

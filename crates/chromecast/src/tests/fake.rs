@@ -8,7 +8,6 @@ use std::thread;
 use network::events::wait;
 
 use super::*;
-use crate::proto::MEDIA;
 use crate::tests::{casting, ended};
 use crate::{Ended, Event, IdleReason, Session};
 
@@ -54,10 +53,10 @@ fn a_wait_on_its_state_ends_once_another_thread_changes_it_so() {
 fn a_pause_that_comes_as_it_finishes_waits_till_that_is_told() {
     let (fake, mut session) = casting();
     thread::scope(|scope| {
-        fake.receiver.change_and_tell(|| {
-            fake.state().finish();
+        fake.kept.with(|core| {
+            core.owner.finish();
             scope.spawn(|| session.pause().unwrap());
-            fake.wait_for(|state| state.received(MEDIA, "PAUSE").len() == 1);
+            core.changed();
         });
     });
     let mut states = Vec::new();
@@ -75,13 +74,11 @@ fn a_pause_that_comes_as_it_finishes_waits_till_that_is_told() {
 /// as long as it takes, and closed it, and the connections it had.
 #[test]
 fn going_away_closes_its_listener_and_its_connections() {
-    let fake = FakeDevice::start(Kind::Tv);
+    let mut fake = FakeDevice::start(Kind::Tv);
     let mut session = Session::connect(&fake.device(), None).unwrap();
+    let address = fake.device().addresses[0];
     fake.go_away();
-    assert!(
-        TcpStream::connect(fake.receiver.address()).is_err(),
-        "its listener closed"
-    );
+    assert!(TcpStream::connect(address).is_err(), "its listener closed");
     assert_eq!(ended(&mut session), Some(Ended::Gone));
     drop(session);
     // Gone, it goes no further.

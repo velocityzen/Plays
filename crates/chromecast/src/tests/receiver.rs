@@ -2,13 +2,15 @@
 //! what it plays, two of them at once, what's no command or no message,
 //! and going away.
 
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, TcpStream};
+use std::time::Instant;
 
-use network::sync::Watched;
+use network::sync::{Changing, Watched};
 
 use super::*;
 use crate::device::{Device, Record};
 use crate::media::TextTrackStyle;
+use crate::session::{HEARTBEAT_EVERY, SILENCE};
 use crate::tests::film;
 use crate::{Error, Event, Load, Session};
 
@@ -22,59 +24,98 @@ struct Doing {
     refuses: bool,
 }
 
-struct Doer(Watched<Doing>);
-
-impl Owner for Doer {
-    fn told(&self, told: Told) -> Result<(), Refused> {
-        let mut doing = self.0.lock();
-        if doing.refuses {
+impl Owner for Doing {
+    fn told(&mut self, told: Told) -> Result<(), Refused> {
+        if self.refuses {
             return Err(Refused);
         }
         match &told {
             Told::Load(loaded) => {
-                doing.playback.state = PlayerState::Buffering;
-                doing.playback.position = loaded.start;
+                self.playback.state = PlayerState::Buffering;
+                self.playback.position = loaded.start;
             }
-            Told::Play => doing.playback.state = PlayerState::Playing,
-            Told::Pause => doing.playback.state = PlayerState::Paused,
-            Told::Seek(to) => doing.playback.position = *to,
-            Told::Volume(volume) => doing.volume = *volume,
-            Told::Stop => doing.playback.state = PlayerState::Idle(None),
+            Told::Play => self.playback.state = PlayerState::Playing,
+            Told::Pause => self.playback.state = PlayerState::Paused,
+            Told::Seek(to) => self.playback.position = *to,
+            Told::Volume(volume) => self.volume = *volume,
+            Told::Stop => self.playback.state = PlayerState::Idle(None),
             Told::Tracks { .. } | Told::StreamVolume(_) => {}
         }
-        doing.told.push(told);
+        self.told.push(told);
         Ok(())
     }
 
     fn playback(&self) -> Playback {
-        self.0.lock().playback
+        self.playback
     }
 
     fn volume(&self) -> Volume {
-        self.0.lock().volume
+        self.volume
     }
 
-    fn heard(&self, heard: Heard) {
-        self.0.lock().heard.push(heard);
+    fn heard(&mut self, heard: Heard) {
+        self.heard.push(heard);
+    }
+}
+
+/// Whether an answer is late.
+#[derive(PartialEq)]
+enum Late {
+    No,
+    /// The next is.
+    Next,
+    /// One is, till a test says otherwise.
+    Waits,
+}
+
+/// What a test holds of a receiver: its core, and whether answers are late.
+struct Kept {
+    core: Watched<Core<Doing>>,
+    late: Watched<Late>,
+}
+
+impl Kept {
+    fn core(&self) -> Changing<'_, Core<Doing>> {
+        self.core.lock()
+    }
+}
+
+impl Keeper for Kept {
+    type Owner = Doing;
+
+    fn with<T>(&self, act: impl FnOnce(&mut Core<Doing>) -> T) -> T {
+        act(&mut self.core())
+    }
+
+    fn deliver(&self) {
+        let mut late = self.late.lock();
+        if *late == Late::Next {
+            *late = Late::Waits;
+            drop(late);
+            drop(self.late.wait_until(|late| *late != Late::Waits));
+        }
     }
 }
 
 /// A TV on this computer alone, its heartbeat by `clock`.
-fn start_by(clock: Clock) -> (Receiver, Arc<Doer>) {
-    let doer = Arc::new(Doer(Watched::new(Doing {
-        told: Vec::new(),
-        heard: Vec::new(),
-        playback: Playback {
-            state: PlayerState::Idle(None),
-            position: 0.0,
-            duration: None,
-        },
-        volume: Volume {
-            level: 0.5,
-            muted: false,
-        },
-        refuses: false,
-    })));
+fn start_by(clock: Clock) -> (Receiver, Arc<Kept>) {
+    let kept = Arc::new(Kept {
+        core: Watched::new(Core::new(Doing {
+            told: Vec::new(),
+            heard: Vec::new(),
+            playback: Playback {
+                state: PlayerState::Idle(None),
+                position: 0.0,
+                duration: None,
+            },
+            volume: Volume {
+                level: 0.5,
+                muted: false,
+            },
+            refuses: false,
+        })),
+        late: Watched::new(Late::No),
+    });
     let config = Config {
         id: "0123456789abcdef0123456789abcdef".into(),
         model: "Google TV Streamer".into(),
@@ -84,12 +125,12 @@ fn start_by(clock: Clock) -> (Receiver, Arc<Doer>) {
         address: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
         clock,
     };
-    let owner = Arc::clone(&doer);
-    (Receiver::start(config, owner).unwrap(), doer)
+    let receiver = Receiver::start(config, Arc::clone(&kept)).unwrap();
+    (receiver, kept)
 }
 
 /// As `start_by`, with no heartbeat however long the test takes.
-fn start() -> (Receiver, Arc<Doer>) {
+fn start() -> (Receiver, Arc<Kept>) {
     start_by(Clock::stepped(Instant::now()))
 }
 
@@ -205,21 +246,24 @@ impl Remote {
     }
 }
 
-fn told(doer: &Doer) -> Vec<Told> {
-    std::mem::take(&mut doer.0.lock().told)
+fn told(kept: &Kept) -> Vec<Told> {
+    std::mem::take(&mut kept.core().owner.told)
 }
 
 /// Wait till the `id`th sender is heard to be gone.
-fn until_gone(doer: &Doer, id: u64) {
+fn until_gone(kept: &Kept, id: u64) {
     let gone = Heard::Gone { id };
-    drop(doer.0.wait_until(|doing| doing.heard.contains(&gone)));
+    drop(
+        kept.core
+            .wait_until(|core| core.owner.heard.contains(&gone)),
+    );
 }
 
 /// A sender's session, as Plays has one: connected, launched and loaded,
 /// each told to its owner as it's done.
 #[test]
 fn a_session_connects_launches_and_loads() {
-    let (receiver, doer) = start();
+    let (receiver, kept) = start();
     let mut session = Session::connect(&device(&receiver, "TV"), None).unwrap();
     let style = TextTrackStyle::default();
     let load = Load {
@@ -234,7 +278,7 @@ fn a_session_connects_launches_and_loads() {
     assert_eq!(status.duration, film().duration, "as the sender said");
     assert_eq!(status.active_tracks, [1]);
     assert_eq!(
-        told(&doer),
+        told(&kept),
         [Told::Load(Box::new(Loaded {
             media_session: status.media_session,
             media: film(),
@@ -244,8 +288,8 @@ fn a_session_connects_launches_and_loads() {
             active_tracks: vec![1],
         }))]
     );
-    let doing = doer.0.lock();
-    let heard: Vec<&Heard> = (doing.heard.iter())
+    let core = kept.core();
+    let heard: Vec<&Heard> = (core.owner.heard.iter())
         .filter(|heard| !matches!(heard, Heard::Message(_)))
         .collect();
     let app = App {
@@ -262,29 +306,29 @@ fn a_session_connects_launches_and_loads() {
 /// Each command goes to its owner, and is answered with what that does.
 #[test]
 fn what_a_sender_asks_its_owner_is_told_and_does() {
-    let (receiver, doer) = start();
+    let (receiver, kept) = start();
     let mut session = Session::connect(&device(&receiver, "TV"), None).unwrap();
     session.load(&film(), &Load::default()).unwrap();
-    told(&doer);
+    told(&kept);
     assert_eq!(session.play().unwrap().state, PlayerState::Playing);
     assert_eq!(session.pause().unwrap().state, PlayerState::Paused);
     assert_eq!(session.seek(60.0).unwrap().position, 60.0);
-    doer.0.lock().playback.duration = Some(5401.5);
+    kept.core().owner.playback.duration = Some(5401.5);
     let status = session.status().unwrap().unwrap();
     assert_eq!(status.duration, Some(5401.5), "as its owner found");
     session.set_volume(0.3).unwrap();
     session.set_muted(true).unwrap();
     assert_eq!(
-        told(&doer)[..3],
+        told(&kept)[..3],
         [Told::Play, Told::Pause, Told::Seek(60.0)]
     );
     session.stop();
-    assert_eq!(told(&doer).last(), Some(&Told::Stop), "its app closed");
+    assert_eq!(told(&kept).last(), Some(&Told::Stop), "its app closed");
 }
 
 #[test]
 fn volumes_are_the_device_s_and_the_stream_s_apart() {
-    let (receiver, doer) = start();
+    let (receiver, kept) = start();
     let mut remote = Remote::connect(&receiver);
     let set = json!({"type": "SET_VOLUME", "volume": {"level": 0.3}});
     let status = remote.ask(PLATFORM, RECEIVER, set);
@@ -302,7 +346,7 @@ fn volumes_are_the_device_s_and_the_stream_s_apart() {
     let loud = json!({"type": "SET_VOLUME", "volume": {"level": 7}});
     let status = remote.ask(PLATFORM, RECEIVER, loud);
     assert_eq!(status["status"]["volume"]["level"], 1.0, "no louder");
-    let told = told(&doer);
+    let told = told(&kept);
     assert_eq!(told[0], Told::Volume(volume(0.3, false)));
     assert_eq!(told[2], Told::StreamVolume(volume(1.0, true)));
     assert_eq!(told[3], Told::Volume(volume(1.0, false)));
@@ -315,11 +359,11 @@ fn volumes_are_the_device_s_and_the_stream_s_apart() {
 
 #[test]
 fn a_seek_plays_or_pauses_as_it_says() {
-    let (receiver, doer) = start();
+    let (receiver, kept) = start();
     let mut remote = Remote::connect(&receiver);
     let app = remote.launch();
     let id = remote.load(&app);
-    told(&doer);
+    told(&kept);
     let mut seek = |resume: Value| {
         let seek = json!({
             "type": "SEEK",
@@ -329,7 +373,7 @@ fn a_seek_plays_or_pauses_as_it_says() {
         });
         let status = remote.ask(&app, MEDIA, seek);
         assert_eq!(status["status"][0]["currentTime"], 30.0);
-        told(&doer)
+        told(&kept)
     };
     assert_eq!(seek(Value::Null), [Told::Seek(30.0)]);
     assert_eq!(
@@ -347,11 +391,11 @@ fn a_seek_plays_or_pauses_as_it_says() {
 
 #[test]
 fn tracks_are_shown_as_asked_and_looking_as_asked() {
-    let (receiver, doer) = start();
+    let (receiver, kept) = start();
     let mut remote = Remote::connect(&receiver);
     let app = remote.launch();
     let id = remote.load(&app);
-    told(&doer);
+    told(&kept);
     let style = TextTrackStyle::default().json();
     let mut edit = |asked: Value| {
         let mut edit = json!({"type": "EDIT_TRACKS_INFO", "mediaSessionId": id});
@@ -376,7 +420,7 @@ fn tracks_are_shown_as_asked_and_looking_as_asked() {
         style: style.cloned(),
     };
     assert_eq!(
-        told(&doer),
+        told(&kept),
         [
             tracks(&[1], None),
             tracks(&[1], Some(&style)),
@@ -389,7 +433,7 @@ fn tracks_are_shown_as_asked_and_looking_as_asked() {
 /// that loaded it too, and once.
 #[test]
 fn what_its_owner_does_each_sender_is_told_once() {
-    let (receiver, doer) = start();
+    let (receiver, kept) = start();
     let mut first = Remote::connect(&receiver);
     let app = first.launch();
     let mut second = Remote::connect(&receiver);
@@ -400,24 +444,23 @@ fn what_its_owner_does_each_sender_is_told_once() {
         second.told("MEDIA_STATUS")["status"][0]["playerState"],
         "BUFFERING"
     );
-    doer.0.lock().playback.state = PlayerState::Playing;
-    receiver.changed();
+    // Changed and told in one step.
+    let does = |change: &dyn Fn(&mut Playback)| {
+        let mut core = kept.core();
+        change(&mut core.owner.playback);
+        core.changed();
+    };
+    does(&|playback| playback.state = PlayerState::Playing);
     for remote in [&mut first, &mut second] {
         let status = remote.told("MEDIA_STATUS");
         assert_eq!(status["requestId"], 0);
         assert_eq!(status["status"][0]["playerState"], "PLAYING");
     }
     // Where it is changes all the time, and isn't news.
-    doer.0.lock().playback.position = 9.0;
-    receiver.changed();
-    receiver.told();
+    does(&|playback| playback.position = 9.0);
     assert_eq!(first.rest(), Vec::<Value>::new());
     assert_eq!(second.rest(), Vec::<Value>::new());
-    {
-        let mut doing = doer.0.lock();
-        doing.playback.state = PlayerState::Idle(Some(IdleReason::Finished));
-    }
-    receiver.changed();
+    does(&|playback| playback.state = PlayerState::Idle(Some(IdleReason::Finished)));
     for remote in [&mut first, &mut second] {
         let status = &remote.told("MEDIA_STATUS")["status"][0];
         assert_eq!(status["playerState"], "IDLE");
@@ -429,7 +472,7 @@ fn what_its_owner_does_each_sender_is_told_once() {
 /// did it isn't told again.
 #[test]
 fn what_a_sender_does_the_others_are_told() {
-    let (receiver, _doer) = start();
+    let (receiver, _kept) = start();
     let mut first = Remote::connect(&receiver);
     let app = first.launch();
     let mut second = Remote::connect(&receiver);
@@ -445,7 +488,6 @@ fn what_a_sender_does_the_others_are_told() {
     first.ask(PLATFORM, RECEIVER, volume);
     let status = second.told("RECEIVER_STATUS");
     assert_eq!(status["status"]["volume"]["level"], 0.25);
-    receiver.told();
     assert_eq!(first.rest(), Vec::<Value>::new());
 
     // Another loaded in its place, it says the first was interrupted.
@@ -470,12 +512,51 @@ fn what_a_sender_does_the_others_are_told() {
     assert_eq!(refused["reason"], "INVALID_MEDIA_SESSION_ID");
 }
 
+/// An answer that's late holds up no other sender, nor what its owner does.
+/// What changed since it was made is told after it, so that's what its
+/// sender knows last.
+#[test]
+fn a_late_answer_holds_up_no_other_and_what_changed_since_is_told_after_it() {
+    let (receiver, kept) = start();
+    let mut first = Remote::connect(&receiver);
+    let app = first.launch();
+    let mut second = Remote::connect(&receiver);
+    second.launch();
+    let id = first.load(&app);
+    *kept.late.lock() = Late::Next;
+    first.say(
+        &app,
+        MEDIA,
+        &json!({"type": "PLAY", "mediaSessionId": id, "requestId": 77}),
+    );
+    drop(kept.late.wait_until(|late| *late == Late::Waits));
+    {
+        let mut core = kept.core();
+        assert_eq!(core.owner.playback.state, PlayerState::Playing, "done");
+        core.owner.playback.state = PlayerState::Paused;
+        core.changed();
+    }
+    let status = second.ask(&app, MEDIA, json!({"type": "GET_STATUS"}));
+    assert_eq!(status["status"][0]["playerState"], "PAUSED", "answered");
+    *kept.late.lock() = Late::No;
+    let said: Vec<(Value, Value)> = (first.rest().into_iter())
+        .map(|it| {
+            let state = it["status"][0]["playerState"].clone();
+            (it["requestId"].clone(), state)
+        })
+        .collect();
+    let answered = said.iter().position(|(request, _)| *request == 77);
+    assert_eq!(said[answered.unwrap()].1, "PLAYING", "as it was done");
+    let last = said.last().unwrap();
+    assert_eq!(*last, (0.into(), "PAUSED".into()), "{said:?}");
+}
+
 /// The app is the same for each sender that launches it while it runs.
 /// Closed by one, it says so to the others, says and hears nothing more;
 /// launched again, it's another.
 #[test]
 fn the_app_one_sender_closes_is_gone_for_the_others() {
-    let (receiver, doer) = start();
+    let (receiver, kept) = start();
     let mut first = Remote::connect(&receiver);
     let app = first.launch();
     let mut second = Remote::connect(&receiver);
@@ -494,14 +575,14 @@ fn the_app_one_sender_closes_is_gone_for_the_others() {
         first.told("RECEIVER_STATUS")["status"]["applications"],
         json!([])
     );
-    assert_eq!(told(&doer).last(), Some(&Told::Stop));
-    assert_eq!(doer.0.lock().heard.last(), Some(&Heard::Closed));
-    receiver.told();
-    receiver.say(&app, MEDIA, &json!({"type": "MEDIA_STATUS"}));
+    assert_eq!(told(&kept).last(), Some(&Told::Stop));
+    assert_eq!(kept.core().owner.heard.last(), Some(&Heard::Closed));
+    kept.core()
+        .say_to_all(&app, MEDIA, &json!({"type": "MEDIA_STATUS"}));
     first.say(&app, MEDIA, &json!({"type": "GET_STATUS", "requestId": 9}));
     assert_eq!(first.rest(), Vec::<Value>::new(), "not answered");
     assert_ne!(first.launch(), app);
-    let launched = (doer.0.lock().heard.iter())
+    let launched = (kept.core().owner.heard.iter())
         .filter(|heard| matches!(heard, Heard::Launched(_) | Heard::Closed))
         .count();
     assert_eq!(launched, 3, "launched, closed, launched");
@@ -511,7 +592,7 @@ fn the_app_one_sender_closes_is_gone_for_the_others() {
 /// comes after it is.
 #[test]
 fn what_is_no_message_isnt_answered_and_it_serves_on() {
-    let (receiver, doer) = start();
+    let (receiver, kept) = start();
     let mut remote = Remote::connect(&receiver);
     remote.send(vec![0, 0, 0, 3, 0xFF, 0xFF, 0xFF]);
     assert_eq!(remote.rest(), Vec::<Value>::new());
@@ -524,25 +605,25 @@ fn what_is_no_message_isnt_answered_and_it_serves_on() {
     remote.say(&app, MEDIA, &json!([1, 2]));
     assert_eq!(remote.rest(), Vec::<Value>::new());
     remote.load(&app);
-    assert_eq!(told(&doer).len(), 1, "the film");
+    assert_eq!(told(&kept).len(), 1, "the film");
 }
 
 /// One that says it sends more than a message holds is let go of, and the
 /// others are served on.
 #[test]
 fn a_message_past_the_most_closes_the_connection_alone() {
-    let (receiver, doer) = start();
+    let (receiver, kept) = start();
     let mut remote = Remote::connect(&receiver);
     let mut another = Remote::connect(&receiver);
     remote.send(vec![0xFF; 8]);
     assert_eq!(remote.next(), None);
     another.launch();
-    until_gone(&doer, 1);
+    until_gone(&kept, 1);
 }
 
 #[test]
 fn what_it_cant_load_or_do_is_refused() {
-    let (receiver, doer) = start();
+    let (receiver, kept) = start();
     let mut remote = Remote::connect(&receiver);
     let another = json!({"type": "LAUNCH", "appId": "233637DE"});
     let refused = remote.ask(PLATFORM, RECEIVER, another);
@@ -559,7 +640,7 @@ fn what_it_cant_load_or_do_is_refused() {
         assert_eq!(kind(&refused), "INVALID_REQUEST");
         assert_eq!(refused["reason"], "INVALID_PARAMS", "of no URL");
     }
-    assert_eq!(told(&doer), []);
+    assert_eq!(told(&kept), []);
 
     let id = remote.load(&app);
     let mut ask = |payload: Value| remote.ask(&app, MEDIA, payload);
@@ -571,9 +652,9 @@ fn what_it_cant_load_or_do_is_refused() {
     assert_eq!(unknown["reason"], "INVALID_COMMAND");
     let nowhere = ask(json!({"type": "SEEK", "mediaSessionId": id}));
     assert_eq!(nowhere["reason"], "INVALID_PARAMS");
-    assert_eq!(told(&doer).len(), 1, "the film");
+    assert_eq!(told(&kept).len(), 1, "the film");
 
-    doer.0.lock().refuses = true;
+    kept.core().owner.refuses = true;
     let refused = ask(json!({"type": "PAUSE", "mediaSessionId": id}));
     assert_eq!(kind(&refused), "INVALID_PLAYER_STATE");
     let refused = ask(json!({"type": "LOAD", "media": film().json(None)}));
@@ -603,12 +684,12 @@ fn queued(status: &Value) -> Vec<String> {
 /// its owner, and what's taken out isn't; and a load is in place of it all.
 #[test]
 fn it_goes_on_to_what_is_queued() {
-    let (receiver, doer) = start();
-    assert!(!receiver.go_on(), "nothing loaded");
+    let (receiver, kept) = start();
+    assert!(!kept.core().go_on(), "nothing loaded");
     let mut remote = Remote::connect(&receiver);
     let app = remote.launch();
     let id = remote.load(&app);
-    assert!(!receiver.go_on(), "nothing queued");
+    assert!(!kept.core().go_on(), "nothing queued");
     let mut ask = |payload: Value| remote.ask(&app, MEDIA, payload);
     let insert = |items: Value, before: Value| json!({"type": "QUEUE_INSERT", "mediaSessionId": id, "items": items, "insertBefore": before});
     let mut last = item("last");
@@ -627,24 +708,24 @@ fn it_goes_on_to_what_is_queued() {
     let remove = json!({"type": "QUEUE_REMOVE", "mediaSessionId": id, "itemIds": [b, ids[1]]});
     let status = ask(remove);
     assert_eq!(queued(&status), ["master.m3u8", "c", "last"]);
-    told(&doer);
+    told(&kept);
 
     // At the end of what's loaded, it says what it gets next.
     let next = &status["status"][0]["items"][1]["itemId"];
-    doer.0.lock().playback.state = PlayerState::Idle(Some(IdleReason::Finished));
+    kept.core().owner.playback.state = PlayerState::Idle(Some(IdleReason::Finished));
     let ended = ask(json!({"type": "GET_STATUS"}));
     assert_eq!(ended["status"][0]["playerState"], "IDLE");
     assert_eq!(ended["status"][0]["loadingItemId"], *next);
-    assert!(receiver.go_on());
+    assert!(kept.core().go_on());
     let on = ask(json!({"type": "GET_STATUS"}));
     assert_eq!(on["status"][0]["currentItemId"], *next);
     assert_eq!(on["status"][0]["mediaSessionId"], id);
     assert_eq!(queued(&on), ["c", "last"]);
-    assert!(receiver.go_on());
+    assert!(kept.core().go_on());
     let on = ask(json!({"type": "GET_STATUS"}));
     assert_eq!(on["status"][0]["activeTrackIds"], json!([2]));
-    assert!(!receiver.go_on(), "no more");
-    let loaded: Vec<(String, f64, bool)> = (told(&doer).into_iter())
+    assert!(!kept.core().go_on(), "no more");
+    let loaded: Vec<(String, f64, bool)> = (told(&kept).into_iter())
         .map(|told| match told {
             Told::Load(loaded) => (loaded.media.url, loaded.start, loaded.autoplay),
             told => panic!("{told:?}"),
@@ -659,20 +740,20 @@ fn it_goes_on_to_what_is_queued() {
     );
     ask(insert(json!([item("a")]), Value::Null));
     let id = remote.load(&app);
-    assert!(!receiver.go_on(), "another is loaded");
+    assert!(!kept.core().go_on(), "another is loaded");
     let mut ask = |payload: Value| remote.ask(&app, MEDIA, payload);
     ask(json!({"type": "QUEUE_INSERT", "mediaSessionId": id, "items": [item("a")]}));
     ask(json!({"type": "STOP", "mediaSessionId": id}));
-    assert!(!receiver.go_on(), "stopped");
+    assert!(!kept.core().go_on(), "stopped");
     remote.load(&app);
-    assert!(!receiver.go_on(), "stopped, and another loaded");
+    assert!(!kept.core().go_on(), "stopped, and another loaded");
 }
 
 /// What can't be queued is refused, and leaves the queue as it was; and
 /// what its owner can't load isn't gone on to.
 #[test]
 fn what_cant_be_queued_is_refused() {
-    let (receiver, doer) = start();
+    let (receiver, kept) = start();
     let mut remote = Remote::connect(&receiver);
     let app = remote.launch();
     let id = remote.load(&app);
@@ -702,8 +783,8 @@ fn what_cant_be_queued_is_refused() {
 
     let insert = json!({"type": "QUEUE_INSERT", "mediaSessionId": id, "items": [item("a")]});
     assert_eq!(queued(&ask(insert)), ["master.m3u8", "a"]);
-    doer.0.lock().refuses = true;
-    assert!(!receiver.go_on());
+    kept.core().owner.refuses = true;
+    assert!(!kept.core().go_on());
     let status = ask(json!({"type": "GET_STATUS"}));
     assert_eq!(queued(&status), ["master.m3u8"], "what it had stays");
 }
@@ -711,7 +792,7 @@ fn what_cant_be_queued_is_refused() {
 /// Stopped, or its app closed, it goes on to nothing.
 #[test]
 fn a_stopped_queue_is_gone() {
-    let (receiver, _doer) = start();
+    let (receiver, kept) = start();
     let mut remote = Remote::connect(&receiver);
     let app = remote.launch();
     let insert =
@@ -719,20 +800,20 @@ fn a_stopped_queue_is_gone() {
     let id = remote.load(&app);
     remote.ask(&app, MEDIA, insert(id));
     remote.ask(&app, MEDIA, json!({"type": "STOP", "mediaSessionId": id}));
-    assert!(!receiver.go_on());
+    assert!(!kept.core().go_on());
     let id = remote.load(&app);
     let status = remote.ask(&app, MEDIA, insert(id));
     assert_eq!(queued(&status), ["master.m3u8", "a"]);
-    receiver.close_app(true);
-    assert!(!receiver.go_on());
+    kept.core().close_app(true);
+    assert!(!kept.core().go_on());
 }
 
 /// A refused load is what the sender's session says.
 #[test]
 fn a_refused_load_is_a_session_s_error() {
-    let (receiver, doer) = start();
+    let (receiver, kept) = start();
     let mut session = Session::connect(&device(&receiver, "TV"), None).unwrap();
-    doer.0.lock().refuses = true;
+    kept.core().owner.refuses = true;
     assert!(matches!(
         session.load(&film(), &Load::default()),
         Err(Error::Refused { .. })
@@ -743,7 +824,7 @@ fn a_refused_load_is_a_session_s_error() {
 /// after it closes its connection there; what isn't there says so.
 #[test]
 fn only_what_a_sender_connected_to_hears_it() {
-    let (receiver, _doer) = start();
+    let (receiver, _kept) = start();
     let mut first = Remote::connect(&receiver);
     let app = first.launch();
     let mut second = Remote::connect(&receiver);
@@ -766,52 +847,51 @@ fn only_what_a_sender_connected_to_hears_it() {
 #[test]
 fn a_silent_sender_is_let_go_of_and_one_that_answers_is_kept() {
     let clock = Clock::stepped(Instant::now());
-    let (receiver, doer) = start_by(clock.clone());
+    let (receiver, kept) = start_by(clock.clone());
     let mut silent = Remote::connect(&receiver);
     let mut answering = Remote::connect(&receiver);
     let beats = SILENCE.as_secs() / HEARTBEAT_EVERY.as_secs();
     for _ in 1..beats {
-        clock.until_waiting(1);
+        clock.until_waiting(2);
         clock.step(HEARTBEAT_EVERY);
         silent.told("PING");
         answering.told("PING");
         // Heard by the time it's answered itself.
         assert_eq!(answering.rest(), Vec::<Value>::new());
     }
-    clock.until_waiting(1);
+    clock.until_waiting(2);
     clock.step(HEARTBEAT_EVERY);
     assert_eq!(silent.next(), None);
     answering.told("PING");
-    until_gone(&doer, 1);
+    until_gone(&kept, 1);
     answering.launch();
 }
 
 /// Stopped, its senders are gone, and it takes no more.
 #[test]
 fn stopped_it_is_off_the_network() {
-    let (receiver, doer) = start();
+    let (receiver, kept) = start();
     let mut session = Session::connect(&device(&receiver, "TV"), None).unwrap();
     let address = receiver.address();
-    receiver.stop();
-    receiver.stop();
+    drop(receiver);
     let ended = network::events::wait_for(&mut session, |event| matches!(event, Event::Ended(_)));
     assert!(ended.is_some());
     assert!(TcpStream::connect(address).is_err());
     drop(session);
-    until_gone(&doer, 1);
+    until_gone(&kept, 1);
 }
 
 /// It's found as what it says it is, by its certificate from then on.
 #[test]
 fn it_is_known_by_what_it_says_and_shows() {
-    let (receiver, _doer) = start();
+    let (receiver, _kept) = start();
     let device = device(&receiver, "Living Room");
     assert_eq!(device.id, receiver.id());
     assert_eq!(device.name, "Living Room");
     assert_eq!(device.model, "Google TV Streamer");
     assert!(device.shows_video() && device.plays_audio() && !device.is_group());
     assert_eq!(device.showing, None);
-    let known = receiver.shared.config.certificate.fingerprint();
+    let known = receiver.config.certificate.fingerprint();
     assert!(Session::connect(&device, Some(known)).is_ok());
     let another = Certificate::new().unwrap().fingerprint();
     assert!(matches!(

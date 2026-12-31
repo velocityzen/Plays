@@ -191,9 +191,9 @@ fn a_device_is_known_again_as_it_makes_another_certificate() {
 /// device that answers nothing; and once the device was asked, what `then`
 /// has it say or do. What the request comes to.
 fn asked_before(
-    fake: &FakeDevice,
+    fake: &mut FakeDevice,
     session: &mut Session,
-    then: impl FnOnce(u64),
+    then: impl FnOnce(&mut FakeDevice, u64),
 ) -> Result<Option<MediaStatus>> {
     fake.state().silent = true;
     let before = fake.state().received(MEDIA, "GET_STATUS").len();
@@ -202,13 +202,13 @@ fn asked_before(
         let asked = |state: &State| state.received(MEDIA, "GET_STATUS").len() > before;
         assert!(fake.wait_for(asked));
         let id = (fake.state().received(MEDIA, "GET_STATUS")[before]).payload["requestId"].as_u64();
-        then(id.expect("the request's id"));
+        then(fake, id.expect("the request's id"));
         asking.join().unwrap()
     })
 }
 
 /// What a fake device does to end a cast.
-type End = fn(&FakeDevice);
+type End = fn(&mut FakeDevice);
 
 /// What waits for an answer is told that the cast is over, however it ended,
 /// and why is told next. Asked after, it says so at once, and nothing more
@@ -217,13 +217,13 @@ type End = fn(&FakeDevice);
 fn a_request_under_way_as_the_cast_ends_says_so_and_why_is_told_next() {
     let ends: [(End, Ended); 3] = [
         (FakeDevice::go_away, Ended::Gone),
-        (FakeDevice::close_app, Ended::Stopped),
-        (FakeDevice::replace, Ended::Replaced),
+        (|fake| fake.close_app(), Ended::Stopped),
+        (|fake| fake.replace(), Ended::Replaced),
     ];
     for (end, why) in ends {
-        let (fake, mut session) = casting();
+        let (mut fake, mut session) = casting();
         while session.hear().is_some() {}
-        let answer = asked_before(&fake, &mut session, |_| end(&fake));
+        let answer = asked_before(&mut fake, &mut session, |fake, _| end(fake));
         assert!(matches!(answer, Err(Error::Ended)), "{why:?}: {answer:?}");
         assert_eq!(ended(&mut session), Some(why));
         let after = session.status();
@@ -237,7 +237,7 @@ fn a_request_under_way_as_the_cast_ends_says_so_and_why_is_told_next() {
 /// one's, and a refusal goes to the request it refuses.
 #[test]
 fn a_late_answer_isnt_taken_for_the_next_requests() {
-    let (fake, mut session) = casting();
+    let (mut fake, mut session) = casting();
     let ours = fake.state().playing.as_ref().unwrap().media_session;
     let at = |id: u64, position: u32| {
         json!({"type": "MEDIA_STATUS", "requestId": id, "status": [
@@ -245,7 +245,7 @@ fn a_late_answer_isnt_taken_for_the_next_requests() {
         ]})
     };
     let refusal = |id: u64| json!({"type": "INVALID_REQUEST", "requestId": id, "reason": "NO"});
-    let answer = asked_before(&fake, &mut session, |id| {
+    let answer = asked_before(&mut fake, &mut session, |fake, id| {
         fake.say(MEDIA, &at(id - 1, 7));
         fake.say(MEDIA, &refusal(id - 1));
         fake.say(MEDIA, &at(id, 8));
@@ -257,7 +257,9 @@ fn a_late_answer_isnt_taken_for_the_next_requests() {
         |event| matches!(event, Event::Media(status) if status.position == 7.0),
     );
     assert!(late.is_some());
-    let refused = asked_before(&fake, &mut session, |id| fake.say(MEDIA, &refusal(id)));
+    let refused = asked_before(&mut fake, &mut session, |fake, id| {
+        fake.say(MEDIA, &refusal(id));
+    });
     assert!(
         matches!(&refused, Err(Error::Refused { reason, .. }) if reason == "NO"),
         "{refused:?}"

@@ -510,8 +510,8 @@ fn captions_the_videos_packets_carry_are_cast_beside_it(cx: &mut TestAppContext)
 
 /// Cast `clip.mp4` to a TV and end it there as `end` does: the block's
 /// cast ends too, leaving what plays there as it is.
-fn ends_the_cast(cx: &mut TestAppContext, end: impl FnOnce(&FakeDevice)) {
-    let tv = FakeDevice::start(Kind::Tv);
+fn ends_the_cast(cx: &mut TestAppContext, end: impl FnOnce(&mut FakeDevice)) {
+    let mut tv = FakeDevice::start(Kind::Tv);
     let (window, mut cx) = start(cx, &tv, "clip.mp4", true);
     let view = block(window, &cx);
     cast(&mut cx, &tv);
@@ -519,7 +519,7 @@ fn ends_the_cast(cx: &mut TestAppContext, end: impl FnOnce(&FakeDevice)) {
         shows(cx, "play-here")
     });
 
-    end(&tv);
+    end(&mut tv);
     wait(&mut cx, "the cast to end", |cx| {
         view.read_with(cx, |view, _| view.casting().is_none())
     });
@@ -531,17 +531,17 @@ fn ends_the_cast(cx: &mut TestAppContext, end: impl FnOnce(&FakeDevice)) {
 
 #[gpui::test]
 fn something_else_cast_there_ends_the_cast(cx: &mut TestAppContext) {
-    ends_the_cast(cx, FakeDevice::replace);
+    ends_the_cast(cx, |tv| tv.replace());
 }
 
 #[gpui::test]
 fn the_app_closing_there_ends_the_cast(cx: &mut TestAppContext) {
-    ends_the_cast(cx, FakeDevice::close_app);
+    ends_the_cast(cx, |tv| tv.close_app());
 }
 
 #[gpui::test]
 fn another_app_launched_there_ends_the_cast(cx: &mut TestAppContext) {
-    ends_the_cast(cx, FakeDevice::launch_another_app);
+    ends_the_cast(cx, |tv| tv.launch_another_app());
 }
 
 #[gpui::test]

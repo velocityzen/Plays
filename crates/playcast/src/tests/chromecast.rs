@@ -444,17 +444,17 @@ fn a_sender_is_shown_while_it_is_connected() {
 #[test]
 fn the_last_sender_to_come_is_shown() {
     let casting = Casting::tv();
-    let owned = Owned(Arc::clone(&casting.chromecast.owner));
+    let heard = |heard| (casting.chromecast.kept).with(|core| core.owner.heard(heard));
     let shown = || {
         let session = casting.shown.get();
         (session.connections, session.sender)
     };
     for id in [1, 2] {
         let at = IpAddr::from([192, 0, 2, id as u8]);
-        owned.heard(Heard::Connected { id, at });
+        heard(Heard::Connected { id, at });
     }
     assert_eq!(shown(), (2, Some("192.0.2.2".into())));
-    owned.heard(Heard::Gone { id: 2 });
+    heard(Heard::Gone { id: 2 });
     assert_eq!(shown(), (1, Some("192.0.2.1".into())));
 }
 
@@ -473,7 +473,7 @@ fn stopped_nothing_plays() {
 
     let mut sender = casting.sender();
     assert_eq!(sender.status().unwrap(), None);
-    casting.chromecast.owner.stop();
+    casting.chromecast.kept.with(|core| core.owner.stop());
     assert!(sender.load(&media, &Load::default()).is_err());
     let found = casting.found();
     drop(casting);
@@ -555,20 +555,20 @@ fn it_is_advertised_by_the_name_given() {
 fn set_to_answer_late_each_answer_waits_as_late_as_is_picked() {
     let clock = Clock::stepped(Instant::now());
     let casting = started(Device::Chromecast, clock.clone()).unwrap();
-    let owner = Arc::clone(&casting.chromecast.owner);
-    // The receiver's own thread, which waits for what to tell.
-    clock.until_waiting(1);
+    let kept = Arc::clone(&casting.chromecast.kept);
     // At once, with the clock never stepped.
-    Owned(Arc::clone(&owner)).deliver();
-    *lock(&owner.random) = fastrand::Rng::with_seed(7);
+    kept.deliver();
     let late = Late::at(0.5);
-    owner.network.set_late(late);
+    kept.with(|core| {
+        core.owner.random = fastrand::Rng::with_seed(7);
+        core.owner.network.set_late(late);
+    });
     let picked = late.pick(&mut fastrand::Rng::with_seed(7));
     assert!(picked > Duration::from_millis(1), "{picked:?}");
-    let answered = std::thread::spawn(move || Owned(owner).deliver());
-    clock.until_waiting(2);
+    let answered = std::thread::spawn(move || kept.deliver());
+    clock.until_waiting(1);
     clock.step(picked - Duration::from_millis(1));
-    assert_eq!(clock.waiting(), 2, "not yet");
+    assert_eq!(clock.waiting(), 1, "not yet");
     clock.step(Duration::from_millis(1));
     answered.join().unwrap();
 }

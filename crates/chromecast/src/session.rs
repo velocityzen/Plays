@@ -276,6 +276,55 @@ impl State {
     }
 }
 
+/// When the other side of a connection is pinged, and when it's silent for
+/// too long.
+pub(crate) struct Heartbeat {
+    ping: Instant,
+    silent: Instant,
+}
+
+/// What a connection's heartbeat calls for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Beat {
+    None,
+    /// Ping the other side.
+    Ping,
+    /// End it: the other side said nothing for `SILENCE`.
+    Silent,
+}
+
+impl Heartbeat {
+    /// Of a connection made at `connected`.
+    pub fn new(connected: Instant) -> Self {
+        Self {
+            ping: connected + HEARTBEAT_EVERY,
+            silent: connected + SILENCE,
+        }
+    }
+
+    /// The other side said something at `now`.
+    pub fn heard(&mut self, now: Instant) {
+        self.silent = now + SILENCE;
+    }
+
+    /// What it calls for at `now`: a ping once every `HEARTBEAT_EVERY`.
+    pub fn beat(&mut self, now: Instant) -> Beat {
+        if now >= self.silent {
+            return Beat::Silent;
+        }
+        if now >= self.ping {
+            self.ping = now + HEARTBEAT_EVERY;
+            return Beat::Ping;
+        }
+        Beat::None
+    }
+
+    /// When to look at it again.
+    pub fn until(&self) -> Instant {
+        self.ping.min(self.silent)
+    }
+}
+
 /// Read what the device says over `channel`, passed on as `heard`, and ping
 /// it every `HEARTBEAT_EVERY` from `connected`, by the channel's clock, till
 /// the connection ends. It's ended here once the device has said nothing
@@ -291,25 +340,24 @@ fn read(
         // Gone, the next read says so.
         let _ = outgoing.send(&CastMessage::json(SENDER, to, HEARTBEAT, payload));
     };
-    let mut ping = connected + HEARTBEAT_EVERY;
-    let mut silent = connected + SILENCE;
+    let mut heartbeat = Heartbeat::new(connected);
     loop {
         let now = clock.now();
         // Nothing more is read till there's room for it: whether the device
         // is silent isn't known meanwhile.
         let full = heard.is_full();
         if full {
-            silent = now + SILENCE;
+            heartbeat.heard(now);
         }
-        if now >= silent {
-            log::info!("chromecast: the device stopped answering");
-            return;
+        match heartbeat.beat(now) {
+            Beat::Silent => {
+                log::info!("chromecast: the device stopped answering");
+                return;
+            }
+            Beat::Ping => say(PLATFORM, &json!({"type": "PING"})),
+            Beat::None => {}
         }
-        if now >= ping {
-            ping = now + HEARTBEAT_EVERY;
-            say(PLATFORM, &json!({"type": "PING"}));
-        }
-        let until = ping.min(silent);
+        let until = heartbeat.until();
         let came = if full {
             channel.pause(until).map(|open| match open {
                 true => Came::Late,
@@ -320,7 +368,7 @@ fn read(
         };
         match came {
             Ok(Came::Message(message)) => {
-                silent = clock.now() + SILENCE;
+                heartbeat.heard(clock.now());
                 if message.namespace != HEARTBEAT {
                     heard.send(message);
                 } else if kind(&message.payload()) == "PING" {
