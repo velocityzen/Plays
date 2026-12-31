@@ -922,6 +922,81 @@ fn after_a_rewind_what_was_read_is_passed_over_till_a_seek() {
     assert_eq!(sound(&packets), 1);
 }
 
+/// The subtitles playing are kept as those that aren't: picked again, they
+/// start with those from a little before the next packet to decode, however
+/// often. Sought, none are left.
+#[test]
+fn the_subtitles_playing_are_kept_for_when_they_are_picked_again() {
+    let queue = |index| PacketQueue::new(index, 1.0 / 1000.0);
+    let demuxer = demuxer_of(Some(queue(0)), None);
+    {
+        let mut packets = demuxer.packets.lock();
+        packets.subtitle = Some(queue(2));
+        packets.spare = vec![queue(2), queue(3)];
+        // Read on to 20 s, a line of each every 4 s.
+        for time in (0..20_000).step_by(4_000) {
+            for (stream, lasts) in [(0, 4_000), (2, 2_000), (3, 2_000)] {
+                packets.push(packet(stream, time, lasts));
+            }
+        }
+    }
+    // The picture is decoded up to 16 s, and the lines playing all are.
+    decode_to(&demuxer, TrackKind::Video, 12_000);
+    decode_to(&demuxer, TrackKind::Subtitle, 16_000);
+    for (stream, time) in [(0, 20_000), (2, 20_000), (3, 20_000)] {
+        demuxer.packets.lock().push(packet(stream, time, 2_000));
+    }
+    let picked = |index| {
+        demuxer.select(TrackKind::Subtitle, Some(queue(index)));
+        queued(&demuxer, TrackKind::Subtitle)
+    };
+    // Those over 10 s before are gone: the one at 0, over at 2 s.
+    let kept = [4_000, 8_000, 12_000, 16_000, 20_000];
+    for _ in 0..2 {
+        assert_eq!(picked(3), kept);
+        assert_eq!(picked(2), kept, "though they were decoded");
+    }
+    demuxer.select(TrackKind::Subtitle, None);
+    assert_eq!(picked(2), kept, "with none in between");
+
+    demuxer.packets.lock().clear();
+    assert_eq!(picked(3), Vec::<i64>::new());
+    assert_eq!(picked(2), Vec::<i64>::new());
+}
+
+/// Packets kept don't count as read ahead: what's queued of the track
+/// playing does, till it's decoded or another is picked.
+#[test]
+fn only_the_subtitles_queued_count_as_read_ahead() {
+    let queue = |index| PacketQueue::new(index, 1.0 / 1000.0);
+    let sized = |stream, time| {
+        let mut packet = Packet::copy(&[0; 100]);
+        packet.set_stream(stream);
+        packet.set_pts(Some(time));
+        packet
+    };
+    let demuxer = demuxer_of(None, None);
+    let bytes = || demuxer.packets.lock().bytes;
+    {
+        let mut packets = demuxer.packets.lock();
+        packets.subtitle = Some(queue(2));
+        packets.spare = vec![queue(2), queue(3)];
+        for stream in [2, 2, 3] {
+            packets.push(sized(stream, 0));
+        }
+    }
+    assert_eq!(bytes(), 200);
+    decode_to(&demuxer, TrackKind::Subtitle, 0);
+    decode_to(&demuxer, TrackKind::Subtitle, 0);
+    assert_eq!(bytes(), 0);
+    demuxer.select(TrackKind::Subtitle, Some(queue(3)));
+    assert_eq!(bytes(), 100);
+    demuxer.select(TrackKind::Subtitle, Some(queue(2)));
+    assert_eq!(bytes(), 200);
+    demuxer.select(TrackKind::Subtitle, None);
+    assert_eq!(bytes(), 0);
+}
+
 /// A Matroska file of `packets`, in their order, with times in
 /// milliseconds, its picture (stream 0) tagged as ending at `ends` s: it
 /// seeks by the picture's cues, to the cluster of its keyframe, a sound

@@ -1384,7 +1384,7 @@ pub(super) fn subtitles_at(player: &mut Player, time: f64, expected: &[&str]) ->
 
 /// A 4-second video with two audio tracks, English silence and a German
 /// tone, and two subtitle tracks, English and French, neither a default.
-fn tracks_media() -> PathBuf {
+pub(super) fn tracks_media() -> PathBuf {
     let first = "1\n00:00:01,000 --> 00:00:02,500\n<i>Hello</i> there\n\n\
                  2\n00:00:03,000 --> 00:00:03,800\nSecond line\n";
     let second = "1\n00:00:01,000 --> 00:00:02,500\nBonjour\n";

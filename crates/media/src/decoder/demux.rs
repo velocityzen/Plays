@@ -17,9 +17,9 @@ use super::hooks::{Count, Counting as _, Hooks as _, changed};
 use super::{AV_TIME_BASE, Seek, SeekMode, Shared};
 use crate::tracks::TrackKind;
 
-/// How long the packets of subtitles not playing are kept from before the
-/// next packet to decode, so a track picked shows what's on now without a
-/// seek, and at most how many of each track.
+/// How long the packets of subtitles are kept from before the next packet to
+/// decode, so a track picked shows what's on now without a seek, and at most
+/// how many of each track.
 const SPARE_SUBTITLE_SECONDS: f64 = 10.0;
 const SPARE_SUBTITLE_PACKETS: usize = 128;
 /// How far the demux thread reads ahead of the decoders.
@@ -195,7 +195,8 @@ pub(super) struct Packets {
     /// read-ahead.
     pub(super) subtitle: Option<PacketQueue>,
     /// The latest packets of each subtitle stream, kept for when it's
-    /// picked; the one playing takes its packets from `subtitle` instead.
+    /// picked: the one playing's too, as it can be picked again once
+    /// `subtitle`'s are decoded.
     pub(super) spare: Vec<PacketQueue>,
     /// The stream of its cover, where it has one, and the cover.
     pub(super) cover: Option<(usize, Cover)>,
@@ -318,6 +319,7 @@ impl Packets {
             if let Some(layer) = layer {
                 packet.rescale_ts(layer.from, layer.to);
             }
+            let spare = (self.spare.iter().any(|q| q.index == index)).then(|| packet.clone());
             self.bytes += packet.size();
             let waited = queue.packets.is_empty();
             if layer.is_none()
@@ -328,6 +330,9 @@ impl Packets {
                 queue.ended = true;
             }
             queue.packets.push_back(packet);
+            if let Some(spare) = spare {
+                self.keep(spare);
+            }
             return waited;
         }
         if let Some((_, cover)) = self.cover.as_mut().filter(|(of, _)| *of == index) {
@@ -337,20 +342,26 @@ impl Packets {
             }
             return awaited;
         }
-        // Kept from a little before the next packet to decode, or this one.
+        self.keep(packet);
+        false
+    }
+
+    /// Keep `packet` if it's of subtitles, for when they're picked, with
+    /// those from a little before the next packet to decode, or this one.
+    fn keep(&mut self, packet: Packet) {
         let Some(start) = packet.pts().or(packet.dts()) else {
-            return false;
+            return;
         };
         let next = self
             .queues()
             .filter_map(PacketQueue::front_time)
             .reduce(f64::min);
+        let index = packet.stream();
         if let Some(spare) = self.spare.iter_mut().find(|q| q.index == index) {
             let next = next.unwrap_or(start as f64 * spare.time_base);
             spare.packets.push_back(packet);
             spare.keep_from(next - SPARE_SUBTITLE_SECONDS, SPARE_SUBTITLE_PACKETS);
         }
-        false
     }
 
     /// Note a packet of stream `index` at `time` read: whether it's new,
@@ -503,13 +514,13 @@ impl Demuxer {
     }
 
     /// Queue packets of another stream for a kind of track, or none.
-    /// Subtitles start with the packets kept of them.
+    /// Subtitles start with the packets kept of them, which stay kept.
     pub(super) fn select(&self, kind: TrackKind, mut queue: Option<PacketQueue>) {
         let mut packets = self.packets.lock();
         if let Some(queue) = &mut queue
-            && let Some(spare) = packets.spare.iter_mut().find(|q| q.index == queue.index)
+            && let Some(spare) = packets.spare.iter().find(|q| q.index == queue.index)
         {
-            queue.packets = std::mem::take(&mut spare.packets);
+            queue.packets.clone_from(&spare.packets);
             packets.bytes += queue.packets.iter().map(Packet::size).sum::<usize>();
         }
         if let Some(old) = std::mem::replace(packets.queue(kind), queue) {

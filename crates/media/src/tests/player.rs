@@ -13,10 +13,10 @@ use crate::decoder::{MediaInfo, Prefetch, Previewed, Shared};
 use crate::still::{self, Still};
 use crate::testing::test_folder;
 use crate::testing::{Gate, changes, until, wait_for_change};
-use crate::testing::{http, made, stream_media};
+use crate::testing::{forced_media, http, made, stream_media};
 use crate::tests::{
     caught_up, idle, looked_again, play_until, settled, step, step_heard, stepped_options,
-    subtitle_text,
+    subtitle_text, tracks_media,
 };
 use crate::tracks::TrackKind;
 
@@ -1323,6 +1323,109 @@ fn shows_subtitles_of_each_kind() {
     }
 }
 
+/// `tracks_media` with a subtitle file beside it, in a folder of `test`'s,
+/// paused at `time`, and its subtitle tracks: "Hello there" from 1 to 2.5 s,
+/// then "Second line" from 3 s; "Bonjour" and the file's "Guten Tag", as the
+/// first line of it.
+fn with_three_subtitles(test: &str, time: f64) -> (Player, [usize; 3]) {
+    let german = "1\n00:00:01,000 --> 00:00:02,500\nGuten Tag\n";
+    let path = made::in_own_folder(&tracks_media(), test, &[("tracks.de.srt", german)]);
+    let mut player = Player::open(Source::File(path), None, stepped(false, false));
+    ticked_till(&mut player, |player| {
+        assert!(player.error().is_none(), "{:?}", player.error());
+        player.frame_pts().is_some() && player.subtitles_settled()
+    });
+    let info = player.info().unwrap();
+    let tracks: Vec<_> = (info.tracks(TrackKind::Subtitle))
+        .map(|track| track.index)
+        .collect();
+    player.select_track(TrackKind::Subtitle, None);
+    player.seek(Seconds(time));
+    ticked_till(&mut player, |player| !player.is_seeking());
+    looked_again(&mut player);
+    (player, tracks.try_into().unwrap())
+}
+
+/// What `player` shows once it has done what it was asked to, with no time
+/// gone by.
+fn showing(player: &mut Player) -> Vec<String> {
+    looked_again(player);
+    subtitle_text(player)
+}
+
+/// Subtitles picked in the middle of a line show it without a seek, and no
+/// more than once, as often as they're picked, other ones or none before
+/// them: the video's own, and those of a file beside it.
+#[test]
+fn subtitles_picked_again_show_the_line_on_now() {
+    let (mut player, tracks) = with_three_subtitles("picked-again", 1.5);
+    let serial = player.serial();
+    let shows = |player: &mut Player, (track, line): (usize, &str), how: &str| {
+        player.select_track(TrackKind::Subtitle, Some(track));
+        if track == tracks[2] {
+            // Once its file is read, on a thread of its own.
+            ticked_till(player, |player| subtitle_text(player) == [line]);
+        }
+        assert_eq!(showing(player), [line], "{how}");
+    };
+    let lines = ["Hello there", "Bonjour", "Guten Tag"];
+    let lines = || tracks.into_iter().zip(lines);
+    for time in ["first", "second", "third"] {
+        lines().for_each(|line| shows(&mut player, line, &format!("the {time} time")));
+    }
+    for line in lines() {
+        for _ in 0..2 {
+            player.select_track(TrackKind::Subtitle, None);
+            assert_eq!(showing(&mut player), Vec::<String>::new());
+            shows(&mut player, line, "off and on");
+        }
+    }
+    assert_eq!(player.serial(), serial, "it seeked");
+}
+
+/// Subtitles picked again between two lines show neither, then the next as
+/// it comes, though it was read already the first time.
+#[test]
+fn subtitles_picked_again_between_two_lines_show_the_next_as_it_comes() {
+    let (mut player, [track, other, _]) = with_three_subtitles("picked-between", 2.7);
+    let serial = player.serial();
+    for pick in [Some(track), Some(other), None, Some(track)] {
+        player.select_track(TrackKind::Subtitle, pick);
+        assert_eq!(showing(&mut player), Vec::<String>::new());
+    }
+    player.step_to(Seconds(3.22));
+    assert_eq!(showing(&mut player), ["Second line"]);
+    assert_eq!(player.serial(), serial, "it seeked");
+}
+
+/// Subtitles whose forced events alone show, then all of them again, show the
+/// one on now again, without a seek.
+#[test]
+fn all_events_of_subtitles_show_again_after_the_forced_ones_alone() {
+    let path = forced_media();
+    let mut player = Player::open(Source::File(path), None, stepped(false, false));
+    ticked_till(&mut player, |player| {
+        player.frame_pts().is_some() && player.subtitles_settled()
+    });
+    let info = player.info().unwrap();
+    let track = info.tracks(TrackKind::Subtitle).next().unwrap().index;
+    player.select_track(TrackKind::Subtitle, Some(track));
+    // Within one that isn't forced.
+    player.seek(Seconds(1.5));
+    ticked_till(&mut player, |player| !player.is_seeking());
+    let serial = player.serial();
+    let mut shows = |alone| {
+        assert!(player.show_forced(alone));
+        looked_again(&mut player);
+        (player.subtitles().iter()).any(|cue| !cue.bitmaps.is_empty())
+    };
+    for time in ["first", "second", "third"] {
+        assert!(!shows(true), "the {time} time");
+        assert!(shows(false), "the {time} time");
+    }
+    assert_eq!(player.serial(), serial, "it seeked");
+}
+
 /// `ASS` with a font of its own, "own" as libass reads it.
 fn ass_with_a_font() -> String {
     ASS.replace("[Events]", "[Fonts]\nfontname: own.ttf\n<X>O\n\n[Events]")
@@ -1375,8 +1478,6 @@ fn an_ass_tracks_fonts_are_loaded_before_its_lines_show_and_its_files_once() {
         .collect();
     let mut show = |track, line: &str| {
         player.select_track(TrackKind::Subtitle, Some(track));
-        // Picked again, a track shows the line on now once it's read again.
-        player.seek(Seconds(0.5));
         ticked_till(&mut player, |player| words(player).0 == line);
         loaded.try_iter().collect::<Vec<_>>()
     };

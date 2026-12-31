@@ -679,7 +679,7 @@ pub(super) enum Feeding {
 }
 
 /// Start the demux thread reading the tracks the decoders play, and the
-/// other subtitle tracks' packets to keep, from `input` as `feeding` says.
+/// subtitle tracks' packets to keep, from `input` as `feeding` says.
 pub(super) fn start_demuxer(
     input: ffmpeg::format::context::Input,
     feeding: Feeding,
