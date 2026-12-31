@@ -605,7 +605,7 @@ fn a_file_open_before_shows_what_it_opens_with(cx: &mut TestAppContext) {
         block.update(cx, |block, cx| {
             block.background_tick(cx);
             let next = block.opened_ahead();
-            next.is_some_and(|(_, next, _)| next.is_known())
+            next.is_some_and(|(_, next, _)| next.is_known() && next.subtitles_settled())
         })
     });
     assert_eq!(track(&block, &cx), ENGLISH);
