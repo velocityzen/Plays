@@ -34,7 +34,7 @@ const KEY_SPACING: f64 = 1.0;
 const PICTURE_KEY_SPACING: f64 = 0.1;
 /// The most keyframes kept, the oldest given up for the newest: about 24
 /// MB of them, however small the packets, or their times made up.
-const MAX_KEYS: usize = 1 << 20;
+pub(super) const MAX_KEYS: usize = 1 << 20;
 /// How much less than a spacing two keyframes' times may be apart and be
 /// taken as that far: a time base's ticks, as seconds, come to a hair
 /// more or less.
@@ -61,13 +61,32 @@ pub(super) struct Stream {
     pub(super) picture: bool,
 }
 
+impl Stream {
+    /// The time of `packet`, one of this stream's, if it's a keyframe to
+    /// keep: a picture's `PICTURE_KEY_SPACING` from the last kept, the
+    /// others' `KEY_SPACING`. That one's time is in `noted`, and then its own.
+    pub(super) fn keeps(&self, packet: &Packet, noted: &mut Option<f64>) -> Option<f64> {
+        let time = packet_time(packet, self.time_base).filter(|_| packet.is_key())?;
+        let spacing = if self.picture {
+            PICTURE_KEY_SPACING
+        } else {
+            KEY_SPACING
+        };
+        if noted.is_some_and(|last| (time - last).abs() < spacing - TIME_SLACK) {
+            return None;
+        }
+        *noted = Some(time);
+        Some(time)
+    }
+}
+
 /// A keyframe kept: where its record starts, its stream, and its time in
 /// seconds.
 #[derive(Clone, Copy, Debug)]
-struct Key {
-    at: u64,
-    stream: usize,
-    time: f64,
+pub(super) struct Key {
+    pub(super) at: u64,
+    pub(super) stream: usize,
+    pub(super) time: f64,
 }
 
 /// What the recording keeps, at places counted from its start, laps and
@@ -441,25 +460,16 @@ impl Timeshift {
         })
     }
 
-    /// Keep `packet`'s place, `at`, if it's a keyframe: a picture's
-    /// `PICTURE_KEY_SPACING` apart, the others' `KEY_SPACING`, and no more
-    /// than the most its hooks keep, `MAX_KEYS`, in all.
+    /// Keep `packet`'s place, `at`, if it's a keyframe to keep
+    /// (`Stream::keeps`), and no more than the most its hooks keep,
+    /// `MAX_KEYS`, in all.
     fn note(&self, kept: &mut Kept, packet: &Packet, at: u64) {
         let index = packet.stream();
         let (Some(stream), Some(noted)) = (self.streams.get(index), kept.noted.get_mut(index))
         else {
             return;
         };
-        let Some(time) = packet_time(packet, stream.time_base).filter(|_| packet.is_key()) else {
-            return;
-        };
-        let spacing = if stream.picture {
-            PICTURE_KEY_SPACING
-        } else {
-            KEY_SPACING
-        };
-        if noted.is_none_or(|last| (time - last).abs() >= spacing - TIME_SLACK) {
-            *noted = Some(time);
+        if let Some(time) = stream.keeps(packet, noted) {
             if kept.keys.len() >= Hooked::most_keys() {
                 kept.keys.pop_front();
             }

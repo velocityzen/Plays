@@ -610,6 +610,101 @@ fn a_file_whose_server_says_no_length_plays_once_to_its_end() {
     }
 }
 
+/// A server that sends `folder`'s files only whole, their lengths `stated`
+/// or not, and what it's asked for.
+fn serve_only_whole(folder: &Path, stated: bool) -> (std::net::SocketAddr, http::Asked) {
+    if stated {
+        http::serve_whole(folder.to_owned())
+    } else {
+        http::serve_unsized(folder.to_owned(), Unsized::Closed, false)
+    }
+}
+
+#[test]
+fn a_file_whose_server_sends_it_only_whole_plays_whole_again() {
+    let film = film();
+    for stated in [true, false] {
+        let (addr, asked) = serve_only_whole(film.parent().unwrap(), stated);
+        let (mut player, mixer) = playing_film(&film, addr);
+        for time in ["first", "again", "once more"] {
+            let heard = played_out(&mut player, &mixer);
+            assert!((heard - 4.0).abs() < 0.1, "{time}: heard {heard} s");
+            player.play();
+        }
+        assert_eq!(asked.lock().unwrap().len(), 1, "it was all kept");
+    }
+}
+
+#[test]
+fn a_file_whose_server_sends_it_only_whole_plays_in_a_loop() {
+    let film = film();
+    for stated in [true, false] {
+        let (addr, _) = serve_only_whole(film.parent().unwrap(), stated);
+        let (mut player, mixer) = playing_film(&film, addr);
+        player.set_looping(true);
+        let (mut heard, mut starts, mut last) = (0, 0, f64::INFINITY);
+        // Into its third time.
+        let played = play_on(&mut player, Some(&mixer), STEP, |player, sound| {
+            let at = player.frame_pts().unwrap_or(last);
+            starts += usize::from(at < last);
+            last = at;
+            if starts < 3 {
+                heard += heard_in(sound);
+            }
+            starts == 3 || player.error().is_some()
+        });
+        assert!(played, "{:?}, at {last}", player.error());
+        let heard = heard as f64 / f64::from(mixer.sample_rate());
+        assert!((heard - 8.0).abs() < 0.2, "heard {heard} s in two times");
+    }
+}
+
+#[test]
+fn a_file_whose_server_sends_it_only_whole_is_sought_in() {
+    let film = film();
+    // Its index at the front, as a server has it.
+    let args = ["-i", film.to_str().unwrap(), "-c:v", "copy"];
+    let front = ["-c:a", "aac", "-movflags", "+faststart"];
+    let mp4 = made::media("film-whole.mp4", &[&args[..], &front[..]].concat());
+    for (film, stated) in [(&film, true), (&film, false), (&mp4, true), (&mp4, false)] {
+        let (addr, asked) = serve_only_whole(film.parent().unwrap(), stated);
+        let (mut player, _) = playing_film(film, addr);
+        ticked_till(&mut player, |player| player.is_known());
+        for to in [3.0, 0.5, 2.0, 3.4, 0.0] {
+            player.seek(Seconds(to));
+            let landed = landed(&mut player);
+            assert!((landed - to).abs() < 0.05, "{landed}, not {to} in {film:?}");
+        }
+        assert_eq!(asked.lock().unwrap().len(), 1, "it was all kept");
+    }
+}
+
+/// A read given up could not go on, and the file would come again from its
+/// start.
+#[test]
+fn a_seek_lets_a_file_sent_only_whole_come_on() {
+    let film = film();
+    let (addr, asked, gate) = http::serve_whole_stalling(film.parent().unwrap().to_owned());
+    let (mut player, mixer) = playing_film(&film, addr);
+    landed(&mut player);
+    gate.wait_reached(1);
+    let interrupting = |player: &Player| player.shared().seeks_interrupting();
+    let waits = |player: &Player| player.shared().seeks_waiting() + interrupting(player) > 0;
+    // Again till it has read all that came, and waits for more.
+    while !waits(&player) {
+        player.seek(Seconds(0.0));
+        ticked_till(&mut player, |player| {
+            waits(player) || !player.is_buffering()
+        });
+    }
+    gate.open();
+    assert!(landed(&mut player).abs() < 0.05);
+    let heard = played_out(&mut player, &mixer);
+    assert!((heard - 4.0).abs() < 0.1, "heard {heard} s");
+    assert_eq!(interrupting(&player), 0);
+    assert_eq!(asked.lock().unwrap().len(), 1);
+}
+
 /// An FLV file says it only in its first packets.
 #[test]
 fn a_file_that_says_late_how_long_it_is_ends_once_too() {

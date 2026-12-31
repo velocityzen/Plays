@@ -1109,7 +1109,7 @@ fn go_live(
 }
 
 /// Whether `a` and `b` have the same streams, by kind and codec.
-fn same_streams(a: &Input, b: &Input) -> bool {
+pub(super) fn same_streams(a: &Input, b: &Input) -> bool {
     let streams = |input: &Input| -> Vec<_> {
         input
             .streams()

@@ -171,6 +171,67 @@ fn respond_unsized(
     write!(stream, "\r\n0\r\n\r\n")
 }
 
+/// Serves the files in `dir` only whole, and returns the paths that clients
+/// request.
+///
+/// Each response states its length and contains the whole file, also if the
+/// client requested a range.
+///
+/// # Panics
+///
+/// Panics if the server cannot start.
+pub fn serve_whole(dir: PathBuf) -> (SocketAddr, Asked) {
+    let gate = Arc::new(Gate::default());
+    gate.open();
+    serve_whole_till(dir, gate)
+}
+
+/// Serves the files in the same way as [`serve_whole`], but each response
+/// stops in the middle until you open the returned gate.
+pub fn serve_whole_stalling(dir: PathBuf) -> (SocketAddr, Asked, Arc<Gate>) {
+    let gate = Arc::new(Gate::default());
+    let (addr, asked) = serve_whole_till(dir, gate.clone());
+    (addr, asked, gate)
+}
+
+fn serve_whole_till(dir: PathBuf, gate: Arc<Gate>) -> (SocketAddr, Asked) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let asked = Asked::default();
+    let noting = asked.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let (dir, noting, gate) = (dir.clone(), noting.clone(), gate.clone());
+            // Its client may go before it's all sent.
+            std::thread::spawn(move || respond_whole(stream, &dir, &noting, &gate).ok());
+        }
+    });
+    (addr, asked)
+}
+
+fn respond_whole(
+    mut stream: TcpStream,
+    dir: &Path,
+    asked: &Asked,
+    gate: &Gate,
+) -> std::io::Result<()> {
+    let mut lines = BufReader::new(stream.try_clone()?).lines();
+    let request = lines.next().transpose()?.unwrap_or_default();
+    while lines.next().transpose()?.is_some_and(|l| !l.is_empty()) {}
+    let path = request.split_whitespace().nth(1).unwrap_or("/");
+    asked.lock().unwrap().push(path.to_owned());
+    let body = std::fs::read(dir.join(path.trim_start_matches('/')))?;
+    let length = body.len();
+    write!(
+        stream,
+        "HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n"
+    )?;
+    let (first, rest) = body.split_at(length / 2);
+    stream.write_all(first)?;
+    gate.pass();
+    stream.write_all(rest)
+}
+
 /// Serves `file` at each path, and accepts byte ranges, but the first response
 /// breaks off after the first `share` of the file, from 0 to 1. Each response
 /// states its length. Returns the first byte that each request asks for.

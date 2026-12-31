@@ -101,6 +101,9 @@ pub(super) trait Hooks {
     /// A read waiting on the network gives up for a seek.
     fn seek_interrupts(&self) {}
 
+    /// A read waiting on the network goes on, though a seek waits for it.
+    fn seek_waits_for_read(&self) {}
+
     /// How long decoding each of the picture's packets takes, at least.
     fn decoding_takes(&self) -> Duration {
         Duration::ZERO

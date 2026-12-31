@@ -14,8 +14,8 @@ use ffmpeg_next::util::error::{ECONNREFUSED, EINVAL, ENOENT};
 use ffmpeg_next::{Dictionary, Error, ffi, format};
 
 use super::{
-    FILE_PROTOCOLS, NETWORK_PROTOCOLS, forget_length, input_file, input_file_with, input_stream,
-    network_options, read_error, read_only, read_packet,
+    FILE_PROTOCOLS, NETWORK_PROTOCOLS, can_seek, forget_length, input_file, input_file_with,
+    input_stream, network_options, read_error, read_only, read_packet,
 };
 use crate::tag;
 
@@ -657,5 +657,30 @@ fn a_file_whose_server_says_no_length_ends_with_its_response() {
             let input = input_stream(&url, None, || false).unwrap();
             assert_eq!(read_through(input), whole, "{name}, {ranges:?}");
         }
+    }
+}
+
+#[test]
+fn a_file_can_seek_unless_its_server_sends_it_only_whole() {
+    assert!(can_seek(&input_file(&fixture("clip-subs.mkv")).unwrap()));
+    for (says, can) in [("", false), ("Accept-Ranges: bytes\r\n", true)] {
+        let url = served_unsized("clip-subs.mkv", says);
+        let input = input_stream(&url, None, || false).unwrap();
+        assert_eq!(can_seek(&input), can, "{says:?}");
+    }
+}
+
+/// It opens the segment it seeks to.
+#[test]
+fn a_playlist_can_seek_though_its_server_sends_files_only_whole() {
+    let served = Served::new(|url| {
+        vec![
+            ("list.m3u8", playlist(&url("tune.flac")).into_bytes()),
+            ("tune.flac", fs::read(fixture("tune.flac")).unwrap()),
+        ]
+    });
+    for (name, can) in [("list.m3u8", true), ("tune.flac", false)] {
+        let input = input_stream(&served.url(name), None, || false).unwrap();
+        assert_eq!(can_seek(&input), can, "{name}");
     }
 }

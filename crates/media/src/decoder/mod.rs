@@ -63,6 +63,7 @@ mod splice;
 mod timeshift;
 mod versions;
 mod video;
+mod whole;
 
 use std::fmt::Display;
 use std::panic::{self, AssertUnwindSafe};
@@ -655,8 +656,8 @@ fn run(
     // while. Its own sound and picture don't wait for them, unless a file
     // was added for its sound, which may be the one to play.
     let looking = look_for_files(source, &wanted.added, shared);
-    let recorded = Arc::new(AtomicBool::new(false));
-    let stop = interrupt(shared, &recorded);
+    let reads_on = Arc::new(AtomicBool::new(false));
+    let stop = interrupt(shared, &reads_on);
     let (input, switching) = open_playing(source, &options, shared, stop)?;
     let name = source.name();
     let mut tracks: Vec<Track> = input.streams().filter_map(|s| Track::of(&s)).collect();
@@ -701,8 +702,10 @@ fn run(
     let live = source.is_network() && input.duration() <= 0;
     let start_offset = media_start(&decoders).filter(|_| !live);
     let recorder = recorder(&input, &decoders, live, &options, shared, &name);
-    // Read by the recording's thread alone from now on.
-    recorded.store(recorder.is_some(), Ordering::Relaxed);
+    let whole = !live && source.is_network() && !ffmpeg_safe::can_seek(&input);
+    // Read by the recording's thread alone from now on, or never opened again
+    // for a seek near by.
+    reads_on.store(recorder.is_some() || whole, Ordering::Relaxed);
     let mut info = media_info(source, &input, &decoders, tracks, start_offset);
     info.seeks_back |= recorder.is_some();
     if let Some(measured) = wanted.measured {
@@ -744,7 +747,7 @@ fn run(
     let feeding = match (recorder, switching) {
         (Some(recorder), _) => Feeding::Recorded(recorder),
         (None, Some(switching)) => Feeding::Switched(switching),
-        (None, None) => Feeding::Opened,
+        (None, None) => Feeding::Opened { whole },
     };
     let demuxer = start_demuxer(
         input,

@@ -194,6 +194,25 @@ pub fn read_packet(input: &mut Input) -> Result<Packet, Error> {
     }
 }
 
+/// Returns `true` if `input` can go back in what it reads.
+///
+/// It is `false` for a file on the network whose server does not accept byte
+/// ranges. A seek back can then fail without an error, because some formats
+/// only read on. It is `true` for HLS and for each format that opens its own
+/// connections, because the format then finds the place itself.
+pub fn can_seek(input: &Input) -> bool {
+    // The reader of HLS is of its playlist, not of its segments.
+    if input.format().name() == "hls" {
+        return true;
+    }
+    // SAFETY: the context is valid. Its reader is null for a format that opens
+    // its own connections, and else lives as long as it does.
+    unsafe {
+        let reader = (*input.as_ptr()).pb;
+        reader.is_null() || (*reader).seekable != 0
+    }
+}
+
 /// The protocols that a network stream can use. The list has all supported
 /// network protocols, encrypted HLS segments and `data:` URIs, but no local
 /// files.

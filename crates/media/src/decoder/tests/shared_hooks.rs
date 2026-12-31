@@ -70,6 +70,8 @@ pub(in crate::decoder) struct Hooked {
     /// How many times a read waiting on the network was told to give up
     /// for a seek.
     seeks_interrupting: AtomicUsize,
+    /// How many times one went on though a seek waited for it.
+    seeks_waiting: AtomicUsize,
     /// How many times one was told to give up as the player went away:
     /// kept by a test once the player's gone.
     stops_interrupting: Arc<AtomicUsize>,
@@ -250,6 +252,12 @@ impl Hooks for Hooked {
 
     fn seek_interrupts(&self) {
         self.seeks_interrupting.fetch_add(1, Ordering::Relaxed);
+        crate::testing::changed();
+    }
+
+    fn seek_waits_for_read(&self) {
+        self.seeks_waiting.fetch_add(1, Ordering::Relaxed);
+        crate::testing::changed();
     }
 
     fn decoding_takes(&self) -> Duration {
@@ -540,6 +548,12 @@ impl Shared {
     /// for a seek.
     pub fn seeks_interrupting(&self) -> usize {
         self.hooks().seeks_interrupting.load(Ordering::Relaxed)
+    }
+
+    /// How many times a read waiting on the network went on though a seek
+    /// waited for it.
+    pub fn seeks_waiting(&self) -> usize {
+        self.hooks().seeks_waiting.load(Ordering::Relaxed)
     }
 
     /// How many times a read waiting on the network was told to give up

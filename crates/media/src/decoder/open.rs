@@ -29,6 +29,7 @@ use super::hooks::Hooks as _;
 use super::ladder::{self, Ladder};
 use super::versions::{Switching, Versions, says_independent};
 use super::video::VideoDecoder;
+use super::whole::Whole;
 use super::{
     AV_TIME_BASE, DecodeOptions, MediaInfo, Select, Session, Shared, guarded, part, timeshift,
 };
@@ -623,16 +624,17 @@ pub(crate) fn chapters(input: &ffmpeg::format::context::Input, offset: f64) -> V
     chapters
 }
 
-/// Whether a read of the input should give up, as `shared` says; once it's
-/// `recorded`, only as it stops, a seek being in the recording.
+/// Whether a read of the input should give up, as `shared` says; once it
+/// `reads_on`, only as it stops: a seek is in what it's recorded in, or kept
+/// in, and a read given up couldn't go on.
 pub(super) fn interrupt(
     shared: &Arc<Shared>,
-    recorded: &Arc<AtomicBool>,
+    reads_on: &Arc<AtomicBool>,
 ) -> impl Fn() -> bool + Clone + Send + Sync + 'static {
-    let (shared, recorded) = (shared.clone(), recorded.clone());
+    let (shared, reads_on) = (shared.clone(), reads_on.clone());
     move || {
-        if recorded.load(Ordering::Relaxed) {
-            shared.stopped()
+        if reads_on.load(Ordering::Relaxed) {
+            shared.abandoned()
         } else {
             shared.interrupted()
         }
@@ -656,6 +658,20 @@ pub(super) fn recorder(
     if !live || capacity == 0 || input.format().name() == "hls" {
         return None;
     }
+    let (streams, by) = keyed(input, decoders);
+    let recorder = timeshift::record(streams, by, capacity)
+        .inspect_err(|err| log::warn!("{name}: it won't seek, as it can't be recorded: {err}"))
+        .ok()?;
+    shared.is_recorded_in(recorder.recording(part::setups(input)));
+    Some(recorder)
+}
+
+/// The streams of `input`, as their keyframes are noted, and the one a seek
+/// goes by: the picture's that the decoders play, else the sound's.
+fn keyed(
+    input: &ffmpeg::format::context::Input,
+    decoders: &Decoders,
+) -> (Vec<timeshift::Stream>, usize) {
     let streams = input
         .streams()
         .map(|stream| timeshift::Stream {
@@ -668,11 +684,7 @@ pub(super) fn recorder(
         .selected(TrackKind::Video)
         .or(decoders.selected(TrackKind::Audio))
         .unwrap_or(0);
-    let recorder = timeshift::record(streams, by, capacity)
-        .inspect_err(|err| log::warn!("{name}: it won't seek, as it can't be recorded: {err}"))
-        .ok()?;
-    shared.is_recorded_in(recorder.recording(part::setups(input)));
-    Some(recorder)
+    (streams, by)
 }
 
 /// How the demux thread reads what was opened.
@@ -682,8 +694,9 @@ pub(super) enum Feeding {
     Recorded(timeshift::Recorder),
     /// In the versions it switches between: an HLS stream.
     Switched(Switching),
-    /// As it was opened, and opened again for a seek that fails.
-    Opened,
+    /// As it was opened, and opened again to go live; or only from its start
+    /// each time it's opened, where its server sends it only `whole`.
+    Opened { whole: bool },
 }
 
 /// Start the demux thread reading the tracks the decoders play, and the
@@ -755,19 +768,31 @@ pub(super) fn start_demuxer(
     } else if let Feeding::Switched(switching) = feeding {
         spawn_demux(Versions::new(input, switching), &demuxer, name.to_owned())?;
     } else {
+        let whole =
+            matches!(feeding, Feeding::Opened { whole: true }).then(|| keyed(&input, decoders));
         let (source, options) = (source.clone(), &decoders.options);
         let (certificates, max_short_side) = (options.certificates.clone(), options.max_short_side);
         // Given up for a seek, as it was first opened.
+        let (shared, reads_on) = (shared.clone(), whole.is_some());
         let reopen = {
             let shared = shared.clone();
             move || {
                 let shared = shared.clone();
                 open_input(&source, &certificates, max_short_side, move || {
-                    shared.interrupted()
+                    if reads_on {
+                        shared.abandoned()
+                    } else {
+                        shared.interrupted()
+                    }
                 })
             }
         };
-        spawn_demux(Opened { input, reopen }, &demuxer, name.to_owned())?;
+        if let Some(keyed) = whole {
+            let whole = Whole::new(input, reopen, move || shared.interrupted(), keyed);
+            spawn_demux(whole, &demuxer, name.to_owned())?;
+        } else {
+            spawn_demux(Opened { input, reopen }, &demuxer, name.to_owned())?;
+        }
     }
     Ok(demuxer)
 }

@@ -635,6 +635,15 @@ impl Shared {
         seek_waits
     }
 
+    /// Whether a read that couldn't go on, once given up, should give up:
+    /// only as the player went away. A seek waits for it.
+    pub(super) fn abandoned(&self) -> bool {
+        if self.seek_waits.load(Ordering::Relaxed) {
+            self.hooks().seek_waits_for_read();
+        }
+        self.stopped()
+    }
+
     /// Note a seek waiting for the demux thread, or taken.
     pub(super) fn set_seek_waits(&self, waits: bool) {
         self.seek_waits.store(waits, Ordering::Relaxed);
