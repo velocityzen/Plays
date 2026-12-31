@@ -29,8 +29,8 @@ impl Purpose {
     fn about(self) -> &'static str {
         match self {
             Self::Open => {
-                "Video or audio over HTTP(S), HLS and DASH playlists, RTMP or RTSP, and files \
-                 and folders by their paths. Several open at once."
+                "Video or audio over HTTP(S), HLS playlists, RTMP or RTSP, and files and \
+                 folders by their paths. Several open at once."
             }
             Self::AddToPlaylist => {
                 "Streams by their URLs, and files and folders by their paths. They go after the \

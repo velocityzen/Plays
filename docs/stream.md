@@ -230,6 +230,6 @@ These samples are too big to commit. They are in `ignore/`:
   view
 - HDR10+ in a file
 - Theora, VC-1
-- DASH, encrypted HLS, RTSP, RTMP, and HTTPS with a certificate that an
-  authority signed
+- Encrypted HLS, RTSP, RTMP, and HTTPS with a certificate that an authority
+  signed
 - Hardware decoding outside macOS, and NVENC and VA-API encoding

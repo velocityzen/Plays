@@ -26,7 +26,7 @@ GPU-accelerated UI framework of Zed.
 ### Playback
 
 - Hardware decoding: VideoToolbox on macOS, and VA-API, NVDEC or VDPAU on Linux
-- Streams: HTTP(S), HLS, DASH, RTMP and RTSP. You can pause a live stream and seek back in it. An HLS stream starts at the position that its playlist gives
+- Streams: HTTP(S), HLS, RTMP and RTSP. You can pause a live stream and seek back in it. An HLS stream starts at the position that its playlist gives
 - Frame-accurate scrubbing and frame stepping
 - Speed from 0.25× to 4×, with no change to the pitch of the sound
 - Plays saves your progress and adjustments for files and streams. You can clear them for all files in Settings
