@@ -10,9 +10,11 @@ use super::captions::tests::captioned;
 use super::decoders::Decoders;
 use super::decoders::tests::{frame_at, playing, playing_as, playing_on};
 use super::demux::{Demuxer, FILE_READ_AHEAD, Packets};
+use super::rest::Rest;
 use super::video::VideoDecoder;
 use super::{
     DecodeOptions, Seek, SeekMode, Session, Shared, StreamInfo, decode_video, seek_to, waits,
+    wake_as,
 };
 use crate::certificates::Certificates;
 use crate::clock::Time;
@@ -849,6 +851,21 @@ fn following_one_level_with_it_it_waits_for_the_next_rung_as_that_one_keeps_it()
     assert!(shared.rang(), "rung");
     assert!(decode_video(&mut session, &mut decoders, &demuxer));
     assert_eq!(shared.queued_until(), Some(next));
+}
+
+#[test]
+fn following_it_goes_on_so_as_its_asked_to_wake_but_not_as_it_seeks() {
+    let (mut decoders, demuxer, shared, _beside) = beside(2);
+    let mut session = landed(&shared, &demuxer);
+    while decode_video(&mut session, &mut decoders, &demuxer) {}
+    let rest = Rest::default();
+    let mut following_after = |asked| {
+        wake_as(asked, &rest, &session, &mut decoders, &demuxer).unwrap();
+        (decoders.following().is_some(), decoders.video.is_some())
+    };
+    let (follows, decodes) = ((true, false), (false, true));
+    assert_eq!(following_after((false, true)), follows, "as it plays on");
+    assert_eq!(following_after((true, true)), decodes, "as it seeks");
 }
 
 #[test]

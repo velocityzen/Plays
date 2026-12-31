@@ -762,6 +762,27 @@ fn run(
     Ok(())
 }
 
+/// Resting, it's woken by a seek, which decodes from where it goes, or else,
+/// asked to wake, to play on from the frames queued. Following, it goes on
+/// so, but for a seek.
+fn wake_as(
+    (seeks, wakes): (bool, bool),
+    rest: &Rest,
+    session: &Session,
+    decoders: &mut Decoders,
+    demuxer: &Demuxer,
+) -> Result<()> {
+    let shared = session.shared;
+    if seeks {
+        decoders.wake(demuxer, shared)
+    } else if wakes && rest.is_resting() {
+        let now = shared.clock().now();
+        decoders.wake_on(demuxer, shared, now, session.start_offset())
+    } else {
+        Ok(())
+    }
+}
+
 /// Decode what `demuxer` reads into `decoders`, and `cover`'s picture, as
 /// `commands` say, until they stop: picking tracks, seeking and settling,
 /// a packet for each queue with room, then waiting when nothing came of
@@ -801,17 +822,8 @@ fn decode_until_stopped(
             rest.keep_awake(awake);
         }
         let told = seek.is_some() || !selects.is_empty() || wake;
-        // Resting, it's woken by a seek, which decodes from where it goes;
-        // else to play on from the frames queued. Following, it goes on so.
-        let woken = match seek {
-            Some(_) => decoders.wake(demuxer, shared),
-            None if wake && rest.is_resting() => {
-                let now = shared.clock().now();
-                decoders.wake_on(demuxer, shared, now, session.start_offset())
-            }
-            None => Ok(()),
-        };
-        if let Err(err) = woken {
+        let asked = (seek.is_some(), wake);
+        if let Err(err) = wake_as(asked, &rest, session, decoders, demuxer) {
             shared.fail(format!("couldn't decode the video again: {err:#}"));
             return;
         }

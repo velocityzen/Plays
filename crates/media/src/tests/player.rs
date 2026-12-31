@@ -7,6 +7,7 @@ use subtitles::webvtt::Line;
 use subtitles::{Placement, Text};
 
 use super::*;
+use crate::added::{Added, AddedKind};
 use crate::audio::Mixer;
 use crate::decoder::{MediaInfo, Prefetch, Previewed, Shared};
 use crate::still::{self, Still};
@@ -1385,17 +1386,23 @@ fn an_ass_tracks_fonts_are_loaded_before_its_lines_show_and_its_files_once() {
     assert!(show(tracks[1], "Plain").is_empty());
     assert!(show(tracks[0], "Hello there") == [[own()]], "its own again");
 
-    // The same where they show from the start.
-    let english = Wanted {
-        subtitle_languages: vec!["en".to_owned()],
-        ..Wanted::default()
+    // The same where they show from the start: picked once the files beside
+    // it are found, and picked as it opens, where it waits for a sound file.
+    let sound = Added {
+        path: crate::testing::fixture("tone.m4a"),
+        kind: AddedKind::Audio,
     };
-    let (mut player, loaded) = with_fonts_loaded(&path, english);
-    ticked_till(&mut player, |player| words(player).0 == "Hello there");
-    assert!(
-        loaded.try_iter().collect::<Vec<_>>() == all,
-        "from the start"
-    );
+    for added in [Vec::new(), vec![sound]] {
+        let how = format!("from the start, with {added:?}");
+        let english = Wanted {
+            subtitle_languages: vec!["en".to_owned()],
+            added,
+            ..Wanted::default()
+        };
+        let (mut player, loaded) = with_fonts_loaded(&path, english);
+        ticked_till(&mut player, |player| words(player).0 == "Hello there");
+        assert!(loaded.try_iter().collect::<Vec<_>>() == all, "{how}");
+    }
 }
 
 /// So are those of an ASS file beside a video, which a thread of its own

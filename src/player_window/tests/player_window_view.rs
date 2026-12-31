@@ -135,6 +135,30 @@ fn a_window_takes_in_what_its_player_finds_out_without_waiting_for_its_timer(
     }
 }
 
+/// A window that isn't drawn, as one that's covered, still takes in what its
+/// players found out, and says that there was something.
+#[gpui::test]
+fn a_window_that_isnt_drawn_hears_what_its_players_found_out(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    open(window, &mut cx, &["clip.mp4", "clip.mp4"], true);
+    cx.run_until_parked();
+    let chapter = Chapter {
+        start: 0.0,
+        end: 1.0,
+        title: None,
+    };
+    // In one step, which it isn't drawn in.
+    let heard = window.update(&mut cx, |player_window, _, cx| {
+        let last = player_window.blocks().last().unwrap().clone();
+        let set = (last.read(cx).player()).setting_chapters(vec![chapter; 5]);
+        set();
+        let heard = player_window.hear(cx);
+        let info = last.read(cx).player().info();
+        (heard, info.map(|info| info.chapters.len()))
+    });
+    assert_eq!(heard.unwrap(), (true, Some(5)));
+}
+
 #[gpui::test]
 fn the_palette_over_a_playing_block_isnt_drawn_again_for_its_frames(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
