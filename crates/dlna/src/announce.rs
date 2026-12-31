@@ -18,7 +18,7 @@ use socket2::SockRef;
 
 use crate::browser::{group_listener, interfaces};
 use crate::http;
-use crate::receiver::Shared;
+use crate::receiver::{Keeper, Owner, Serving, Site};
 #[cfg(any(test, feature = "fake"))]
 use crate::ssdp::MEDIA_RENDERER;
 use crate::ssdp::{self, Advert, Message};
@@ -60,14 +60,14 @@ impl Told {
     }
 }
 
-impl Shared {
-    /// It as SSDP tells of it, as a `kind`, at `ip`.
-    fn advert(&self, kind: &str, ip: IpAddr) -> Advert {
+impl Site {
+    /// It as SSDP tells of it, as a `kind`, at `ip`, to hold for `max_age`.
+    fn advert(&self, kind: &str, ip: IpAddr, max_age: Duration) -> Advert {
         Advert {
             udn: self.config.udn.clone(),
             kind: kind.to_owned(),
             location: self.location(ip),
-            max_age: self.owner.max_age(),
+            max_age,
         }
     }
 
@@ -83,28 +83,12 @@ impl Shared {
     }
 
     /// This computer's addresses that it takes senders at over IPv4.
-    fn networks(&self) -> Vec<Ipv4Addr> {
+    pub(crate) fn networks(&self) -> Vec<Ipv4Addr> {
         match self.address.ip() {
             own if own.is_unspecified() => interfaces().v4,
             IpAddr::V4(own) => vec![own],
             IpAddr::V6(_) => Vec::new(),
         }
-    }
-
-    /// Answer a search for `target` from `from`: once for each thing it is
-    /// that's searched for, from the address it's then found at.
-    fn answer_search(&self, target: &str, from: SocketAddr) -> io::Result<()> {
-        let kinds = ssdp::answering(target, &self.config.udn);
-        if kinds.is_empty() || !self.owner.answers_search() {
-            return Ok(());
-        }
-        let here = self.facing(from)?;
-        let socket = UdpSocket::bind(here)?;
-        for kind in kinds {
-            let answer = ssdp::answer(&self.advert(kind, here.ip()));
-            socket.send_to(answer.as_bytes(), from)?;
-        }
-        Ok(())
     }
 
     /// Send each of `datagrams` to `group`, on the network where this
@@ -124,29 +108,6 @@ impl Shared {
         }
     }
 
-    /// Say it's here to `group` on each network, as it's due, till told to
-    /// `stop`; and have `listening` hear searches there.
-    fn tell_networks(&self, group: SocketAddrV4, listening: &UdpSocket, stop: &Stop) {
-        let mut told = Told::default();
-        loop {
-            let now = self.config.clock.now();
-            for address in told.due(&self.networks(), now, self.owner.max_age()) {
-                // Joined already, but the first time.
-                if let Err(err) = listening.join_multicast_v4(group.ip(), &address) {
-                    log::trace!("dlna receiver: joining on {address}: {err}");
-                }
-                let kinds = ssdp::kinds(&self.config.udn).into_iter();
-                let adverts: Vec<String> = kinds
-                    .map(|kind| ssdp::alive(&self.advert(kind, address.into())))
-                    .collect();
-                self.multicast(group, address, &adverts);
-            }
-            if self.config.clock.wait_until(now + LOOK, stop) {
-                return;
-            }
-        }
-    }
-
     /// Say it's gone to `group`, on every network.
     fn say_byebye(&self, group: SocketAddrV4) {
         let byebyes: Vec<String> = ssdp::kinds(&self.config.udn)
@@ -155,6 +116,57 @@ impl Shared {
             .collect();
         for address in self.networks() {
             self.multicast(group, address, &byebyes);
+        }
+    }
+}
+
+impl<K: Keeper> Serving<K> {
+    /// Answer a search for `target` from `from`: once for each thing it is
+    /// that's searched for, from the address it's then found at.
+    fn answer_search(&self, target: &str, from: SocketAddr) -> io::Result<()> {
+        let kinds = ssdp::answering(target, &self.site.config.udn);
+        if kinds.is_empty() {
+            return Ok(());
+        }
+        let max_age = self.keeper.with(|core| {
+            let owner = &mut core.owner;
+            owner.answers_search().then(|| owner.max_age())
+        });
+        let Some(max_age) = max_age else {
+            return Ok(());
+        };
+        let here = self.site.facing(from)?;
+        let socket = UdpSocket::bind(here)?;
+        for kind in kinds {
+            let answer = ssdp::answer(&self.site.advert(kind, here.ip(), max_age));
+            socket.send_to(answer.as_bytes(), from)?;
+        }
+        Ok(())
+    }
+
+    /// Say it's here to `group` on each network, as it's due, till told to
+    /// `stop`; and have `listening` hear searches there.
+    fn tell_networks(&self, group: SocketAddrV4, listening: &UdpSocket, stop: &Stop) {
+        let site = &*self.site;
+        let clock = &site.config.clock;
+        let mut told = Told::default();
+        loop {
+            let now = clock.now();
+            let max_age = self.keeper.with(|core| core.owner.max_age());
+            for address in told.due(&site.networks(), now, max_age) {
+                // Joined already, but the first time.
+                if let Err(err) = listening.join_multicast_v4(group.ip(), &address) {
+                    log::trace!("dlna receiver: joining on {address}: {err}");
+                }
+                let kinds = ssdp::kinds(&site.config.udn).into_iter();
+                let adverts: Vec<String> = kinds
+                    .map(|kind| ssdp::alive(&site.advert(kind, address.into(), max_age)))
+                    .collect();
+                site.multicast(group, address, &adverts);
+            }
+            if clock.wait_until(now + LOOK, stop) {
+                return;
+            }
         }
     }
 
@@ -180,7 +192,7 @@ impl Shared {
 /// The announcement of a receiver. Other programs can find the receiver until
 /// this value is dropped.
 pub struct Announced {
-    shared: Arc<Shared>,
+    site: Arc<Site>,
     stop: Arc<Stop>,
     /// The group it tells, SSDP's, and the thread that does.
     telling: Option<(SocketAddrV4, JoinHandle<()>)>,
@@ -191,19 +203,19 @@ pub struct Announced {
 
 impl Announced {
     /// Told of to `group`, SSDP's but in a test.
-    pub(crate) fn start(shared: &Arc<Shared>, group: SocketAddrV4) -> io::Result<Self> {
+    pub(crate) fn start<K: Keeper>(serving: &Serving<K>, group: SocketAddrV4) -> io::Result<Self> {
         let listening = group_listener(Ipv4Addr::UNSPECIFIED.into(), group.port())?;
         listening.set_read_timeout(Some(TICK))?;
         let stop = Arc::new(Stop::default());
-        let _ = hear(shared, listening.try_clone()?, &stop)?;
+        let _ = hear(serving, listening.try_clone()?, &stop)?;
         let telling = thread::Builder::new().name("dlna announce".into()).spawn({
-            let shared = Arc::clone(shared);
+            let serving = serving.clone();
             let stop = Arc::clone(&stop);
-            move || shared.tell_networks(group, &listening, &stop)
+            move || serving.tell_networks(group, &listening, &stop)
         });
         let telling = telling.inspect_err(|_| stop.stop())?;
         Ok(Self {
-            shared: Arc::clone(shared),
+            site: Arc::clone(&serving.site),
             stop,
             telling: Some((group, telling)),
             #[cfg(any(test, feature = "fake"))]
@@ -214,15 +226,15 @@ impl Announced {
     /// Answering searches sent straight to a port of its own, at the
     /// receiver's address, and telling no network: a test's.
     #[cfg(any(test, feature = "fake"))]
-    pub(crate) fn apart(shared: &Arc<Shared>) -> io::Result<Self> {
-        let mut at = shared.address;
+    pub(crate) fn apart<K: Keeper>(serving: &Serving<K>) -> io::Result<Self> {
+        let mut at = serving.site.address;
         at.set_port(0);
         let socket = UdpSocket::bind(at)?;
         let searched = socket.local_addr()?;
         let stop = Arc::new(Stop::default());
-        let hearing = hear(shared, socket, &stop)?;
+        let hearing = hear(serving, socket, &stop)?;
         Ok(Self {
-            shared: Arc::clone(shared),
+            site: Arc::clone(&serving.site),
             stop,
             telling: None,
             hearing: Some((searched, hearing)),
@@ -235,13 +247,14 @@ impl Announced {
         self.hearing.as_ref().map(|(at, _)| *at)
     }
 
-    /// Say it's here, or gone, straight to `to`.
+    /// Say straight to `to` that it's here for `max_age`, or, with none, that
+    /// it's gone.
     #[cfg(any(test, feature = "fake"))]
-    pub(crate) fn tell(&self, here: bool, to: SocketAddr) -> io::Result<()> {
-        let from = self.shared.facing(to)?;
-        let told = match here {
-            true => ssdp::alive(&self.shared.advert(MEDIA_RENDERER, from.ip())),
-            false => ssdp::byebye(&self.shared.config.udn, MEDIA_RENDERER),
+    pub(crate) fn tell(&self, max_age: Option<Duration>, to: SocketAddr) -> io::Result<()> {
+        let from = self.site.facing(to)?;
+        let told = match max_age {
+            Some(max_age) => ssdp::alive(&self.site.advert(MEDIA_RENDERER, from.ip(), max_age)),
+            None => ssdp::byebye(&self.site.config.udn, MEDIA_RENDERER),
         };
         UdpSocket::bind(from)?.send_to(told.as_bytes(), to)?;
         Ok(())
@@ -249,24 +262,28 @@ impl Announced {
 }
 
 /// A thread answering the searches `socket` hears.
-fn hear(shared: &Arc<Shared>, socket: UdpSocket, stop: &Arc<Stop>) -> io::Result<JoinHandle<()>> {
-    let shared = Arc::clone(shared);
+fn hear<K: Keeper>(
+    serving: &Serving<K>,
+    socket: UdpSocket,
+    stop: &Arc<Stop>,
+) -> io::Result<JoinHandle<()>> {
+    let serving = serving.clone();
     let stop = Arc::clone(stop);
     thread::Builder::new()
         .name("dlna searched".into())
-        .spawn(move || shared.hear_searches(&socket, &stop))
+        .spawn(move || serving.hear_searches(&socket, &stop))
 }
 
 impl Drop for Announced {
     fn drop(&mut self) {
         self.stop.stop();
         #[cfg(any(test, feature = "fake"))]
-        self.shared.config.clock.wake();
+        self.site.config.clock.wake();
         if let Some((group, telling)) = self.telling.take() {
             // Done first, so it doesn't say it's here once it's said to be
             // gone.
             let _ = telling.join();
-            self.shared.say_byebye(group);
+            self.site.say_byebye(group);
         }
         // Woken by a datagram, as nothing else comes.
         #[cfg(any(test, feature = "fake"))]

@@ -4,6 +4,7 @@
 //! look at its state, and can change it like a user with a remote control.
 
 use std::net::{Ipv4Addr, SocketAddr};
+use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -15,7 +16,9 @@ use crate::announce::Announced;
 use crate::device::Device;
 use crate::media::{Described, TransportState};
 pub use crate::receiver::Call;
-use crate::receiver::{Answering, Config, Heard, Owner, Playback, Receiver, SeekBy, Told};
+use crate::receiver::{
+    Answering, Config, Core, Heard, Keeper, Owner, Playback, Receiver, SeekBy, Told,
+};
 use crate::soap::Fault;
 
 /// The address that the renderer reports after
@@ -50,6 +53,8 @@ pub struct Subscriber {
 /// difficult device.
 #[derive(Debug)]
 pub struct State {
+    /// The name that senders show.
+    name: &'static str,
     /// The actions that the renderer received, in order.
     pub calls: Vec<Call>,
     /// The address of the current media.
@@ -199,109 +204,129 @@ impl State {
     }
 }
 
-/// Its state, as the receiver's owner.
-struct Pretend(Watched<State>);
+impl Owner for State {
+    fn told(&mut self, told: Told) -> Result<(), Fault> {
+        self.do_as(told)
+    }
 
-impl Owner for Pretend {
-    fn told(&self, told: Told) -> Result<(), Fault> {
-        self.0.lock().do_as(told)
+    fn name(&self) -> String {
+        self.name.into()
     }
 
     fn refuses(&self, _action: &str) -> Option<Fault> {
-        self.0.lock().refused()
+        self.refused()
     }
 
     fn playback(&self) -> Playback {
-        self.0.lock().playback()
+        self.playback()
     }
 
     fn sink(&self) -> String {
-        self.0.lock().sink.clone()
+        self.sink.clone()
     }
 
-    fn heard(&self, heard: Heard) {
-        let mut state = self.0.lock();
+    fn heard(&mut self, heard: Heard) {
         match heard {
-            Heard::Asked(call) => state.calls.push(call),
+            Heard::Asked(call) => self.calls.push(call),
             Heard::Subscribed {
                 sid,
                 service,
                 callback,
                 ..
-            } => state.subscribers.push(Subscriber {
+            } => self.subscribers.push(Subscriber {
                 service,
                 sid,
                 callback,
                 renewals: 0,
             }),
             Heard::Renewed { sid } => {
-                for subscriber in &mut state.subscribers {
+                for subscriber in &mut self.subscribers {
                     if subscriber.sid == sid {
                         subscriber.renewals += 1;
                     }
                 }
             }
             Heard::Gone { sid, unsubscribed } => {
-                state.subscribers.retain(|subscriber| subscriber.sid != sid);
+                self.subscribers.retain(|subscriber| subscriber.sid != sid);
                 if unsubscribed {
-                    state.unsubscribed.push(sid);
+                    self.unsubscribed.push(sid);
                 }
             }
         }
+    }
+
+    fn subscription(&self) -> Duration {
+        Duration::from_secs(self.subscription)
+    }
+
+    fn events_arrive(&self) -> bool {
+        !self.silent
+    }
+
+    fn answers_search(&mut self) -> bool {
+        if self.answers {
+            self.searches += 1;
+        }
+        self.answers
+    }
+
+    fn max_age(&self) -> Duration {
+        Duration::from_secs(self.max_age)
+    }
+}
+
+/// What the receiver's threads share with the test.
+struct Kept(Watched<Core<State>>);
+
+impl Keeper for Kept {
+    type Owner = State;
+
+    fn with<T>(&self, act: impl FnOnce(&mut Core<State>) -> T) -> T {
+        act(&mut self.0.lock())
     }
 
     fn deliver(&self, answering: Answering<'_>) {
         match answering {
             Answering::Action(call) => {
-                let mut state = self.0.lock();
-                let after = state
-                    .plays_after
-                    .take_if(|(after, _)| *after == call.action);
+                let mut core = self.0.lock();
+                let state = &mut core.owner;
+                let after = (state.plays_after).take_if(|(after, _)| *after == call.action);
                 if let Some((_, position)) = after {
                     state.transport = "PLAYING".into();
                     state.position = position;
                 }
-                if state
-                    .held_from
-                    .take_if(|from| *from == call.action)
-                    .is_some()
-                {
-                    state.answers_held = true;
-                }
+                let from = (state.held_from).take_if(|from| *from == call.action);
+                state.answers_held |= from.is_some();
                 if !state.answers_held {
                     return;
                 }
                 state.answers_waiting += 1;
-                drop(state);
-                self.0
-                    .wait_until(|state| !state.answers_held)
-                    .answers_waiting -= 1;
+                drop(core);
+                let mut core = self.0.wait_until(|core| !core.owner.answers_held);
+                core.owner.answers_waiting -= 1;
             }
             Answering::Subscription { renewed: true } => {
-                drop(self.0.wait_until(|state| !state.renewals_held));
+                drop(self.0.wait_until(|core| !core.owner.renewals_held));
             }
             Answering::Subscription { renewed: false } => {}
         }
     }
+}
 
-    fn subscription(&self) -> Duration {
-        Duration::from_secs(self.0.lock().subscription)
+/// The locked state of a [`FakeRenderer`].
+pub struct Locked<'a>(Changing<'a, Core<State>>);
+
+impl Deref for Locked<'_> {
+    type Target = State;
+
+    fn deref(&self) -> &State {
+        &self.0.owner
     }
+}
 
-    fn events_arrive(&self) -> bool {
-        !self.0.lock().silent
-    }
-
-    fn answers_search(&self) -> bool {
-        let mut state = self.0.lock();
-        if state.answers {
-            state.searches += 1;
-        }
-        state.answers
-    }
-
-    fn max_age(&self) -> Duration {
-        Duration::from_secs(self.0.lock().max_age)
+impl DerefMut for Locked<'_> {
+    fn deref_mut(&mut self) -> &mut State {
+        &mut self.0.owner
     }
 }
 
@@ -310,11 +335,11 @@ impl Owner for Pretend {
 /// The renderer stops when this value is dropped.
 pub struct FakeRenderer {
     kind: Kind,
-    receiver: Receiver,
-    /// Found, till it goes away.
-    announced: Option<Announced>,
+    address: SocketAddr,
     searched_at: SocketAddr,
-    pretend: Arc<Pretend>,
+    kept: Arc<Kept>,
+    /// On the network, and found, till it goes away.
+    here: Option<(Receiver<Kept>, Announced)>,
 }
 
 impl FakeRenderer {
@@ -348,7 +373,8 @@ impl FakeRenderer {
                 include_str!("../fixtures/sonos-protocol-info.txt"),
             ),
         };
-        let pretend = Arc::new(Pretend(Watched::new(State {
+        let state = State {
+            name,
             calls: Vec::new(),
             uri: String::new(),
             track: None,
@@ -375,25 +401,25 @@ impl FakeRenderer {
             answers: true,
             searches: 0,
             sink: sink.to_owned(),
-        })));
+        };
         let number = STARTED.fetch_add(1, Ordering::Relaxed);
         let config = Config {
             udn: format!("uuid:00000000-0000-1000-8000-{number:012x}"),
-            name: name.into(),
             manufacturer: "Plays".into(),
             model: model.into(),
             evented: kind == Kind::Tv,
             address: at,
             clock: Clock::system(),
         };
-        let receiver = Receiver::start(config, Arc::clone(&pretend) as Arc<dyn Owner>).unwrap();
-        let announced = Announced::apart(&receiver.shared).unwrap();
+        let kept = Arc::new(Kept(Watched::new(Core::new(state))));
+        let receiver = Receiver::start(config, Arc::clone(&kept)).unwrap();
+        let announced = Announced::apart(&receiver.serving).unwrap();
         Self {
             kind,
+            address: receiver.address(),
             searched_at: announced.searched_at().unwrap(),
-            receiver,
-            announced: Some(announced),
-            pretend,
+            kept,
+            here: Some((receiver, announced)),
         }
     }
 
@@ -404,7 +430,7 @@ impl FakeRenderer {
 
     /// Returns the address of the device description.
     pub fn location(&self) -> String {
-        format!("http://{}/description.xml", self.receiver.address())
+        format!("http://{}/description.xml", self.address)
     }
 
     /// Returns the renderer as a [`Browser`](crate::Browser) finds it.
@@ -425,8 +451,8 @@ impl FakeRenderer {
     ///
     /// When the lock is released, each thread that waits in
     /// [`wait_for`](Self::wait_for) looks at the state again.
-    pub fn state(&self) -> Changing<'_, State> {
-        self.pretend.0.lock()
+    pub fn state(&self) -> Locked<'_> {
+        Locked(self.kept.0.lock())
     }
 
     /// Waits until `ready` returns `true` for the state.
@@ -434,30 +460,44 @@ impl FakeRenderer {
     /// There is no time limit. The result is always `true`, so a test can pass
     /// it to `assert!`.
     pub fn wait_for(&self, ready: impl Fn(&State) -> bool) -> bool {
-        drop(self.pretend.0.wait_until(ready));
+        drop(self.kept.0.wait_until(|core| ready(&core.owner)));
         true
     }
 
     /// Sends an announcement to the address `to`.
     pub fn announce(&self, to: SocketAddr) {
-        self.tell(true, to);
+        let max_age = self.state().max_age;
+        self.tell(Some(Duration::from_secs(max_age)), to);
     }
 
     /// Sends a goodbye message to the address `to`.
     pub fn byebye(&self, to: SocketAddr) {
-        self.tell(false, to);
+        self.tell(None, to);
     }
 
-    fn tell(&self, here: bool, to: SocketAddr) {
-        let announced = self.announced.as_ref().expect("it's not gone away");
-        announced.tell(here, to).unwrap();
+    fn tell(&self, max_age: Option<Duration>, to: SocketAddr) {
+        let (_, announced) = self.here.as_ref().expect("it's not gone away");
+        announced.tell(max_age, to).unwrap();
+    }
+
+    /// Have `change` change what it does, by itself, and those subscribed
+    /// told: back once they were. What it was asked till then is answered,
+    /// and they're told of that, before: `change` would undo it unsaid.
+    fn change(&self, change: impl FnOnce(&mut State)) {
+        self.kept.with(|core| {
+            change(&mut core.owner);
+            core.changed();
+        });
+        // Gone away, it tells no one.
+        if let Some((receiver, _)) = &self.here {
+            receiver.until_told();
+        }
     }
 
     /// Plays the current media to its end. The subscribers know about it when
     /// this function returns.
     pub fn finish(&self) {
-        self.receiver.change_and_tell(|| {
-            let mut state = self.state();
+        self.change(|state| {
             state.transport = "STOPPED".into();
             state.position = state.duration;
         });
@@ -469,8 +509,7 @@ impl FakeRenderer {
     ///
     /// Panics if there is no next media.
     pub fn go_on(&self) {
-        self.receiver.change_and_tell(|| {
-            let mut state = self.state();
+        self.change(|state| {
             let (url, metadata) = state.next.take().expect("something to go on to");
             state.set(url, metadata);
         });
@@ -479,8 +518,7 @@ impl FakeRenderer {
     /// Plays the current media again from the start, as a user with a remote
     /// control does.
     pub fn play_again(&self) {
-        self.receiver.change_and_tell(|| {
-            let mut state = self.state();
+        self.change(|state| {
             state.transport = "PLAYING".into();
             state.position = 0.0;
         });
@@ -488,8 +526,7 @@ impl FakeRenderer {
 
     /// Plays [`SOMETHING_ELSE`], as if another program started it.
     pub fn play_something_else(&self) {
-        self.receiver.change_and_tell(|| {
-            let mut state = self.state();
+        self.change(|state| {
             state.uri = SOMETHING_ELSE.into();
             state.transport = "PLAYING".into();
             state.position = 0.0;
@@ -498,12 +535,12 @@ impl FakeRenderer {
 
     /// Changes the volume, as a user with a remote control does.
     pub fn turn_volume(&self, volume: u32) {
-        (self.receiver).change_and_tell(|| self.state().volume = volume);
+        self.change(|state| state.volume = volume);
     }
 
     /// Removes all subscriptions, as a restart does.
     pub fn forget_subscribers(&self) {
-        self.receiver.forget_subscriptions();
+        self.kept.with(Core::forget_subscriptions);
     }
 
     /// Stops all answers, as if the renderer was switched off.
@@ -515,8 +552,10 @@ impl FakeRenderer {
             state.answers_held = false;
             state.held_from = None;
         }
-        self.announced = None;
-        self.receiver.stop();
+        if let Some((receiver, announced)) = self.here.take() {
+            drop(announced);
+            drop(receiver);
+        }
     }
 }
 

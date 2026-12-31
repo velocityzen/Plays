@@ -10,7 +10,6 @@ crates/airplay/src/session.rs 1
 crates/decoders/src/decoding.rs 2
 crates/decoders/src/pool.rs 2
 crates/dlna/src/browser.rs 1
-crates/dlna/src/receiver.rs 4
 crates/ffmpeg-safe/src/serving.rs 3
 crates/media/src/audio.rs 4
 crates/media/src/clock.rs 1

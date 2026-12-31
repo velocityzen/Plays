@@ -99,7 +99,17 @@ impl Rendering {
 
     /// What it says it does.
     fn says(&self) -> receiver::Playback {
-        Owned(Arc::clone(&self.dlna.owner)).playback()
+        self.dlna.kept.with(|core| core.owner.playback())
+    }
+
+    /// Has it do as it's `told`, as its receiver has.
+    fn told(&self, told: Told) -> Result<(), Fault> {
+        self.dlna.kept.with(|core| core.owner.told(told))
+    }
+
+    /// As its player tells it.
+    fn goes_on(&self) {
+        self.dlna.kept.with(|core| core.owner.go_on());
     }
 }
 
@@ -301,8 +311,7 @@ fn what_is_asked_of_what_does_not_play_is_refused() {
     assert_eq!(refused(sender.play()), not_now);
     assert_eq!(refused(sender.pause()), not_now);
     assert_eq!(refused(sender.seek(1.0)), not_now);
-    let owned = Owned(Arc::clone(&rendering.dlna.owner));
-    assert_eq!(owned.told(Told::Stop), Err(not_now));
+    assert_eq!(rendering.told(Told::Stop), Err(not_now));
 
     sender.load(&film(&served.url("video.m3u8"))).unwrap();
     assert_eq!(refused(sender.pause()), not_now);
@@ -329,7 +338,6 @@ fn what_it_is_given_takes_the_place_of_what_plays() {
     sender.play().unwrap();
     rendering.until(loaded);
 
-    let owned = Owned(Arc::clone(&rendering.dlna.owner));
     let set = |url: &str| Told::Set {
         url: url.into(),
         metadata: String::new(),
@@ -339,7 +347,7 @@ fn what_it_is_given_takes_the_place_of_what_plays() {
         "ftp://192.0.2.1/film.mkv",
         "film.mkv",
     ] {
-        assert_eq!(owned.told(set(refused)), Err(Fault::ResourceNotFound));
+        assert_eq!(rendering.told(set(refused)), Err(Fault::ResourceNotFound));
     }
     assert!(rendering.shown.get().playing().is_some(), "plays on");
 
@@ -351,7 +359,7 @@ fn what_it_is_given_takes_the_place_of_what_plays() {
     assert_eq!((says.url.as_str(), says.position), (next.as_str(), 0.0));
     assert_eq!(says.state, TransportState::Stopped);
 
-    owned.told(set("")).unwrap();
+    rendering.told(set("")).unwrap();
     let says = rendering.says();
     assert_eq!(
         (says.url.as_str(), says.state),
@@ -450,7 +458,7 @@ fn a_sender_is_shown_while_it_is_subscribed() {
 #[test]
 fn the_last_sender_to_come_is_shown() {
     let rendering = Rendering::tv();
-    let owned = Owned(Arc::clone(&rendering.dlna.owner));
+    let heard = |heard| rendering.dlna.kept.with(|core| core.owner.heard(heard));
     let subscribed = |sid: &str, at: [u8; 4]| Heard::Subscribed {
         sid: sid.into(),
         service: String::new(),
@@ -461,10 +469,10 @@ fn the_last_sender_to_come_is_shown() {
         let session = rendering.shown.get();
         (session.connections, session.sender)
     };
-    owned.heard(subscribed("uuid:1", [192, 0, 2, 1]));
-    owned.heard(subscribed("uuid:2", [192, 0, 2, 2]));
+    heard(subscribed("uuid:1", [192, 0, 2, 1]));
+    heard(subscribed("uuid:2", [192, 0, 2, 2]));
     assert_eq!(shown(), (2, Some("192.0.2.2".into())));
-    owned.heard(Heard::Gone {
+    heard(Heard::Gone {
         sid: "uuid:2".into(),
         unsubscribed: false,
     });
@@ -492,7 +500,7 @@ fn stopped_nothing_plays() {
 
     let mut sender = rendering.sender();
     sender.play().unwrap();
-    rendering.dlna.owner.stop();
+    rendering.dlna.kept.with(|core| core.owner.stop());
     assert_eq!(rendering.shown.get().playing(), None);
     assert_eq!(rendering.says().state, TransportState::NoMedia);
     let not_now = Fault::TransitionNotAvailable;
@@ -551,18 +559,20 @@ fn it_is_announced_again_by_another_name() {
 fn set_to_answer_late_each_answer_waits_as_late_as_is_picked() {
     let clock = Clock::stepped(Instant::now());
     let rendering = Rendering::start(Device::DlnaTv, clock.clone());
-    let owner = Arc::clone(&rendering.dlna.owner);
+    let kept = Arc::clone(&rendering.dlna.kept);
     let answering = Answering::Subscription { renewed: false };
     // The receiver's own thread, which waits for events to send.
     clock.until_waiting(1);
     // At once, with the clock never stepped.
-    Owned(Arc::clone(&owner)).deliver(answering);
-    *lock(&owner.random) = fastrand::Rng::with_seed(7);
+    kept.deliver(answering);
     let late = Late::at(0.5);
-    owner.network.set_late(late);
+    kept.with(|core| {
+        core.owner.random = fastrand::Rng::with_seed(7);
+        core.owner.network.set_late(late);
+    });
     let picked = late.pick(&mut fastrand::Rng::with_seed(7));
     assert!(picked > Duration::from_millis(1), "{picked:?}");
-    let answered = std::thread::spawn(move || Owned(owner).deliver(answering));
+    let answered = std::thread::spawn(move || kept.deliver(answering));
     clock.until_waiting(2);
     clock.step(picked - Duration::from_millis(1));
     assert_eq!(clock.waiting(), 2, "not yet");
@@ -575,12 +585,9 @@ fn set_to_answer_late_each_answer_waits_as_late_as_is_picked() {
 fn what_plays_is_said_as_a_tv_says_it() {
     let now = Instant::now();
     let mut cast = Cast {
-        given: None,
-        next: None,
-        stage: Stage::On,
-        player: None,
         volume: 30,
         muted: true,
+        ..Cast::default()
     };
     let mut session = Session::default();
     let nothing = said(&cast, &session, now);
@@ -709,7 +716,6 @@ fn it_goes_on_to_nothing_it_is_not_to() {
     let clock = Clock::stepped(Instant::now());
     let mut rendering = Rendering::start(Device::DlnaTv, clock.clone());
     let mut sender = rendering.sender();
-    let owned = Owned(Arc::clone(&rendering.dlna.owner));
     let (now, next) = (
         film(&first.url("video.m3u8")),
         film(&second.url("video.m3u8")),
@@ -731,13 +737,13 @@ fn it_goes_on_to_nothing_it_is_not_to() {
     }
 
     // As its player tells it, which may be yet to.
-    rendering.dlna.owner.go_on();
+    rendering.goes_on();
     sender.set_next(Some(&next)).unwrap();
     let ftp = Told::Next {
         url: "ftp://192.0.2.1/film.mkv".into(),
         metadata: String::new(),
     };
-    assert_eq!(owned.told(ftp), Err(Fault::ResourceNotFound));
+    assert_eq!(rendering.told(ftp), Err(Fault::ResourceNotFound));
     assert_eq!(rendering.says().next_url, next.url, "the one before stays");
 
     sender.load(&film(&first.url("none.m3u8"))).unwrap();
@@ -766,10 +772,10 @@ fn what_is_next_once_it_ended_waits_till_it_is_played_again() {
     rendering.until(loaded);
     clock.step(Duration::from_secs(2));
     // As its player tells it, which may be yet to.
-    rendering.dlna.owner.go_on();
+    rendering.goes_on();
     sender.set_next(Some(&next)).unwrap();
     // As its player tells it again, where its network is set.
-    rendering.dlna.owner.go_on();
+    rendering.goes_on();
     let says = rendering.says();
     assert_eq!((says.url, says.state), (now.url, TransportState::Stopped));
     assert_eq!(says.next_url, next.url);
@@ -793,9 +799,8 @@ fn a_seek_goes_by_the_media_s_time_either_way() {
     sender.load(&film(&served.url("video.m3u8"))).unwrap();
     sender.play().unwrap();
     rendering.until(loaded);
-    let owned = Owned(Arc::clone(&rendering.dlna.owner));
     for (by, to) in [(SeekBy::Track, 2.0), (SeekBy::Media, 3.0)] {
-        owned.told(Told::Seek { by, to }).unwrap();
+        rendering.told(Told::Seek { by, to }).unwrap();
         let position = rendering.shown.get().playing().unwrap().position;
         assert_eq!(position, Start::Seconds(to), "{by:?}");
     }

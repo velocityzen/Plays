@@ -5,18 +5,21 @@
 //! subscribers. It does not play media itself. Your implementation of
 //! [`Owner`] gets each command, carries it out or refuses it, and reports what
 //! plays.
+//!
+//! The state of the receiver is a [`Core`], which contains your owner. You
+//! hold the core behind a lock of your own, and implement [`Keeper`] so that
+//! the threads of the receiver can reach it.
 
 use std::io;
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::sync::mpsc::RecvTimeoutError;
-use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use network::clock::{self, Clock};
 use network::listening::{Listener, Stopper};
-use network::lock;
+use network::sync::Stop;
 
 pub use crate::announce::Announced;
 use crate::http::{self, Deadline, Message, Url};
@@ -43,8 +46,6 @@ pub struct Config {
     /// The unique device name, which starts with `uuid:`. Senders recognize
     /// the receiver by it.
     pub udn: String,
-    /// The name that senders show to the user.
-    pub name: String,
     /// The name of the manufacturer.
     pub manufacturer: String,
     /// The name of the model.
@@ -210,15 +211,19 @@ pub struct Playback {
 /// Carries out the commands of senders.
 ///
 /// The receiver calls these methods on the thread of the sender, one action at
-/// a time. Do not call the receiver from [`playback`](Self::playback) or
-/// [`events_arrive`](Self::events_arrive), because this causes a deadlock.
-pub trait Owner: Send + Sync + 'static {
+/// a time, while the [`Keeper`] holds the lock of the [`Core`]. Do not lock the
+/// core in them, because this causes a deadlock.
+pub trait Owner: Send + 'static {
     /// Carries out a command.
     ///
     /// # Errors
     ///
     /// Returns the UPnP error to send if the command is not possible.
-    fn told(&self, told: Told) -> Result<(), Fault>;
+    fn told(&mut self, told: Told) -> Result<(), Fault>;
+
+    /// Returns the name that senders show to the user. A sender sees a new
+    /// name when it finds the receiver again.
+    fn name(&self) -> String;
 
     /// Returns the current state of the playback.
     fn playback(&self) -> Playback;
@@ -229,11 +234,7 @@ pub trait Owner: Send + Sync + 'static {
 
     /// Gets a report about something that happened. The default implementation
     /// does nothing.
-    fn heard(&self, _heard: Heard) {}
-
-    /// Runs after a request is done and before its answer is sent. The answer
-    /// waits until this method returns.
-    fn deliver(&self, _answering: Answering<'_>) {}
+    fn heard(&mut self, _heard: Heard) {}
 
     /// Returns the duration of a new or renewed subscription.
     fn subscription(&self) -> Duration {
@@ -255,7 +256,7 @@ pub trait Owner: Send + Sync + 'static {
 
     /// Returns `true` if the receiver answers a search. The receiver calls
     /// this method for each search.
-    fn answers_search(&self) -> bool {
+    fn answers_search(&mut self) -> bool {
         true
     }
 
@@ -264,6 +265,22 @@ pub trait Owner: Send + Sync + 'static {
     fn max_age(&self) -> Duration {
         MAX_AGE
     }
+}
+
+/// Holds the [`Core`] of a receiver behind a lock.
+///
+/// The threads of the receiver reach the core only through this trait.
+pub trait Keeper: Send + Sync + 'static {
+    /// The owner in the core.
+    type Owner: Owner;
+
+    /// Locks the core, calls `act` with it, and returns the result of `act`.
+    fn with<T>(&self, act: impl FnOnce(&mut Core<Self::Owner>) -> T) -> T;
+
+    /// Runs after a request is done and before its answer is sent. The answer
+    /// waits until this method returns. The receiver does not hold the core
+    /// meanwhile.
+    fn deliver(&self, _answering: Answering<'_>) {}
 }
 
 /// Someone subscribed to a service's events.
@@ -296,21 +313,27 @@ struct Event {
     body: String,
 }
 
-pub(crate) struct Shared {
+/// What a receiver is, and where it takes connections.
+pub(crate) struct Site {
     pub(crate) config: Config,
-    /// What senders list it as now.
-    name: Mutex<String>,
-    /// Where it takes connections.
     pub(crate) address: SocketAddr,
-    pub(crate) owner: Arc<dyn Owner>,
-    /// Held as an action is done, and as it's answered with the events it
-    /// brings queued: so the events of one asked once another is answered
-    /// come after that one's.
-    turn: Mutex<()>,
-    subscriptions: Mutex<Vec<Subscription>>,
-    events: clock::Sender<Sending>,
-    /// Set as it stops, for its threads to end.
-    stopping: AtomicBool,
+}
+
+/// The state of a [`Receiver`]: your owner, and the senders that subscribed to
+/// its events.
+///
+/// You hold it, behind a lock that a [`Keeper`] opens for the threads of the
+/// receiver. The receiver answers an action and queues the events of what it
+/// changed under one lock. The events of the next action come after them.
+pub struct Core<O> {
+    /// Your part of the state, which carries out the commands of senders.
+    ///
+    /// After you change what it does by yourself, call
+    /// [`changed`](Self::changed).
+    pub owner: O,
+    subscriptions: Vec<Subscription>,
+    /// To the thread that sends events, from the start of the receiver on.
+    events: Option<clock::Sender<Sending>>,
 }
 
 /// What a request is answered with.
@@ -402,11 +425,7 @@ fn transport_status(playback: &Playback) -> &'static str {
     }
 }
 
-impl Shared {
-    pub(crate) fn stopping(&self) -> bool {
-        self.stopping.load(Ordering::Relaxed)
-    }
-
+impl Site {
     /// Where its description is, at `ip`: without the zone, which is this
     /// computer's own.
     pub(crate) fn location(&self, ip: IpAddr) -> String {
@@ -416,8 +435,8 @@ impl Shared {
         )
     }
 
-    /// Its description.
-    fn description(&self) -> String {
+    /// Its description, by the `name` it has now.
+    fn description(&self, name: &str) -> String {
         let services: String = Offered::ALL
             .into_iter()
             .map(|service| {
@@ -444,13 +463,30 @@ impl Shared {
              <manufacturer>{}</manufacturer><modelName>{}</modelName><UDN>{}</UDN>\
              <dlna:X_DLNADOC xmlns:dlna=\"urn:schemas-dlna-org:device-1-0\">DMR-1.50\
              </dlna:X_DLNADOC><serviceList>{services}</serviceList></device></root>",
-            escape(&lock(&self.name)),
+            escape(name),
             escape(&self.config.manufacturer),
             escape(&self.config.model),
             escape(&self.config.udn),
         )
     }
+}
 
+/// What each thread that serves a sender needs.
+pub(crate) struct Serving<K> {
+    pub(crate) site: Arc<Site>,
+    pub(crate) keeper: Arc<K>,
+}
+
+impl<K> Clone for Serving<K> {
+    fn clone(&self) -> Self {
+        Self {
+            site: Arc::clone(&self.site),
+            keeper: Arc::clone(&self.keeper),
+        }
+    }
+}
+
+impl<K: Keeper> Serving<K> {
     /// Serve the one request on `stream`, from a sender at `from`.
     fn serve(&self, stream: &TcpStream, from: IpAddr) {
         let _ = stream.set_write_timeout(Some(REQUEST));
@@ -466,21 +502,22 @@ impl Shared {
         };
         match (method, Offered::at(path)) {
             ("GET", None) if path == "/description.xml" => {
-                Reply::xml(self.description()).send(stream);
+                let name = self.keeper.with(|core| core.owner.name());
+                Reply::xml(self.site.description(&name)).send(stream);
             }
             ("GET", Some((service, "scpd.xml"))) => {
                 Reply::xml(service.description()).send(stream);
             }
             ("POST", Some((service, "control"))) => self.control(service, &message, stream),
             ("SUBSCRIBE", Some((service, "event")))
-                if self.config.evented && service.is_evented() =>
+                if self.site.config.evented && service.is_evented() =>
             {
                 self.subscribe(service, &message, stream, from);
             }
             ("UNSUBSCRIBE", Some((_, "event"))) => {
                 let sid = message.header("SID").unwrap_or_default();
-                let status = if self.end(sid, true) { 200 } else { 412 };
-                Reply::status(status).send(stream);
+                let ended = self.keeper.with(|core| core.end(sid, true));
+                Reply::status(if ended { 200 } else { 412 }).send(stream);
             }
             _ => Reply::status(404).send(stream),
         }
@@ -490,12 +527,9 @@ impl Shared {
     /// the events of what it changed sent.
     fn control(&self, service: Offered, message: &Message, stream: &TcpStream) {
         let call = soap::read_call(message);
-        let done = {
-            let _turn = lock(&self.turn);
-            match &call {
-                Some(call) => self.act(service, call),
-                None => Err(fault(Fault::InvalidAction, service)),
-            }
+        let done = match &call {
+            Some(call) => self.keeper.with(|core| core.act(service, call)),
+            None => Err(fault(Fault::InvalidAction, service)),
         };
         let reply = match (&call, &done) {
             (Some(call), Ok(given)) => {
@@ -515,19 +549,75 @@ impl Shared {
             (None, Ok(_)) => return,
         };
         if let Some(call) = &call {
-            self.owner.deliver(Answering::Action(call));
+            self.keeper.deliver(Answering::Action(call));
         }
-        let _turn = lock(&self.turn);
-        reply.send(stream);
         // What only asks changes nothing.
         let told = call.and_then(|call| service.action(&call.action));
-        if done.is_ok() && told.is_some_and(|action| action.gives.is_empty()) {
-            self.tell(Some(service), None);
+        if done.is_err() || told.is_none_or(|action| !action.gives.is_empty()) {
+            return reply.send(stream);
+        }
+        self.keeper.with(|core| {
+            reply.send(stream);
+            core.tell(Some(service), None);
+        });
+    }
+
+    /// Subscribe the sender at `from` to `service`'s events, or renew the
+    /// subscription it names, and answer it; a new one is then sent what
+    /// the service says now.
+    fn subscribe(&self, service: Offered, message: &Message, stream: &TcpStream, from: IpAddr) {
+        let now = self.site.config.clock.now();
+        let answer = |sid: &str, lasts: Duration| Reply {
+            headers: vec![
+                ("SID", sid.to_owned()),
+                ("TIMEOUT", format!("Second-{}", lasts.as_secs())),
+            ],
+            ..Reply::status(200)
+        };
+        if let Some(sid) = message.header("SID") {
+            let Some(lasts) = self.keeper.with(|core| core.renew(sid, now)) else {
+                return Reply::status(412).send(stream);
+            };
+            (self.keeper).deliver(Answering::Subscription { renewed: true });
+            return answer(sid, lasts).send(stream);
+        }
+        // Events go only to the sender itself: anyone could have them sent
+        // to anyone else.
+        let callback = message
+            .header("CALLBACK")
+            .and_then(|callback| callback.split('>').next())
+            .and_then(|callback| Url::parse(callback.trim().trim_start_matches('<')))
+            .filter(|callback| callback.host.parse() == Ok(from));
+        let (Some(callback), Some("upnp:event")) = (callback, message.header("NT")) else {
+            return Reply::status(412).send(stream);
+        };
+        let subscribed = |core: &mut Core<_>| core.subscribe(service, callback, from, now);
+        let (sid, lasts) = self.keeper.with(subscribed);
+        (self.keeper).deliver(Answering::Subscription { renewed: false });
+        self.keeper.with(|core| {
+            answer(&sid, lasts).send(stream);
+            core.tell(None, Some(&sid));
+        });
+    }
+}
+
+impl<O: Owner> Core<O> {
+    /// Creates the state of a receiver without subscribers.
+    pub fn new(owner: O) -> Self {
+        Self {
+            owner,
+            subscriptions: Vec::new(),
+            events: None,
         }
     }
 
+    /// Sends the state of the [`Owner`] to all subscribers, if it changed.
+    pub fn changed(&mut self) {
+        self.tell(None, None);
+    }
+
     /// Do `call` of `service`.
-    fn act(&self, service: Offered, call: &Call) -> Done {
+    fn act(&mut self, service: Offered, call: &Call) -> Done {
         self.owner.heard(Heard::Asked(call.clone()));
         let refused = |why: Fault| Err(fault(why, service));
         if call.service != service.kind() {
@@ -650,79 +740,52 @@ impl Shared {
         }
     }
 
-    /// Subscribe the sender at `from` to `service`'s events, or renew the
-    /// subscription it names, and answer it; a new one is then sent what
-    /// the service says now.
-    fn subscribe(&self, service: Offered, message: &Message, stream: &TcpStream, from: IpAddr) {
+    /// Renew the subscription `sid` at `now`: how long it lasts from then;
+    /// none if there's none.
+    fn renew(&mut self, sid: &str, now: Instant) -> Option<Duration> {
         let lasts = self.owner.subscription();
-        let expires = self.config.clock.now() + lasts;
-        let answer = |sid: &str| Reply {
-            headers: vec![
-                ("SID", sid.to_owned()),
-                ("TIMEOUT", format!("Second-{}", lasts.as_secs())),
-            ],
-            ..Reply::status(200)
-        };
-        if let Some(sid) = message.header("SID") {
-            let known = lock(&self.subscriptions)
-                .iter_mut()
-                .find(|it| it.sid == sid)
-                .map(|it| it.expires = expires)
-                .is_some();
-            if !known {
-                return Reply::status(412).send(stream);
-            }
-            self.owner.heard(Heard::Renewed {
-                sid: sid.to_owned(),
-            });
-            self.owner
-                .deliver(Answering::Subscription { renewed: true });
-            return answer(sid).send(stream);
-        }
-        // Events go only to the sender itself: anyone could have them sent
-        // to anyone else.
-        let callback = message
-            .header("CALLBACK")
-            .and_then(|callback| callback.split('>').next())
-            .and_then(|callback| Url::parse(callback.trim().trim_start_matches('<')))
-            .filter(|callback| callback.host.parse() == Ok(from));
-        let (Some(callback), Some("upnp:event")) = (callback, message.header("NT")) else {
-            return Reply::status(412).send(stream);
-        };
-        let sid = {
-            let mut subscriptions = lock(&self.subscriptions);
-            let sid = format!("uuid:{}", token());
-            subscriptions.push(Subscription {
-                sid: sid.clone(),
-                service,
-                callback: callback.clone(),
-                seq: 0,
-                told: String::new(),
-                expires,
-            });
-            sid
-        };
+        let known = self.subscriptions.iter_mut().find(|it| it.sid == sid)?;
+        known.expires = now + lasts;
+        self.owner.heard(Heard::Renewed {
+            sid: sid.to_owned(),
+        });
+        Some(lasts)
+    }
+
+    /// Subscribe the sender at `from` to `service`'s events, sent to
+    /// `callback`, at `now`: the subscription's id, and how long it lasts.
+    fn subscribe(
+        &mut self,
+        service: Offered,
+        callback: Url,
+        from: IpAddr,
+        now: Instant,
+    ) -> (String, Duration) {
+        let sid = format!("uuid:{}", token());
+        let lasts = self.owner.subscription();
+        let sent_to = callback.to_string();
+        self.subscriptions.push(Subscription {
+            sid: sid.clone(),
+            service,
+            callback,
+            seq: 0,
+            told: String::new(),
+            expires: now + lasts,
+        });
         self.owner.heard(Heard::Subscribed {
             sid: sid.clone(),
             service: service.kind().to_owned(),
-            callback: callback.to_string(),
+            callback: sent_to,
             at: from,
         });
-        self.owner
-            .deliver(Answering::Subscription { renewed: false });
-        let _turn = lock(&self.turn);
-        answer(&sid).send(stream);
-        self.tell(None, Some(&sid));
+        (sid, lasts)
     }
 
     /// End the subscription `sid`: whether there was one.
-    fn end(&self, sid: &str, unsubscribed: bool) -> bool {
-        let there = {
-            let mut subscriptions = lock(&self.subscriptions);
-            let before = subscriptions.len();
-            subscriptions.retain(|it| it.sid != sid);
-            subscriptions.len() < before
-        };
+    fn end(&mut self, sid: &str, unsubscribed: bool) -> bool {
+        let before = self.subscriptions.len();
+        self.subscriptions.retain(|it| it.sid != sid);
+        let there = self.subscriptions.len() < before;
         if there {
             self.owner.heard(Heard::Gone {
                 sid: sid.to_owned(),
@@ -732,16 +795,37 @@ impl Shared {
         there
     }
 
+    /// End the subscriptions that weren't renewed by `now`: when the next
+    /// lapses, if there's one.
+    fn lapse(&mut self, now: Instant) -> Option<Instant> {
+        let over: Vec<String> = (self.subscriptions.iter())
+            .filter(|it| it.expires <= now)
+            .map(|it| it.sid.clone())
+            .collect();
+        for sid in over {
+            log::info!("dlna receiver: {sid} wasn't renewed");
+            self.end(&sid, false);
+        }
+        self.subscriptions.iter().map(|it| it.expires).min()
+    }
+
+    /// Forget who subscribed, as when it's restarted.
+    #[cfg(any(test, feature = "fake"))]
+    pub(crate) fn forget_subscriptions(&mut self) {
+        while let Some(sid) = self.subscriptions.first().map(|it| it.sid.clone()) {
+            self.end(&sid, false);
+        }
+    }
+
     /// Have those subscribed told what's changed since they were last: to
     /// `service` alone where it's given, and only the one subscribed as
     /// `sid` where that is.
-    fn tell(&self, service: Option<Offered>, sid: Option<&str>) {
-        let mut subscriptions = lock(&self.subscriptions);
-        if subscriptions.is_empty() {
+    fn tell(&mut self, service: Option<Offered>, sid: Option<&str>) {
+        if self.subscriptions.is_empty() {
             return;
         }
         let playback = self.owner.playback();
-        for to in subscriptions.iter_mut() {
+        for to in &mut self.subscriptions {
             if service.is_some_and(|service| service != to.service)
                 || sid.is_some_and(|sid| sid != to.sid)
             {
@@ -752,56 +836,49 @@ impl Shared {
                 continue;
             }
             body.clone_into(&mut to.told);
-            // Gone once it's stopped.
-            let _ = self.events.send(Sending::Event(Event {
-                sid: to.sid.clone(),
-                callback: to.callback.clone(),
-                seq: to.seq,
-                body,
-            }));
+            if let Some(events) = &self.events {
+                // Gone once it's stopped.
+                let _ = events.send(Sending::Event(Event {
+                    sid: to.sid.clone(),
+                    callback: to.callback.clone(),
+                    seq: to.seq,
+                    body,
+                }));
+            }
             to.seq += 1;
         }
     }
+}
 
-    /// Send `events` as they come, one at a time, and end the
-    /// subscriptions that lapse, till it's stopped.
-    fn send_events(&self, events: &clock::Receiver<Sending>) {
-        loop {
-            let now = self.config.clock.now();
-            let next = {
-                let subscriptions = lock(&self.subscriptions);
-                subscriptions.iter().map(|it| it.expires).min()
-            };
-            // None to lapse: the first event of the next to subscribe comes.
-            let within = next.map_or(Duration::MAX, |next| next.saturating_duration_since(now));
-            let event = events.recv_within_from(now, within);
-            if self.stopping() {
-                return;
-            }
-            match event {
-                Ok(Sending::Event(event)) if self.owner.events_arrive() => event.send(),
-                Ok(Sending::Event(_)) => {}
-                #[cfg(any(test, feature = "fake"))]
-                Ok(Sending::Told(told)) => {
-                    let _ = told.send(());
-                }
-                Err(RecvTimeoutError::Timeout) => self.lapse(),
-                Ok(Sending::Stop) | Err(RecvTimeoutError::Disconnected) => return,
-            }
+/// Send `events` as they come, one at a time, and end the subscriptions that
+/// lapse, till it's to `stop`.
+fn send_events<K: Keeper>(
+    keeper: &K,
+    clock: &Clock,
+    events: &clock::Receiver<Sending>,
+    stop: &Stop,
+) {
+    loop {
+        let now = clock.now();
+        let next = keeper.with(|core| core.lapse(now));
+        // None to lapse: the first event of the next to subscribe comes.
+        let within = next.map_or(Duration::MAX, |next| next.saturating_duration_since(now));
+        let event = events.recv_within_from(now, within);
+        if stop.stopped() {
+            return;
         }
-    }
-
-    /// End the subscriptions that weren't renewed in time.
-    fn lapse(&self) {
-        let now = self.config.clock.now();
-        let over: Vec<String> = lock(&self.subscriptions)
-            .iter()
-            .filter(|it| it.expires <= now)
-            .map(|it| it.sid.clone())
-            .collect();
-        for sid in over {
-            log::info!("dlna receiver: {sid} wasn't renewed");
-            self.end(&sid, false);
+        match event {
+            Ok(Sending::Event(event)) => {
+                if keeper.with(|core| core.owner.events_arrive()) {
+                    event.send();
+                }
+            }
+            #[cfg(any(test, feature = "fake"))]
+            Ok(Sending::Told(told)) => {
+                let _ = told.send(());
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Ok(Sending::Stop) | Err(RecvTimeoutError::Disconnected) => return,
         }
     }
 }
@@ -829,14 +906,21 @@ impl Event {
 }
 
 /// A renderer that accepts senders until it is dropped.
-pub struct Receiver {
-    pub(crate) shared: Arc<Shared>,
+///
+/// After that, it accepts no new requests and sends no more events, but it
+/// still answers requests that already arrived.
+pub struct Receiver<K: Keeper> {
+    pub(crate) serving: Serving<K>,
+    events: clock::Sender<Sending>,
+    /// For the thread that sends events: what's queued isn't sent anymore.
+    stop: Arc<Stop>,
     stopper: Arc<Stopper>,
-    accepting: Mutex<Option<JoinHandle<()>>>,
+    accepting: Option<JoinHandle<()>>,
 }
 
-impl Receiver {
-    /// Starts to accept senders, and sends their commands to `owner`.
+impl<K: Keeper> Receiver<K> {
+    /// Starts to accept senders, and sends their commands to the owner in the
+    /// core that `keeper` holds.
     ///
     /// Senders cannot find the receiver until you call
     /// [`announce`](Self::announce).
@@ -845,44 +929,48 @@ impl Receiver {
     ///
     /// Returns an error if the address cannot be used, or if a thread cannot
     /// start.
-    pub fn start(config: Config, owner: Arc<dyn Owner>) -> io::Result<Self> {
+    pub fn start(config: Config, keeper: Arc<K>) -> io::Result<Self> {
         let listener = TcpListener::bind(config.address)?;
         let address = listener.local_addr()?;
         let (listener, stopper) = Listener::new(listener)?;
-        let (events, sent) = clock::channel(&config.clock);
-        let shared = Arc::new(Shared {
-            name: Mutex::new(config.name.clone()),
-            config,
-            address,
-            owner,
-            turn: Mutex::default(),
-            subscriptions: Mutex::default(),
-            events,
-            stopping: AtomicBool::new(false),
-        });
-        let sending = Arc::clone(&shared);
+        let clock = config.clock.clone();
+        let (events, sent) = clock::channel(&clock);
+        keeper.with(|core| core.events = Some(events.clone()));
+        let serving = Serving {
+            site: Arc::new(Site { config, address }),
+            keeper: Arc::clone(&keeper),
+        };
+        let stop = Arc::new(Stop::default());
+        let stopping = Arc::clone(&stop);
+        // Ended by its channel, where the next can't be started.
+        let sending = move || send_events(&*keeper, &clock, &sent, &stopping);
         thread::Builder::new()
             .name("dlna notify".into())
-            .spawn(move || sending.send_events(&sent))?;
-        let taking = Arc::clone(&shared);
+            .spawn(sending)?;
+        let taking = serving.clone();
         let accepting = thread::Builder::new()
             .name("dlna receiver".into())
-            .spawn(move || accept(&taking, listener))?;
+            .spawn(move || accept(&taking, listener));
+        let accepting = accepting.inspect_err(|_| {
+            let _ = events.send(Sending::Stop);
+        })?;
         Ok(Self {
-            shared,
+            serving,
+            events,
+            stop,
             stopper,
-            accepting: Mutex::new(Some(accepting)),
+            accepting: Some(accepting),
         })
     }
 
     /// Returns the address of the receiver, with the port that is in use.
     pub fn address(&self) -> SocketAddr {
-        self.shared.address
+        self.serving.site.address
     }
 
     /// Returns the unique device name.
     pub fn udn(&self) -> &str {
-        &self.shared.config.udn
+        &self.serving.site.config.udn
     }
 
     /// Announces the receiver on all networks of this computer, and answers
@@ -895,62 +983,24 @@ impl Receiver {
     /// Returns an error if no socket can be opened, or if a thread cannot
     /// start.
     pub fn announce(&self) -> io::Result<Announced> {
-        Announced::start(&self.shared, GROUP)
+        Announced::start(&self.serving, GROUP)
     }
 
-    /// Changes the name to `name`. A sender sees the new name when it finds
-    /// the receiver again.
-    pub fn rename(&self, name: &str) {
-        name.clone_into(&mut lock(&self.shared.name));
-    }
-
-    /// Sends the state of the [`Owner`] to all subscribers, if it changed.
-    ///
-    /// This method calls [`Owner::playback`], so do not hold a lock that
-    /// `playback` needs.
-    pub fn changed(&self) {
-        self.shared.tell(None, None);
-    }
-
-    /// Have `change` change what its owner does, by itself, and those
-    /// subscribed told: back once they were. What it was asked till then
-    /// is answered, and they're told of that, before: `change` would undo
-    /// it unsaid.
+    /// Wait till those subscribed were told of all that's queued for them.
     #[cfg(any(test, feature = "fake"))]
-    pub(crate) fn change_and_tell(&self, change: impl FnOnce()) {
-        {
-            let _turn = lock(&self.shared.turn);
-            change();
-            self.changed();
-        }
+    pub(crate) fn until_told(&self) {
         let (told, all_told) = std::sync::mpsc::channel();
-        let _ = self.shared.events.send(Sending::Told(told));
-        // Stopped, it tells no one.
+        let _ = self.events.send(Sending::Told(told));
         let _ = all_told.recv();
     }
+}
 
-    /// Forget who subscribed, as when it's restarted.
-    #[cfg(any(test, feature = "fake"))]
-    pub(crate) fn forget_subscriptions(&self) {
-        let sids: Vec<String> = lock(&self.shared.subscriptions)
-            .iter()
-            .map(|it| it.sid.clone())
-            .collect();
-        for sid in sids {
-            self.shared.end(&sid, false);
-        }
-    }
-
-    /// Removes the receiver from the network. It accepts no new requests and
-    /// sends no more events, but it still answers requests that already
-    /// arrived.
-    pub fn stop(&self) {
-        if self.shared.stopping.swap(true, Ordering::Relaxed) {
-            return;
-        }
+impl<K: Keeper> Drop for Receiver<K> {
+    fn drop(&mut self) {
+        self.stop.stop();
+        let _ = self.events.send(Sending::Stop);
         let woken = self.stopper.stop();
-        let _ = self.shared.events.send(Sending::Stop);
-        if let Some(accepting) = lock(&self.accepting).take()
+        if let Some(accepting) = self.accepting.take()
             && woken
         {
             let _ = accepting.join();
@@ -958,17 +1008,11 @@ impl Receiver {
     }
 }
 
-impl Drop for Receiver {
-    fn drop(&mut self) {
-        self.stop();
-    }
-}
-
 /// Serve each connection `listener` takes, on a thread of its own, till
 /// it's stopped.
-fn accept(shared: &Arc<Shared>, mut listener: Listener) {
+fn accept<K: Keeper>(serving: &Serving<K>, mut listener: Listener) {
     while let Some((stream, from)) = listener.take() {
-        let serving = Arc::clone(shared);
+        let serving = serving.clone();
         let served = thread::Builder::new()
             .name("dlna sender".into())
             .spawn(move || serving.serve(&stream, from));

@@ -6,7 +6,7 @@ use network::events::wait_for;
 use super::*;
 use crate::device::{Device, Service};
 use crate::services::Offered;
-use crate::testing::{Owned, started, started_by};
+use crate::testing::{Kept, started, started_by};
 use crate::xml::Element;
 use crate::{Described, Error, Event as Said, Media, Session, Volume};
 
@@ -14,13 +14,13 @@ const TRANSPORT: Offered = Offered::AvTransport;
 const RENDERING: Offered = Offered::RenderingControl;
 const LONG: Duration = Duration::from_secs(3600);
 
-fn described(receiver: &Receiver) -> Device {
-    Device::describe(&receiver.shared.location(Ipv4Addr::LOCALHOST.into())).unwrap()
+fn described(receiver: &Receiver<Kept>) -> Device {
+    Device::describe(&receiver.serving.site.location(Ipv4Addr::LOCALHOST.into())).unwrap()
 }
 
 /// What `receiver` answers `request`, sent as it is: none if it closes
 /// without one.
-fn answered(receiver: &Receiver, request: &str) -> Option<Message> {
+fn answered(receiver: &Receiver<Kept>, request: &str) -> Option<Message> {
     let mut stream = TcpStream::connect(receiver.address()).unwrap();
     stream.write_all(request.as_bytes()).unwrap();
     stream.shutdown(std::net::Shutdown::Write).unwrap();
@@ -85,8 +85,8 @@ fn film() -> Media {
 /// It's described as what it is, by the name it has now.
 #[test]
 fn it_is_described_as_what_it_is() {
-    let owner = Arc::new(Owned::default());
-    let receiver = started(&owner);
+    let kept = Arc::new(Kept::default());
+    let receiver = started(&kept);
     let device = described(&receiver);
     assert_eq!(device.id, receiver.udn());
     assert_eq!(device.name, "Den & <Loft>");
@@ -96,7 +96,7 @@ fn it_is_described_as_what_it_is() {
     );
     assert!(device.av_transport.events.is_some());
     assert!(rendering(&device).events.is_some());
-    receiver.rename("Attic");
+    kept.core().owner.name = "Attic".into();
     assert_eq!(described(&receiver).name, "Attic");
     let get = |path: &str| {
         let message = answered(&receiver, &format!("GET {path} HTTP/1.1\r\n\r\n")).unwrap();
@@ -115,8 +115,8 @@ fn it_is_described_as_what_it_is() {
 /// and what its owner does is what it answers.
 #[test]
 fn its_owner_is_told_what_a_sender_does() {
-    let owner = Arc::new(Owned::default());
-    let receiver = started(&owner);
+    let kept = Arc::new(Kept::default());
+    let receiver = started(&kept);
     let mut session = Session::connect(&described(&receiver)).unwrap();
     session.load(&film()).unwrap();
     session.play().unwrap();
@@ -127,7 +127,8 @@ fn its_owner_is_told_what_a_sender_does() {
     session.set_next(Some(&film())).unwrap();
     session.set_next(None).unwrap();
     drop(session);
-    let notes = owner.0.lock();
+    let core = kept.core();
+    let notes = &core.owner;
     let Some(Told::Set { url, metadata }) = notes.told.first() else {
         panic!("{:?}", notes.told)
     };
@@ -169,8 +170,8 @@ fn its_owner_is_told_what_a_sender_does() {
 /// What it answers a sender that asks is what its owner does.
 #[test]
 fn it_answers_with_what_its_owner_does() {
-    let owner = Arc::new(Owned::default());
-    let receiver = started(&owner);
+    let kept = Arc::new(Kept::default());
+    let receiver = started(&kept);
     let device = described(&receiver);
     let asked = |action: &str| call(&device.av_transport, action, &[]).unwrap();
     let nothing = asked("GetTransportInfo");
@@ -180,7 +181,7 @@ fn it_answers_with_what_its_owner_does() {
     );
     assert_eq!(asked("GetMediaInfo").get("NrTracks"), Some("0"));
     {
-        let playback = &mut owner.0.lock().playback;
+        let playback = &mut kept.core().owner.playback;
         playback.url = film().url;
         playback.metadata = film().didl();
         playback.state = TransportState::Stopped;
@@ -215,7 +216,7 @@ fn it_answers_with_what_its_owner_does() {
     assert_eq!(volume_of(&device), "7");
     let mute = call(rendering(&device), "GetMute", &[("Channel", "Master")]);
     assert_eq!(mute.unwrap().get("CurrentMute"), Some("1"));
-    owner.0.lock().playback.track = Some("http://192.0.2.1/other".into());
+    kept.core().owner.playback.track = Some("http://192.0.2.1/other".into());
     let track = asked("GetPositionInfo");
     assert_eq!(track.get("TrackURI"), Some("http://192.0.2.1/other"));
     let plays: Vec<Option<String>> = (device.capabilities().unwrap())
@@ -223,15 +224,15 @@ fn it_answers_with_what_its_owner_does() {
         .map(|it| it.profile)
         .collect();
     assert_eq!(plays, [Some("AVC_MP4_HP_HD_AAC,X".into()), None]);
-    assert!(owner.0.lock().told.is_empty(), "only asked");
+    assert!(kept.core().owner.told.is_empty(), "only asked");
 }
 
 /// A malformed action is refused with a UPnP error, and what isn't a
 /// request at all is let go of; and it keeps serving.
 #[test]
 fn what_is_malformed_is_refused_and_it_keeps_serving() {
-    let owner = Arc::new(Owned::default());
-    let receiver = started(&owner);
+    let kept = Arc::new(Kept::default());
+    let receiver = started(&kept);
     let device = described(&receiver);
     let play = format!("<u:Play xmlns:u=\"{}\">", TRANSPORT.kind());
     let instance = "<InstanceID>0</InstanceID>";
@@ -299,15 +300,16 @@ fn what_is_malformed_is_refused_and_it_keeps_serving() {
     let no_request = answered(&receiver, "what is this\r\n\r\n").unwrap();
     assert_eq!(no_request.head.status(), Some(400));
     assert_eq!(volume_of(&device), "40", "it still serves");
-    assert!(owner.0.lock().told.is_empty(), "{:?}", owner.0.lock().told);
+    let core = kept.core();
+    assert!(core.owner.told.is_empty(), "{:?}", core.owner.told);
 }
 
 /// A seek by what it doesn't take, or to no time, is refused as renderers
 /// refuse it, and its owner isn't told.
 #[test]
 fn a_seek_it_does_not_take_is_refused() {
-    let owner = Arc::new(Owned::default());
-    let receiver = started(&owner);
+    let kept = Arc::new(Kept::default());
+    let receiver = started(&kept);
     let device = described(&receiver);
     let seek = |unit: &str, target: &str| {
         let args = [("Unit", unit), ("Target", target)];
@@ -327,15 +329,15 @@ fn a_seek_it_does_not_take_is_refused() {
             "{target}: {refused:?}"
         );
     }
-    assert!(owner.0.lock().told.is_empty());
+    assert!(kept.core().owner.told.is_empty());
     seek("ABS_TIME", "1:00:10.5").unwrap();
     let told = Told::Seek {
         by: SeekBy::Media,
         to: 3610.5,
     };
-    assert_eq!(owner.0.lock().told, [told]);
+    assert_eq!(kept.core().owner.told, [told]);
     // What its owner can't do is refused as it says.
-    owner.0.lock().refuses = Some(Fault::TransitionNotAvailable);
+    kept.core().owner.refuses = Some(Fault::TransitionNotAvailable);
     let refused = seek("REL_TIME", "0:00:10");
     assert!(
         matches!(refused, Err(Error::Upnp { code: 701, .. })),
@@ -348,8 +350,8 @@ fn a_seek_it_does_not_take_is_refused() {
 /// refused.
 #[test]
 fn who_subscribed_is_told_what_changes() {
-    let owner = Arc::new(Owned::default());
-    let receiver = started(&owner);
+    let kept = Arc::new(Kept::default());
+    let receiver = started(&kept);
     let device = described(&receiver);
     let mut session = Session::connect(&device).unwrap();
     let heard = |session: &mut Session, level: f32| {
@@ -360,13 +362,13 @@ fn who_subscribed_is_told_what_changes() {
         wait_for(session, |event| *event == wanted).is_some()
     };
     assert!(heard(&mut session, 0.4), "what it is, as it subscribes");
-    receiver.changed();
-    owner.0.lock().playback.volume = 50;
-    receiver.changed();
-    receiver.changed();
+    kept.core().changed();
+    kept.core().owner.playback.volume = 50;
+    kept.core().changed();
+    kept.core().changed();
     assert!(heard(&mut session, 0.5));
-    owner.0.lock().playback.state = TransportState::Playing;
-    receiver.changed();
+    kept.core().owner.playback.state = TransportState::Playing;
+    kept.core().changed();
     let playing = wait_for(
         &mut session,
         |event| matches!(event, Said::Status(status) if status.state == TransportState::Playing),
@@ -374,11 +376,11 @@ fn who_subscribed_is_told_what_changes() {
     assert!(playing.is_some());
     // Of what was sent: each service's first, and the one that changed.
     let sent = || -> Vec<u32> {
-        let subscriptions = lock(&receiver.shared.subscriptions);
-        subscriptions.iter().map(|it| it.seq).collect()
+        let core = kept.core();
+        core.subscriptions.iter().map(|it| it.seq).collect()
     };
     assert_eq!(sent(), [2, 2]);
-    owner.0.lock().playback.volume = 60;
+    kept.core().owner.playback.volume = 60;
     // Each is answered once all that the one before does is done.
     let loud = [("Channel", "Master"), ("DesiredVolume", "loud")];
     assert!(call(rendering(&device), "SetVolume", &loud).is_err());
@@ -391,7 +393,7 @@ fn who_subscribed_is_told_what_changes() {
 /// An event says what it plays, and what it's to play next.
 #[test]
 fn an_event_says_what_is_next() {
-    let mut playback = Owned::default().0.lock().playback.clone();
+    let mut playback = Kept::default().core().owner.playback.clone();
     playback.url = "http://192.0.2.1:8080/film.mkv?a=1&b=2".into();
     playback.next_url = "http://192.0.2.1:8080/next.mkv?a=1&b=2".into();
     let event = Element::parse(&last_change(Offered::AvTransport, &playback)).unwrap();
@@ -410,8 +412,8 @@ fn an_event_says_what_is_next() {
 /// only to a sender that says where: it could have them sent to anyone.
 #[test]
 fn events_go_only_to_the_sender_that_subscribed() {
-    let owner = Arc::new(Owned::default());
-    let receiver = started(&owner);
+    let kept = Arc::new(Kept::default());
+    let receiver = started(&kept);
     let subscribe = |service: &str, headers: &str| {
         let request = format!("SUBSCRIBE /{service}/event HTTP/1.1\r\n{headers}\r\n");
         answered(&receiver, &request).unwrap().head.status()
@@ -432,11 +434,11 @@ fn events_go_only_to_the_sender_that_subscribed() {
     let unsubscribe = "UNSUBSCRIBE /AVTransport/event HTTP/1.1\r\nSID: uuid:never\r\n\r\n";
     let unknown = answered(&receiver, unsubscribe).unwrap();
     assert_eq!(unknown.head.status(), Some(412));
-    assert!(owner.0.lock().heard.is_empty());
+    assert!(kept.core().owner.heard.is_empty());
     assert_eq!(subscribe("AVTransport", own), Some(200));
-    let notes = owner.0.lock();
-    let [Heard::Subscribed { callback, at, .. }] = notes.heard.as_slice() else {
-        panic!("{:?}", notes.heard)
+    let core = kept.core();
+    let [Heard::Subscribed { callback, at, .. }] = core.owner.heard.as_slice() else {
+        panic!("{:?}", core.owner.heard)
     };
     assert_eq!(callback, "http://127.0.0.1:1/e");
     assert_eq!(*at, IpAddr::from(Ipv4Addr::LOCALHOST));
@@ -447,8 +449,8 @@ fn events_go_only_to_the_sender_that_subscribed() {
 #[test]
 fn a_subscription_that_is_not_renewed_ends() {
     let clock = Clock::stepped(Instant::now());
-    let owner = Arc::new(Owned::default());
-    let receiver = started_by(&owner, clock.clone());
+    let kept = Arc::new(Kept::default());
+    let receiver = started_by(&kept, clock.clone());
     let subscribe = |headers: &str| {
         let request = format!("SUBSCRIBE /AVTransport/event HTTP/1.1\r\n{headers}\r\n");
         let answer = answered(&receiver, &request).unwrap();
@@ -471,8 +473,8 @@ fn a_subscription_that_is_not_renewed_ends() {
             sid: sid.to_owned(),
             unsubscribed: false,
         };
-        drop(owner.0.wait_until(|notes| notes.heard.contains(&gone)));
-        lock(&receiver.shared.subscriptions).len()
+        let core = kept.0.wait_until(|core| core.owner.heard.contains(&gone));
+        core.subscriptions.len()
     };
     assert_eq!(gone(&first), 1, "the other lasts");
     clock.until_waiting(1);
@@ -480,18 +482,20 @@ fn a_subscription_that_is_not_renewed_ends() {
     assert_eq!(gone(&renewed), 0);
 }
 
-/// Stopped, it takes no more senders; one that came and says nothing
+/// Let go of, it takes no more senders; one that came and says nothing
 /// doesn't keep it.
 #[test]
 fn stopped_it_takes_no_more_senders() {
-    let owner = Arc::new(Owned::default());
-    let receiver = started(&owner);
+    let kept = Arc::new(Kept::default());
+    let receiver = started(&kept);
     let mut silent = TcpStream::connect(receiver.address()).unwrap();
     assert_eq!(volume_of(&described(&receiver)), "40");
-    receiver.stop();
-    receiver.stop();
-    assert!(TcpStream::connect(receiver.address()).is_err());
+    let address = receiver.address();
     drop(receiver);
+    assert!(TcpStream::connect(address).is_err());
+    // What it does by itself after that is told to no one.
+    kept.core().owner.playback.volume = 50;
+    kept.core().changed();
     // Let go of once it's given up, or says something it can't read.
     silent.shutdown(std::net::Shutdown::Write).unwrap();
     assert_eq!(silent.read(&mut [0; 8]).unwrap_or(0), 0);

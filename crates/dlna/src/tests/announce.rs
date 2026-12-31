@@ -3,9 +3,8 @@ use std::net::Ipv6Addr;
 use network::clock::Clock;
 
 use super::*;
-use crate::receiver::Owner;
 use crate::ssdp::{GROUP, MEDIA_RENDERER, kinds, search};
-use crate::testing::{Owned, started, started_by};
+use crate::testing::{Kept, started, started_at, started_by};
 
 /// Hears a group of the test's own, on this computer alone.
 struct Neighbour {
@@ -44,10 +43,10 @@ impl Neighbour {
 #[test]
 fn it_says_it_is_here_till_it_is_gone() {
     let clock = Clock::stepped(Instant::now());
-    let owner = Arc::new(Owned::default());
-    let receiver = started_by(&owner, clock.clone());
+    let kept = Arc::new(Kept::default());
+    let receiver = started_by(&kept, clock.clone());
     let near = Neighbour::listening();
-    let announced = Announced::start(&receiver.shared, near.group).unwrap();
+    let announced = Announced::start(&receiver.serving, near.group).unwrap();
     let alive = |heard: Vec<(Message, SocketAddr)>| {
         let mut said = Vec::new();
         for (message, from) in heard {
@@ -55,9 +54,9 @@ fn it_says_it_is_here_till_it_is_gone() {
                 panic!("{message:?}")
             };
             assert_eq!(from.ip(), IpAddr::from(Ipv4Addr::LOCALHOST));
-            assert_eq!(advert.location, receiver.shared.location(from.ip()));
+            assert_eq!(advert.location, receiver.serving.site.location(from.ip()));
             assert_eq!(advert.udn, receiver.udn());
-            assert_eq!(advert.max_age, owner.max_age());
+            assert_eq!(advert.max_age, kept.core().owner.max_age());
             said.push(advert.kind);
         }
         said
@@ -94,10 +93,10 @@ fn it_says_it_is_here_till_it_is_gone() {
 /// isn't.
 #[test]
 fn a_search_on_the_network_is_answered() {
-    let owner = Arc::new(Owned::default());
-    let receiver = started(&owner);
+    let kept = Arc::new(Kept::default());
+    let receiver = started(&kept);
     let near = Neighbour::listening();
-    let _announced = Announced::start(&receiver.shared, near.group).unwrap();
+    let _announced = Announced::start(&receiver.serving, near.group).unwrap();
     // On the group once it's said it's here.
     Neighbour::hear(&near.socket, 1);
     let sender = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
@@ -116,7 +115,7 @@ fn a_search_on_the_network_is_answered() {
         let Message::Alive(advert) = message else {
             panic!("{message:?}")
         };
-        assert_eq!(advert.location, receiver.shared.location(from.ip()));
+        assert_eq!(advert.location, receiver.serving.site.location(from.ip()));
         answered.push(advert.kind);
     }
     let mut expected = vec![MEDIA_RENDERER];
@@ -149,10 +148,10 @@ fn a_network_is_told_as_it_comes_and_before_it_forgets() {
 /// at an address its own alone: none over IPv6, which has no group here.
 #[test]
 fn it_is_told_of_where_it_takes_senders() {
-    let owner = Arc::new(Owned::default());
+    let kept = Arc::new(Kept::default());
     let networks = |at: IpAddr| {
-        let receiver = Owned::at(&owner, at, Clock::system());
-        receiver.shared.networks()
+        let receiver = started_at(&kept, at, Clock::system());
+        receiver.serving.site.networks()
     };
     assert_eq!(networks(Ipv4Addr::LOCALHOST.into()), [Ipv4Addr::LOCALHOST]);
     assert!(networks(Ipv6Addr::LOCALHOST.into()).is_empty());

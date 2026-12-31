@@ -18,11 +18,11 @@
 use std::any::Any;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Instant;
 
 use airplay::receiver::Start;
-use dlna::receiver::{self, Answering, Config, Heard, Owner, Receiver, Told};
+use dlna::receiver::{self, Answering, Config, Core, Heard, Keeper, Owner, Receiver, Told};
 use dlna::{Described, Fault, TransportState};
 use network::clock::Clock;
 use network::lock;
@@ -46,10 +46,10 @@ const VOLUME: u32 = 50;
 ///
 /// The renderer leaves the network when this value is dropped.
 pub struct Dlna {
-    receiver: Arc<Receiver>,
-    owner: Arc<Emulated>,
     /// Its announcement, which says it's gone once it's dropped.
     announced: Option<Box<dyn Any>>,
+    receiver: Receiver<Kept>,
+    kept: Arc<Kept>,
 }
 
 impl Dlna {
@@ -79,41 +79,33 @@ impl Dlna {
                 "not a DLNA renderer",
             ));
         };
-        let owner = Arc::new(Emulated {
-            device,
-            receiver: OnceLock::new(),
-            session,
-            network,
-            rate,
-            clock: clock.clone(),
-            client: Client::default(),
-            cast: Mutex::new(Cast {
-                given: None,
-                next: None,
-                stage: Stage::On,
-                player: None,
-                volume: VOLUME,
-                muted: false,
-            }),
-            subscribed: Mutex::default(),
-            random: Mutex::new(fastrand::Rng::new()),
-        });
         let config = Config {
             udn,
-            name: settings.name.clone(),
             manufacturer: MANUFACTURER.into(),
             model: settings.device.model().into(),
             evented: true,
             address: SocketAddr::new(at, 0),
-            clock,
+            clock: clock.clone(),
         };
-        let owned = Arc::new(Owned(Arc::clone(&owner)));
-        let receiver = Arc::new(Receiver::start(config, owned)?);
-        let _ = owner.receiver.set(Arc::downgrade(&receiver));
+        let kept = Arc::new_cyclic(|kept| {
+            Kept(Mutex::new(Core::new(Emulated {
+                kept: Weak::clone(kept),
+                name: settings.name.clone(),
+                device,
+                session,
+                network,
+                rate,
+                clock,
+                client: Client::default(),
+                cast: Cast::default(),
+                subscribed: Vec::new(),
+                random: fastrand::Rng::new(),
+            })))
+        });
         Ok(Self {
-            receiver,
-            owner,
             announced: None,
+            receiver: Receiver::start(config, Arc::clone(&kept))?,
+            kept,
         })
     }
 
@@ -127,11 +119,11 @@ impl Dlna {
     fn announce_with(
         &mut self,
         name: &str,
-        start: impl FnOnce(&Receiver) -> io::Result<Box<dyn Any>>,
+        start: impl FnOnce(&Receiver<Kept>) -> io::Result<Box<dyn Any>>,
     ) -> io::Result<()> {
         // Gone first: senders look again at who it is only as it comes.
         self.announced = None;
-        self.receiver.rename(name);
+        self.kept.with(|core| name.clone_into(&mut core.owner.name));
         self.announced = Some(start(&self.receiver)?);
         Ok(())
     }
@@ -151,29 +143,54 @@ impl Drop for Dlna {
     fn drop(&mut self) {
         // Said gone first, so no sender finds it gone.
         self.announced = None;
-        self.receiver.stop();
-        self.owner.stop();
+        // What senders still ask of it plays nothing.
+        self.kept.with(|core| core.owner.stop());
     }
 }
 
-/// The renderer, as its threads share it: what senders ask goes to the
-/// session, and what one gives it is played.
+/// The receiver's state, with the emulated device in it.
+struct Kept(Mutex<Core<Emulated>>);
+
+impl Keeper for Kept {
+    type Owner = Emulated;
+
+    fn with<T>(&self, act: impl FnOnce(&mut Core<Emulated>) -> T) -> T {
+        act(&mut lock(&self.0))
+    }
+
+    /// Each answer comes as late as the network says, by its clock.
+    fn deliver(&self, _answering: Answering<'_>) {
+        let (clock, late) = self.with(|core| {
+            let owner = &mut core.owner;
+            (
+                owner.clock.clone(),
+                owner.network.late().pick(&mut owner.random),
+            )
+        });
+        clock.sleep_until(clock.now() + late);
+    }
+}
+
+/// The renderer: what senders ask goes to the session, and what one gives it
+/// is played.
 struct Emulated {
+    /// What holds it, for its player to say what it does.
+    kept: Weak<Kept>,
+    /// What senders list it as now.
+    name: String,
     device: DlnaDevice,
-    /// Whose events say what it does.
-    receiver: OnceLock<Weak<Receiver>>,
     session: Arc<Shown<Session>>,
     network: Arc<Network>,
     /// The rate its sound is decoded at: its speaker's.
     rate: u32,
     clock: Clock,
     client: Client,
-    cast: Mutex<Cast>,
+    cast: Cast,
     /// Those subscribed to its events, oldest first: each subscription's
     /// id, and its sender's address.
-    subscribed: Mutex<Vec<(String, IpAddr)>>,
+    subscribed: Vec<(String, IpAddr)>,
     /// What picks how late each answer is.
-    random: Mutex<fastrand::Rng>,
+    random: fastrand::Rng,
 }
 
 /// What it was given, and what plays it.
@@ -186,6 +203,19 @@ struct Cast {
     /// 0 to 100.
     volume: u32,
     muted: bool,
+}
+
+impl Default for Cast {
+    fn default() -> Self {
+        Self {
+            given: None,
+            next: None,
+            stage: Stage::On,
+            player: None,
+            volume: VOLUME,
+            muted: false,
+        }
+    }
 }
 
 /// Whether it plays what it's given.
@@ -228,56 +258,47 @@ impl Media {
 }
 
 impl Emulated {
-    /// Have those subscribed told what it does now: called with nothing of
-    /// its own locked.
-    fn changed(&self) {
-        if let Some(receiver) = self.receiver.get().and_then(Weak::upgrade) {
-            receiver.changed();
-        }
-    }
-
     /// Have `given` to play once it's told to, in place of what plays, and
     /// nothing after it.
-    fn set(&self, cast: &mut Cast, given: Option<Media>) -> Result<(), Fault> {
-        if cast.stage == Stage::Over {
+    fn set(&mut self, given: Option<Media>) -> Result<(), Fault> {
+        if self.cast.stage == Stage::Over {
             return Err(Fault::TransitionNotAvailable);
         }
-        cast.player = None;
-        cast.given = given;
-        cast.next = None;
+        self.cast.player = None;
+        self.cast.given = given;
+        self.cast.next = None;
         self.session.change(Session::stop);
         Ok(())
     }
 
     /// Go on to what's next, if what plays is at its end: with nothing
     /// next, it's stopped there.
-    fn go_on(self: &Arc<Self>) {
-        let mut cast = lock(&self.cast);
-        if cast.stage != Stage::On || !ended(&self.session.get(), self.clock.now()) {
+    fn go_on(&mut self) {
+        if self.cast.stage != Stage::On || !ended(&self.session.get(), self.clock.now()) {
             return;
         }
-        let Some(next) = cast.next.take() else {
-            cast.stage = Stage::Ended;
+        let Some(next) = self.cast.next.take() else {
+            self.cast.stage = Stage::Ended;
             return;
         };
         log::info!("goes on to {}", next.said);
-        let went_on = self.set(&mut cast, Some(next));
-        if let Err(fault) = went_on.and_then(|()| self.play(&mut cast)) {
+        if let Err(fault) = self.set(Some(next)).and_then(|()| self.play()) {
             log::info!("could not go on: {fault:?}");
         }
     }
 
     /// Play on, or play what it was given from its start.
-    fn play(self: &Arc<Self>, cast: &mut Cast) -> Result<(), Fault> {
-        let given = cast.given.clone().ok_or(Fault::TransitionNotAvailable)?;
-        if let Some(player) = self.playing(cast) {
+    fn play(&mut self) -> Result<(), Fault> {
+        let given = (self.cast.given.clone()).ok_or(Fault::TransitionNotAvailable)?;
+        if let Some(player) = self.playing() {
             player.set_rate(1.0);
             self.session.change(|session| session.rate = 1.0);
             return Ok(());
         }
         // What ended or failed, let go of.
-        cast.player = None;
-        cast.stage = Stage::On;
+        self.cast.player = None;
+        self.cast.stage = Stage::On;
+        let (volume, muted) = (self.cast.volume, self.cast.muted);
         let players = self.session.change(|session| {
             session.stop();
             session.queue = vec![Item {
@@ -294,8 +315,8 @@ impl Emulated {
                 album: given.described.album,
                 cover: given.described.cover,
                 subtitles: given.described.subtitles,
-                volume: cast.volume,
-                muted: cast.muted,
+                volume,
+                muted,
                 stream: None,
             });
             session.players
@@ -309,14 +330,13 @@ impl Emulated {
             self.network.get(),
             self.clock.now(),
         );
-        let owner = Arc::downgrade(self);
+        let kept = Weak::clone(&self.kept);
         let told = move || {
-            if let Some(owner) = owner.upgrade() {
-                owner.go_on();
-                owner.changed();
+            if let Some(kept) = kept.upgrade() {
+                kept.with(tell);
             }
         };
-        cast.player = Some(Player::start_in(
+        self.cast.player = Some(Player::start_in(
             &self.session,
             players,
             loader,
@@ -329,39 +349,74 @@ impl Emulated {
     }
 
     /// What plays, unless it's stopped, as at its end.
-    fn playing<'a>(&self, cast: &'a Cast) -> Option<&'a Player> {
+    fn playing(&self) -> Option<&Player> {
         let state = state(&self.session.get(), self.clock.now());
-        cast.player
-            .as_ref()
-            .filter(|_| state != TransportState::Stopped)
+        (self.cast.player.as_ref()).filter(|_| state != TransportState::Stopped)
     }
 
-    /// Do what it's `told` with `cast`, what it was given.
-    fn act(self: &Arc<Self>, cast: &mut Cast, told: Told) -> Result<(), Fault> {
+    fn show_volume(&self) {
+        self.session.change(|session| {
+            if let Some(given) = &mut session.given {
+                given.volume = self.cast.volume;
+                given.muted = self.cast.muted;
+            }
+        });
+    }
+
+    /// Show who's subscribed.
+    fn show_subscribed(&self) {
+        self.session.change(|session| {
+            session.connections = self.subscribed.len();
+            session.sender = self.subscribed.last().map(|(_, at)| at.to_string());
+        });
+    }
+
+    /// Play nothing, now or from now on.
+    fn stop(&mut self) {
+        self.cast = Cast {
+            stage: Stage::Over,
+            volume: self.cast.volume,
+            muted: self.cast.muted,
+            ..Cast::default()
+        };
+        self.session.change(Session::stop);
+    }
+}
+
+/// Have those subscribed told what the device in `core` does now, gone on to
+/// what's next, if what played is at its end.
+fn tell(core: &mut Core<Emulated>) {
+    core.owner.go_on();
+    core.changed();
+}
+
+impl Owner for Emulated {
+    fn told(&mut self, told: Told) -> Result<(), Fault> {
+        log::info!("told {told:?}");
         match told {
-            Told::Set { url, metadata } => self.set(cast, Media::read(url, metadata)?),
+            Told::Set { url, metadata } => self.set(Media::read(url, metadata)?),
             Told::Next { url, metadata } => {
-                cast.next = Media::read(url, metadata)?;
+                self.cast.next = Media::read(url, metadata)?;
                 Ok(())
             }
-            Told::Play => self.play(cast),
+            Told::Play => self.play(),
             Told::Pause => {
-                let player = self.playing(cast).ok_or(Fault::TransitionNotAvailable)?;
+                let player = self.playing().ok_or(Fault::TransitionNotAvailable)?;
                 player.set_rate(0.0);
                 self.session.change(|session| session.rate = 0.0);
                 Ok(())
             }
             Told::Stop => {
-                if cast.given.is_none() {
+                if self.cast.given.is_none() {
                     return Err(Fault::TransitionNotAvailable);
                 }
-                cast.player = None;
+                self.cast.player = None;
                 self.session.change(Session::stop);
                 Ok(())
             }
             // Both go by the media's time, as it's one track.
             Told::Seek { to, .. } => {
-                let player = self.playing(cast).ok_or(Fault::TransitionNotAvailable)?;
+                let player = self.playing().ok_or(Fault::TransitionNotAvailable)?;
                 player.seek(to);
                 self.session.change(|session| {
                     if let Some(item) = session.queue.first_mut() {
@@ -372,89 +427,46 @@ impl Emulated {
             }
             // Taken and shown: PlayCast plays at its own volume.
             Told::Volume(volume) => {
-                cast.volume = volume;
-                self.show_volume(cast);
+                self.cast.volume = volume;
+                self.show_volume();
                 Ok(())
             }
             Told::Muted(muted) => {
-                cast.muted = muted;
-                self.show_volume(cast);
+                self.cast.muted = muted;
+                self.show_volume();
                 Ok(())
             }
         }
     }
 
-    fn show_volume(&self, cast: &Cast) {
-        self.session.change(|session| {
-            if let Some(given) = &mut session.given {
-                given.volume = cast.volume;
-                given.muted = cast.muted;
-            }
-        });
-    }
-
-    /// Change who's subscribed with `change`, and show who is.
-    fn subscribers(&self, change: impl FnOnce(&mut Vec<(String, IpAddr)>)) {
-        let mut subscribed = lock(&self.subscribed);
-        change(&mut subscribed);
-        self.session.change(|session| {
-            session.connections = subscribed.len();
-            session.sender = subscribed.last().map(|(_, at)| at.to_string());
-        });
-    }
-
-    /// Play nothing, now or from now on.
-    fn stop(&self) {
-        let mut cast = lock(&self.cast);
-        cast.stage = Stage::Over;
-        cast.player = None;
-        cast.given = None;
-        cast.next = None;
-        self.session.change(Session::stop);
-    }
-}
-
-/// The renderer as its receiver has it do things: shared, as the player's
-/// thread tells it what plays.
-struct Owned(Arc<Emulated>);
-
-impl Owner for Owned {
-    fn told(&self, told: Told) -> Result<(), Fault> {
-        log::info!("told {told:?}");
-        self.0.act(&mut lock(&self.0.cast), told)
+    fn name(&self) -> String {
+        self.name.clone()
     }
 
     fn playback(&self) -> receiver::Playback {
-        let cast = lock(&self.0.cast);
-        let session = self.0.session.get();
-        said(&cast, &session, self.0.clock.now())
+        said(&self.cast, &self.session.get(), self.clock.now())
     }
 
     fn sink(&self) -> String {
-        self.0.device.plays()
+        self.device.plays()
     }
 
-    fn heard(&self, heard: Heard) {
+    fn heard(&mut self, heard: Heard) {
         match heard {
             // What it's told to do, `told` says; what it's asked comes every
             // second.
             Heard::Asked(_) | Heard::Renewed { .. } => {}
             Heard::Subscribed { sid, at, .. } => {
                 log::info!("{at} subscribed");
-                self.0.subscribers(|subscribed| subscribed.push((sid, at)));
+                self.subscribed.push((sid, at));
+                self.show_subscribed();
             }
             Heard::Gone { sid, .. } => {
                 log::info!("{sid} is over");
-                self.0
-                    .subscribers(|subscribed| subscribed.retain(|(it, _)| *it != sid));
+                self.subscribed.retain(|(it, _)| *it != sid);
+                self.show_subscribed();
             }
         }
-    }
-
-    /// Each answer comes as late as the network says, by its clock.
-    fn deliver(&self, _answering: Answering<'_>) {
-        let late = self.0.network.late().pick(&mut lock(&self.0.random));
-        self.0.clock.sleep_until(self.0.clock.now() + late);
     }
 }
 
