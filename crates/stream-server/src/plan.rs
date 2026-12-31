@@ -621,6 +621,17 @@ fn planned(media: &MediaInfo, request: &CastRequest, asked: Asked) -> Result<Pla
     })
 }
 
+/// Whether the server here must fetch the stream at `url` for a device, which
+/// is told nothing but its URL.
+///
+/// A URL with a user or a password would tell them to the device: over plain
+/// HTTP to AirPlay, and the device would keep them. A server with a
+/// `certificate` of its own is one that the device does not trust, so the
+/// device cannot open the URL.
+fn is_fetched_here(url: &str, certificate: Option<&str>) -> bool {
+    certificate.is_some() || names_a_user(url)
+}
+
 /// Whether `url` names a user, and maybe a password, before its host.
 fn names_a_user(url: &str) -> bool {
     let Some((_, rest)) = url.split_once("://") else {
@@ -659,13 +670,12 @@ fn as_it_is(
         return None;
     }
     let delivery = match &request.source {
-        // A password in the URL goes through the server instead: the
-        // device would be told it, over plain HTTP to AirPlay, and keep it.
-        Source::Stream { url, .. }
-            if profile.fetches_urls
-                && !names_a_user(url)
-                && (profile.files.contains(&media.container)
-                    || (media.container == crate::Container::Hls && profile.hls.is_some())) =>
+        Source::Stream {
+            url, certificate, ..
+        } if profile.fetches_urls
+            && !is_fetched_here(url, certificate.as_deref())
+            && (profile.files.contains(&media.container)
+                || (media.container == crate::Container::Hls && profile.hls.is_some())) =>
         {
             Delivery::Direct
         }
@@ -686,7 +696,8 @@ fn to_a_player(media: &MediaInfo, request: &CastRequest) -> Result<Plan, Error> 
         Source::File(_) => Delivery::File,
         // Its own URL, a user and password in it too: unlike a TV told
         // over plain HTTP, another Plays is told over the connection that
-        // pairing encrypts, and fetches the stream itself.
+        // pairing encrypts, and fetches the stream itself. It is also told
+        // the certificate of the stream's server (`Cast::certificate_of`).
         Source::Stream { .. } => Delivery::Direct,
     };
     Ok(sent_as_it_is(media, delivery, video, audio))
@@ -695,7 +706,7 @@ fn to_a_player(media: &MediaInfo, request: &CastRequest) -> Result<Plan, Error> 
 /// The plan for a device sent all as it is (`Profile::sends_as_is`), whatever
 /// is to be done to it: it plays the sound it would of the file. None where
 /// that isn't the sound picked, where a stream comes as a playlist, and
-/// where its URL would tell the device a password.
+/// where the server here must fetch it (`is_fetched_here`).
 fn untouched(media: &MediaInfo, request: &CastRequest) -> Option<Plan> {
     let (video, audio) = (media.first(Track::Video), media.first(Track::Audio));
     let picked = pick(media, request.audio, Track::Audio).ok().flatten();
@@ -704,8 +715,10 @@ fn untouched(media: &MediaInfo, request: &CastRequest) -> Option<Plan> {
     }
     let delivery = match &request.source {
         Source::File(_) => Delivery::File,
-        Source::Stream { url, .. }
-            if names_a_user(url) || media.container == crate::Container::Hls =>
+        Source::Stream {
+            url, certificate, ..
+        } if is_fetched_here(url, certificate.as_deref())
+            || media.container == crate::Container::Hls =>
         {
             return None;
         }

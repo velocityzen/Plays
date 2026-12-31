@@ -636,15 +636,27 @@ impl Cast {
         }
     }
 
-    /// Returns the certificate of the server for one of the URLs of this cast,
+    /// Returns the certificate of the server at one of the URLs of this cast,
     /// in PEM format.
     ///
     /// A complete media player gets its media over TLS, see
     /// [`Profile::player()`]. Give it this certificate, and let it trust no
-    /// other. Returns `None` for other devices, and for a URL that is not part
-    /// of this cast.
+    /// other. If the player fetches the stream itself, the certificate for
+    /// [`url`](Self::url) is that of the [`Source::Stream`], if it has one.
+    /// Returns `None` for other devices, and for a URL that is not part of
+    /// this cast.
     pub fn certificate_of(&self, url: &str) -> Option<&str> {
         let state = &self.state;
+        if state.is_direct()
+            && let Source::Stream {
+                url: own,
+                certificate,
+                ..
+            } = &state.media.source
+            && own == url
+        {
+            return certificate.as_deref();
+        }
         let ours = state.secure && url.starts_with(&state.base());
         let certificate = state.told.certificate().filter(|_| ours)?;
         Some(certificate.pem())

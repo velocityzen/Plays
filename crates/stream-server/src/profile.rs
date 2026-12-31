@@ -140,8 +140,8 @@ pub struct Profile {
     /// Whether the device can fetch an HTTP or HTTPS URL itself.
     ///
     /// If `true`, a stream that the device can play goes to it as its own URL.
-    /// If that URL has a user name or a password, the server sends the stream
-    /// instead.
+    /// If that URL has a user name or a password, or if the stream has a
+    /// certificate, the server sends the stream instead.
     pub fetches_urls: bool,
     /// The video codecs that the device decodes, with the preferred codec
     /// first.
@@ -205,6 +205,7 @@ pub struct Profile {
     /// - The request picks no sound, or not the default sound.
     /// - The stream is an HLS playlist.
     /// - The URL has a user name or a password.
+    /// - The stream has a certificate, which the device would not get.
     ///
     /// If the device refuses the media, add the cast again with this field set
     /// to `false`.

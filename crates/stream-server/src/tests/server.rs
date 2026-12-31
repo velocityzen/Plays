@@ -1889,6 +1889,59 @@ fn a_streams_own_url_has_no_certificate_and_whats_beside_it_does() {
     assert!(told.starts_with("-----BEGIN CERTIFICATE-----"));
 }
 
+/// A stream that another server casts here over TLS is cast on to a device
+/// that knows nothing of its certificate: the server here fetches the stream
+/// and serves it over plain HTTP.
+#[test]
+fn a_stream_with_a_certificate_is_cast_on_to_a_device_by_the_server_here() {
+    let (_sender, received, certificate) = to_a_player(fixture());
+    let mut server = crate::tests::serving((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let here = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+    let stream = Source::Stream {
+        url: received.url(),
+        certificate: Some(certificate),
+        live: false,
+    };
+    let cast = server
+        .add(CastRequest::new(stream, Profile::default()), here)
+        .unwrap();
+    let url = cast.url();
+    let port = port_of(&server).expect("served here");
+    assert!(
+        url.starts_with(&format!("http://127.0.0.1:{port}/")),
+        "{url}"
+    );
+    assert_eq!(cast.certificate_of(&url), None);
+    assert!(matches!(played(&url, None), Ok(1..)));
+}
+
+/// Another player gets the URL of such a stream and the certificate of its
+/// server, and it can play the stream with them.
+#[test]
+fn a_stream_with_a_certificate_is_cast_on_to_a_player_with_the_certificate() {
+    let (_sender, received, certificate) = to_a_player(fixture());
+    let mut server = crate::tests::serving((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let here = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+    let stream = Source::Stream {
+        url: received.url(),
+        certificate: Some(certificate.clone()),
+        live: false,
+    };
+    let cast = server
+        .add(CastRequest::new(stream, Profile::player()), here)
+        .unwrap();
+    let url = cast.url();
+    assert_eq!(url, received.url());
+    assert_eq!(cast.certificate_of(&url), Some(certificate.as_str()));
+    assert!(matches!(played(&url, cast.certificate_of(&url)), Ok(1..)));
+
+    // What is served here beside it has the certificate of this server.
+    let beside = server.add_picture(&cast, b"\x89PNG\r\n\x1a\n").unwrap();
+    let ours = cast.certificate_of(&beside).unwrap();
+    assert_ne!(ours, certificate);
+    assert_eq!(cast.certificate_of("https://example.com/a.mp4"), None);
+}
+
 /// A cast that ends keeps no HLS segment that it made, and makes no more: a
 /// request that comes to it after is refused.
 #[test]

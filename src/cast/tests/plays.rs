@@ -468,6 +468,40 @@ fn a_stream_goes_to_another_plays_by_its_own_url(cx: &mut TestAppContext) {
     );
 }
 
+/// A stream that another Plays casts here goes on to a third one with the
+/// certificate of the first, which the third needs to open the URL.
+#[gpui::test]
+fn a_stream_with_a_certificate_goes_to_another_plays_with_it(cx: &mut TestAppContext) {
+    let casts = Arc::default();
+    let mut sender = server_of(&casts);
+    let clip = Source::File(fixture("clip.mp4"));
+    let received = sender
+        .add(
+            stream_server::CastRequest::new(clip, Profile::player()),
+            ([127, 0, 0, 1], 0).into(),
+        )
+        .unwrap();
+    let url = received.url();
+    let certificate = received.certificate_of(&url).map(str::to_owned);
+    let stream = Source::Stream {
+        url: url.clone(),
+        certificate: certificate.clone(),
+        live: false,
+    };
+    let fake = Fake::start();
+    let (_link, served) = casting(cx, &fake, able(&[Codec::H264], &[]), request(stream));
+    let played = fake.wait_until(|played| played.loaded.is_some());
+    let loaded = played.loaded.clone().unwrap();
+    drop(played);
+    assert_eq!((&loaded.url, &loaded.certificate), (&url, &certificate));
+    assert_eq!(
+        served.lock().casts()[0].plan().delivery,
+        stream_server::Delivery::Direct
+    );
+    let clip = get_proven(&loaded.url, loaded.certificate.as_deref());
+    assert_eq!(clip, std::fs::read(fixture("clip.mp4")).unwrap());
+}
+
 #[gpui::test]
 fn a_stream_at_another_scheme_goes_to_another_plays_by_its_own_url(cx: &mut TestAppContext) {
     let fake = Fake::start();

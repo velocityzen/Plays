@@ -774,6 +774,56 @@ fn a_device_sent_all_as_it_is_fetches_a_stream_that_is_one_file_itself() {
     assert_eq!(delivery(song, Container::Hls), made);
 }
 
+/// A stream whose server proves its identity with a certificate that no
+/// authority signed goes to a device through the server here, because the
+/// device gets no certificate and cannot open the URL. Without a
+/// certificate, the device gets the URL. Another player gets the URL in both
+/// cases, because it also gets the certificate.
+#[test]
+fn a_stream_with_a_certificate_goes_through_the_server_to_all_but_a_player() {
+    let delivery = |media: &MediaInfo, certificate: Option<&str>, profile: Profile| {
+        let source = Source::Stream {
+            url: "https://192.168.1.9:4000/token/media".into(),
+            certificate: certificate.map(str::to_owned),
+            live: false,
+        };
+        plan(media, &CastRequest::new(source, profile))
+            .unwrap()
+            .delivery
+    };
+    let film = in_mp4(VideoCodec::H264, false);
+    let playlist = MediaInfo {
+        container: Container::Hls,
+        ..film.clone()
+    };
+    let hls = Delivery::Hls(Segments::Ts);
+    let wav = Delivery::Sound(Container::Wav);
+    for (media, profile, served) in [
+        (&film, Profile::default(), hls),
+        (&playlist, Profile::default(), hls),
+        (&song(1), all_as_it_is(), wav),
+    ] {
+        let container = media.container;
+        assert_eq!(
+            delivery(media, None, profile.clone()),
+            Delivery::Direct,
+            "{container:?}"
+        );
+        assert_eq!(
+            delivery(media, Some("PEM"), profile),
+            served,
+            "{container:?}"
+        );
+        for certificate in [None, Some("PEM")] {
+            assert_eq!(
+                delivery(media, certificate, Profile::player()),
+                Delivery::Direct,
+                "{container:?}"
+            );
+        }
+    }
+}
+
 /// Another device, not a player of its own, isn't sent the file of what
 /// it can't play.
 #[test]

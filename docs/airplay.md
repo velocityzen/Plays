@@ -196,7 +196,9 @@ volume.
 
 A URL that the receiver plays itself. If the URL of a stream has a user
 name or a password, the stream server of Plays fetches the stream and
-serves it. The receiver never gets the password.
+serves it. The receiver never gets the password. The stream server does
+the same for a stream that another Plays casts here, because only Plays
+has the certificate of that stream.
 
 A TV with bit 0 gets an MP4 or MOV file as it is, if it plays its codecs.
 It gets HLS while subtitles show, because subtitles go only in the HLS
