@@ -1,3 +1,4 @@
+use std::iter;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicUsize;
 use std::time::{Duration, Instant};
@@ -13,9 +14,9 @@ use crate::profile::{AudioCodec, Segments};
 
 /// The tone, re-encoded to AC-3, in segments a tenth of a second long:
 /// ten of them.
-fn tone() -> Arc<Vod> {
+fn tone() -> Vod {
     let (media, timeline) = tone_in(None);
-    Vod::new(Arc::new(media), Cuts::whole(timeline))
+    Vod::new(Arc::new(media), &Cuts::whole(timeline))
 }
 
 /// A job from the start and one from the last segment, which only ends:
@@ -431,7 +432,7 @@ fn a_job_that_waits_for_its_device_leaves_the_network_to_the_scan() {
     let scanned = (&media.source, &media.opener);
     // Segments of a second, so that it waits long before the end.
     let cuts = Cuts::scan(scanned, &media.info, (0, false), 1.0);
-    let vod = Vod::new(Arc::new(media), Arc::clone(&cuts));
+    let vod = Vod::new(Arc::new(media), &cuts);
     vod.segment(0).unwrap();
     assert!(cuts.known().all(&AtomicBool::new(false)));
     let (kept, from) = settled(&vod);
@@ -483,7 +484,7 @@ fn closing_stops_finding_keyframes() {
         live: false,
     };
     let cuts = Cuts::scan((&source, &Default::default()), &media.info, (0, false), 2.0);
-    let vod = Vod::new(Arc::new(media), cuts);
+    let vod = Vod::new(Arc::new(media), &cuts);
     let (mut held, _) = host.accept().unwrap();
     vod.close();
     // Read till the scan lets go of it, or on, if it never does.
@@ -509,14 +510,15 @@ fn its_playlists_are_made_once() {
 /// the one asked for as it goes, or at the end, and where the job started:
 /// waiting for that as long as it takes.
 fn settled(vod: &Vod) -> (Vec<usize>, Option<usize>) {
-    let mut state = lock(&vod.state);
-    while state
-        .job
-        .as_ref()
-        .is_some_and(|job| job.next <= state.wanted + AHEAD)
-    {
-        state = sync::wait(&vod.changed, state);
+    let mut states = vod.lock();
+    let ahead = |states: &States| {
+        let state = &states.versions[vod.number];
+        (state.job.as_ref()).is_some_and(|job| job.next <= state.wanted + AHEAD)
+    };
+    while ahead(&states) {
+        states = sync::wait(&vod.cast.changed, states);
     }
+    let state = &states.versions[vod.number];
     (
         state.segments.keys().copied().collect(),
         state.job.as_ref().map(|job| job.from),
@@ -532,9 +534,13 @@ fn going_back_past_what_it_kept_while_it_runs_starts_a_job_there() {
     let (kept, from) = settled(&vod);
     assert_eq!(from, Some(0), "the job from the start still runs");
     assert!(!kept.contains(&0), "and has forgotten the first: {kept:?}");
-    assert_eq!(lock(&vod.state).jobs, 1);
+    assert_eq!(vod.lock().versions[vod.number].jobs, 1);
     assert!(!vod.segment(0).unwrap().is_empty());
-    assert_eq!(lock(&vod.state).jobs, 2, "made again by a job there");
+    assert_eq!(
+        vod.lock().versions[vod.number].jobs,
+        2,
+        "made again by a job there"
+    );
     vod.close();
 }
 
@@ -559,7 +565,7 @@ fn makes_a_few_segments_ahead_and_restarts_far_away() {
     assert_eq!(kept, [1, 2, 3, 4, 5, 6, 7]);
     vod.close();
     assert!(vod.segment(1).is_err());
-    assert!(lock(&vod.state).job.is_none());
+    assert!(vod.lock().versions[vod.number].job.is_none());
 }
 
 /// A job that panics as it starts.
@@ -568,16 +574,12 @@ fn panics(_: &Cuts, _: &Arc<AtomicBool>, _: &mut [Making<'_>]) -> Result<(), Err
 }
 
 /// Made by `make`, timed by a clock the test steps, never stepped.
-fn timed(make: MakeVersions) -> (Arc<Vod>, Clock) {
+fn timed(make: MakeVersions) -> (Vod, Clock) {
     let (media, timeline) = tone_in(None);
     let clock = Clock::stepped(Instant::now());
-    let vod = Vod::timed_within(
-        Arc::new(media),
-        Cuts::whole(timeline),
-        make,
-        BUDGET,
-        clock.clone(),
-    );
+    let cuts = Cuts::whole(timeline);
+    let within = (BUDGET, clock.clone());
+    let vod = Vod::versions_by([Arc::new(media)], &cuts, make, within).remove(0);
     (vod, clock)
 }
 
@@ -587,9 +589,9 @@ fn a_job_that_panics_fails_its_request_at_once_and_another_starts() {
     let (vod, _) = timed(panics);
     let err = vod.segment(3).unwrap_err();
     assert!(err.to_string().ends_with("made to panic"), "{err}");
-    assert!(lock(&vod.state).job.is_none(), "let go of");
+    assert!(vod.lock().versions[vod.number].job.is_none(), "let go of");
     assert!(vod.segment(5).is_err());
-    assert_eq!(lock(&vod.state).jobs, 2, "another started");
+    assert_eq!(vod.lock().versions[vod.number].jobs, 2, "another started");
 }
 
 /// A job that makes nothing till it's stopped.
@@ -609,78 +611,88 @@ fn however_a_job_is_over_its_version_is_left_alike() {
     let last = || Product::Segment(OVERLAP - 1, vec![0]);
     let ways: [(&str, bool, Over); 5] = [
         ("failed", true, |vod, id| {
-            vod.ended(id, 0, Some("out of frames".into()));
+            vod.end(&mut vod.lock(), id, Some("out of frames".into()));
         }),
         ("not made with another", true, |vod, id| {
             let err = Error::Mux("out of frames".into());
             assert!(!vod.store(id, Product::Failed(err)));
         }),
-        ("told to stop", false, |vod, _| vod.rest()),
+        ("told to stop", false, |vod, _| vod.rest(&mut vod.lock())),
         ("came to the media's end", false, |vod, id| {
-            vod.ended(id, 0, None);
+            vod.end(&mut vod.lock(), id, None);
         }),
         ("came to where it's made till", false, |vod, id| {
-            vod.moved_from(0, true);
+            vod.moved_from(&mut vod.lock(), 0, true);
             let last = Product::Segment(OVERLAP - 1, vec![0]);
             assert!(!vod.store(id, last));
         }),
     ];
     for (way, fails, over) in ways {
         let (vod, _) = timed(idles);
-        let id = vod.start(&mut lock(&vod.state), 0);
-        let (branch, job) = {
-            let state = lock(&vod.state);
-            let running = state.job.as_ref().unwrap();
-            (Arc::clone(&running.branch), Arc::clone(&running.job))
-        };
-        assert!(!branch.stopped() && !job.stop.load(Ordering::Relaxed));
+        let id = vod.start(&mut vod.lock(), 0);
+        let stops = stops(&vod);
+        assert_eq!(stops.each_ref().map(stopped), [false; 2]);
         over(&vod, id);
         assert!(!vod.running(), "{way}");
-        assert!(branch.stopped(), "{way}");
-        assert!(job.stop.load(Ordering::Relaxed), "{way}");
-        let why = lock(&vod.state).failure.clone();
+        assert_eq!(stops.each_ref().map(stopped), [true; 2], "{way}");
+        let why = vod.lock().versions[vod.number].failure.clone();
         assert_eq!(why.is_some_and(|(of, _)| of == id), fails, "{way}");
         // Word of it that comes late changes nothing.
-        vod.ended(id, 0, Some("stopped".into()));
+        vod.end(&mut vod.lock(), id, Some("stopped".into()));
         assert!(!vod.store(id, last()) && !vod.store(id, Product::Failed(failed())));
-        assert_eq!(lock(&vod.state).failure.is_some(), fails, "{way}");
-        let next = vod.start(&mut lock(&vod.state), 0);
-        vod.ended(id, 0, Some("stopped".into()));
+        assert_eq!(
+            vod.lock().versions[vod.number].failure.is_some(),
+            fails,
+            "{way}"
+        );
+        let next = vod.start(&mut vod.lock(), 0);
+        vod.end(&mut vod.lock(), id, Some("stopped".into()));
         assert!(vod.running(), "{way}: the next one's");
         assert_ne!(next, id);
         vod.close();
     }
 }
 
+/// What tells the job making `vod` to stop making it, and to stop at all.
+fn stops(vod: &Vod) -> [Arc<AtomicBool>; 2] {
+    let states = vod.lock();
+    let job = states.versions[vod.number].job.as_ref().unwrap();
+    [Arc::clone(&job.stop), Arc::clone(&job.stop_job)]
+}
+
+fn stopped(stop: &Arc<AtomicBool>) -> bool {
+    stop.load(Ordering::Relaxed)
+}
+
 /// Once `vod` has started `jobs` jobs.
 fn started(vod: &Vod, jobs: u64) {
-    let mut state = lock(&vod.state);
-    while state.jobs < jobs {
-        state = sync::wait(&vod.changed, state);
+    let mut states = vod.lock();
+    while states.versions[vod.number].jobs < jobs {
+        states = sync::wait(&vod.cast.changed, states);
     }
 }
 
 /// Once a request to `vod` has waited `waits` times in all.
 fn waited(vod: &Vod, waits: usize) {
-    let mut state = lock(&vod.state);
-    while state.waits < waits {
-        state = sync::wait(&vod.waiting, state);
+    let mut states = vod.lock();
+    while states.versions[vod.number].waits < waits {
+        states = sync::wait(&vod.cast.waiting, states);
     }
 }
 
 /// Once `asking` requests wait on `vod` at once.
 fn asking(vod: &Vod, asking: usize) {
-    let mut state = lock(&vod.state);
-    while state.asking < asking {
-        state = sync::wait(&vod.waiting, state);
+    let mut states = vod.lock();
+    while states.versions[vod.number].asking < asking {
+        states = sync::wait(&vod.cast.waiting, states);
     }
 }
 
 /// Step `clock` on `by`, waking what waits on `vod`.
 fn step(vod: &Vod, clock: &Clock, by: Duration) {
-    let _state = lock(&vod.state);
+    let _states = vod.lock();
     clock.step(by);
-    vod.changed.notify_all();
+    vod.cast.changed.notify_all();
 }
 
 /// A segment not made is waited for till `WAIT` is over by the clock,
@@ -689,7 +701,7 @@ fn step(vod: &Vod, clock: &Clock, by: Duration) {
 fn a_segment_not_made_is_waited_for_a_while() {
     let (vod, clock) = timed(idles);
     let asking = thread::spawn({
-        let vod = Arc::clone(&vod);
+        let vod = vod.clone();
         move || vod.segment(1)
     });
     waited(&vod, 1);
@@ -706,25 +718,29 @@ fn a_segment_not_made_is_waited_for_a_while() {
 #[test]
 fn a_request_from_before_a_seek_starts_no_job_of_its_own_again() {
     let (media, timeline) = tone_in(None);
-    let vod = Vod::made_by(Arc::new(media), Cuts::whole(timeline), idles);
+    let (cuts, within) = (Cuts::whole(timeline), (BUDGET, Clock::system()));
+    let vod = Vod::versions_by([Arc::new(media)], &cuts, idles, within).remove(0);
     let before = thread::spawn({
-        let vod = Arc::clone(&vod);
+        let vod = vod.clone();
         move || vod.segment(1)
     });
     started(&vod, 1);
     // The device seeks, letting go of the first.
     let after = thread::spawn({
-        let vod = Arc::clone(&vod);
+        let vod = vod.clone();
         move || vod.segment(8)
     });
     started(&vod, 2);
     let err = before.join().unwrap().unwrap_err();
     assert!(err.to_string().contains("no longer wanted"), "{err}");
-    let job = lock(&vod.state).job.as_ref().map(|job| job.from);
+    let job = vod.lock().versions[vod.number]
+        .job
+        .as_ref()
+        .map(|job| job.from);
     assert_eq!(job, Some(8), "the job after the seek goes on");
     vod.close();
     assert!(after.join().unwrap().is_err());
-    assert_eq!(lock(&vod.state).jobs, 2);
+    assert_eq!(vod.lock().versions[vod.number].jobs, 2);
 }
 
 /// Bytes in each segment `sized` makes.
@@ -754,9 +770,10 @@ fn sized(cuts: &Cuts, stop: &Arc<AtomicBool>, makings: &mut [Making<'_>]) -> Res
 }
 
 /// The tone's ten segments, `SIZE` bytes each, kept within `budget`.
-fn within(budget: usize) -> Arc<Vod> {
+fn within(budget: usize) -> Vod {
     let (media, timeline) = tone_in(None);
-    Vod::made_within(Arc::new(media), Cuts::whole(timeline), sized, budget)
+    let (cuts, within) = (Cuts::whole(timeline), (budget, Clock::system()));
+    Vod::versions_by([Arc::new(media)], &cuts, sized, within).remove(0)
 }
 
 #[test]
@@ -795,19 +812,19 @@ fn asking_whats_made_makes_nothing_and_moves_nothing() {
     let vod = within(100 * SIZE);
     assert!(vod.made(3).is_none());
     assert!(vod.made_init().is_none());
-    assert_eq!(lock(&vod.state).jobs, 0, "none started");
+    assert_eq!(vod.lock().versions[vod.number].jobs, 0, "none started");
 
     let first = vod.segment(0).unwrap();
     let settled_first = settled(&vod);
     assert!(Arc::ptr_eq(&vod.made(0).unwrap(), &first));
     assert!(vod.made(9).is_none());
     assert_eq!(
-        lock(&vod.state).wanted,
+        vod.lock().versions[vod.number].wanted,
         0,
         "where it's asked for, as it was"
     );
     assert_eq!(settled(&vod), settled_first);
-    assert_eq!(lock(&vod.state).jobs, 1);
+    assert_eq!(vod.lock().versions[vod.number].jobs, 1);
     vod.close();
 }
 
@@ -816,20 +833,20 @@ fn asking_whats_made_makes_nothing_and_moves_nothing() {
 #[test]
 fn resting_stops_its_job_and_keeps_what_it_made() {
     let vod = tone();
-    vod.rest();
-    assert_eq!(lock(&vod.state).jobs, 0);
+    vod.rest(&mut vod.lock());
+    assert_eq!(vod.lock().versions[vod.number].jobs, 0);
     vod.segment(0).unwrap();
     assert_eq!(settled(&vod), (vec![0, 1, 2, 3], Some(0)));
     assert!(vod.running());
-    let branch = Arc::clone(&lock(&vod.state).job.as_ref().unwrap().branch);
-    vod.rest();
+    let [stop, _] = stops(&vod);
+    vod.rest(&mut vod.lock());
     assert!(!vod.running());
-    assert!(branch.stopped(), "its job is told to stop");
+    assert!(stopped(&stop), "its job is told to stop");
     for segment in 0..4 {
         assert!(vod.made(segment).is_some(), "{segment}");
     }
     assert!(!vod.segment(5).unwrap().is_empty());
-    assert_eq!(lock(&vod.state).jobs, 2, "another started");
+    assert_eq!(vod.lock().versions[vod.number].jobs, 2, "another started");
     vod.close();
 }
 
@@ -843,9 +860,9 @@ fn a_request_waiting_as_its_version_rests_is_answered_and_then_its_job_stops() {
         media.kind = kind;
         media.plan.delivery = crate::plan::Delivery::Hls(kind);
         let cuts = Cuts::scanned_as(first_of(&whole, 1), 2.0);
-        let vod = Vod::new(Arc::new(media), Arc::clone(&cuts));
+        let vod = Vod::new(Arc::new(media), &cuts);
         let asking = thread::spawn({
-            let vod = Arc::clone(&vod);
+            let vod = vod.clone();
             move || match kind {
                 Segments::Ts => vod.segment(0),
                 Segments::Fmp4 => vod.init(),
@@ -853,11 +870,11 @@ fn a_request_waiting_as_its_version_rests_is_answered_and_then_its_job_stops() {
         });
         // Its job waits to know where the first segment ends.
         cuts.waiting_knowing(1);
-        vod.rest();
-        vod.rest();
+        vod.rest(&mut vod.lock());
+        vod.rest(&mut vod.lock());
         assert!(vod.running(), "{kind:?}: kept for the request");
-        let branch = Arc::clone(&lock(&vod.state).job.as_ref().unwrap().branch);
-        assert!(!branch.stopped(), "{kind:?}");
+        let [stop, _] = stops(&vod);
+        assert!(!stopped(&stop), "{kind:?}");
         cuts.found_as(whole, true);
         let answer = asking.join().unwrap();
         assert!(
@@ -865,8 +882,12 @@ fn a_request_waiting_as_its_version_rests_is_answered_and_then_its_job_stops() {
             "{kind:?}: {answer:?}"
         );
         assert!(!vod.running(), "{kind:?}: stopped once it's answered");
-        assert!(branch.stopped(), "{kind:?}");
-        assert_eq!(lock(&vod.state).jobs, 1, "{kind:?}: none other started");
+        assert!(stopped(&stop), "{kind:?}");
+        assert_eq!(
+            vod.lock().versions[vod.number].jobs,
+            1,
+            "{kind:?}: none other started"
+        );
         vod.close();
     }
 }
@@ -877,16 +898,16 @@ fn a_request_waiting_as_its_version_rests_is_answered_and_then_its_job_stops() {
 fn a_rested_version_keeps_its_job_till_each_request_waiting_is_answered() {
     let (media, whole) = unindexed();
     let cuts = Cuts::scanned_as(first_of(&whole, 1), 2.0);
-    let vod = Vod::new(Arc::new(media), Arc::clone(&cuts));
+    let vod = Vod::new(Arc::new(media), &cuts);
     let ask = |segment| {
-        let vod = Arc::clone(&vod);
+        let vod = vod.clone();
         thread::spawn(move || vod.segment(segment))
     };
     let first = ask(0);
     cuts.waiting_knowing(1);
     let second = ask(1);
     asking(&vod, 2);
-    vod.rest();
+    vod.rest(&mut vod.lock());
     // Where the first ends found, the second's end not.
     cuts.found_as(first_of(&whole, 2), false);
     assert!(first.join().unwrap().is_ok());
@@ -894,7 +915,7 @@ fn a_rested_version_keeps_its_job_till_each_request_waiting_is_answered() {
     cuts.found_as(whole, true);
     assert!(second.join().unwrap().is_ok());
     assert!(!vod.running());
-    assert_eq!(lock(&vod.state).jobs, 1);
+    assert_eq!(vod.lock().versions[vod.number].jobs, 1);
     vod.close();
 }
 
@@ -904,15 +925,15 @@ fn a_rested_version_keeps_its_job_till_each_request_waiting_is_answered() {
 fn a_request_to_a_version_moved_back_to_keeps_its_job() {
     let (media, whole) = unindexed();
     let cuts = Cuts::scanned_as(first_of(&whole, 1), 2.0);
-    let vod = Vod::new(Arc::new(media), Arc::clone(&cuts));
+    let vod = Vod::new(Arc::new(media), &cuts);
     let first = thread::spawn({
-        let vod = Arc::clone(&vod);
+        let vod = vod.clone();
         move || vod.segment(0)
     });
     cuts.waiting_knowing(1);
-    vod.rest();
+    vod.rest(&mut vod.lock());
     let again = thread::spawn({
-        let vod = Arc::clone(&vod);
+        let vod = vod.clone();
         move || vod.segment(0)
     });
     asking(&vod, 2);
@@ -920,48 +941,65 @@ fn a_request_to_a_version_moved_back_to_keeps_its_job() {
     assert!(first.join().unwrap().is_ok());
     assert!(again.join().unwrap().is_ok());
     assert!(vod.running(), "the device plays it");
-    assert_eq!(lock(&vod.state).jobs, 1);
+    assert_eq!(vod.lock().versions[vod.number].jobs, 1);
     vod.close();
 }
 
-/// A version the device moves to has its first job start where it's
-/// told the device plays, its init segment made there; once a job has
-/// started, being told changes nothing.
+/// A version the device moves to has its first job start where the device
+/// plays the one before, its init segment made there; once a job has
+/// started, the device playing elsewhere changes nothing.
 #[test]
 fn a_version_moved_to_starts_where_the_device_plays() {
     let (media, timeline) = tone_in(Some(Segments::Fmp4));
-    let vod = Vod::new(Arc::new(media), Cuts::whole(timeline));
-    vod.start_near(6);
-    assert_eq!(vod.wanted(), 6);
-    assert!(!vod.init().unwrap().is_empty());
-    let (kept, _) = settled(&vod);
-    assert_eq!(kept, [6, 7, 8, 9], "none made before it");
-    vod.start_near(0);
-    assert_eq!(vod.wanted(), 6);
-    vod.close();
+    let versions = Vod::versions(iter::repeat_n(Arc::new(media), 2), &Cuts::whole(timeline));
+    let [first, second] = &versions[..] else {
+        unreachable!()
+    };
+    assert_eq!(first.played(), None);
+    assert!(first.plays(6), "none before");
+    first.segment(6).unwrap();
+    assert!(!first.plays(6), "still");
+    assert!(!second.init().unwrap().is_empty());
+    assert_eq!(second.wanted(), 6);
+    assert_eq!(settled(second).0, [6, 7, 8, 9], "none made before it");
+    first.plays(1);
+    first.segment(1).unwrap();
+    assert!(!second.init().unwrap().is_empty());
+    assert_eq!(second.wanted(), 6);
+    for vod in versions {
+        vod.close();
+    }
 }
 
 /// A cast's `N` versions of the tone's ten segments, `SIZE` bytes each,
 /// made as `sized` makes them.
-fn cast_of<const N: usize>() -> [Arc<Vod>; N] {
+fn cast_of<const N: usize>() -> [Vod; N] {
     let (media, timeline) = tone_in(None);
-    let (media, cuts) = (Arc::new(media), Cuts::whole(timeline));
-    let versions: [Arc<Vod>; N] = std::array::from_fn(|_| {
-        Vod::made_within(Arc::clone(&media), Arc::clone(&cuts), sized, 100 * SIZE)
-    });
-    Vod::group(&versions);
-    versions
+    let media = iter::repeat_n(Arc::new(media), N);
+    let cuts = Cuts::whole(timeline);
+    let within = (100 * SIZE, Clock::system());
+    let versions = Vod::versions_by(media, &cuts, sized, within);
+    versions.try_into().ok().unwrap()
+}
+
+/// The device moves from `left` to `played`, at `segment`.
+fn moved(left: &Vod, played: &Vod, segment: usize) {
+    left.left_for(played, &mut left.lock(), segment);
 }
 
 /// The segments `vod` keeps.
 fn kept(vod: &Vod) -> Vec<usize> {
-    lock(&vod.state).segments.keys().copied().collect()
+    vod.lock().versions[vod.number]
+        .segments
+        .keys()
+        .copied()
+        .collect()
 }
 
 /// Where the job making `vod`'s segments started, if one does, and how
 /// many have made them.
 fn jobs(vod: &Vod) -> (Option<usize>, u64) {
-    let state = lock(&vod.state);
+    let state = &vod.lock().versions[vod.number];
     (state.job.as_ref().map(|job| job.from), state.jobs)
 }
 
@@ -969,13 +1007,13 @@ fn jobs(vod: &Vod) -> (Option<usize>, u64) {
 /// to the second at segment 2: the first's job, which made 3 too, stops,
 /// and the second's job makes the first's segments from 4 with its own,
 /// as far as it goes.
-fn moved_at_2(versions: &[Arc<Vod>]) {
+fn moved_at_2(versions: &[Vod]) {
     let [first, second, ..] = versions else {
         unreachable!()
     };
     first.segment(0).unwrap();
     assert_eq!(settled(first), (vec![0, 1, 2, 3], Some(0)));
-    Vod::moved(first, second, 2);
+    moved(first, second, 2);
     assert!(!first.running(), "its own job stops");
     second.segment(2).unwrap();
     assert_eq!(settled(second), (vec![2, 3, 4, 5], Some(2)));
@@ -1014,7 +1052,7 @@ fn coming_back_to_the_version_moved_from_while_its_made_starts_no_job() {
     let [first, second] = &versions;
     // Back at 5, which the job makes next for it, and is kept ahead of
     // the device before its request comes.
-    Vod::moved(second, first, 5);
+    moved(second, first, 5);
     assert_eq!(settled(first), ((1..=8).collect::<Vec<_>>(), Some(4)));
     assert!(!first.segment(5).unwrap().is_empty());
     assert_eq!(jobs(first), (Some(4), 2), "none started");
@@ -1041,9 +1079,9 @@ fn coming_back_past_what_was_made_of_the_version_moved_from_starts_a_job() {
     second.segment(4).unwrap();
     settled(second);
     first.idle();
-    assert!(!first.moved_to(8));
+    assert!(!first.moved_to(&mut first.lock(), 8));
     assert_eq!(first.wanted(), 0, "as it was");
-    second.moved_from(8, false);
+    second.moved_from(&mut second.lock(), 8, false);
     assert!(!first.segment(8).unwrap().is_empty());
     assert_eq!(jobs(first).1, 3, "one of its own");
     second.idle();
@@ -1064,7 +1102,7 @@ fn the_version_moved_from_is_made_from_past_where_the_device_moved() {
     first.segment(0).unwrap();
     settled(first);
     // The device seeks there as it moves.
-    Vod::moved(first, second, 5);
+    moved(first, second, 5);
     second.segment(5).unwrap();
     assert_eq!(settled(second).0, [5, 6, 7, 8]);
     assert_eq!(jobs(first), (Some(6), 2));
@@ -1084,11 +1122,11 @@ fn the_version_moved_from_is_made_from_past_where_the_device_moved() {
 fn a_job_let_go_of_as_it_waits_for_the_scan_stops_waiting() {
     let (media, whole) = unindexed();
     let cuts = Cuts::scanned_as(first_of(&whole, 2), 2.0);
-    let vod = Vod::new(Arc::new(media), Arc::clone(&cuts));
+    let vod = Vod::new(Arc::new(media), &cuts);
     assert!(!vod.segment(0).unwrap().is_empty());
     // It waits to know where the second segment ends.
     cuts.waiting_knowing(2);
-    vod.moved_from(0, false);
+    vod.moved_from(&mut vod.lock(), 0, false);
     cuts.none_waiting();
     assert!(!vod.running());
     vod.close();
@@ -1101,7 +1139,7 @@ fn a_waiting_job_goes_on_as_the_device_moves_further_on() {
     let vod = within(100 * SIZE);
     vod.segment(0).unwrap();
     assert_eq!(settled(&vod), (vec![0, 1, 2, 3], Some(0)));
-    assert!(vod.moved_to(2));
+    assert!(vod.moved_to(&mut vod.lock(), 2));
     assert_eq!(settled(&vod), (vec![0, 1, 2, 3, 4, 5], Some(0)));
     vod.close();
 }
@@ -1115,11 +1153,11 @@ fn coming_back_further_on_has_what_was_made_there() {
     let [first, second] = &versions;
     first.segment(0).unwrap();
     settled(first);
-    Vod::moved(first, second, 5);
+    moved(first, second, 5);
     second.segment(5).unwrap();
     settled(second);
     assert_eq!(kept(first), [0, 1, 2, 3, 6, 7]);
-    Vod::moved(second, first, 7);
+    moved(second, first, 7);
     assert_eq!(settled(first), (vec![3, 6, 7, 8, 9], None), "to the end");
     assert!(!first.segment(7).unwrap().is_empty());
     assert_eq!(jobs(first), (None, 2), "none started");
@@ -1135,19 +1173,41 @@ fn letting_go_of_the_version_moved_from_leaves_the_job_of_the_one_played() {
     let versions: [_; 2] = cast_of();
     moved_at_2(&versions);
     let [first, second] = &versions;
-    first.rest();
+    first.rest(&mut first.lock());
     assert!(!first.running());
     assert!(!second.segment(6).unwrap().is_empty());
     assert_eq!(jobs(second), (Some(2), 1), "the same job");
     assert_eq!(kept(first), [0, 1, 2, 3, 4], "no further");
 
     // Let go of before a job makes it, none does.
-    Vod::moved(second, first, 7);
-    second.rest();
+    moved(second, first, 7);
+    second.rest(&mut second.lock());
     assert!(!first.segment(7).unwrap().is_empty());
     assert_eq!(jobs(second).1, 1);
     for vod in versions {
         vod.close();
+    }
+}
+
+/// A job that makes two versions is told to stop once it makes neither,
+/// whichever is let go of first.
+#[test]
+fn a_job_of_two_versions_stops_once_neither_is_wanted() {
+    for last in [0, 1] {
+        let versions: [_; 2] = cast_of();
+        moved_at_2(&versions);
+        let [_, job] = stops(&versions[0]);
+        assert!(Arc::ptr_eq(&job, &stops(&versions[1])[1]), "one job");
+        let (first, last) = (&versions[1 - last], &versions[last]);
+        let [stop, _] = stops(first);
+        first.rest(&mut first.lock());
+        assert!(stopped(&stop) && !stopped(&job), "makes the other");
+        assert!(!first.running() && last.running());
+        last.rest(&mut last.lock());
+        assert!(stopped(&job));
+        for vod in versions {
+            vod.close();
+        }
     }
 }
 
@@ -1163,12 +1223,12 @@ fn a_version_not_made_with_another_is_free_for_a_job_of_its_own() {
     let [first, second] = &versions[..] else {
         unreachable!()
     };
-    second.moved_from(0, false);
+    second.moved_from(&mut second.lock(), 0, false);
     // Where segment 1 ends isn't known.
     assert!(!first.segment(0).unwrap().is_empty());
     assert_eq!(jobs(second), (None, 1), "told at once");
     let asking = thread::spawn({
-        let second = Arc::clone(second);
+        let second = second.clone();
         move || second.segment(1)
     });
     started(second, 2);
@@ -1191,14 +1251,14 @@ fn only_the_version_moved_from_with_segments_to_make_is_made_with_another() {
     first.segment(1).unwrap();
     assert_eq!(settled(first).0, [0, 1, 2, 3, 4]);
     // Its segments past 0, till 0 + OVERLAP, are made.
-    Vod::moved(first, second, 0);
-    third.rest();
+    moved(first, second, 0);
+    third.rest(&mut third.lock());
     second.segment(0).unwrap();
     assert_eq!(jobs(first), (None, 1));
     assert_eq!(jobs(third), (None, 0), "never played");
 
-    Vod::moved(second, third, 1);
-    first.rest();
+    moved(second, third, 1);
+    first.rest(&mut first.lock());
     third.segment(1).unwrap();
     assert_eq!(jobs(first), (None, 1));
     assert_eq!(jobs(second).1, 2, "the one moved from last");
@@ -1215,14 +1275,14 @@ fn a_request_waiting_as_its_version_is_moved_from_has_its_job_make_it_a_little_f
     let (media, whole) = unindexed();
     let count = whole.len();
     let cuts = Cuts::scanned_as(first_of(&whole, 1), 2.0);
-    let vod = Vod::new(Arc::new(media), Arc::clone(&cuts));
+    let vod = Vod::new(Arc::new(media), &cuts);
     let asking = thread::spawn({
-        let vod = Arc::clone(&vod);
+        let vod = vod.clone();
         move || vod.segment(0)
     });
     // Its job waits to know where the first segment ends.
     cuts.waiting_knowing(1);
-    vod.moved_from(0, false);
+    vod.moved_from(&mut vod.lock(), 0, false);
     assert!(vod.running(), "kept for the request");
     cuts.found_as(whole, true);
     assert!(asking.join().unwrap().is_ok_and(|bytes| !bytes.is_empty()));

@@ -32,8 +32,8 @@ crates/peers/src/receiver.rs 1
 crates/stream-server/src/encode.rs 1
 crates/stream-server/src/job/live.rs 2
 crates/stream-server/src/job/stream.rs 2
-crates/stream-server/src/job/vod.rs 3
+crates/stream-server/src/job/vod.rs 2
 crates/stream-server/src/playlist.rs 1
 crates/stream-server/src/segments.rs 2
-crates/stream-server/src/server.rs 6
+crates/stream-server/src/server.rs 5
 crates/stream-server/src/subtitles.rs 2

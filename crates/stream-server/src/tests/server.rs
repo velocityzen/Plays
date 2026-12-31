@@ -702,7 +702,7 @@ fn a_cast_called_off_while_its_media_is_read_is_given_up_on_soon() {
 
 /// The cast `state` is, its segments found as far as `cuts` says.
 fn found_as(state: &CastState, cuts: Arc<segments::Cuts>) -> CastState {
-    let output = Output::Vod(vec![Vod::new(Arc::clone(&state.media), cuts)]);
+    let output = Output::Vod(vec![Vod::new(Arc::clone(&state.media), &cuts)]);
     cast_as(state, Arc::clone(&state.media), output)
 }
 
@@ -765,7 +765,6 @@ fn cast_as(state: &CastState, media: Arc<Media>, output: Output) -> CastState {
             frame_rate: None,
             hdr: None,
         }],
-        playing: Mutex::default(),
         hls_subtitles: true,
         request: state.request.clone(),
         stop: Arc::default(),
@@ -898,11 +897,11 @@ fn a_head_of_an_init_segment_or_a_live_one_makes_nothing() {
     };
     let cuts = segments::Cuts::scanned_as(found.clone(), 1.0);
     cuts.found_as(found, true);
-    let vod = Vod::new(Arc::clone(&media), cuts);
+    let vod = Vod::new(Arc::clone(&media), &cuts);
     let state = cast_as(
         &cast.state,
         Arc::clone(&media),
-        Output::Vod(vec![Arc::clone(&vod)]),
+        Output::Vod(vec![vod.clone()]),
     );
     let head = state.respond_vod(std::slice::from_ref(&vod), "init.mp4", true);
     assert!(matches!((head.status, &head.body), (200, Body::Stream(_))));
@@ -1070,7 +1069,7 @@ fn read_and_timed(
     };
     let cuts = segments::Cuts::scanned_as(found.clone(), 1.0);
     cuts.found_as(found, true);
-    let output = Output::Vod(vec![Vod::new(Arc::clone(&media), cuts)]);
+    let output = Output::Vod(vec![Vod::new(Arc::clone(&media), &cuts)]);
     let timed = cast_as(&state, media, output);
     let subtitles = lock(&state.subtitles).clone().unwrap();
     let reading = Arc::clone(&subtitles.reading);
@@ -1266,7 +1265,7 @@ fn two_versions(
     kind: Segments,
     found: segments::Timeline,
     done: bool,
-) -> (CastState, Vec<Arc<Vod>>) {
+) -> (CastState, Vec<Vod>) {
     versions_of(cast, kind, found, done, (2, true))
 }
 
@@ -1277,7 +1276,7 @@ fn two_of_its_sound(
     kind: Segments,
     found: segments::Timeline,
     done: bool,
-) -> (CastState, Vec<Arc<Vod>>) {
+) -> (CastState, Vec<Vod>) {
     versions_of(cast, kind, found, done, (2, false))
 }
 
@@ -1289,7 +1288,7 @@ fn versions_of(
     found: segments::Timeline,
     done: bool,
     (count, video): (usize, bool),
-) -> (CastState, Vec<Arc<Vod>>) {
+) -> (CastState, Vec<Vod>) {
     let media = in_segments(&cast.state, kind);
     let media = Arc::new(Media {
         source: media.source.clone(),
@@ -1352,13 +1351,13 @@ fn serves_each_version_and_stops_the_jobs_of_those_not_played() {
     assert_eq!(status("1/0.ts"), 200);
     assert!(!versions[0].running(), "stopped");
     assert!(versions[1].running());
-    assert_eq!(lock(&state.playing).map(|playing| playing.version), Some(1));
+    assert_eq!(versions[0].played(), Some(1));
     // Back to the first, which has the segment kept.
     assert_eq!(status("0.ts"), 200);
     assert!(versions[1].running(), "made on");
     let till = crate::job::OVERLAP;
     assert!(versions[1].makes_past(till - 1) && !versions[1].makes_past(till));
-    assert_eq!(lock(&state.playing).map(|playing| playing.version), Some(0));
+    assert_eq!(versions[0].played(), Some(0));
     state.close();
 }
 
@@ -1546,11 +1545,7 @@ fn a_device_moving_between_versions_at_each_segment_has_each_answered() {
             let answer = state.respond_vod(&versions, &name, false);
             assert_eq!(answer.status, 200, "{kind:?}: {name}");
             assert!(!sent(&answer).is_empty(), "{kind:?}: {name}");
-            assert_eq!(
-                lock(&state.playing).map(|playing| playing.version),
-                Some(version),
-                "{kind:?}: {name}"
-            );
+            assert_eq!(versions[0].played(), Some(version), "{kind:?}: {name}");
             let past = segment + crate::job::OVERLAP;
             assert!(!versions[1 - version].makes_past(past), "{kind:?}: {name}");
         }
@@ -1574,8 +1569,8 @@ fn a_request_waiting_as_the_device_moves_to_another_version_is_answered() {
         let asking = scope.spawn(|| state.respond_vod(&versions, "init.mp4", false));
         // Its job waits to know where the first segment ends.
         cuts.waiting_knowing(1);
-        state.plays(&versions, 1, 0);
-        state.plays(&versions, 1, 0);
+        versions[1].plays(0);
+        versions[1].plays(0);
         assert!(versions[0].running(), "kept for the request");
         cuts.found_as(quarters(true), true);
         let answer = asking.join().unwrap();

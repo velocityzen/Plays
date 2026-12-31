@@ -379,7 +379,6 @@ impl Server {
             media,
             output,
             variants,
-            playing: Mutex::default(),
             hls_subtitles: request.profile.hls_subtitles,
             request,
             stop,
@@ -766,7 +765,7 @@ enum Output {
     File(PathBuf),
     /// A file's segments: of each version of its video, the cast's own
     /// first, then lighter ones.
-    Vod(Vec<Arc<Vod>>),
+    Vod(Vec<Vod>),
     Live(Arc<Live>),
     Stream,
     /// The sound alone, AAC with ADTS headers or FLAC.
@@ -784,16 +783,6 @@ fn sound_name(container: Container) -> &'static str {
         Container::Flac => "sound.flac",
         _ => "sound.aac",
     }
-}
-
-/// The version of its video a device plays.
-#[derive(Clone, Copy)]
-struct Playing {
-    /// The one it last asked for a segment of.
-    version: usize,
-    /// The one it played before, made on a little past where it moved from
-    /// it.
-    left: Option<usize>,
 }
 
 struct CastState {
@@ -817,8 +806,6 @@ struct CastState {
     output: Output,
     /// What the master playlist says of each version of the video.
     variants: Vec<Variant>,
-    /// What the device plays, once it asked for a segment.
-    playing: Mutex<Option<Playing>>,
     /// Whether the HLS playlist lists the subtitles.
     hls_subtitles: bool,
     /// What it was asked for, to plan the media again by.
@@ -1057,7 +1044,7 @@ impl CastState {
     /// its video or, under a version's number, of a lighter one; of a
     /// segment asked after, as `head` says a HEAD does, what's made of it,
     /// which a GET makes.
-    fn respond_vod(&self, versions: &[Arc<Vod>], name: &str, head: bool) -> Response {
+    fn respond_vod(&self, versions: &[Vod], name: &str, head: bool) -> Response {
         let Some((version, name)) = version_of(name) else {
             return Response::status(404);
         };
@@ -1069,59 +1056,21 @@ impl CastState {
             "master.m3u8" if version == 0 => self.master(),
             "video.m3u8" => listing(vod.playlist()),
             "init.mp4" if kind == Segments::Fmp4 && head => made(vod.made_init(), "video/mp4"),
-            "init.mp4" if kind == Segments::Fmp4 => {
-                // Made where the version played is, for one moved to.
-                if let Some(Playing {
-                    version: played, ..
-                }) = *lock(&self.playing)
-                    && played != version
-                {
-                    let segment = versions[played].wanted();
-                    vod.start_near(segment);
-                    Vod::moved(&versions[played], vod, segment);
-                }
-                answer(vod.init(), "video/mp4")
-            }
+            "init.mp4" if kind == Segments::Fmp4 => answer(vod.init(), "video/mp4"),
             _ => match segment_number(name, kind) {
                 Some(segment) if segment < vod.cuts().listed() && head => {
                     made(vod.made(segment), segment_mime(kind))
                 }
                 Some(segment) if segment < vod.cuts().listed() => {
-                    self.plays(versions, version, segment);
+                    if vod.plays(segment)
+                        && let Some(variant) = self.variants.get(version)
+                    {
+                        log::info!("{} plays the video {variant}", self.device);
+                    }
                     answer(vod.segment(segment), segment_mime(kind))
                 }
                 _ => Response::status(404),
             },
-        }
-    }
-
-    /// The device plays `version` of `versions`, as it asks for its
-    /// `segment`: the others' jobs stop, but the one it moved from last
-    /// is made on a little past where it moved, and a version it moves
-    /// to is logged.
-    fn plays(&self, versions: &[Arc<Vod>], version: usize, segment: usize) {
-        let mut playing = lock(&self.playing);
-        let before = playing.map(|playing| playing.version);
-        let left = if before == Some(version) {
-            playing.and_then(|playing| playing.left)
-        } else {
-            before
-        };
-        *playing = Some(Playing { version, left });
-        for (other, vod) in versions.iter().enumerate() {
-            if other == version {
-                continue;
-            }
-            if before == Some(other) {
-                Vod::moved(vod, &versions[version], segment);
-            } else if left != Some(other) {
-                vod.rest();
-            }
-        }
-        if before != Some(version)
-            && let Some(variant) = self.variants.get(version)
-        {
-            log::info!("{} plays the video {variant}", self.device);
         }
     }
 
