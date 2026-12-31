@@ -1245,12 +1245,9 @@ fn waiting_for_a_block_ends_with_its_event_or_says_why_not(cx: &mut TestAppConte
         &path,
         &["open", "tests/fixtures/clip.mp4", "tests/fixtures/tone.m4a"],
     );
-    wait_until(&mut cx, |cx| {
-        window
-            .read_with(cx, |player_window, _| player_window.all_blocks().len())
-            .unwrap()
-            == 2
-    });
+    // Both play before anyone waits: one that started meanwhile would be the
+    // event waited for.
+    wait_until(&mut cx, |cx| testing::tick_and_check_started(window, 2, cx));
 
     TestAppContext::update(&cx, api::hooks::record);
     let ran = plays_while(
