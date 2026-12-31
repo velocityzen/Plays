@@ -87,7 +87,7 @@ fn painted(
         content_mask: ContentMask { bounds: mask },
         image_buffer,
         look: crate::SurfaceLook::default(),
-        content: ContentTransform::IDENTITY,
+        content: ContentTransform::IDENTITY.into(),
         upscaling: Upscaling::Smooth,
         video: Some(Video {
             feed: feed.clone(),
@@ -464,7 +464,7 @@ fn the_display_links_queue_asks_each_feed_for_the_frame_for_when_the_refresh_sho
         },
         image_buffer: feed.frame.clone(),
         look: crate::SurfaceLook::default(),
-        content: ContentTransform::IDENTITY,
+        content: ContentTransform::IDENTITY.into(),
         upscaling: Upscaling::Smooth,
         video: Some(video.clone()),
     };

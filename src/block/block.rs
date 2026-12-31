@@ -52,6 +52,7 @@ use media::nudge::Nudge;
 use media::picking::{Carried, Picked, Wanted};
 use media::picture::SharedTone;
 use media::player::Tick;
+use media::sphere::Facing;
 use media::zoom::Zoom;
 use media::{Certificates, Effects, Mixer, Picture, PlayerOptions, Source, Tags};
 
@@ -256,6 +257,8 @@ pub struct Block {
     adjustments: Adjustments,
     /// How far it zooms into the picture, and where, till another file opens.
     zoom: Zoom,
+    /// Where it looks in 360° and 180° video, till another file opens.
+    facing: Facing,
     /// Where its view last drew it in the window.
     drawn_in: Rc<Cell<Bounds<Pixels>>>,
     /// The part of the frame the shot on screen fills, where it cuts its
@@ -556,6 +559,7 @@ impl Block {
             equalizer,
             adjustments: Adjustments::default(),
             zoom: Zoom::default(),
+            facing: Facing::default(),
             drawn_in: Rc::default(),
             cut_to: None,
             tone,
@@ -865,6 +869,7 @@ impl Block {
         self.trust = Trust::New;
         self.adjustments = Adjustments::default();
         self.zoom = Zoom::default();
+        self.facing = Facing::default();
         self.resume(cx);
         self.carry_delays(delays);
         self.find_neighbors(&mut Folders::default(), cx);
@@ -1037,8 +1042,12 @@ impl Block {
             .or_else(|| frame.as_ref().map(Picture::size))?;
         let ycbcr = info.video_details.as_ref().and_then(|video| video.ycbcr);
         let bars = frame.as_ref().and_then(Picture::active_area);
-        Framing::new(size, info.orientation, &self.adjustments)
-            .map(|framing| framing.with_ycbcr(ycbcr).with_bars(bars))
+        let framing = Framing::new(size, info.orientation, &self.adjustments)?.with_sphere(
+            &info.immersive,
+            info.orientation,
+            &self.adjustments,
+        );
+        Some(framing.with_ycbcr(ycbcr).with_bars(bars))
     }
 
     /// Where it cuts the bars of the shot on screen (`BARS_CUT`), have it

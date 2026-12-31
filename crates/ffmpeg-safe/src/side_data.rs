@@ -26,8 +26,8 @@ use ffmpeg_next::{Packet, codec, ffi, frame};
 /// The Rust bindings of FFmpeg do not have these structs, or use enums that do
 /// not cover every number. The definitions come from these headers of
 /// `libavutil`: `mastering_display_metadata.h`, `hdr_dynamic_metadata.h`,
-/// `dovi_meta.h` and `raw_color_params.h`. Newer versions of FFmpeg only add
-/// fields at the end of a struct. [`DoviMetadata`](sys::DoviMetadata) says
+/// `dovi_meta.h`, `raw_color_params.h`, `spherical.h` and `stereo3d.h`. Newer
+/// versions of FFmpeg only add fields at the end of a struct. [`DoviMetadata`](sys::DoviMetadata) says
 /// where each struct of Dolby Vision starts.
 ///
 /// An `AVRational` is a fraction with a numerator and a denominator. PQ is the
@@ -72,6 +72,46 @@ pub mod sys {
         pub max_cll: c_uint,
         /// The highest average luminance of a frame in nits (MaxFALL).
         pub max_fall: c_uint,
+    }
+
+    /// How the picture covers a sphere around the viewer
+    /// (`AVSphericalMapping`).
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct SphericalMapping {
+        /// The projection, as a number of `AVSphericalProjection`.
+        pub projection: c_int,
+        /// The rotation around the up vector in degrees, with 16 fraction
+        /// bits. This field and the next two turn the sphere after the picture
+        /// is on it: first yaw, then pitch, then roll.
+        pub yaw: i32,
+        /// The rotation around the right vector.
+        pub pitch: i32,
+        /// The rotation around the forward vector.
+        pub roll: i32,
+        /// The distance from the left edge of the whole sphere to the picture,
+        /// with 32 fraction bits. Only a tile has the four distances.
+        pub bound_left: u32,
+        /// The distance from the top edge.
+        pub bound_top: u32,
+        /// The distance from the right edge.
+        pub bound_right: u32,
+        /// The distance from the bottom edge.
+        pub bound_bottom: u32,
+        /// The number of pixels to leave out at each edge of a face of a cube
+        /// map.
+        pub padding: u32,
+    }
+
+    /// How the pictures for two eyes are packed in a frame (the start of
+    /// `AVStereo3D`).
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Stereo3D {
+        /// The packing, as a number of `AVStereo3DType`.
+        pub kind: c_int,
+        /// Bit 0 is set if the picture for the right eye comes first.
+        pub flags: c_int,
     }
 
     /// The Dolby Vision configuration of a stream
@@ -674,6 +714,14 @@ unsafe impl Coded for sys::DoviConfiguration {
 unsafe impl Coded for DisplayMatrix {
     const KIND: ffi::AVPacketSideDataType = ffi::AVPacketSideDataType::AV_PKT_DATA_DISPLAYMATRIX;
 }
+// SAFETY: as above, its enum read as a number.
+unsafe impl Coded for sys::SphericalMapping {
+    const KIND: ffi::AVPacketSideDataType = ffi::AVPacketSideDataType::AV_PKT_DATA_SPHERICAL;
+}
+// SAFETY: as above, its enum read as a number.
+unsafe impl Coded for sys::Stereo3D {
+    const KIND: ffi::AVPacketSideDataType = ffi::AVPacketSideDataType::AV_PKT_DATA_STEREO3D;
+}
 // SAFETY: as above.
 unsafe impl Framed for sys::MasteringDisplay {
     const KIND: ffi::AVFrameSideDataType =
@@ -1139,6 +1187,123 @@ fn takes((turns, mirrored): (u8, bool)) -> [[f64; 2]; 2] {
         1 => [[0.0, -1.0], [sign, 0.0]],
         2 => [[-sign, 0.0], [0.0, -1.0]],
         _ => [[0.0, 1.0], [-sign, 0.0]],
+    }
+}
+
+/// How the picture of a stream covers a sphere around the viewer, as in 360°
+/// video.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spherical {
+    /// How the picture is mapped on the sphere.
+    pub projection: SphericalProjection,
+    /// The degrees by which the sphere is turned after the picture is on it:
+    /// yaw to the right, then pitch upwards, then roll to the right.
+    pub turned: [f32; 3],
+}
+
+/// How a picture is mapped on a sphere.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SphericalProjection {
+    /// Longitude goes across and latitude goes down (equirectangular).
+    Equirectangular {
+        /// The part of the whole sphere that the picture covers, as `[left,
+        /// top, width, height]` in fractions of it.
+        covers: [f32; 4],
+    },
+    /// Six faces of a cube, three across and two down.
+    CubeMap {
+        /// The number of pixels to leave out at each edge of a face.
+        padding: u32,
+    },
+    /// The picture of a fisheye lens.
+    Fisheye,
+}
+
+impl Spherical {
+    /// Reads the mapping from the parameters of a stream.
+    ///
+    /// Returns `None` if the stream has no mapping, if the mapping is flat or
+    /// of an unknown kind, or if a tile covers nothing.
+    pub fn of(parameters: &codec::Parameters) -> Option<Self> {
+        use ffi::AVSphericalProjection as Kind;
+
+        let mapping = coded::<sys::SphericalMapping>(parameters)?;
+        let is = |kind: Kind| mapping.projection == kind as c_int;
+        let projection = if is(Kind::AV_SPHERICAL_EQUIRECTANGULAR) {
+            SphericalProjection::Equirectangular {
+                covers: [0., 0., 1., 1.],
+            }
+        } else if is(Kind::AV_SPHERICAL_HALF_EQUIRECTANGULAR) {
+            SphericalProjection::Equirectangular {
+                covers: [0.25, 0., 0.5, 1.],
+            }
+        } else if is(Kind::AV_SPHERICAL_EQUIRECTANGULAR_TILE) {
+            let covers = mapping.covers()?;
+            SphericalProjection::Equirectangular { covers }
+        } else if is(Kind::AV_SPHERICAL_CUBEMAP) {
+            let padding = mapping.padding;
+            SphericalProjection::CubeMap { padding }
+        } else if is(Kind::AV_SPHERICAL_FISHEYE) {
+            SphericalProjection::Fisheye
+        } else {
+            return None;
+        };
+        let degrees = |fixed: i32| (f64::from(fixed) / 65536.) as f32;
+        Some(Self {
+            projection,
+            turned: [mapping.yaw, mapping.pitch, mapping.roll].map(degrees),
+        })
+    }
+}
+
+impl sys::SphericalMapping {
+    /// The part of the sphere that a tile covers: `[left, top, width,
+    /// height]`. `None` for a tile that covers nothing.
+    fn covers(&self) -> Option<[f32; 4]> {
+        let part = |fixed: u32| f64::from(fixed) / 2f64.powi(32);
+        let (left, top) = (part(self.bound_left), part(self.bound_top));
+        let width = 1. - left - part(self.bound_right);
+        let height = 1. - top - part(self.bound_bottom);
+        (width > 0. && height > 0.).then(|| [left, top, width, height].map(|part| part as f32))
+    }
+}
+
+/// How the pictures for the two eyes of 3D video are packed in a frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stereo {
+    /// The frame is one picture.
+    Mono,
+    /// The pictures are side by side.
+    SideBySide {
+        /// Whether the picture for the right eye is on the left.
+        swapped: bool,
+    },
+    /// The pictures are one above the other.
+    TopBottom {
+        /// Whether the picture for the right eye is at the top.
+        swapped: bool,
+    },
+}
+
+impl Stereo {
+    /// Reads the packing from the parameters of a stream.
+    ///
+    /// Returns `None` if the stream does not say it. A stream that packs the
+    /// eyes in another way than side by side or one above the other counts as
+    /// [`Mono`](Self::Mono).
+    pub fn of(parameters: &codec::Parameters) -> Option<Self> {
+        use ffi::AVStereo3DType as Kind;
+
+        let stereo = coded::<sys::Stereo3D>(parameters)?;
+        let swapped = stereo.flags & 1 != 0;
+        let is = |kind: Kind| stereo.kind == kind as c_int;
+        Some(if is(Kind::AV_STEREO3D_SIDEBYSIDE) {
+            Self::SideBySide { swapped }
+        } else if is(Kind::AV_STEREO3D_TOPBOTTOM) {
+            Self::TopBottom { swapped }
+        } else {
+            Self::Mono
+        })
     }
 }
 

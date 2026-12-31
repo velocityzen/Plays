@@ -2,10 +2,15 @@
 //!
 //! The zoom belongs to the view of the picture, not to the file. It ends when
 //! another file opens. Subtitles stay in their place and keep their size.
+//!
+//! 360° and 180° video fills the block with a view in one direction
+//! (`media::sphere`). There, a zoom shows a smaller angle, and what moves the
+//! picture turns the view.
 
 use gpui::{Bounds, Context, Pixels, Point, point, px, size};
 
 use super::Block;
+use media::sphere::Facing;
 use media::zoom::{Room, Zoom};
 
 /// The zooms that Zoom In and Zoom Out stop at, in percent.
@@ -76,13 +81,24 @@ impl Block {
         self.zoom_noting(Zoom::default(), cx);
     }
 
-    /// Shows more of the picture towards one side. If the block shows the
-    /// picture without a zoom, a note says so and nothing changes.
+    /// Returns the direction of the view in 360° and 180° video.
+    pub fn facing(&self) -> Facing {
+        self.facing
+    }
+
+    /// Returns `true` if the block shows a view into 360° or 180° video.
+    pub fn is_sphere(&self) -> bool {
+        self.framing().is_some_and(|framing| framing.is_sphere())
+    }
+
+    /// Shows more of the picture towards one side, or turns the view of 360°
+    /// video to that side. If the block shows a flat picture without a zoom, a
+    /// note says so and nothing changes.
     pub fn look_towards(&mut self, towards: Towards, cx: &mut Context<Self>) {
         let Some(room) = self.zoomable(cx) else {
             return;
         };
-        if !self.zoom.is_zoomed() {
+        if !self.can_look_around() {
             self.note("Zoom in first", cx);
             return;
         }
@@ -94,8 +110,45 @@ impl Block {
             Towards::Up => point(Pixels::ZERO, step.height),
             Towards::Down => point(Pixels::ZERO, -step.height),
         };
-        self.zoom = self.zoom.moved(by, &room);
+        self.look_by(by, &room);
         cx.notify();
+    }
+
+    /// Looks to the front of 360° or 180° video again, or to the middle of a
+    /// flat picture. The zoom stays.
+    pub fn look_to_front(&mut self, cx: &mut Context<Self>) {
+        if self.zoomable(cx).is_none() {
+            return;
+        }
+        if !self.can_look_around() {
+            self.note("Zoom in first", cx);
+            return;
+        }
+        self.facing = Facing::default();
+        self.zoom = Zoom::default().at_scale(self.zoom.scale());
+        let where_to = if self.is_sphere() { "Front" } else { "Middle" };
+        self.note_change(where_to, cx);
+    }
+
+    /// Whether there is more of the picture than the block shows: it is zoomed
+    /// into, or it covers a sphere.
+    pub(in crate::block) fn can_look_around(&self) -> bool {
+        self.zoom.is_zoomed() || self.is_sphere()
+    }
+
+    /// Move the picture `by` in the block, or turn the view that way.
+    fn look_by(&mut self, by: Point<Pixels>, room: &Room) {
+        match self.framing().filter(|framing| framing.is_sphere()) {
+            Some(framing) => {
+                let shown = (
+                    room.bounds.size.width.into(),
+                    room.bounds.size.height.into(),
+                );
+                let by = (by.x.into(), by.y.into());
+                self.facing = framing.moved(self.facing, by, &self.zoom, shown);
+            }
+            None => self.zoom = self.zoom.moved(by, room),
+        }
     }
 
     /// Whether fingers or a mouse can zoom into its picture: it shows one
@@ -118,22 +171,27 @@ impl Block {
         let Some(room) = self.room() else {
             return;
         };
-        let zoom = self.zoom.by(factor, at, &room);
+        // A view into a sphere zooms at its middle.
+        let zoom = if self.is_sphere() {
+            self.zoom.at_scale(self.zoom.scale() * factor)
+        } else {
+            self.zoom.by(factor, at, &room)
+        };
         if percent(zoom) == self.zoom_percent() {
-            self.zoom = zoom;
+            self.zoom_to(zoom);
             cx.notify();
         } else {
             self.zoom_noting(zoom, cx);
         }
     }
 
-    /// Move the picture it is zoomed into, as the mouse or fingers take it
-    /// along.
+    /// Move the picture it is zoomed into, or turn the view into a sphere, as
+    /// the mouse or fingers take it along.
     pub(in crate::block) fn move_picture(&mut self, by: Point<Pixels>, cx: &mut Context<Self>) {
         let Some(room) = self.room().filter(|_| self.can_zoom()) else {
             return;
         };
-        self.zoom = self.zoom.moved(by, &room);
+        self.look_by(by, &room);
         cx.notify();
     }
 
@@ -146,8 +204,17 @@ impl Block {
         if self.zoomable(cx).is_none() {
             return;
         }
-        self.zoom = zoom;
+        self.zoom_to(zoom);
         self.note_change(format!("Zoom {}%", self.zoom_percent()), cx);
+    }
+
+    /// Take on `zoom`. Farther off, a view into half a sphere can reach past
+    /// its edge, so it turns back.
+    fn zoom_to(&mut self, zoom: Zoom) {
+        self.zoom = zoom;
+        if let Some(room) = self.room().filter(|_| self.is_sphere()) {
+            self.look_by(Point::default(), &room);
+        }
     }
 
     /// Where its picture goes without a zoom, if it shows one here. Where it

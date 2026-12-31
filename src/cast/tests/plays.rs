@@ -546,6 +546,7 @@ fn other_tracks_subtitles_and_changes_are_told_and_nothing_is_served_again(
             orientation: Orientation::new(1, true),
             aspect: None,
             crop: Some(CROPS[5]),
+            projection: None,
         },
         ..Changes::default()
     };
@@ -709,6 +710,7 @@ fn what_the_block_does_is_what_another_plays_is_told_but_its_gamma() {
             orientation: Orientation::new(3, true),
             aspect: Some(ASPECT_RATIOS[1]),
             crop: None,
+            projection: None,
         },
         tone: media::hdr::ToneMapping {
             own: false,

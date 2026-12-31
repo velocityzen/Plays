@@ -60,6 +60,11 @@ pub(super) struct YuvParams {
     /// The part of its frames the shot's picture fills, which tone detail
     /// is held within (`ShotFit::picture`).
     picture: [f32; 4],
+    /// `Content`: the view into the sphere the frames cover, if it's one,
+    /// its directions, what they cover and its mapping, then the part shown.
+    sphere: [[f32; 4]; 4],
+    sphere_mapping: [u32; 4],
+    part: [f32; 8],
 }
 
 impl YuvParams {
@@ -67,7 +72,8 @@ impl YuvParams {
     pub(super) fn new(surface: &PaintSurface, squeezed: bool) -> Self {
         let frame = &surface.frame;
         let color = frame.color();
-        let content = surface.content;
+        let content = surface.content.corners();
+        let (sphere, part) = (surface.content.sphere, surface.content.part);
         // The swapchain's top is SDR white, Dolby's 100 nits, and its
         // primaries BT.709's.
         let shot_fit =
@@ -112,6 +118,9 @@ impl YuvParams {
                 bytemuck::cast::<[u8; RAW_PARAMS_SIZE], _>(*raw)
             }),
             picture: shot_fit.map_or(WHOLE_PICTURE, |fit| fit.picture),
+            sphere: [sphere.forward, sphere.across, sphere.down, sphere.covers],
+            sphere_mapping: [sphere.mapping as u32, 0, 0, 0],
+            part: bytemuck::cast([part.origin, part.across, part.down, [0.; 2]]),
         }
     }
 

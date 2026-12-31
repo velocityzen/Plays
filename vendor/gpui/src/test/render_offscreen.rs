@@ -221,7 +221,22 @@ pub fn render_offscreen_frames_upscaled(
     tone_curve: hdr::ToneCurve,
     upscaling: crate::Upscaling,
 ) -> anyhow::Result<Vec<[f32; 4]>> {
-    use crate::{ContentMask, ContentTransform, PaintSurface, point, px};
+    let content = crate::Content::default();
+    render_offscreen_content(size, frames, gamma, tone_curve, content, upscaling)
+}
+
+/// `render_offscreen_frames_upscaled`, each frame showing `content` of it.
+/// On Blade.
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+pub fn render_offscreen_content(
+    size: crate::Size<crate::DevicePixels>,
+    frames: &[(crate::Bounds<crate::Pixels>, crate::YuvFrame)],
+    gamma: f32,
+    tone_curve: hdr::ToneCurve,
+    content: crate::Content,
+    upscaling: crate::Upscaling,
+) -> anyhow::Result<Vec<[f32; 4]>> {
+    use crate::{ContentMask, PaintSurface, point, px};
 
     let mut offscreen = crate::platform::PlatformOffscreen::new()?;
     let viewport = crate::Bounds::new(point(px(0.), px(0.)), size.map(|v| px(v.0 as f32)));
@@ -237,7 +252,7 @@ pub fn render_offscreen_frames_upscaled(
             scene_curve: None,
             shot_curve: None,
             tone_curve,
-            content: ContentTransform::IDENTITY,
+            content,
             upscaling,
         });
     }

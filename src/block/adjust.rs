@@ -1,7 +1,7 @@
 //! Changes to the picture of a block, for the shortcuts and the menu items.
 //!
-//! These are rotation, mirroring, the aspect ratio, the crop, the fit,
-//! upscaling, deinterlacing, deblocking, debanding and HDR tone mapping. Tone mapping
+//! These are rotation, mirroring, the aspect ratio, the crop, the projection of
+//! 360° video, the fit, upscaling, deinterlacing, deblocking, debanding and HDR tone mapping. Tone mapping
 //! fits the brightness of HDR video to the screen. Deblocking smooths the
 //! edges of compression blocks.
 //!
@@ -19,6 +19,7 @@ use media::decoder::MediaInfo;
 use media::framing::{ASPECT_RATIOS, Adjustments, CROPS, Ratio, ratio_place, step_ratio};
 use media::hdr::ToneMapping;
 use media::picture::{Look, Offered, Tone};
+use media::sphere::{Facing, Projection};
 use media::zoom::Zoom;
 
 /// The number of frames per second that the video of a file shows, if it has
@@ -122,12 +123,55 @@ impl Block {
         }
     }
 
+    /// Returns the projection that the picture shows with, from the user or
+    /// from the file.
+    pub fn projection(&self) -> Projection {
+        self.framing()
+            .map_or(Projection::Flat, |framing| framing.projection())
+    }
+
+    /// Shows the picture with `projection`, looking to the front, and shows
+    /// the reel at that value.
+    ///
+    /// `None` uses the projection that the file names.
+    pub fn set_projection(&mut self, projection: Option<Projection>, cx: &mut Context<Self>) {
+        self.project(projection, Roll::Still, cx);
+    }
+
+    /// Changes to the next projection, or to the previous one if `back` is
+    /// `true`, and rolls the reel.
+    ///
+    /// The projection of the file comes between the last value and the first.
+    pub fn step_projection(&mut self, back: bool, cx: &mut Context<Self>) {
+        let projection = Projection::step(self.adjustments.projection, back);
+        self.project(projection, Roll::going(back), cx);
+    }
+
+    /// Changes to the next projection, and rolls the reel.
+    pub fn next_projection(&mut self, cx: &mut Context<Self>) {
+        self.step_projection(false, cx);
+    }
+
+    /// Changes to the previous projection, and rolls the reel.
+    pub fn previous_projection(&mut self, cx: &mut Context<Self>) {
+        self.step_projection(true, cx);
+    }
+
+    fn project(&mut self, projection: Option<Projection>, roll: Roll, cx: &mut Context<Self>) {
+        if self.adjust(cx, |a| a.projection = projection) {
+            self.zoom = Zoom::default();
+            self.facing = Facing::default();
+            self.roll_reel(projection_reel(projection, roll), cx);
+        }
+    }
+
     /// Removes all adjustments of the picture and the zoom, and uses the fit
     /// from Settings.
     pub fn reset_picture(&mut self, cx: &mut Context<Self>) {
         if self.adjust(cx, |a| *a = Adjustments::default()) {
             self.fit = cx.global::<Settings>().video_fit;
             self.zoom = Zoom::default();
+            self.facing = Facing::default();
             self.note_change("Picture reset", cx);
         }
     }
@@ -477,6 +521,21 @@ impl Block {
             self.roll_reel(reel, cx);
         }
     }
+}
+
+/// The reel of the projections, at `projection`, rolling `roll`. The file's
+/// comes first.
+fn projection_reel(projection: Option<Projection>, roll: Roll) -> Reel {
+    let named = |each: Projection| ReelRow::named(format!("Projection {}", in_words(each)));
+    let rows = std::iter::once(ReelRow::named("Projection automatic"))
+        .chain(Projection::ALL.into_iter().map(named))
+        .collect();
+    Reel::round(rows, Projection::place(projection), roll)
+}
+
+/// `projection` as it goes on after a word.
+fn in_words(projection: Projection) -> String {
+    projection.name().to_lowercase()
 }
 
 /// The reel of the ways to scale up, at `upscaling`, rolling `roll`.

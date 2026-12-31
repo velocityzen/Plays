@@ -39,6 +39,19 @@ float clip_filled(float left);
 float2 upscaled_position(float2 position, float2 texels, float2 moved,
                          uint upscaling);
 float2 upscaled_in(texture2d<float> texture, float2 position, uint upscaling);
+// Plays: where a fragment samples its picture: at `position`, with `mixed` of
+// what's at `beyond`, across the seam at the back of a sphere. It shows as
+// much of that as `shown` says, and black for the rest.
+struct SphereSample {
+  float2 position;
+  float2 beyond;
+  float mixed;
+  float shown;
+};
+SphereSample content_sample(float2 position, constant Content &content,
+                            texture2d<float> texture, uint upscaling);
+float4 sphere_sprite(PolychromeSprite sprite, float2 tile_position,
+                     constant Content &content, texture2d<float> atlas_texture);
 float2 content_position(float2 unit_vertex, ContentTransform content);
 float3 apply_gamma(float3 signal, float gamma);
 float corner_dash_velocity(float dv1, float dv2);
@@ -822,7 +835,7 @@ vertex PolychromeSpriteVertexOutput polychrome_sprite_vertex(
 float4 polychrome_sprite_color(PolychromeSpriteFragmentInput input,
     constant PolychromeSprite *sprites, texture2d<float> atlas_texture,
     constant ClipShape *clip_shapes, constant ClipEdge *clip_edges,
-    constant uint *clip_bands) {
+    constant uint *clip_bands, constant Content *spheres) {
   PolychromeSprite sprite = sprites[input.sprite_id];
   constexpr sampler atlas_texture_sampler(mag_filter::linear,
                                           min_filter::linear);
@@ -830,6 +843,11 @@ float4 polychrome_sprite_color(PolychromeSpriteFragmentInput input,
   float2 tile_position =
       upscaled_in(atlas_texture, input.tile_position, sprite.upscaling);
   float4 sample = atlas_texture.sample(atlas_texture_sampler, tile_position);
+  // Plays: or it shows a view into the sphere it covers.
+  if (sprite.sphere != 0) {
+    sample = sphere_sprite(sprite, input.tile_position, spheres[sprite.sphere - 1],
+                           atlas_texture);
+  }
   // Plays: one drawn through a projection is rounded in its own plane.
   bool projected = sprite.projection != 0;
   float distance = quad_sdf_smoothed(
@@ -858,8 +876,10 @@ fragment float4 polychrome_sprite_fragment(
     texture2d<float> atlas_texture [[texture(SpriteInputIndex_AtlasTexture)]],
     constant ClipShape *clip_shapes [[buffer(SpriteInputIndex_ClipShapes)]],
     constant ClipEdge *clip_edges [[buffer(SpriteInputIndex_ClipEdges)]],
-    constant uint *clip_bands [[buffer(SpriteInputIndex_ClipBands)]]) {
-  return polychrome_sprite_color(input, sprites, atlas_texture, clip_shapes, clip_edges, clip_bands);
+    constant uint *clip_bands [[buffer(SpriteInputIndex_ClipBands)]],
+    constant Content *spheres [[buffer(SpriteInputIndex_Spheres)]]) {
+  return polychrome_sprite_color(input, sprites, atlas_texture, clip_shapes, clip_edges, clip_bands,
+                                 spheres);
 }
 
 // Plays: as one shape (see `BlurLayer` in scene.rs), premultiplied, as
@@ -870,8 +890,10 @@ fragment float4 polychrome_sprite_most_fragment(
     texture2d<float> atlas_texture [[texture(SpriteInputIndex_AtlasTexture)]],
     constant ClipShape *clip_shapes [[buffer(SpriteInputIndex_ClipShapes)]],
     constant ClipEdge *clip_edges [[buffer(SpriteInputIndex_ClipEdges)]],
-    constant uint *clip_bands [[buffer(SpriteInputIndex_ClipBands)]]) {
-  return premultiplied(polychrome_sprite_color(input, sprites, atlas_texture, clip_shapes, clip_edges, clip_bands));
+    constant uint *clip_bands [[buffer(SpriteInputIndex_ClipBands)]],
+    constant Content *spheres [[buffer(SpriteInputIndex_Spheres)]]) {
+  return premultiplied(polychrome_sprite_color(input, sprites, atlas_texture, clip_shapes,
+                                               clip_edges, clip_bands, spheres));
 }
 
 struct PathRasterizationVertexOutput {
@@ -1024,6 +1046,17 @@ vertex SurfaceVertexOutput surface_vertex(
       {clip_distance.x, clip_distance.y, clip_distance.z, clip_distance.w}};
 }
 
+// Plays: a surface's color at `position`, by the video's own matrix and
+// range, within black and white, with gamma.
+float3 surface_color(texture2d<float> y_texture, texture2d<float> cb_cr_texture,
+                     float2 position, constant float4x4 &ycbcr_to_rgb, float gamma) {
+  constexpr sampler texture_sampler(mag_filter::linear, min_filter::linear);
+  float4 ycbcr = float4(
+      y_texture.sample(texture_sampler, position).r,
+      cb_cr_texture.sample(texture_sampler, position).rg, 1.0);
+  return apply_gamma(saturate((ycbcr_to_rgb * ycbcr).rgb), gamma);
+}
+
 fragment float4 surface_fragment(SurfaceFragmentInput input [[stage_in]],
                                  texture2d<float> y_texture
                                  [[texture(SurfaceInputIndex_YTexture)]],
@@ -1034,17 +1067,18 @@ fragment float4 surface_fragment(SurfaceFragmentInput input [[stage_in]],
                                  constant float &gamma
                                  [[buffer(SurfaceInputIndex_Gamma)]],
                                  constant uint &upscaling
-                                 [[buffer(SurfaceInputIndex_Upscaling)]]) {
-  constexpr sampler texture_sampler(mag_filter::linear, min_filter::linear);
-  // Plays: scaled up as Plays says, chroma at luma's texel.
-  float2 position = upscaled_in(y_texture, input.texture_position, upscaling);
-  float4 ycbcr = float4(
-      y_texture.sample(texture_sampler, position).r,
-      cb_cr_texture.sample(texture_sampler, position).rg, 1.0);
-
-  // Plays: by the video's own matrix and range, within black and white.
-  float3 rgb = saturate((ycbcr_to_rgb * ycbcr).rgb);
-  return float4(apply_gamma(rgb, gamma), 1.0);
+                                 [[buffer(SurfaceInputIndex_Upscaling)]],
+                                 constant Content &content
+                                 [[buffer(SurfaceInputIndex_Content)]]) {
+  // Plays: scaled up as Plays says, chroma at luma's texel, and out of the
+  // sphere the video covers.
+  SphereSample at = content_sample(input.texture_position, content, y_texture, upscaling);
+  float3 rgb = surface_color(y_texture, cb_cr_texture, at.position, ycbcr_to_rgb, gamma);
+  if (at.mixed > 0.0) {
+    float3 beyond = surface_color(y_texture, cb_cr_texture, at.beyond, ycbcr_to_rgb, gamma);
+    rgb = mix(rgb, beyond, at.mixed);
+  }
+  return float4(rgb * at.shown, 1.0);
 }
 
 float4 hsla_to_rgba(Hsla hsla) {
@@ -1426,4 +1460,5 @@ float4 fill_color(Background background,
 #include "shaders/superellipse.metal"
 #include "shaders/upscaling.metal"
 #include "shaders/content_transform.metal"
+#include "shaders/sphere.metal"
 #include "shaders/gamma.metal"

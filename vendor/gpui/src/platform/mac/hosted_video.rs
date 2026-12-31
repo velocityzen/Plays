@@ -15,8 +15,8 @@ use super::metal_renderer::{default_device, light_of};
 use super::video_layers::VideoLayers;
 use super::window::display_id_for_screen;
 use crate::{
-    Bounds, ContentMask, ContentTransform, DevicePixels, PaintSurface, Pixels, ScaledPixels, Scene,
-    Size, SurfaceLook, Upscaling, Video, point, size,
+    Bounds, Content, ContentMask, DevicePixels, PaintSurface, Pixels, ScaledPixels, Scene, Size,
+    SurfaceLook, Upscaling, Video, point, size,
 };
 
 /// A view that shows one video, for programs that draw no gpui window.
@@ -87,7 +87,7 @@ impl HostedVideo {
         bounds: Bounds<Pixels>,
         image_buffer: CVPixelBuffer,
         look: SurfaceLook,
-        content: ContentTransform,
+        content: impl Into<Content>,
         upscaling: Upscaling,
         video: Video,
     ) {
@@ -113,7 +113,7 @@ impl HostedVideo {
             },
             image_buffer,
             look,
-            content,
+            content: content.into(),
             upscaling,
             video: Some(Video {
                 under: video.under.map(|under| under.scale(on.scale)),

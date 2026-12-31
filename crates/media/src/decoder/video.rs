@@ -27,6 +27,7 @@ use crate::frame_cache::{FrameCache, Keeper, Made};
 use crate::hdr;
 use crate::orientation::Orientation;
 use crate::picture::{Look, Picture, SharedTone};
+use crate::sphere::Immersive;
 
 #[path = "converting.rs"]
 mod converting;
@@ -83,6 +84,8 @@ pub(super) struct VideoDecoder {
     setup: Setup,
     /// Which way up the pictures go, from the stream's display matrix.
     pub(super) orientation: Orientation,
+    /// What its stream says about a sphere that its pictures cover.
+    pub(super) immersive: Immersive,
     pub(super) time_base: f64,
     pub(super) frame_duration: f64,
     pictures: Pictures,
@@ -361,6 +364,7 @@ impl VideoDecoder {
             aspect: stream.aspect,
             decoder,
             orientation: Orientation::of(&parameters),
+            immersive: Immersive::of(&parameters),
             parameters,
             setup,
             time_base: f64::from(stream.time_base),

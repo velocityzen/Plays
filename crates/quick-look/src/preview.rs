@@ -244,6 +244,7 @@ impl Preview {
             frame,
             look: self.tone.look(),
             framing: Framing::new(info.video_size?, info.orientation, &Adjustments::default())?
+                .with_sphere(&info.immersive, info.orientation, &Adjustments::default())
                 .with_ycbcr(info.video_details.as_ref().and_then(|video| video.ycbcr)),
             feed: self.player.feed(),
         })

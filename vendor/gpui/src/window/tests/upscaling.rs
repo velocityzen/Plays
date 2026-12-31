@@ -6,7 +6,10 @@ use core_video::pixel_buffer::{CVPixelBuffer, kCVPixelFormatType_420YpCbCr8BiPla
 use image::{Frame, Rgba, RgbaImage};
 
 use super::*;
-use crate::{Context, IntoElement, Render, Styled, TestAppContext, VisualTestContext, canvas};
+use crate::{
+    ContentTransform, Context, IntoElement, Render, Styled, TestAppContext, VisualTestContext,
+    canvas,
+};
 
 /// Paints an image 4 pixels square over the whole window, scaled up as
 /// `upscaling` says, or with `paint_image`, as gpui paints it, without one.
@@ -130,4 +133,61 @@ fn the_window_says_it_scaled_up_a_video_frame_as_it_is_painted(cx: &mut TestAppC
         let said = cx.update(|window, _| window.painted_upscalings());
         assert_eq!(said, (vec![upscaling], vec![]), "{upscaling:?}");
     }
+}
+
+/// Paints an image that covers a sphere over the whole window, as `content`'s
+/// view into it.
+struct PaintedSphere {
+    image: Arc<RenderImage>,
+    content: crate::Content,
+}
+
+impl Render for PaintedSphere {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let (image, content) = (self.image.clone(), self.content);
+        canvas(
+            |_, _, _| {},
+            move |bounds, (), window, _| {
+                let corners = Corners::default();
+                let upscaling = Upscaling::Sharp;
+                window
+                    .paint_image_upscaled(bounds, corners, 0., image, 0, false, content, upscaling)
+                    .unwrap();
+            },
+        )
+        .size_full()
+    }
+}
+
+/// An image painted as a view into the sphere it covers names that view, and
+/// fills its bounds with it, whatever part of the image the sphere is in.
+#[crate::test]
+fn an_image_that_covers_a_sphere_is_drawn_as_the_view_it_names(cx: &mut TestAppContext) {
+    let content = crate::Content {
+        sphere: crate::SphereView {
+            forward: [0., 0., 1., 0.],
+            mapping: crate::SphereMapping::Fisheye,
+            ..Default::default()
+        },
+        part: ContentTransform {
+            across: [0.5, 0.],
+            ..ContentTransform::IDENTITY
+        },
+        ..Default::default()
+    };
+    let red = RgbaImage::from_pixel(4, 4, Rgba([0, 0, 255, 255]));
+    let image = Arc::new(RenderImage::new([Frame::new(red)]));
+    let window = cx.add_window(|_, _| PaintedSphere { image, content });
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    cx.run_until_parked();
+    cx.update(|window, _| {
+        let scene = &window.rendered_frame.scene;
+        assert_eq!(scene.spheres, [content]);
+        let [sprite] = &scene.polychrome_sprites[..] else {
+            panic!("one image");
+        };
+        assert_eq!(sprite.sphere, 1);
+        assert_eq!(sprite.content, ContentTransform::IDENTITY);
+        assert_eq!(sprite.upscaling, Upscaling::Sharp as u32);
+    });
 }

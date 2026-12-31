@@ -9,10 +9,12 @@
 //! overlay gets the brightness of the HDR reference white.
 
 use anyhow::Result;
+use gpui::Content;
 
 use super::framing::Framing;
 use super::hdr::{self, ToneMapper, Transfer};
 use super::picture::{Look, rows};
+use super::sphere::sampled;
 use super::still::Still;
 
 /// The file format for a canvas.
@@ -88,13 +90,54 @@ impl Canvas {
                 sy * source_height as f32 - 0.5,
             )
         };
+        self.taken(width, height, |x, y| Taken::whole(at(x, y)))
+    }
+
+    /// Returns the view into the sphere that the picture covers, as `content`
+    /// says, `width` by `height` pixels large.
+    ///
+    /// Black shows where the picture does not cover the sphere.
+    pub fn viewed(self, content: &Content, (width, height): (usize, usize)) -> Self {
+        let part = content.part;
+        let size = [self.width as f32, self.height as f32];
+        let length = |[x, y]: [f32; 2]| (x * size[0]).hypot(y * size[1]).max(1.0);
+        let texels = [length(part.across), length(part.down)];
+        // Where a point of the picture that covers the sphere is in this one.
+        let within = |[u, v]: [f32; 2]| {
+            let along = |i: usize| part.origin[i] + u * part.across[i] + v * part.down[i];
+            (along(0) * size[0] - 0.5, along(1) * size[1] - 0.5)
+        };
+        self.taken(width, height, |x, y| {
+            let unit = [
+                (x as f32 + 0.5) / width as f32,
+                (y as f32 + 0.5) / height as f32,
+            ];
+            let found = sampled(&content.sphere, unit, texels);
+            Taken {
+                at: within(found.position),
+                beyond: (found.mixed > 0.0).then(|| (within(found.beyond), found.mixed)),
+                shown: found.shown,
+            }
+        })
+    }
+
+    /// A picture `width` by `height` pixels large, whose pixels are taken from
+    /// this one's as `at` says.
+    fn taken(
+        &self,
+        width: usize,
+        height: usize,
+        at: impl Fn(usize, usize) -> Taken + Sync,
+    ) -> Self {
+        let (source_width, source_height) = (self.width, self.height);
         let source = &self.pixels;
         let Some(alpha) = &self.alpha else {
             let pixels = rows(width, height, |y, out| {
                 for (x, out) in out.iter_mut().enumerate() {
-                    let (sx, sy) = at(x, y);
-                    let sample = bilinear(sx, sy, source_width, source_height, |x, y| {
-                        source[y * source_width + x].map(f32::from)
+                    let sample = at(x, y).mixed([0.0; 3], |sx, sy| {
+                        bilinear(sx, sy, source_width, source_height, |x, y| {
+                            source[y * source_width + x].map(f32::from)
+                        })
                     });
                     *out = sample.map(|c| c.round() as u16);
                 }
@@ -111,14 +154,15 @@ impl Canvas {
         // color, whatever it is, doesn't run into its neighbors'.
         let sampled = rows(width, height, |y, out: &mut [[u16; 4]]| {
             for (x, out) in out.iter_mut().enumerate() {
-                let (sx, sy) = at(x, y);
-                let [red, green, blue, opacity] =
+                let black = [0.0, 0.0, 0.0, 65535.0];
+                let [red, green, blue, opacity] = at(x, y).mixed(black, |sx, sy| {
                     bilinear(sx, sy, source_width, source_height, |x, y| {
                         let at = y * source_width + x;
                         let opacity = f32::from(alpha[at]);
                         let [r, g, b] = source[at].map(|c| f32::from(c) * opacity / 65535.0);
                         [r, g, b, opacity]
-                    });
+                    })
+                });
                 let straight = |c: f32| {
                     if opacity > 0.0 {
                         (c * 65535.0 / opacity).round().min(65535.0) as u16
@@ -306,6 +350,44 @@ impl Canvas {
 /// A 16-bit sample in 8 bits, rounded.
 fn to_8_bits(sample: u16) -> u8 {
     ((u32::from(sample) * 255 + 32767) / 65535) as u8
+}
+
+/// Where a pixel of a picture is taken from in another one.
+struct Taken {
+    /// The place, in pixels from the middle of the first one.
+    at: (f32, f32),
+    /// A second place, and how much of it mixes in.
+    beyond: Option<((f32, f32), f32)>,
+    /// Whether it's in the other picture at all.
+    shown: bool,
+}
+
+impl Taken {
+    /// As it is at `at`.
+    fn whole(at: (f32, f32)) -> Self {
+        Self {
+            at,
+            beyond: None,
+            shown: true,
+        }
+    }
+
+    /// The pixel, as `pixel` gives the other picture's, or `outside` it.
+    fn mixed<const N: usize>(
+        &self,
+        outside: [f32; N],
+        pixel: impl Fn(f32, f32) -> [f32; N],
+    ) -> [f32; N] {
+        if !self.shown {
+            return outside;
+        }
+        let here = pixel(self.at.0, self.at.1);
+        let Some(((x, y), part)) = self.beyond else {
+            return here;
+        };
+        let there = pixel(x, y);
+        std::array::from_fn(|i| here[i] + (there[i] - here[i]) * part)
+    }
 }
 
 /// The pixel at `x`, `y` of a picture `width` × `height`, between its

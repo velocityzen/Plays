@@ -2,7 +2,7 @@
 //! picture with the mouse.
 //!
 //! A pinch zooms at the pointer. While the picture is zoomed, a drag moves the
-//! picture in its block. With ⌥ held, the drag moves the window or the block,
+//! picture in its block. In 360° video, a drag turns the view. With ⌥ held, the drag moves the window or the block,
 //! as it does without a zoom. A swipe with two fingers also moves the picture,
 //! and a swipe with ⌘ held zooms (`swipe_view`).
 
@@ -42,9 +42,9 @@ impl BlockView {
     }
 
     /// Whether the mouse can take the picture along: `block` shows it, here,
-    /// larger than it fits.
+    /// larger than it fits, or as a view into 360° video.
     pub(super) fn moves_picture(&self, block: &Block) -> bool {
-        block.zoom().is_zoomed() && block.can_zoom() && !self.in_picture_in_picture()
+        block.can_look_around() && block.can_zoom() && !self.in_picture_in_picture()
     }
 
     /// The mouse went to `at` with the button held on the picture.

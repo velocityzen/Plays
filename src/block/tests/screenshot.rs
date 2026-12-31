@@ -412,3 +412,41 @@ fn a_screenshot_is_copied_though_the_focus_goes_meanwhile(cx: &mut TestAppContex
     let said = note(&block, &cx).expect("a note");
     assert!(said.starts_with("Screenshot failed"), "{said}");
 }
+
+/// A screenshot of 360° video is what the block shows of it, in its shape, and
+/// another once it looks elsewhere. Flat, it is the whole picture.
+#[gpui::test]
+fn a_screenshot_of_a_view_into_a_sphere_is_the_view(cx: &mut TestAppContext) {
+    use media::sphere::Projection;
+
+    let (block, mut cx) = showing(testing::fixture("clip.mp4"), cx);
+    let shot = |cx: &mut VisualTestContext| {
+        let request = block.update_in(cx, |view, window, cx| view.screenshot(window, cx));
+        let bytes = png(&request.unwrap()).unwrap().bytes;
+        image::load_from_memory(&bytes).unwrap().into_rgb8()
+    };
+    let flat = shot(&mut cx);
+    let picture = block.read_with(&cx, |view, _| view.framing().unwrap().size);
+    assert_eq!(
+        flat.dimensions(),
+        (picture.0.round() as u32, picture.1.round() as u32)
+    );
+    block.update(&mut cx, |view, cx| {
+        view.set_projection(Some(Projection::Full), cx);
+    });
+    let front = shot(&mut cx);
+    let area = block.read_with(&cx, |view, _| view.drawn_in().get().size);
+    let shape = |(width, height): (u32, u32)| width as f32 / height as f32;
+    let expected = area.width / area.height;
+    assert!((shape(front.dimensions()) - expected).abs() < 0.02);
+    assert!(front.width() as f32 >= f32::from(area.width) - 1.);
+    assert_eq!(shot(&mut cx), front);
+    block.update(&mut cx, |view, cx| {
+        for _ in 0..4 {
+            view.look_towards(crate::block::Towards::Right, cx);
+        }
+    });
+    let right = shot(&mut cx);
+    assert_eq!(right.dimensions(), front.dimensions());
+    assert_ne!(right, front);
+}

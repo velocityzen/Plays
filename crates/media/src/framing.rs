@@ -5,12 +5,17 @@
 //! another shape. All of this happens while the picture is drawn, so a change
 //! is visible immediately, also during a pause, and costs nothing for each
 //! frame.
+//!
+//! 360° and 180° video shows a view out of the middle of a sphere instead,
+//! which fills the block ([`Sphere`]).
 
 use ::hdr::ActiveArea;
-use gpui::{Bounds, ContentTransform, Pixels, px, size};
+use gpui::{Bounds, Content, ContentTransform, Pixels, px, size};
 use subtitles::YCbCr;
 
 use crate::Orientation;
+use crate::sphere::{Facing, Immersive, Projection, Sphere};
+use crate::zoom::Zoom;
 
 // Picture in Picture's, and the tests'.
 #[cfg(any(target_os = "macos", test, feature = "testing"))]
@@ -92,6 +97,9 @@ pub struct Adjustments {
     /// is centered. [`BARS_CUT`] removes the black bars of the shot, and
     /// `None` shows the whole picture.
     pub crop: Option<Ratio>,
+    /// How the picture covers the sphere around the viewer. `None` is what the
+    /// file says.
+    pub projection: Option<Projection>,
 }
 
 /// How a picture of a certain size is shown, with all adjustments.
@@ -110,6 +118,20 @@ pub struct Framing {
     ycbcr: Option<YCbCr>,
     /// Whether it cuts the bars of the shot's picture (`BARS_CUT`).
     cuts_bars: bool,
+    /// The sphere that its pictures cover, if they do.
+    sphere: Option<Surrounding>,
+}
+
+/// How a framing shows a view into a sphere.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Surrounding {
+    sphere: Sphere,
+    projection: Projection,
+    /// How the file's frames are turned, and how the viewer turned the view.
+    stream: Orientation,
+    viewer: Orientation,
+    /// The size of the picture shown flat.
+    flat: (f32, f32),
 }
 
 impl Framing {
@@ -146,7 +168,81 @@ impl Framing {
             video: (video.0 as f32, video.1 as f32),
             ycbcr: None,
             cuts_bars: adjustments.crop == Some(BARS_CUT),
+            sphere: None,
         })
+    }
+
+    /// Returns the framing for pictures that cover a sphere around the viewer,
+    /// if `file` says so, or if the user chose a projection.
+    ///
+    /// `stream` and `adjustments` are the ones of [`new`](Self::new). The view
+    /// into the sphere is as the user turned it. The aspect ratio and the crop
+    /// have no effect on it.
+    #[must_use]
+    pub fn with_sphere(
+        self,
+        file: &Immersive,
+        stream: Orientation,
+        adjustments: &Adjustments,
+    ) -> Self {
+        let (width, height) = self.video;
+        let upright = if stream.is_sideways() {
+            (height, width)
+        } else {
+            (width, height)
+        };
+        let viewer = adjustments.orientation;
+        let Some(sphere) = Sphere::new(adjustments.projection, file, upright) else {
+            return self;
+        };
+        let (width, height) = sphere.natural_size();
+        let size = if viewer.is_sideways() {
+            (height, width)
+        } else {
+            (width, height)
+        };
+        let sphere = Some(Surrounding {
+            sphere,
+            projection: adjustments.projection.unwrap_or_else(|| file.projection()),
+            stream,
+            viewer,
+            flat: self.size,
+        });
+        Self {
+            size,
+            sphere,
+            ..self
+        }
+    }
+
+    /// Returns the framing that shows the whole picture flat, also if it covers
+    /// a sphere.
+    #[must_use]
+    pub fn flat(self) -> Self {
+        Self {
+            size: self.sphere.map_or(self.size, |sphere| sphere.flat),
+            sphere: None,
+            ..self
+        }
+    }
+
+    /// Returns the projection that its pictures show with.
+    pub fn projection(&self) -> Projection {
+        (self.sphere).map_or(Projection::Flat, |sphere| sphere.projection)
+    }
+
+    /// Returns `true` if the framing shows a view into a sphere.
+    pub fn is_sphere(&self) -> bool {
+        self.sphere.is_some()
+    }
+
+    /// How its picture is turned, and the part of it kept, as something laid
+    /// on it is: a view into a sphere is upright and whole.
+    fn laid(&self) -> (Orientation, (f32, f32)) {
+        match self.sphere {
+            Some(_) => (Orientation::UPRIGHT, (1.0, 1.0)),
+            None => (self.orientation, self.kept),
+        }
     }
 
     /// Returns the framing without the black bars of the shot, if the crop is
@@ -157,7 +253,8 @@ impl Framing {
     /// `active`, the framing does not change.
     #[must_use]
     pub fn with_bars(self, active: Option<ActiveArea>) -> Self {
-        let Some(active) = active.filter(|_| self.cuts_bars) else {
+        let cuts = self.cuts_bars && !self.is_sphere();
+        let Some(active) = active.filter(|_| cuts) else {
             return self;
         };
         let [left, top, right, bottom] = active.edges();
@@ -184,8 +281,12 @@ impl Framing {
     /// Returns where to draw the picture in `bounds`.
     ///
     /// The picture is centered. It fits inside `bounds`, or covers them
-    /// completely if `cover` is `true`.
+    /// completely if `cover` is `true`. A view into a sphere has any shape, so
+    /// it always fills them.
     pub fn fit(&self, bounds: Bounds<Pixels>, cover: bool) -> Bounds<Pixels> {
+        if self.is_sphere() {
+            return bounds;
+        }
         fit(bounds, self.size, cover)
     }
 
@@ -201,11 +302,12 @@ impl Framing {
     /// The size is the one before the picture is turned, and includes the
     /// cropped parts.
     pub fn decoded(&self, shown: Bounds<Pixels>) -> (f32, f32) {
+        let (orientation, kept) = self.laid();
         let (width, height) = (
-            f32::from(shown.size.width) / self.kept.0,
-            f32::from(shown.size.height) / self.kept.1,
+            f32::from(shown.size.width) / kept.0,
+            f32::from(shown.size.height) / kept.1,
         );
-        if self.orientation.is_sideways() {
+        if orientation.is_sideways() {
             (height, width)
         } else {
             (width, height)
@@ -214,8 +316,59 @@ impl Framing {
 
     /// Returns how to sample the decoded picture, so that it is drawn turned
     /// and cropped.
+    ///
+    /// A picture that covers a sphere is drawn flat with it, as the picture for
+    /// one eye. Its size is [`content_size`](Self::content_size).
     pub fn content(&self) -> ContentTransform {
-        sampling(self.orientation, self.kept)
+        let Some(Surrounding { sphere, stream, .. }) = self.sphere else {
+            return sampling(self.orientation, self.kept);
+        };
+        let whole = sampling(stream, (1.0, 1.0));
+        let [left, top, width, height] = sphere.eye();
+        ContentTransform {
+            origin: std::array::from_fn(|i| {
+                whole.origin[i] + left * whole.across[i] + top * whole.down[i]
+            }),
+            across: whole.across.map(|step| step * width),
+            down: whole.down.map(|step| step * height),
+        }
+    }
+
+    /// Returns the width and height of what [`content`](Self::content) shows.
+    pub fn content_size(&self) -> (f32, f32) {
+        (self.sphere).map_or(self.size, |sphere| sphere.sphere.eye_size())
+    }
+
+    /// Returns what the picture shows in an area with the size `shown`: the
+    /// part of it that the framing keeps, or the view into the sphere that it
+    /// covers, in the direction `facing`, at `zoom`.
+    pub fn seen(&self, facing: Facing, zoom: &Zoom, shown: (f32, f32)) -> Content {
+        let content = Content::from(self.content());
+        match self.sphere {
+            None => content,
+            Some(Surrounding { sphere, viewer, .. }) => Content {
+                sphere: sphere.view(facing, zoom, shown, viewer),
+                ..content
+            },
+        }
+    }
+
+    /// Returns `facing` after a drag moved the view into the sphere by `by`,
+    /// in an area with the size `shown`. The direction stays where the picture
+    /// covers the sphere, and it is the front for a flat picture.
+    pub fn moved(&self, facing: Facing, by: (f32, f32), zoom: &Zoom, shown: (f32, f32)) -> Facing {
+        self.sphere
+            .map_or_else(Facing::default, |Surrounding { sphere, viewer, .. }| {
+                sphere.moved(facing, by, zoom, shown, viewer)
+            })
+    }
+
+    /// Returns the size of a picture of the view into the sphere, with the
+    /// shape of `shown`: as large as the detail in its middle, but not smaller
+    /// than `shown`. `None` for a flat picture.
+    pub fn view_size(&self, zoom: &Zoom, shown: (f32, f32)) -> Option<(f32, f32)> {
+        let (width, height) = self.sphere?.sphere.detailed_size(zoom, shown);
+        Some((width.max(shown.0), height.max(shown.1)))
     }
 
     /// Returns where a part of the decoded picture is shown, and how to sample
@@ -227,8 +380,9 @@ impl Framing {
     /// Bitmap subtitles are placed with this.
     pub fn place(&self, rect: [f32; 4]) -> ([f32; 4], ContentTransform) {
         let [x, y, width, height] = rect;
-        let m = self.orientation.matrix();
-        let (fx, fy) = self.kept;
+        let (orientation, kept) = self.laid();
+        let m = orientation.matrix();
+        let (fx, fy) = kept;
         // Turned about the picture's center, then into the part kept.
         let shown = |(sx, sy): (f32, f32)| {
             let (cx, cy) = (sx - 0.5, sy - 0.5);
@@ -239,7 +393,7 @@ impl Framing {
         let (bx, by) = shown((x + width, y + height));
         let (left, top) = (ax.min(bx), ay.min(by));
         let placed = [left, top, ax.max(bx) - left, ay.max(by) - top];
-        (placed, sampling(self.orientation, (1.0, 1.0)))
+        (placed, sampling(orientation, (1.0, 1.0)))
     }
 }
 
@@ -258,7 +412,10 @@ impl subtitles::render::Framing for Framing {
     }
 
     fn pixels(&self) -> Option<(f32, f32)> {
-        Some(self.video)
+        Some(match self.sphere {
+            Some(_) => self.size,
+            None => self.video,
+        })
     }
 
     fn ycbcr(&self) -> Option<YCbCr> {

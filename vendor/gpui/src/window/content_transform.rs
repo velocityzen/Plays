@@ -59,7 +59,7 @@ impl Window {
             content_mask,
             image_buffer,
             look: crate::SurfaceLook::default(),
-            content,
+            content: content.into(),
             upscaling,
             video: None,
         });

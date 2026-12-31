@@ -142,6 +142,8 @@ impl BlockView {
         let block = self.block.read(cx);
         let player = block.player();
         let (frame, cues, framing) = (player.frame(), player.subtitles(), block.framing());
+        // Picture in Picture shows the whole of 360° video, flat.
+        let framing = framing.map(Framing::flat);
         let look = block.look();
         let live = player.is_live();
         // Where it plays, here or on the device its sound is cast to.

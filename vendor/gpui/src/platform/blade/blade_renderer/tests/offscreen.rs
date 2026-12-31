@@ -137,3 +137,19 @@ fn an_image_turned_in_perspective_keeps_its_round_corners() {
         turned_image::check(&read(&offscreen), radius);
     }
 }
+
+/// An image that covers a sphere is drawn as the view into it: in front,
+/// behind, and past the edge of half a sphere.
+#[test]
+fn an_image_that_covers_a_sphere_is_drawn_as_the_view_into_it() {
+    use crate::test::sphere_image;
+
+    for look in &sphere_image::LOOKS {
+        let Some(mut offscreen) = offscreen() else {
+            return;
+        };
+        let scene = sphere_image::scene(&*offscreen.sprite_atlas(), look);
+        offscreen.render(&scene, sphere_image::FRAME).unwrap();
+        sphere_image::check(&read(&offscreen), look);
+    }
+}

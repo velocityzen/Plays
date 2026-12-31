@@ -83,7 +83,7 @@ fn draw_at(
             scene_curve: None,
             shot_curve: None,
             tone_curve: hdr::ToneCurve::default(),
-            content: ContentTransform::IDENTITY,
+            content: ContentTransform::IDENTITY.into(),
             upscaling: Upscaling::Smooth,
         });
     }
@@ -336,7 +336,7 @@ fn drawn_by(offscreen: &mut BladeOffscreen, frame: &YuvFrame, shot: hdr::ShotCur
         scene_curve: None,
         shot_curve: Some(shot),
         tone_curve: hdr::ToneCurve::default(),
-        content: ContentTransform::IDENTITY,
+        content: ContentTransform::IDENTITY.into(),
         upscaling: Upscaling::Smooth,
     });
     scene.finish();
@@ -511,7 +511,7 @@ fn color_drawn_by(
         scene_curve: None,
         shot_curve: Some(shot),
         tone_curve: hdr::ToneCurve::default(),
-        content: ContentTransform::IDENTITY,
+        content: ContentTransform::IDENTITY.into(),
         upscaling: Upscaling::Smooth,
     });
     scene.finish();

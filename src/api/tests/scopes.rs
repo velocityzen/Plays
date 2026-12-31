@@ -335,6 +335,10 @@ impl Case<'_> {
             "zoom_out" | "reset_zoom" | "look_left" | "look_right" | "look_up" | "look_down" => {
                 steps.push(step("set_zoom", json!({"zoom": 400})));
             }
+            "look_to_front" => {
+                steps.push(step("set_zoom", json!({"zoom": 400})));
+                steps.push(step("look_left", Value::Null));
+            }
             "equalizer.use_settings" => {
                 let args = json!({"band": "125", "gain": 3});
                 steps.push(step("equalizer.set_band", args));

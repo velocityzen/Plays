@@ -775,6 +775,8 @@ fn played_as(changes: &peers::Changes, tone: Tone, filters: Filters) -> PlayedAs
             orientation: Orientation::new(i32::from(changes.turns), changes.mirrored),
             aspect: among(changes.aspect, &ASPECT_RATIOS),
             crop: among(changes.crop, &CROPS),
+            // A Plays that casts leaves 360° video as its file says.
+            projection: None,
         },
         audio_delay: changes.audio_delay,
         subtitle_delay: changes.subtitle_delay,

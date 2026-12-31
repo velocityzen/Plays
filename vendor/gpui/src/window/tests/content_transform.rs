@@ -113,7 +113,10 @@ fn surface_drawn(
         let surfaces = &window.rendered_frame.scene.surfaces;
         surfaces
             .iter()
-            .map(|surface| (surface.content, surface.upscaling))
+            .map(|surface| {
+                assert!(!surface.content.is_sphere());
+                (surface.content.part, surface.upscaling)
+            })
             .collect()
     })
 }

@@ -539,12 +539,14 @@ impl Decoders {
                     .with_layers(stream, &self.streams);
                 queue = self.video_queue(&decoder);
                 let (size, orientation) = (decoder.display_size(), decoder.orientation);
+                let immersive = decoder.immersive;
                 let frame_rate = 1.0 / decoder.frame_duration;
                 let codec = decoder.codec_name();
                 let details = VideoDetails::of(&decoder.decoder);
                 shared.update_info(move |info| {
                     info.video_size = Some(size);
                     info.orientation = orientation;
+                    info.immersive = immersive;
                     info.frame_rate = Some(frame_rate);
                     info.video_codec = Some(codec);
                     info.video_details = Some(details);

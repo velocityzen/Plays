@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use gpui::{Background, Bounds, ContentTransform, Pixels, Upscaling, Video, Window};
+use gpui::{Background, Bounds, Content, Pixels, Upscaling, Video, Window};
 
 use media::picture::{Frame, Look};
 use media::player::Player;
@@ -27,7 +27,7 @@ pub fn paint(
     shown: Bounds<Pixels>,
     frame: Frame,
     look: Look,
-    content: ContentTransform,
+    content: Content,
     upscaling: Upscaling,
     under: Option<Background>,
     feed: &Feed,

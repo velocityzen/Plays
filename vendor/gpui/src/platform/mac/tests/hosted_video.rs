@@ -5,7 +5,7 @@ use cocoa::foundation::NSArray;
 use super::*;
 use crate::platform::mac::alone::alone;
 use crate::platform::mac::video_layers::tests::{Still, drained, grey_frame, holders, subviews};
-use crate::{Background, px, rgb};
+use crate::{Background, ContentTransform, px, rgb};
 
 /// The view, `width`x`height` points big.
 fn hosted(width: f64, height: f64) -> HostedVideo {

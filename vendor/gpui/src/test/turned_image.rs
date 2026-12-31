@@ -71,7 +71,7 @@ pub(crate) fn scene(atlas: &dyn PlatformAtlas, radius: f32) -> Scene {
         upscaling: Upscaling::Smooth as u32,
         content: ContentTransform::IDENTITY,
         projection,
-        projection_pad: 0,
+        sphere: 0,
     });
     scene.finish();
     scene

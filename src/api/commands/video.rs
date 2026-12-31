@@ -2,8 +2,8 @@
 //! `block.fit`).
 //!
 //! They select a video track, take a screenshot, and rotate, flip, crop and
-//! fit the picture. They also set its aspect ratio, upscaling, deinterlacing,
-//! deblocking, debanding and tone mapping.
+//! fit the picture. They look around in 360° video. They also set the aspect
+//! ratio, upscaling, deinterlacing, deblocking, debanding and tone mapping.
 
 use gpui::{App, AppContext as _, Context, Window};
 use serde::Deserialize;
@@ -21,6 +21,7 @@ use crate::settings::{Debanding, Deblocking, Upscaling, VideoFit};
 use media::framing::{ASPECT_RATIOS, CROPS, Ratio};
 use media::picture::Tone;
 use media::source::address;
+use media::sphere::Projection;
 use media::tracks::TrackKind;
 use media::zoom::{MAX_ZOOM, MIN_ZOOM};
 
@@ -202,16 +203,57 @@ pub const COMMANDS: &[Spec] = &[
         set_crop_of_each,
     ),
     Spec::block(
+        "block.video.next_projection",
+        "Next Projection",
+        "Show the picture with the next projection of 360° video. From the last one, go to what the file says, then to a flat picture.",
+        |block, _, cx| block.next_projection(cx),
+    )
+    .keywords(PROJECTION)
+    .in_window(
+        "Show the picture of every file in {window} with its next projection of 360° video.",
+    ),
+    Spec::block(
+        "block.video.previous_projection",
+        "Previous Projection",
+        "Show the picture with the previous projection of 360° video. From a flat picture, go to what the file says, then to the last projection.",
+        |block, _, cx| block.previous_projection(cx),
+    )
+    .keywords(PROJECTION)
+    .in_window(
+        "Show the picture of every file in {window} with its previous projection of 360° video.",
+    ),
+    Spec::block_with(
+        "block.video.set_projection",
+        "Projection",
+        "Look around in 360° or 180° video whose file does not name its projection, or show the picture flat. Drag the picture to turn the view. Plays keeps the projection with the file. A device that you cast to gets the file as it is, without the view.",
+        PROJECT,
+        |args, block, _, cx| {
+            block.set_projection(projection(args)?, cx);
+            done()
+        },
+    )
+    .keywords(PROJECTION)
+    .state(|target, cx| {
+        target::read_block(target, cx, |block, _| {
+            json!(block.adjustments().projection.map(Projection::key))
+        })
+    })
+    .in_window_with(
+        "Look around in every file in {window} as 360° or 180° video, or show the pictures flat.",
+        set_projection_of_each,
+    ),
+    Spec::block(
         "block.video.reset_picture",
         "Reset Picture",
-        "Show the picture as it is in the file: not turned, flipped, reshaped, cropped or zoomed. Fit it in the block or fill the block, as Settings say.",
+        "Show the picture as it is in the file: not turned, flipped, reshaped, cropped or zoomed, and with the projection that the file names. Fit it in the block or fill the block, as Settings say.",
         |block, _, cx| block.reset_picture(cx),
     )
     .keywords(&["undo", "original"])
     .keys(&["secondary-0"])
     .in_window(
         "Show the picture of every file in {window} as it is in the file: not turned, flipped, \
-         reshaped, cropped or zoomed. Fit it in its block or fill the block, as Settings say.",
+         reshaped, cropped or zoomed, and with the projection that the file names. Fit it in its \
+         block or fill the block, as Settings say.",
     ),
     Spec::block(
         "block.video.zoom_in",
@@ -262,46 +304,61 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.video.look_left",
         "Look Left",
-        "While the picture is zoomed, show more of it towards the left.",
+        "While the picture is zoomed, show more of it towards the left. In 360° video, turn the view that way.",
         |block, _, cx| block.look_towards(Towards::Left, cx),
     )
     .keywords(LOOK)
     .keys(&["secondary-shift-left"])
     .in_window(
-        "Show more of each zoomed picture in {window} towards the left.",
+        "Show more of each zoomed picture in {window} towards the left, and turn the view of 360° \
+         video that way.",
     ),
     Spec::block(
         "block.video.look_right",
         "Look Right",
-        "While the picture is zoomed, show more of it towards the right.",
+        "While the picture is zoomed, show more of it towards the right. In 360° video, turn the view that way.",
         |block, _, cx| block.look_towards(Towards::Right, cx),
     )
     .keywords(LOOK)
     .keys(&["secondary-shift-right"])
     .in_window(
-        "Show more of each zoomed picture in {window} towards the right.",
+        "Show more of each zoomed picture in {window} towards the right, and turn the view of 360° \
+         video that way.",
     ),
     Spec::block(
         "block.video.look_up",
         "Look Up",
-        "While the picture is zoomed, show more of it towards the top.",
+        "While the picture is zoomed, show more of it towards the top. In 360° video, turn the view that way.",
         |block, _, cx| block.look_towards(Towards::Up, cx),
     )
     .keywords(LOOK)
     .keys(&["secondary-shift-up"])
     .in_window(
-        "Show more of each zoomed picture in {window} towards the top.",
+        "Show more of each zoomed picture in {window} towards the top, and turn the view of 360° \
+         video that way.",
     ),
     Spec::block(
         "block.video.look_down",
         "Look Down",
-        "While the picture is zoomed, show more of it towards the bottom.",
+        "While the picture is zoomed, show more of it towards the bottom. In 360° video, turn the view that way.",
         |block, _, cx| block.look_towards(Towards::Down, cx),
     )
     .keywords(LOOK)
     .keys(&["secondary-shift-down"])
     .in_window(
-        "Show more of each zoomed picture in {window} towards the bottom.",
+        "Show more of each zoomed picture in {window} towards the bottom, and turn the view of 360° \
+         video that way.",
+    ),
+    Spec::block(
+        "block.video.look_to_front",
+        "Look to the Front",
+        "Turn the view of 360° video back to the front. While a flat picture is zoomed, show its middle.",
+        |block, _, cx| block.look_to_front(cx),
+    )
+    .keywords(LOOK)
+    .in_window(
+        "Turn the view of every 360° video in {window} back to the front, and show the middle of \
+         each zoomed picture.",
     ),
     Spec::block(
         "block.video.take_screenshot",
@@ -544,7 +601,22 @@ const ZOOM: &[&str] = &[
     "magnify", "enlarge", "pinch", "details", "larger", "smaller",
 ];
 
-const LOOK: &[&str] = &["pan", "move", "scroll", "zoom"];
+const LOOK: &[&str] = &[
+    "pan", "move", "scroll", "zoom", "360", "180", "vr", "turn", "around",
+];
+
+const PROJECTION: &[&str] = &[
+    "360",
+    "180",
+    "vr",
+    "spherical",
+    "sphere",
+    "panorama",
+    "equirectangular",
+    "cubemap",
+    "fisheye",
+    "look around",
+];
 
 const DEINTERLACING: &[&str] = &[
     "interlaced",
@@ -671,6 +743,13 @@ const CROP: &[Arg] = &[Arg::optional(
     "The shape. With none, the picture has no crop.",
 )];
 
+/// How the picture covers the sphere around the viewer.
+const PROJECT: &[Arg] = &[Arg::optional(
+    "projection",
+    Kind::Choice(|| Projection::ALL.map(Projection::key).to_vec()),
+    "`off` shows the picture flat. `360` and `180` are for the most frequent projection (equirectangular) of the whole sphere and of its front half. `cube-map` is for six faces of a cube, and `fisheye` is for one lens of 180°. With none, the picture has the projection that the file names.",
+)];
+
 /// How far to zoom into the picture.
 const ZOOM_TO: &[Arg] = &[Arg::required(
     "zoom",
@@ -724,6 +803,11 @@ struct Aspect {
 #[derive(Deserialize)]
 struct Crop {
     crop: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ProjectionArgs {
+    projection: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -805,6 +889,19 @@ fn zoom(args: Args) -> Result<f32, Error> {
 fn set_zoom_of_each(args: Args, blocks: &Blocks, cx: &mut App) -> Outcome {
     let zoom = zoom(args)?;
     blocks.each(cx, |block, cx| block.set_zoom(zoom, cx));
+    done()
+}
+
+/// The projection `args` name; none for the file's own.
+fn projection(args: Args) -> Result<Option<Projection>, Error> {
+    let ProjectionArgs { projection } = args.read()?;
+    Ok(projection.and_then(|key| Projection::from_key(&key)))
+}
+
+/// Show each with the projection `args` name.
+fn set_projection_of_each(args: Args, blocks: &Blocks, cx: &mut App) -> Outcome {
+    let projection = projection(args)?;
+    blocks.each(cx, |block, cx| block.set_projection(projection, cx));
     done()
 }
 
@@ -898,6 +995,15 @@ pub fn set_crop(crop: Option<Ratio>) -> Run {
     Run::with(
         "block.video.set_crop",
         json!({"crop": crop.map(|crop| crop.name)}),
+    )
+}
+
+/// Returns the action that sets the projection of 360° video in the active
+/// block. `None` is the projection that the file names.
+pub fn set_projection(projection: Option<Projection>) -> Run {
+    Run::with(
+        "block.video.set_projection",
+        json!({"projection": projection.map(Projection::key)}),
     )
 }
 

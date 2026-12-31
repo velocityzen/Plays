@@ -104,7 +104,7 @@ pub fn render_offscreen(
                 upscaling: crate::Upscaling::Smooth as u32,
                 content: ContentTransform::IDENTITY,
                 projection: projected,
-                projection_pad: 0,
+                sphere: 0,
             });
         } else {
             scene.insert_primitive(MonochromeSprite {
@@ -193,6 +193,16 @@ impl OffscreenSurfaces {
         surfaces: &[(Bounds<crate::Pixels>, CVPixelBuffer, crate::SurfaceLook)],
         upscaling: crate::Upscaling,
     ) -> Vec<[f32; 4]> {
+        self.draw_content(surfaces, crate::Content::default(), upscaling)
+    }
+
+    /// `draw_upscaled`, each surface showing `content` of it.
+    pub fn draw_content(
+        &mut self,
+        surfaces: &[(Bounds<crate::Pixels>, CVPixelBuffer, crate::SurfaceLook)],
+        content: crate::Content,
+        upscaling: crate::Upscaling,
+    ) -> Vec<[f32; 4]> {
         let viewport = Bounds::new(
             point(crate::px(0.), crate::px(0.)),
             self.size.map(|v| crate::px(v.0 as f32)),
@@ -206,7 +216,7 @@ impl OffscreenSurfaces {
                 content_mask: content_mask.scale(1.),
                 image_buffer: image_buffer.clone(),
                 look: look.clone(),
-                content: ContentTransform::IDENTITY,
+                content,
                 upscaling,
                 video: None,
             });

@@ -172,6 +172,9 @@ mod macos {
             "BlurPassInputIndex".into(),
             "BlurLayInputIndex".into(),
             "ContentTransform".into(),
+            // Plays: see `SphereView`.
+            "Content".into(),
+            "SphereMapping".into(),
             "TransformationMatrix".into(),
             // Plays: see `ClipShape`.
             "ClipShape".into(),
@@ -202,6 +205,8 @@ mod macos {
             crate_dir.join("src/scene/projection.rs"),
             // Plays: see `ContentTransform`.
             crate_dir.join("src/scene/content_transform.rs"),
+            // Plays: see `SphereView`.
+            crate_dir.join("src/scene/sphere_view.rs"),
             // Plays: see `Visualizer`.
             crate_dir.join("src/scene/visualizer.rs"),
             crate_dir.join("src/platform/mac/metal_renderer/visualizer.rs"),

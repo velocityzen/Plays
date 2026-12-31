@@ -139,7 +139,7 @@ impl Way {
         let zooms = block.can_zoom();
         if zooms && event.modifiers.secondary() {
             Self::Zoom
-        } else if zooms && block.zoom().is_zoomed() && !turns(event) {
+        } else if zooms && block.can_look_around() && !turns(event) {
             Self::Move
         } else {
             Self::Unsure(Point::default())

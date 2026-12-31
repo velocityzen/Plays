@@ -6,7 +6,7 @@ use core_video::pixel_buffer::kCVPixelFormatType_32BGRA;
 
 use super::*;
 use crate::{
-    ContentMask, Context, IntoElement, Render, SurfaceLook, TestAppContext, Video, VideoFeed,
+    ContentMask, ContentTransform, Context, IntoElement, Render, SurfaceLook, TestAppContext, Video, VideoFeed,
     VideoFrame, VisualTestContext, canvas, checkerboard, red, white,
 };
 

@@ -136,7 +136,7 @@ fn render(image: Arc<RenderImage>, framing: Option<Framing>) -> AnyElement {
     let size = image.size(0);
     let own = (size.width.0.max(1) as f32, size.height.0.max(1) as f32);
     let (shape, content) = match framing {
-        Some(framing) => (framing.size, framing.content()),
+        Some(framing) => (framing.content_size(), framing.content()),
         None => (own, ContentTransform::IDENTITY),
     };
     let scale = f32::from(SEEK_PICTURE) / shape.0.max(shape.1).max(1.0);

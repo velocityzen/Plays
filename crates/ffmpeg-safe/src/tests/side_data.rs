@@ -8,8 +8,9 @@ use ffmpeg_next::{Packet, codec, ffi};
 // `frame` is both the function and, as the module imports it, ffmpeg-next's
 // module.
 use super::{
-    DisplayMatrix, DolbyVision, add_dovi_metadata, add_hdr_plus, add_packet_side_data, coded,
-    frame, has_coded, packet_side_data, put_encoder, put_frame, remove_frame, rpu, sys,
+    DisplayMatrix, DolbyVision, Spherical, SphericalProjection, Stereo, add_dovi_metadata,
+    add_hdr_plus, add_packet_side_data, coded, frame, has_coded, packet_side_data, put_encoder,
+    put_frame, remove_frame, rpu, sys,
 };
 
 #[test]
@@ -100,6 +101,12 @@ fn mirrors_ffmpegs_layout() {
         1288
     );
     assert_eq!(size_of::<sys::DynamicHdrPlus>(), 1296);
+    // And libavutil/spherical.h and stereo3d.h.
+    assert_eq!(offset_of!(sys::SphericalMapping, yaw), 4);
+    assert_eq!(offset_of!(sys::SphericalMapping, bound_left), 16);
+    assert_eq!(offset_of!(sys::SphericalMapping, padding), 32);
+    assert_eq!(size_of::<sys::SphericalMapping>(), 36);
+    assert_eq!(offset_of!(sys::Stereo3D, flags), 4);
 }
 
 /// An RPU's extension blocks, as libavutil/dovi_meta.h lays them out.
@@ -1047,4 +1054,108 @@ fn a_packets_side_data_is_read_back_as_given_of_any_kind() {
     assert_eq!(packet_side_data(&packet).count(), 4);
     assert!(!add_packet_side_data(&mut packet, u32::MAX, b"past an int"));
     assert_eq!(packet_side_data(&packet).count(), 4);
+}
+
+/// A mapping's bytes as FFmpeg keeps them: its projection, turned `turned`
+/// degrees, its bounds in fractions of the sphere, and its padding.
+fn mapping_bytes(projection: c_int, turned: [i32; 3], bounds: [f64; 4], padding: u32) -> Vec<u8> {
+    let turned = turned.map(|degrees| (degrees * 65536).to_ne_bytes());
+    let bounds = bounds.map(|part| ((part * 2f64.powi(32)) as u32).to_ne_bytes());
+    [
+        projection.to_ne_bytes().as_slice(),
+        turned.as_flattened(),
+        bounds.as_flattened(),
+        &padding.to_ne_bytes(),
+    ]
+    .concat()
+}
+
+#[test]
+fn a_streams_spherical_mapping_is_read() {
+    use ffi::AVSphericalProjection as Kind;
+
+    let read = |projection: Kind, turned, bounds, padding| {
+        let bytes = mapping_bytes(projection as c_int, turned, bounds, padding);
+        let kind = ffi::AVPacketSideDataType::AV_PKT_DATA_SPHERICAL;
+        Spherical::of(&parameters(kind, &bytes)).expect("a mapping")
+    };
+    let whole = read(Kind::AV_SPHERICAL_EQUIRECTANGULAR, [90, -30, 5], [0.; 4], 0);
+    let covers = [0., 0., 1., 1.];
+    assert_eq!(
+        whole.projection,
+        SphericalProjection::Equirectangular { covers }
+    );
+    assert_eq!(whole.turned, [90., -30., 5.]);
+    let half = read(Kind::AV_SPHERICAL_HALF_EQUIRECTANGULAR, [0; 3], [0.; 4], 0);
+    let covers = [0.25, 0., 0.5, 1.];
+    assert_eq!(
+        half.projection,
+        SphericalProjection::Equirectangular { covers }
+    );
+    // A tile says how far it is from the left, the top, the right and the
+    // bottom.
+    let bounds = [0.25, 0.125, 0.5, 0.375];
+    let tile = read(Kind::AV_SPHERICAL_EQUIRECTANGULAR_TILE, [0; 3], bounds, 0);
+    let covers = [0.25, 0.125, 0.25, 0.5];
+    assert_eq!(
+        tile.projection,
+        SphericalProjection::Equirectangular { covers }
+    );
+    let cube = read(Kind::AV_SPHERICAL_CUBEMAP, [0; 3], [0.; 4], 8);
+    let padding = 8;
+    assert_eq!(cube.projection, SphericalProjection::CubeMap { padding });
+    let lens = read(Kind::AV_SPHERICAL_FISHEYE, [0; 3], [0.; 4], 0);
+    assert_eq!(lens.projection, SphericalProjection::Fisheye);
+}
+
+#[test]
+fn a_mapping_that_covers_no_sphere_is_none() {
+    use ffi::AVSphericalProjection as Kind;
+
+    let kind = ffi::AVPacketSideDataType::AV_PKT_DATA_SPHERICAL;
+    let read = |projection: c_int, bounds| {
+        let bytes = mapping_bytes(projection, [0; 3], bounds, 0);
+        Spherical::of(&parameters(kind, &bytes))
+    };
+    assert_eq!(read(Kind::AV_SPHERICAL_RECTILINEAR as c_int, [0.; 4]), None);
+    assert_eq!(read(1000, [0.; 4]), None, "one FFmpeg adds later");
+    assert_eq!(read(-1, [0.; 4]), None);
+    // A tile that covers nothing across, then nothing down.
+    let tile = Kind::AV_SPHERICAL_EQUIRECTANGULAR_TILE as c_int;
+    assert_eq!(read(tile, [0.75, 0., 0.5, 0.]), None);
+    assert_eq!(read(tile, [0., 0.5, 0., 0.5]), None);
+    let whole = mapping_bytes(0, [0; 3], [0.; 4], 0);
+    let short = parameters(kind, &whole[..whole.len() - 1]);
+    assert_eq!(Spherical::of(&short), None, "cut short");
+    assert_eq!(Spherical::of(&codec::Parameters::new()), None);
+}
+
+#[test]
+fn a_streams_packing_of_two_eyes_is_read() {
+    use ffi::AVStereo3DType as Kind;
+
+    let side_data = ffi::AVPacketSideDataType::AV_PKT_DATA_STEREO3D;
+    let read = |packing: Kind, flags: c_int| {
+        let mut bytes = [(packing as c_int).to_ne_bytes(), flags.to_ne_bytes()].concat();
+        // Later fields that say nothing.
+        bytes.resize(64, 0);
+        Stereo::of(&parameters(side_data, &bytes))
+    };
+    for swapped in [false, true] {
+        let flags = c_int::from(swapped);
+        assert_eq!(
+            read(Kind::AV_STEREO3D_SIDEBYSIDE, flags),
+            Some(Stereo::SideBySide { swapped })
+        );
+        assert_eq!(
+            read(Kind::AV_STEREO3D_TOPBOTTOM, flags),
+            Some(Stereo::TopBottom { swapped })
+        );
+    }
+    assert_eq!(read(Kind::AV_STEREO3D_2D, 0), Some(Stereo::Mono));
+    // Another way counts as one picture.
+    let frames = read(Kind::AV_STEREO3D_FRAMESEQUENCE, 0);
+    assert_eq!(frames, Some(Stereo::Mono));
+    assert_eq!(Stereo::of(&parameters(side_data, &[1, 0, 0])), None);
+    assert_eq!(Stereo::of(&codec::Parameters::new()), None);
 }

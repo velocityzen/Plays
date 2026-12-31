@@ -581,6 +581,7 @@ pub(super) fn media_info(
         has_audio: audio.is_some(),
         video_size: video.map(|v| v.display_size()),
         orientation: video.map(|v| v.orientation).unwrap_or_default(),
+        immersive: video.map(|v| v.immersive).unwrap_or_default(),
         frame_rate: video.map(|v| 1.0 / v.frame_duration),
         video_codec: video.map(|v| v.codec_name()),
         audio_codec: audio.map(|a| a.codec_name()),

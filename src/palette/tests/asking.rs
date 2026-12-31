@@ -229,6 +229,8 @@ fn inspected(tracks: Value, picked: Value) -> Value {
         "fit": "fit",
         "zoom": 100.0,
         "center": {"x": 50.0, "y": 50.0},
+        "projection": "off",
+        "facing": {"yaw": 0.0, "pitch": 0.0},
         "upscaling": "auto",
         "deinterlace": false,
         "deblocking": "off",

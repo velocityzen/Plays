@@ -731,6 +731,8 @@ fn picture_adjustments(
     };
     let uncropped = Adjustments {
         crop: None,
+        // The device gets 360° video as it is.
+        projection: None,
         ..*adjustments
     };
     if uncropped == Adjustments::default() && crop.is_none() && gamma == 1.0 {

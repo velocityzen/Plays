@@ -40,7 +40,9 @@ use crate::time::{Clock, Seconds};
 use media::canvas::{Canvas, Encoding};
 use media::framing::{Adjustments, Framing};
 use media::picture::Look;
+use media::sphere::{Facing, Immersive};
 use media::still::{self, Filtering, Shot, Still};
+use media::zoom::Zoom;
 use media::{Orientation, Picture, Source};
 use ui::theme::Theme;
 
@@ -157,12 +159,19 @@ impl Block {
         } else {
             Showing::default()
         };
+        let area = self.drawn_in().get().size;
         Ok(Request {
             source: self.playback.local().source().clone(),
             frame,
             position,
             orientation: info.orientation,
             adjustments: self.adjustments,
+            view: View {
+                immersive: info.immersive,
+                facing: self.facing(),
+                zoom: self.zoom(),
+                area: (area.width.into(), area.height.into()),
+            },
             bars: self
                 .playback
                 .local()
@@ -199,6 +208,8 @@ pub struct Request {
     /// the user made.
     pub orientation: Orientation,
     pub adjustments: Adjustments,
+    /// The view into the picture, if it is 360° or 180° video.
+    pub view: View,
     /// The part of the frame that the picture fills, if Dolby Vision data says
     /// that the shot has black bars.
     ///
@@ -208,6 +219,17 @@ pub struct Request {
     pub look: Look,
     pub subtitles: Subtitles,
     pub settings: ScreenshotSettings,
+}
+
+/// Where a block looks in 360° or 180° video.
+pub struct View {
+    /// What the file says about its projection.
+    pub immersive: Immersive,
+    pub facing: Facing,
+    pub zoom: Zoom,
+    /// The width and height of the block in points. They are 0 if the block
+    /// was not drawn yet.
+    pub area: (f32, f32),
 }
 
 /// The subtitles to draw over the frame.
@@ -268,13 +290,34 @@ fn drawn(request: &Request) -> Result<Canvas> {
         &request.adjustments,
     )
     .context("the picture has no size")?
+    .with_sphere(
+        &request.view.immersive,
+        request.orientation,
+        &request.adjustments,
+    )
     .with_bars(request.bars);
-    let mut canvas = canvas.framed(&framing);
+    let mut canvas = shown_in(canvas, &framing, &request.view);
     let size = (canvas.width, canvas.height);
     if let Some(subtitles) = request.subtitles.drawn(&framing, size)? {
         canvas.lay_over(&subtitles);
     }
     Ok(canvas)
+}
+
+/// `canvas` as `framing` shows it, looking where `view` says if it's a view into
+/// a sphere: then in the shape of the block, with all the detail that the video
+/// has there.
+fn shown_in(canvas: Canvas, framing: &Framing, view: &View) -> Canvas {
+    let area = match view.area {
+        (width, height) if width > 0. && height > 0. => view.area,
+        _ => framing.size,
+    };
+    let Some((width, height)) = framing.view_size(&view.zoom, area) else {
+        return canvas.framed(framing);
+    };
+    let content = framing.seen(view.facing, &view.zoom, area);
+    let size = (width.round() as usize, height.round() as usize);
+    canvas.viewed(&content, size)
 }
 
 /// Encodes `still` in the format of `settings`, without subtitles. The command

@@ -1,4 +1,4 @@
-use gpui::{Background, Bounds, ContentTransform, Pixels, Upscaling, Window};
+use gpui::{Background, Bounds, Content, Pixels, Upscaling, Window};
 
 use media::picture::{Frame, Look};
 use media::player::Player;
@@ -28,7 +28,7 @@ pub fn paint(
     shown: Bounds<Pixels>,
     frame: Frame,
     look: Look,
-    content: ContentTransform,
+    content: Content,
     upscaling: Upscaling,
     _under: Option<Background>,
     _feed: &Feed,

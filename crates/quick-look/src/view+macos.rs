@@ -4,6 +4,8 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::time::Instant;
 
 use gpui::{Background, Bounds, HostedVideo, Pixels, Upscaling, Video, black, point, px, size};
+use media::sphere::Facing;
+use media::zoom::Zoom;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol, Sel};
 use objc2::{
@@ -423,6 +425,7 @@ impl PreviewView {
             size(px(view.width as f32), px(view.height as f32)),
         );
         let picture = shown.framing.fit(bounds, false);
+        let area = (picture.size.width.into(), picture.size.height.into());
         let cues = Cues {
             cues: preview.subtitles(),
             fonts: preview.fonts(),
@@ -437,7 +440,8 @@ impl PreviewView {
             picture,
             image_buffer,
             look,
-            shown.framing.content(),
+            // 360° video shows its front.
+            (shown.framing).seen(Facing::default(), &Zoom::default(), area),
             Upscaling::Smooth,
             Video {
                 feed: shown.feed.clone(),

@@ -32,6 +32,7 @@ use crate::settings::fields::{DEBANDINGS, DEBLOCKINGS, FITS, TONE_MAPPINGS, UPSC
 use crate::settings::{AudioDevice, Settings};
 use media::framing::{ASPECT_RATIOS, CROPS, Ratio};
 use media::output::DeviceInfo;
+use media::sphere::Projection;
 use media::tempo::{SPEEDS, speed_text};
 use media::tracks::TrackKind;
 
@@ -314,6 +315,7 @@ fn zoom_menu(state: &MenuState) -> Menu {
                 "block.video.look_right",
                 "block.video.look_up",
                 "block.video.look_down",
+                "block.video.look_to_front",
             ],
             state,
         ),
@@ -355,6 +357,10 @@ fn video_menu(state: &MenuState) -> Menu {
             state,
         )),
         MenuItem::submenu(crop_menu(state.state("block.video.set_crop"), state)),
+        MenuItem::submenu(projection_menu(
+            state.state("block.video.set_projection"),
+            state,
+        )),
     ]);
     menu.extend(fit_items(state.state("block.fit")));
     menu.push(MenuItem::submenu(zoom_menu(state)));
@@ -1071,6 +1077,30 @@ fn crop_menu(crop: &Value, state: &MenuState) -> Menu {
             })
             .chain(items(
                 &["", "block.video.next_crop", "block.video.previous_crop"],
+                state,
+            ))
+            .collect(),
+    }
+}
+
+/// The projections of 360° video, the block in front's, `projection` (by
+/// key), checked; then Next and Previous Projection.
+fn projection_menu(projection: &Value, state: &MenuState) -> Menu {
+    Menu {
+        name: title("block.video.set_projection").into(),
+        items: [(None, "Automatic")]
+            .into_iter()
+            .chain(Projection::ALL.map(|each| (Some(each), each.name())))
+            .map(|(each, name)| {
+                MenuItem::action(name, video::set_projection(each))
+                    .checked(projection.as_str() == each.map(Projection::key))
+            })
+            .chain(items(
+                &[
+                    "",
+                    "block.video.next_projection",
+                    "block.video.previous_projection",
+                ],
                 state,
             ))
             .collect(),

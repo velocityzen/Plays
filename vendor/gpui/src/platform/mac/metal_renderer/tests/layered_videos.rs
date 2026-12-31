@@ -35,7 +35,7 @@ fn surface(video: Option<Video>) -> PaintSurface {
         },
         image_buffer: CVPixelBuffer::new(kCVPixelFormatType_32BGRA, 4, 4, None).unwrap(),
         look: SurfaceLook::default(),
-        content: ContentTransform::IDENTITY,
+        content: ContentTransform::IDENTITY.into(),
         upscaling: Upscaling::Smooth,
         video,
     }

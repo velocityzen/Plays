@@ -1265,7 +1265,8 @@ struct PolychromeSprite {
     content: ContentTransform,
     // Plays: see `Projection`.
     projection: u32,
-    projection_pad: u32,
+    // Plays: see `PolychromeSprite::sphere`.
+    sphere: u32,
 }
 var<storage, read> b_poly_sprites: array<PolychromeSprite>;
 
@@ -1304,7 +1305,11 @@ fn fs_poly_sprite(input: PolySpriteVarying) -> @location(0) vec4<f32> {
     let atlas_size = vec2<f32>(textureDimensions(t_sprite, 0));
     let tile_position = upscaled_position(input.tile_position, atlas_size,
         fwidth(input.tile_position), sprite.upscaling);
-    let sample = textureSample(t_sprite, s_sprite, tile_position);
+    var sample = textureSample(t_sprite, s_sprite, tile_position);
+    // Plays: or it shows a view into the sphere it covers.
+    if (sprite.sphere != 0u) {
+        sample = sphere_sprite(sprite, input.tile_position);
+    }
     // Plays: one drawn through a projection is rounded in its own plane.
     let at = select(input.position.xy, input.plane_position, sprite.projection != 0u);
     var distance = quad_sdf_smoothed(at, sprite.bounds,
@@ -1391,3 +1396,4 @@ fn fs_surface(input: SurfaceVarying) -> @location(0) vec4<f32> {
 #include "shaders/window_shape.wgsl"
 #include "shaders/upscaling.wgsl"
 #include "shaders/content_transform.wgsl"
+#include "shaders/sphere.wgsl"

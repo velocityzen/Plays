@@ -49,6 +49,7 @@ fn adjusts_the_picture_there_as_it_shows_here() {
         orientation: Orientation::new(1, true),
         aspect: Some(ASPECT_RATIOS[1]),
         crop: Some(CROPS[1]),
+        projection: None,
     };
     let there = picture_adjustments(&adjusted, &info, &plain, None).unwrap();
     let shown = adjusted.orientation.after(info.orientation);
@@ -60,6 +61,12 @@ fn adjusts_the_picture_there_as_it_shows_here() {
     assert_eq!(there.aspect, Some(f64::from(4.0_f32 / 3.0)));
     assert_eq!(there.crop, Some(1.0));
     assert_eq!(there.gamma, 1.0);
+    // It gets 360° video as it is.
+    let projected = Adjustments {
+        projection: Some(media::sphere::Projection::Full),
+        ..Adjustments::default()
+    };
+    assert_eq!(picture_adjustments(&projected, &info, &plain, None), None);
 }
 
 /// Cutting the bars, a device is told to crop to the shape of the shot on

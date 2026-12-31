@@ -1,7 +1,7 @@
 //! Plays: video frames' planes painted in a window on Linux, which the
 //! renderer converts to RGB as it draws them (see PLAYS.md).
 
-use crate::{Bounds, ContentTransform, Pixels, Upscaling, Window};
+use crate::{Bounds, Content, Pixels, Upscaling, Window};
 
 impl Window {
     /// Paint a video frame's planes, converted to RGB with `gamma`
@@ -19,7 +19,7 @@ impl Window {
         scene_curve: Option<hdr::SceneCurve>,
         shot_curve: Option<hdr::ShotCurve>,
         tone_curve: hdr::ToneCurve,
-        content: ContentTransform,
+        content: impl Into<Content>,
         upscaling: Upscaling,
     ) {
         use crate::PaintSurface;
@@ -38,7 +38,7 @@ impl Window {
             scene_curve,
             shot_curve,
             tone_curve,
-            content,
+            content: content.into(),
             upscaling,
         });
     }

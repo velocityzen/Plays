@@ -17,7 +17,7 @@ mod yuv;
 
 use super::{BladeAtlas, BladeContext};
 use crate::{
-    Backdrop, Background, Bounds, ClipEdge, ClipShape, DevicePixels, GpuSpecs, MonochromeSprite,
+    Backdrop, Background, Bounds, ClipEdge, ClipShape, Content, DevicePixels, GpuSpecs, MonochromeSprite,
     Path, Point, PolychromeSprite, PrimitiveBatch, ProjectionMatrix, Quad, ScaledPixels, Scene,
     Shadow, Size, Underline, Visualizer,
 };
@@ -128,11 +128,12 @@ struct ShaderPolySpritesData {
     t_sprite: gpu::TextureView,
     s_sprite: gpu::Sampler,
     b_poly_sprites: gpu::BufferPiece,
-    // Plays: see `ClipShape` and `Projection`.
+    // Plays: see `ClipShape`, `Projection` and `SphereView`.
     b_clip_shapes: gpu::BufferPiece,
     b_clip_edges: gpu::BufferPiece,
     b_clip_bands: gpu::BufferPiece,
     b_projections: gpu::BufferPiece,
+    b_spheres: gpu::BufferPiece,
 }
 
 #[derive(blade_macros::ShaderData)]
@@ -868,6 +869,13 @@ impl BladeRenderer {
             projections => projections,
         };
         let b_projections = unsafe { self.instance_belt.alloc_typed(projections, &self.gpu) };
+        // And the views into spheres images are drawn with.
+        let one_sphere = [Content::default()];
+        let spheres = match scene.spheres.as_slice() {
+            [] => &one_sphere[..],
+            spheres => spheres,
+        };
+        let b_spheres = unsafe { self.instance_belt.alloc_typed(spheres, &self.gpu) };
 
         // Plays: what's in a blur is drawn into the first of these, then
         // blurred and laid over the frame; a shape's is grown into either,
@@ -1065,6 +1073,7 @@ impl BladeRenderer {
                             b_clip_edges,
                             b_clip_bands,
                             b_projections,
+                            b_spheres,
                         },
                     );
                     encoder.draw(0, 4, 0, sprites.len() as u32);

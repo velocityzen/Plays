@@ -134,14 +134,14 @@ fn fs_raw_develop(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f
 // video.
 @fragment
 fn fs_yuv_raw(input: YuvVarying) -> @location(0) vec4<f32> {
-    let moved = fwidth(input.texture_position);
+    let at = content_sample(input.texture_position, yuv_params.content,
+        vec2<f32>(textureDimensions(t_yuv_cb, 0)), yuv_params.upscaling);
     if (any(input.clip_distances < vec4<f32>(0.0))) {
         return vec4<f32>(0.0);
     }
-    let position = upscaled_position(input.texture_position,
-        vec2<f32>(textureDimensions(t_yuv_cb, 0)), moved, yuv_params.upscaling);
-    let light = textureSampleLevel(t_yuv_cb, s_yuv, position, 0.0).rgb;
-    let encoded = yuv_hdr_encoded(light, vec2<f32>(0.0));
+    let light = mix(textureSampleLevel(t_yuv_cb, s_yuv, at.position, 0.0).rgb,
+        textureSampleLevel(t_yuv_cb, s_yuv, at.beyond, 0.0).rgb, at.mixed);
+    let encoded = yuv_hdr_encoded(light, vec2<f32>(0.0)) * at.shown;
     let shown = yuv_dithered(yuv_apply_gamma(encoded, yuv_params.gamma), input.position.xy);
     return blend_color(vec4<f32>(shown, 1.0), window_shown(input.position.xy));
 }

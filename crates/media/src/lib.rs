@@ -119,6 +119,7 @@ pub mod source;
 pub mod speaker_encoders;
 pub mod spectrum;
 pub mod speech;
+pub mod sphere;
 pub mod still;
 pub mod subtitles;
 pub mod tags;

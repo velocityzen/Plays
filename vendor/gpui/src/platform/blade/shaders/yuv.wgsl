@@ -58,6 +58,8 @@ struct YuvParams {
     // The part of its frames the shot's picture fills, as hdr's
     // ShotFit::picture, which tone detail is held within.
     picture: vec4<f32>,
+    // What of the frame shows, for the fragment shader to find it by.
+    content: Content,
 }
 
 var<uniform> yuv_params: YuvParams;
@@ -170,23 +172,29 @@ fn yuv_dithered(encoded: vec3<f32>, position: vec2<f32>) -> vec3<f32> {
 fn fs_yuv(input: YuvVarying) -> @location(0) vec4<f32> {
     // Plays: scaled up as Plays says, chroma at luma's texel; derivatives
     // before the clip.
-    let moved = fwidth(input.texture_position);
+    let at = content_sample(input.texture_position, yuv_params.content,
+        vec2<f32>(textureDimensions(t_yuv_y, 0)), yuv_params.upscaling);
     if (any(input.clip_distances < vec4<f32>(0.0))) {
         return vec4<f32>(0.0);
     }
-    let position = upscaled_position(input.texture_position,
-        vec2<f32>(textureDimensions(t_yuv_y, 0)), moved, yuv_params.upscaling);
-    let signal = yuv_signal(position);
-
-    var encoded: vec3<f32>;
-    if (yuv_params.transfer == 0u) {
-        encoded = signal;
-    } else {
-        let detail = shot_detail_at(t_yuv_detail, s_yuv, position);
-        encoded = yuv_hdr_encoded(yuv_hdr_light(signal), detail);
+    var encoded = yuv_encoded(at.position);
+    if (at.mixed > 0.0) {
+        encoded = mix(encoded, yuv_encoded(at.beyond), at.mixed);
     }
+    encoded *= at.shown;
     let shown = yuv_dithered(yuv_apply_gamma(encoded, yuv_params.gamma), input.position.xy);
     return blend_color(vec4<f32>(shown, 1.0), window_shown(input.position.xy));
+}
+
+// What the frame shows at `position`, encoded for an SDR screen, before
+// gamma.
+fn yuv_encoded(position: vec2<f32>) -> vec3<f32> {
+    let signal = yuv_signal(position);
+    if (yuv_params.transfer == 0u) {
+        return signal;
+    }
+    let detail = shot_detail_at(t_yuv_detail, s_yuv, position);
+    return yuv_hdr_encoded(yuv_hdr_light(signal), detail);
 }
 
 // The frame's nonlinear R'G'B' at `position`.

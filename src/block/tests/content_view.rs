@@ -217,7 +217,7 @@ fn black_then_white(
             image.clone(),
             0,
             false,
-            ContentTransform::IDENTITY,
+            Content::default(),
             upscaling,
         )
         .unwrap();

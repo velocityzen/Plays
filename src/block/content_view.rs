@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, App, Background, Bounds, ContentTransform, Corners, ObjectFit, Pixels, RenderImage,
+    AnyElement, App, Background, Bounds, Content, Corners, ObjectFit, Pixels, RenderImage,
     SharedString, Upscaling, canvas, checkerboard, div, fill, img, relative, rgb,
 };
 
@@ -28,6 +28,7 @@ use media::Picture;
 use media::decoder::MediaInfo;
 use media::framing::Framing;
 use media::picture::Look;
+use media::sphere::Facing;
 use media::zoom::{Room, Zoom};
 use ui::components::{ComponentSize, Icon};
 use ui::theme::panel;
@@ -86,7 +87,7 @@ impl BlockView {
         if let Some(frame) = player.frame() {
             let look = block.look();
             let upscaling = block.upscaling().drawn();
-            let zoom = block.zoom();
+            let (zoom, facing) = (block.zoom(), block.facing());
             let under = player
                 .info()
                 .is_some_and(|info| info.alpha)
@@ -99,6 +100,7 @@ impl BlockView {
                     look,
                     upscaling,
                     zoom,
+                    facing,
                 },
                 under,
                 os::feed(player),
@@ -362,12 +364,14 @@ impl Under {
     }
 }
 
-/// How a block draws its frame: HDR tone mapped, scaled up, and zoomed into.
+/// How a block draws its frame: HDR tone mapped, scaled up, zoomed into, and
+/// looking somewhere in 360° video.
 #[derive(Clone, Copy)]
 struct Drawn {
     look: Look,
     upscaling: Upscaling,
     zoom: Zoom,
+    facing: Facing,
 }
 
 /// The frame, framed as `framing` says (as it is without), fitted in the
@@ -390,10 +394,16 @@ fn picture(
             let (shown, content) = match framing {
                 Some(framing) => {
                     let fitted = framing.fit(bounds, cover);
-                    let picture = how.zoom.picture(&Room { bounds, fitted });
-                    (picture, framing.content())
+                    let area = (bounds.size.width.into(), bounds.size.height.into());
+                    let content = framing.seen(how.facing, &how.zoom, area);
+                    // A view into a sphere fills the block at any zoom.
+                    let picture = match content.is_sphere() {
+                        true => fitted,
+                        false => how.zoom.picture(&Room { bounds, fitted }),
+                    };
+                    (picture, content)
                 }
-                None => (bounds, ContentTransform::IDENTITY),
+                None => (bounds, Content::default()),
             };
             let drawn = bounds.intersect(&shown);
             drawn_at.set(Some(drawn));

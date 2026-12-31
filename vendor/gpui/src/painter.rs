@@ -9,8 +9,8 @@ use std::{borrow::Cow, sync::Arc};
 use anyhow::Result;
 
 use crate::{
-    Blur, Bounds, ContentMask, ContentTransform, Corners, DevicePixels, FontId, GlyphId, Hsla,
-    IsZero, MonochromeSprite, PaintQuad, Pixels, PlatformAtlas, Point, PolychromeSprite,
+    Blur, Bounds, Content, ContentMask, ContentTransform, Corners, DevicePixels, FontId, GlyphId,
+    Hsla, IsZero, MonochromeSprite, PaintQuad, Pixels, PlatformAtlas, Point, PolychromeSprite,
     Projection, Quad, RenderGlyphParams, RenderImage, RenderImageParams, SUBPIXEL_VARIANTS_X,
     SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Size, StrikethroughStyle, TextSystem,
     TransformationMatrix, Underline, UnderlineStyle, Window, point, px, size,
@@ -350,7 +350,7 @@ impl ScenePainter {
         data: Arc<RenderImage>,
         frame_index: usize,
         grayscale: bool,
-        content: ContentTransform,
+        content: impl Into<Content>,
         upscaling: crate::Upscaling,
     ) -> Result<()> {
         self.brush().image(
@@ -360,7 +360,7 @@ impl ScenePainter {
             data,
             frame_index,
             grayscale,
-            content,
+            content.into(),
             upscaling,
         )
     }
@@ -587,7 +587,7 @@ impl Brush<'_> {
             upscaling: crate::Upscaling::Smooth as u32,
             content: ContentTransform::IDENTITY,
             projection,
-            projection_pad: 0,
+            sphere: 0,
         });
         Ok(())
     }
@@ -601,7 +601,7 @@ impl Brush<'_> {
         data: Arc<RenderImage>,
         frame_index: usize,
         grayscale: bool,
-        content: ContentTransform,
+        content: Content,
         upscaling: crate::Upscaling,
     ) -> Result<()> {
         let scale_factor = self.scale_factor;
@@ -622,6 +622,12 @@ impl Brush<'_> {
                 )))
             })?
             .expect("Callback above only returns Some");
+        // Plays: the image's shader finds its place in a sphere itself.
+        let sphere = if content.is_sphere() {
+            self.scene.push_sphere(content)
+        } else {
+            0
+        };
         self.scene.insert_primitive(PolychromeSprite {
             order: 0,
             clip_shape: self.clip_shape,
@@ -635,9 +641,9 @@ impl Brush<'_> {
             opacity: self.opacity,
             corner_smoothing: corner_smoothing.clamp(0., 1.),
             upscaling: upscaling as u32,
-            content,
+            content: content.corners(),
             projection: self.projection.0,
-            projection_pad: 0,
+            sphere,
         });
         Ok(())
     }
@@ -886,7 +892,7 @@ impl Window {
 impl ScenePainter {
     /// What's painted into it, as `Window::painted_scene` has what a window
     /// painted: each kind of primitive in its order, and the clip shapes,
-    /// projections and blurs they're drawn within.
+    /// projections, spheres and blurs they're drawn within.
     pub fn painted(&mut self) -> String {
         self.scene.finish();
         described(&self.scene)
@@ -907,6 +913,7 @@ fn described(scene: &Scene) -> String {
             &scene.clip_shapes,
             &scene.clip_edges,
             &scene.projections,
+            &scene.spheres,
             &scene.blurs,
         )
     )

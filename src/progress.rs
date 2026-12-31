@@ -135,6 +135,7 @@ mod picture {
 
     use media::Orientation;
     use media::framing::{ASPECT_RATIOS, Adjustments, CROPS, Ratio};
+    use media::sphere::Projection;
 
     #[derive(Default, Serialize, Deserialize)]
     #[serde(default)]
@@ -147,6 +148,8 @@ mod picture {
         aspect_ratio: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         crop: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        projection: Option<String>,
     }
 
     fn is_upright<T: Default + PartialEq>(value: &T) -> bool {
@@ -164,6 +167,7 @@ mod picture {
             mirrored: adjustments.orientation.is_mirrored(),
             aspect_ratio: name(adjustments.aspect),
             crop: name(adjustments.crop),
+            projection: (adjustments.projection).map(|projection| projection.key().to_owned()),
         }
         .serialize(to)
     }
@@ -178,6 +182,7 @@ mod picture {
             orientation: Orientation::new(i32::from(saved.turns), saved.mirrored),
             aspect: named(saved.aspect_ratio, &ASPECT_RATIOS),
             crop: named(saved.crop, &CROPS),
+            projection: (saved.projection).and_then(|key| Projection::from_key(&key)),
         })
     }
 }

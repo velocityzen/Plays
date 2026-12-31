@@ -6,7 +6,7 @@ use core_video::pixel_buffer::CVPixelBuffer;
 
 #[cfg(any(test, feature = "test-support"))]
 use crate::{Background, point, px, size};
-use crate::{Bounds, ContentTransform, Pixels, Upscaling, Window};
+use crate::{Bounds, Content, Pixels, Upscaling, Window};
 
 impl Window {
     /// Plays: like `paint_surface_with_content`, `image_buffer` being the
@@ -14,13 +14,14 @@ impl Window {
     /// can, it draws the video's frames in a layer of its own under what it
     /// draws, off the main thread, each as it's due, `video.under` under
     /// them, and leaves a hole here for it; where it can't, it draws
-    /// `image_buffer` here, as a surface (see PLAYS.md).
+    /// `image_buffer` here, as a surface (see PLAYS.md). A `Content` with a
+    /// `SphereView` shows that view of it, filling `bounds`.
     pub fn paint_video(
         &mut self,
         bounds: Bounds<Pixels>,
         image_buffer: CVPixelBuffer,
         look: crate::SurfaceLook,
-        content: ContentTransform,
+        content: impl Into<Content>,
         upscaling: Upscaling,
         video: crate::Video,
     ) {
@@ -42,7 +43,7 @@ impl Window {
             content_mask,
             image_buffer,
             look,
-            content,
+            content: content.into(),
             upscaling,
             video: Some(video),
         });

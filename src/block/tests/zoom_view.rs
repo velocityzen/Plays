@@ -322,3 +322,81 @@ fn the_picture_is_let_go_of_as_another_file_opens(cx: &mut TestAppContext) {
     assert_eq!(picture(block, &cx), before);
     cx.simulate_mouse_up(held, MouseButton::Left, Modifiers::none());
 }
+
+/// Shows `block` as 360° video.
+fn surround(block: &Entity<Block>, cx: &mut VisualTestContext) {
+    let whole = Some(media::sphere::Projection::Full);
+    block.update(cx, |block, cx| block.set_projection(whole, cx));
+    cx.run_until_parked();
+}
+
+/// Where `block` looks, in degrees to the right and up.
+fn facing(block: &Entity<Block>, cx: &VisualTestContext) -> (f32, f32) {
+    let facing = block.read_with(cx, |block, _| block.facing());
+    (facing.yaw, facing.pitch)
+}
+
+/// What is in the middle goes along with the pointer, so a drag to the right
+/// looks to the left.
+#[gpui::test]
+fn a_drag_turns_the_view_of_a_sphere_and_not_the_window(cx: &mut TestAppContext) {
+    let (window, mut cx, blocks) = open(&["clip.mp4"], cx);
+    let block = &blocks[0];
+    surround(block, &mut cx);
+    let at = find(&mut cx, "block-0").center();
+    drag_from(&mut cx, at, point(px(40.), px(24.)));
+    let (yaw, pitch) = facing(block, &cx);
+    assert!(yaw < -1. && pitch > 1., "{yaw} {pitch}");
+    assert_eq!(window_moves(window, block, &cx), 0);
+
+    let alt = Modifiers::alt();
+    cx.simulate_mouse_move(at, None, alt);
+    cx.simulate_mouse_down(at, MouseButton::Left, alt);
+    let to = at + point(px(40.), px(0.));
+    cx.simulate_mouse_move(to, MouseButton::Left, alt);
+    cx.simulate_mouse_up(to, MouseButton::Left, alt);
+    assert_eq!(window_moves(window, block, &cx), 1);
+    assert_eq!(facing(block, &cx), (yaw, pitch));
+}
+
+#[gpui::test]
+fn two_fingers_turn_the_view_of_a_sphere_and_a_pinch_zooms_it(cx: &mut TestAppContext) {
+    let (_, mut cx, blocks) = open(&["clip.mp4"], cx);
+    let block = &blocks[0];
+    surround(block, &mut cx);
+    let at = find(&mut cx, "block-0").center() + point(px(60.), px(20.));
+    let none = Modifiers::none();
+    let by = |x: f32, y: f32| ScrollDelta::Pixels(point(px(x), px(y)));
+    let position = block.read_with(&cx, |block, _| block.position());
+    scroll(&mut cx, at, by(0., 0.), TouchPhase::Started, none);
+    scroll(&mut cx, at, by(-30., 20.), TouchPhase::Moved, none);
+    scroll(&mut cx, at, by(0., 0.), TouchPhase::Ended, none);
+    let turned = facing(block, &cx);
+    assert!(turned.0 > 1. && turned.1 > 1., "{turned:?}");
+    assert_eq!(block.read_with(&cx, |block, _| block.position()), position);
+
+    pinch(&mut cx, at, TouchPhase::Started, 0.);
+    pinch(&mut cx, at, TouchPhase::Moved, 1.);
+    pinch(&mut cx, at, TouchPhase::Ended, 0.);
+    assert_eq!(percent(block, &cx), 200.);
+    assert_eq!(facing(block, &cx), turned, "at its middle");
+}
+
+/// Its block has no bars, whatever its shape, zoomed or not.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn a_view_into_a_sphere_is_painted_over_all_of_its_block(cx: &mut TestAppContext) {
+    let (_, mut cx, blocks) = open(&["clip.mp4"], cx);
+    let block = &blocks[0];
+    surround(block, &mut cx);
+    for zoom in [100., 300.] {
+        set_zoom(block, zoom, &mut cx);
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        let painted = cx.update(|window, _| window.painted_videos()).remove(0).0;
+        let bounds = block.read_with(&cx, |block, _| block.drawn_in().get());
+        let off = (painted.origin - bounds.origin).magnitude()
+            + (painted.bottom_right() - bounds.bottom_right()).magnitude();
+        assert!(off < 1., "{painted:?} in {bounds:?}");
+    }
+}

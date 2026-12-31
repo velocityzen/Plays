@@ -193,3 +193,134 @@ fn the_middle_stays_in_the_middle_as_the_window_grows(cx: &mut TestAppContext) {
     assert!((before.0 - after.0).abs() < 0.001, "{before:?} {after:?}");
     assert!((before.1 - after.1).abs() < 0.001, "{before:?} {after:?}");
 }
+
+/// Where `block` looks, in whole degrees, and whether it shows a view into a
+/// sphere.
+fn looking(block: &Entity<Block>, cx: &VisualTestContext) -> (f32, f32, bool) {
+    block.read_with(cx, |block, _| {
+        let Facing { yaw, pitch } = block.facing();
+        (yaw.round(), pitch.round(), block.is_sphere())
+    })
+}
+
+fn project(cx: &mut VisualTestContext, projection: Value) -> Result<Value, Error> {
+    let args = json!({"projection": projection});
+    run(cx, "block.video.set_projection", args)
+}
+
+#[gpui::test]
+fn its_keys_turn_the_view_of_a_sphere_and_a_command_looks_to_the_front(cx: &mut TestAppContext) {
+    let (mut cx, block) = open("clip.mp4", cx);
+    assert_eq!(looking(&block, &cx), (0., 0., false));
+    project(&mut cx, json!("360")).unwrap();
+    assert_eq!(looking(&block, &cx), (0., 0., true));
+    // With no zoom, unlike a flat picture.
+    press(&mut cx, "secondary-shift-right");
+    press(&mut cx, "secondary-shift-up");
+    let (yaw, pitch, _) = looking(&block, &cx);
+    assert!(yaw > 5. && pitch > 5., "{yaw} {pitch}");
+    press(&mut cx, "secondary-shift-down");
+    press(&mut cx, "secondary-shift-left");
+    let (yaw, pitch, _) = looking(&block, &cx);
+    assert!(yaw.abs() <= 3. && pitch.abs() <= 1., "{yaw} {pitch}");
+
+    // Zoomed in, a step is smaller, and the front is as near as before.
+    for _ in 0..4 {
+        press(&mut cx, "secondary-=");
+    }
+    let near = zoomed(&block, &cx).0;
+    assert!(near > 100.);
+    for _ in 0..3 {
+        press(&mut cx, "secondary-shift-left");
+    }
+    assert!(looking(&block, &cx).0 < -5.);
+    let told = run(&mut cx, "block.inspect", Value::Null).unwrap();
+    let told = &told["picture"];
+    assert_eq!(told["projection"], "360");
+    assert_eq!(told["facing"]["yaw"], json!(looking(&block, &cx).0));
+    assert_eq!(told["zoom"], json!(near));
+    run(&mut cx, "block.video.look_to_front", Value::Null).unwrap();
+    assert_eq!(looking(&block, &cx), (0., 0., true));
+    assert_eq!(zoomed(&block, &cx), (near, Some("Front".into())));
+
+    // Flat again, it's whole.
+    press(&mut cx, "secondary-shift-left");
+    project(&mut cx, json!("off")).unwrap();
+    assert_eq!(looking(&block, &cx), (0., 0., false));
+    assert_eq!(zoomed(&block, &cx).0, 100.);
+    press(&mut cx, "secondary-shift-left");
+    let first = Some("Zoom in first".to_owned());
+    assert_eq!(zoomed(&block, &cx), (100., first.clone()));
+    run(&mut cx, "block.video.look_to_front", Value::Null).unwrap();
+    assert_eq!(zoomed(&block, &cx), (100., first));
+}
+
+#[gpui::test]
+fn the_middle_of_a_flat_picture_is_its_front(cx: &mut TestAppContext) {
+    let (mut cx, block) = open("clip.mp4", cx);
+    run(&mut cx, "block.video.set_zoom", json!({"zoom": 400})).unwrap();
+    let middle = picture(&block, &cx).0;
+    press(&mut cx, "secondary-shift-left");
+    assert_ne!(picture(&block, &cx).0, middle);
+    run(&mut cx, "block.video.look_to_front", Value::Null).unwrap();
+    assert_eq!(picture(&block, &cx).0, middle);
+    assert_eq!(zoomed(&block, &cx), (400., Some("Middle".into())));
+}
+
+#[gpui::test]
+fn half_a_sphere_turns_to_its_edge_and_back_as_the_zoom_ends(cx: &mut TestAppContext) {
+    let (mut cx, block) = open("clip.mp4", cx);
+    project(&mut cx, json!("180")).unwrap();
+    let to_the_right = |cx: &mut VisualTestContext| {
+        for _ in 0..40 {
+            press(cx, "secondary-shift-right");
+        }
+        looking(&block, cx).0
+    };
+    // 100 degrees of its 180 show, along the longer side.
+    assert_eq!(to_the_right(&mut cx), 40.);
+    run(&mut cx, "block.video.set_zoom", json!({"zoom": 400})).unwrap();
+    assert!(to_the_right(&mut cx) > 65.);
+    run(&mut cx, "block.video.reset_zoom", Value::Null).unwrap();
+    assert_eq!(looking(&block, &cx).0, 40.);
+}
+
+#[gpui::test]
+fn a_projection_goes_with_a_reset_or_another_file(cx: &mut TestAppContext) {
+    let (mut cx, block) = open("clip.mp4", cx);
+    let look_aside = |cx: &mut VisualTestContext| {
+        project(cx, json!("360")).unwrap();
+        press(cx, "secondary-shift-left");
+        let (yaw, _, sphere) = looking(&block, cx);
+        assert!(yaw < 0. && sphere);
+    };
+    look_aside(&mut cx);
+    run(&mut cx, "block.video.reset_picture", Value::Null).unwrap();
+    assert_eq!(looking(&block, &cx), (0., 0., false));
+
+    look_aside(&mut cx);
+    block.update(&mut cx, |block, cx| {
+        let next = Source::File(fixture("clip-one-key.mp4"));
+        block.open_in_place(next, Default::default(), cx)
+    });
+    testing::wait_until(&mut cx, |cx| {
+        block.read_with(cx, |block, _| block.framing().is_some())
+    });
+    assert_eq!(looking(&block, &cx), (0., 0., false));
+}
+
+#[gpui::test]
+fn what_is_no_projection_or_has_no_picture_is_refused(cx: &mut TestAppContext) {
+    let (mut cx, block) = open("clip.mp4", cx);
+    assert!(project(&mut cx, json!("dome")).is_err());
+    assert!(project(&mut cx, json!(360)).is_err());
+    assert_eq!(looking(&block, &cx), (0., 0., false));
+
+    let (mut cx, sound) = open("tone.m4a", &mut cx);
+    project(&mut cx, json!("360")).unwrap();
+    assert_eq!(looking(&sound, &cx), (0., 0., false));
+    let none = Some("No video".to_owned());
+    assert_eq!(zoomed(&sound, &cx), (100., none.clone()));
+    run(&mut cx, "block.video.look_to_front", Value::Null).unwrap();
+    assert_eq!(zoomed(&sound, &cx), (100., none));
+}

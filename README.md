@@ -47,6 +47,7 @@ GPU-accelerated UI framework of Zed.
 - Gamma for SDR and for HDR
 - Fit or fill, Rotate, flip, aspect ratio and crop
 - Zoom up to 16 times with a pinch, the mouse or the keyboard, and drag the picture
+- Look around in 360° and 180° video: drag the picture to turn the view
 - Upscaling: smooth, sharp, or nearest neighbor for pixel art, set for each block
 - Deinterlacing (a frame for each field), deblocking and debanding (light or strong) on the GPU, set for each block
 - Video with alpha, or transparency (for example, ProRes 4444), over a checkerboard, a color, or what is behind the window

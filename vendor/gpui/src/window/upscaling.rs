@@ -5,11 +5,12 @@ use std::sync::Arc;
 
 use anyhow::Result;
 
-use crate::{Bounds, ContentTransform, Corners, Pixels, RenderImage, Upscaling, Window};
+use crate::{Bounds, Content, Corners, Pixels, RenderImage, Upscaling, Window};
 
 impl Window {
     /// Plays: like `paint_image_with_content`, scaled up as `upscaling`
-    /// says where `bounds` are bigger than the image.
+    /// says where `bounds` are bigger than the image. A `Content` with a
+    /// `SphereView` shows that view of it, filling `bounds`.
     #[allow(clippy::too_many_arguments)]
     pub fn paint_image_upscaled(
         &mut self,
@@ -19,7 +20,7 @@ impl Window {
         data: Arc<RenderImage>,
         frame_index: usize,
         grayscale: bool,
-        content: ContentTransform,
+        content: impl Into<Content>,
         upscaling: Upscaling,
     ) -> Result<()> {
         self.invalidator.debug_assert_paint();
@@ -30,7 +31,7 @@ impl Window {
             data,
             frame_index,
             grayscale,
-            content,
+            content.into(),
             upscaling,
         )
     }

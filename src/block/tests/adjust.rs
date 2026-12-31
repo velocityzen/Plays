@@ -89,6 +89,27 @@ fn the_upscaling_reel_lists_smooth_then_sharp_then_nearest() {
     assert_eq!((reel.at, reel.roll), (0, Roll::Back));
 }
 
+/// The reel the projection shortcuts roll lists the file's, then each, at the
+/// one picked, rolling the way it went.
+#[test]
+fn the_projection_reel_lists_the_files_then_each() {
+    let reel = projection_reel(Some(Projection::Half), Roll::Forward);
+    assert_eq!(
+        labels(&reel),
+        [
+            "Projection automatic",
+            "Projection off",
+            "Projection 360°",
+            "Projection 180°",
+            "Projection cube map",
+            "Projection fisheye"
+        ]
+    );
+    assert_eq!((reel.at, reel.roll, reel.ends), (3, Roll::Forward, false));
+    let reel = projection_reel(None, Roll::Back);
+    assert_eq!((reel.at, reel.roll), (0, Roll::Back));
+}
+
 /// The reel the deblocking shortcuts roll lists each way, at the one
 /// picked, rolling the way it went.
 #[test]
@@ -577,4 +598,34 @@ fn deinterlaced_fields_count_as_frames() {
     assert_eq!(frames_shown(&info, false), Some(25.0));
     info.frame_rate = None;
     assert_eq!(frames_shown(&info, true), None);
+}
+
+#[gpui::test]
+fn a_block_steps_through_the_projections_if_it_shows_video(cx: &mut gpui::TestAppContext) {
+    let (blocks, mut cx) = opened(&["clip.mp4", "tone.m4a"], cx);
+    let [video, sound] = &blocks[..] else {
+        panic!("two blocks");
+    };
+    let picked = |block: &gpui::Entity<Block>, cx: &gpui::VisualTestContext| {
+        block.read_with(cx, |view, _| {
+            (view.adjustments().projection, view.projection())
+        })
+    };
+    let flat = Projection::Flat;
+    assert_eq!(picked(video, &cx), (None, flat), "as its file says");
+    video.update(&mut cx, |view, cx| view.next_projection(cx));
+    assert_eq!(picked(video, &cx), (Some(flat), flat));
+    video.update(&mut cx, |view, cx| view.next_projection(cx));
+    let full = Projection::Full;
+    assert_eq!(picked(video, &cx), (Some(full), full));
+    for _ in 0..3 {
+        video.update(&mut cx, |view, cx| view.previous_projection(cx));
+    }
+    let last = Projection::Fisheye;
+    assert_eq!(picked(video, &cx), (Some(last), last), "back round");
+
+    sound.update(&mut cx, |view, cx| view.next_projection(cx));
+    assert_eq!(picked(sound, &cx), (None, flat));
+    let noted = sound.read_with(&cx, |view, _| view.noted());
+    assert_eq!(noted.as_deref(), Some("No video"));
 }

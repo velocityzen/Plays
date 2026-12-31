@@ -424,6 +424,31 @@ shaders, whose own are in `shaders/clip_shape.metal` and
   `render_offscreen_clipped` draws quads, and glyphs and images of white
   tiles, clipped to shapes each within the last, off screen, on Metal.
 
+Views into spheres (`src/scene/sphere_view.rs`, hooked into `src/scene.rs`,
+`src/painter.rs`, `build.rs` and what paints video and images; both
+renderers and their sprite and surface fragment shaders, whose own are in
+`shaders/sphere.metal` and `shaders/sphere.wgsl`; Windows' sprites only have
+the new field):
+
+- `Content` is what a video frame or an image shows in its bounds: a
+  `ContentTransform`, its part, and a `SphereView`, a view into the sphere
+  that part covers, `Flat` for none. What takes a `ContentTransform` to
+  paint takes `impl Into<Content>`.
+- `SphereView` has the direction in the middle of the view, what it gains to
+  the right and to the bottom, which part of the sphere the picture covers,
+  and its `SphereMapping`. The fragment shaders find each pixel's place in
+  the picture from it (`sphere_sample`), before anything else is done to its
+  samples, so HDR and Dolby Vision are as they are in a flat picture.
+- The picture is never sampled nearer than a texel to its edges, or to those
+  of a cube's faces. Where the ends of a whole sphere meet, both are mixed.
+  Where the picture doesn't cover the sphere, black shows, its edge smooth.
+- `PaintSurface` carries a `Content`. `PolychromeSprite` carries `sphere`,
+  one past its index in the scene's `spheres`, 0 for none, in place of a pad.
+  Replayed views take their spheres with them.
+- `OffscreenSurfaces::draw_content` (Metal) and `render_offscreen_content`
+  (Blade), test support, draw frames so off screen. Plays' tests check them
+  against its own math on the CPU (`media::sphere::sampled`).
+
 Projections (`src/scene/projection.rs` and `src/window/projection.rs`,
 hooked into `src/scene.rs`, `src/window.rs` and `build.rs`;
 `src/painter.rs`, `src/text_system/line.rs`, `src/test.rs`, both renderers
@@ -440,8 +465,8 @@ sprites as they are):
 - The scene keeps a frame's projections in device pixels
   (`ProjectionMatrix`, its rows padded to four as WGSL lays them out;
   cbindgen writes the Metal header's copy). `MonochromeSprite` and
-  `PolychromeSprite` carry `projection`, one past its index, 0 for none,
-  and a pad. Replayed views take their projections with them.
+  `PolychromeSprite` carry `projection`, one past its index, 0 for none.
+  Replayed views take their projections with them.
 - The sprite vertex shaders run each corner through its projection
   (`project`) and give it W, so the tile is sampled in perspective; clip
   distances aren't. An image with rounded corners is rounded in its own

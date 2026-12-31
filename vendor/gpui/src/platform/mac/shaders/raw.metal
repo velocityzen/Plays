@@ -141,9 +141,11 @@ fragment float4 surface_raw_fragment(
     texture2d<float> gamut [[texture(SurfaceInputIndex_GamutTexture)]],
     constant HdrSurfaceParams *params [[buffer(SurfaceInputIndex_HdrParams)]],
     constant float &gamma [[buffer(SurfaceInputIndex_Gamma)]],
-    constant uint &upscaling [[buffer(SurfaceInputIndex_Upscaling)]]) {
+    constant uint &upscaling [[buffer(SurfaceInputIndex_Upscaling)]],
+    constant Content &content [[buffer(SurfaceInputIndex_Content)]]) {
   constexpr sampler linear_clamp(filter::linear, address::clamp_to_edge);
-  float2 position = upscaled_in(developed, input.texture_position, upscaling);
-  float3 light = developed.sample(linear_clamp, position).rgb;
-  return hdr_output(light, params, gamma, float2(0.0), gamut);
+  SphereSample at = content_sample(input.texture_position, content, developed, upscaling);
+  float3 light = mix(developed.sample(linear_clamp, at.position).rgb,
+                     developed.sample(linear_clamp, at.beyond).rgb, at.mixed);
+  return float4(hdr_output(light, params, gamma, float2(0.0), gamut).rgb * at.shown, 1.0);
 }

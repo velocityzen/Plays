@@ -629,22 +629,29 @@ impl MetalRenderer {
         let bands = write_instances(&scene.clip_bands, instance_buffer, &mut instance_offset);
         let projections =
             write_instances(&scene.projections, instance_buffer, &mut instance_offset);
-        let clip_shapes = shapes.zip(edges).zip(bands).zip(projections).map(
-            |(((shapes, edges), bands), projections)| ClipShapesAt {
-                shapes,
-                edges,
-                bands,
-                projections,
-            },
-        );
+        // And the views into spheres its images are drawn with.
+        let spheres = write_instances(&scene.spheres, instance_buffer, &mut instance_offset);
+        let clip_shapes = (shapes.zip(edges).zip(bands))
+            .zip(projections.zip(spheres))
+            .map(
+                |(((shapes, edges), bands), (projections, spheres))| ClipShapesAt {
+                    shapes,
+                    edges,
+                    bands,
+                    projections,
+                    spheres,
+                },
+            );
         let Some(clip_shapes) = clip_shapes else {
             command_encoder.end_encoding();
             anyhow::bail!(
-                "scene too large: {} clip shapes, {} clip edges, {} in their bands, {} projections",
+                "scene too large: {} clip shapes, {} clip edges, {} in their bands, \
+                 {} projections, {} spheres",
                 scene.clip_shapes.len(),
                 scene.clip_edges.len(),
                 scene.clip_bands.len(),
                 scene.projections.len(),
+                scene.spheres.len(),
             );
         };
 
@@ -1420,6 +1427,11 @@ impl MetalRenderer {
         );
         command_encoder
             .set_render_pipeline_state(self.blended(&self.polychrome_sprites_pipeline_state, 2));
+        command_encoder.set_fragment_buffer(
+            SpriteInputIndex::Spheres as u64,
+            Some(&instance_buffer.metal_buffer),
+            clip_shapes.spheres,
+        );
         command_encoder.set_vertex_buffer(
             SpriteInputIndex::Vertices as u64,
             Some(&self.unit_vertices),
@@ -1591,6 +1603,13 @@ impl MetalRenderer {
                 &upscaling as *const u32 as *const _,
             );
 
+            // Plays: the view into the sphere it covers, if it's one.
+            command_encoder.set_fragment_bytes(
+                SurfaceInputIndex::Content as u64,
+                mem::size_of_val(&surface.content) as u64,
+                &surface.content as *const crate::Content as *const _,
+            );
+
             // Plays: the mosaic's picture is drawn as it was developed.
             let buffer = &surface.image_buffer;
             let planes = match coding.filter(|_| developed.is_none()) {
@@ -1667,7 +1686,7 @@ impl MetalRenderer {
                     SurfaceBounds {
                         bounds: surface.bounds,
                         content_mask: surface.content_mask.clone(),
-                        content: surface.content,
+                        content: surface.content.corners(),
                     },
                 );
             }
@@ -1862,13 +1881,14 @@ fn align_offset(offset: &mut usize) {
 
 /// Plays: where in the instance buffer a frame's clip shapes, their edges
 /// and their bands are, which its quads and sprites read, and the
-/// projections its sprites are drawn through.
+/// projections its sprites are drawn through, and the spheres they view.
 #[derive(Clone, Copy)]
 struct ClipShapesAt {
     shapes: u64,
     edges: u64,
     bands: u64,
     projections: u64,
+    spheres: u64,
 }
 
 /// Plays: copy `items` into the instance buffer from `instance_offset`,
@@ -1947,6 +1967,8 @@ enum SpriteInputIndex {
     /// Plays: see `Projection`.
     Projections = 7,
     ClipBands = 8,
+    /// Plays: see `SphereView`.
+    Spheres = 9,
 }
 
 #[repr(C)]
@@ -1968,6 +1990,8 @@ enum SurfaceInputIndex {
     GamutTexture = 11,
     /// Plays: an SDR surface's matrix to R'G'B', see `ycbcr.rs`.
     YcbcrToRgb = 12,
+    /// Plays: what of the surface shows, see `Content`.
+    Content = 13,
 }
 
 #[repr(C)]

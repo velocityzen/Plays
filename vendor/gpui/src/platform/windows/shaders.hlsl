@@ -1177,10 +1177,10 @@ struct PolychromeSprite {
     uint upscaling;
     // Plays: see `PolychromeSprite::content`.
     ContentTransform content;
-    // Plays: projections aren't drawn on Windows; these keep the struct the
-    // same size as gpui's `PolychromeSprite`.
+    // Plays: projections and spheres aren't drawn on Windows; these keep the
+    // struct the same size as gpui's `PolychromeSprite`.
     uint projection;
-    uint projection_pad;
+    uint sphere;
 };
 
 struct PolychromeSpriteVertexOutput {

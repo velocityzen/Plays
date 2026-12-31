@@ -2823,9 +2823,37 @@ A block's subtitles show all their events. Before, they showed only their forced
 - Returns: nothing.
 - Events: none.
 
+#### Next Projection
+
+`block.video.next_projection`: Show the picture with the next projection of 360° video. From the last one, go to what the file says, then to a flat picture.
+
+- Acts on a block.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Previous Projection
+
+`block.video.previous_projection`: Show the picture with the previous projection of 360° video. From a flat picture, go to what the file says, then to the last projection.
+
+- Acts on a block.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Projection
+
+`block.video.set_projection`: Look around in 360° or 180° video whose file does not name its projection, or show the picture flat. Drag the picture to turn the view. Plays keeps the projection with the file. A device that you cast to gets the file as it is, without the view.
+
+- Acts on a block.
+- Arguments:
+  - `projection` (one of off, 360, 180, cube-map, fisheye, optional): `off` shows the picture flat. `360` and `180` are for the most frequent projection (equirectangular) of the whole sphere and of its front half. `cube-map` is for six faces of a cube, and `fisheye` is for one lens of 180°. With none, the picture has the projection that the file names.
+- Returns: nothing.
+- Events: none.
+
 #### Reset Picture
 
-`block.video.reset_picture`: Show the picture as it is in the file: not turned, flipped, reshaped, cropped or zoomed. Fit it in the block or fill the block, as Settings say.
+`block.video.reset_picture`: Show the picture as it is in the file: not turned, flipped, reshaped, cropped or zoomed, and with the projection that the file names. Fit it in the block or fill the block, as Settings say.
 
 - Acts on a block.
 - Keys: ⌘0
@@ -2874,7 +2902,7 @@ A block's subtitles show all their events. Before, they showed only their forced
 
 #### Look Left
 
-`block.video.look_left`: While the picture is zoomed, show more of it towards the left.
+`block.video.look_left`: While the picture is zoomed, show more of it towards the left. In 360° video, turn the view that way.
 
 - Acts on a block.
 - Keys: ⇧⌘←
@@ -2884,7 +2912,7 @@ A block's subtitles show all their events. Before, they showed only their forced
 
 #### Look Right
 
-`block.video.look_right`: While the picture is zoomed, show more of it towards the right.
+`block.video.look_right`: While the picture is zoomed, show more of it towards the right. In 360° video, turn the view that way.
 
 - Acts on a block.
 - Keys: ⇧⌘→
@@ -2894,7 +2922,7 @@ A block's subtitles show all their events. Before, they showed only their forced
 
 #### Look Up
 
-`block.video.look_up`: While the picture is zoomed, show more of it towards the top.
+`block.video.look_up`: While the picture is zoomed, show more of it towards the top. In 360° video, turn the view that way.
 
 - Acts on a block.
 - Keys: ⇧⌘↑
@@ -2904,10 +2932,19 @@ A block's subtitles show all their events. Before, they showed only their forced
 
 #### Look Down
 
-`block.video.look_down`: While the picture is zoomed, show more of it towards the bottom.
+`block.video.look_down`: While the picture is zoomed, show more of it towards the bottom. In 360° video, turn the view that way.
 
 - Acts on a block.
 - Keys: ⇧⌘↓
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Look to the Front
+
+`block.video.look_to_front`: Turn the view of 360° video back to the front. While a flat picture is zoomed, show its middle.
+
+- Acts on a block.
 - Arguments: none.
 - Returns: nothing.
 - Events: none.
@@ -3195,9 +3232,37 @@ A block's subtitles show all their events. Before, they showed only their forced
 - Returns: nothing.
 - Events: none.
 
+#### Next Projection in Window
+
+`window.video.next_projection`: Show the picture of every file in the window with its next projection of 360° video.
+
+- Acts on every block in a window.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Previous Projection in Window
+
+`window.video.previous_projection`: Show the picture of every file in the window with its previous projection of 360° video.
+
+- Acts on every block in a window.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Projection in Window
+
+`window.video.set_projection`: Look around in every file in the window as 360° or 180° video, or show the pictures flat.
+
+- Acts on every block in a window.
+- Arguments:
+  - `projection` (one of off, 360, 180, cube-map, fisheye, optional): `off` shows the picture flat. `360` and `180` are for the most frequent projection (equirectangular) of the whole sphere and of its front half. `cube-map` is for six faces of a cube, and `fisheye` is for one lens of 180°. With none, the picture has the projection that the file names.
+- Returns: nothing.
+- Events: none.
+
 #### Reset Picture in Window
 
-`window.video.reset_picture`: Show the picture of every file in the window as it is in the file: not turned, flipped, reshaped, cropped or zoomed. Fit it in its block or fill the block, as Settings say.
+`window.video.reset_picture`: Show the picture of every file in the window as it is in the file: not turned, flipped, reshaped, cropped or zoomed, and with the projection that the file names. Fit it in its block or fill the block, as Settings say.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -3243,7 +3308,7 @@ A block's subtitles show all their events. Before, they showed only their forced
 
 #### Look Left in Window
 
-`window.video.look_left`: Show more of each zoomed picture in the window towards the left.
+`window.video.look_left`: Show more of each zoomed picture in the window towards the left, and turn the view of 360° video that way.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -3252,7 +3317,7 @@ A block's subtitles show all their events. Before, they showed only their forced
 
 #### Look Right in Window
 
-`window.video.look_right`: Show more of each zoomed picture in the window towards the right.
+`window.video.look_right`: Show more of each zoomed picture in the window towards the right, and turn the view of 360° video that way.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -3261,7 +3326,7 @@ A block's subtitles show all their events. Before, they showed only their forced
 
 #### Look Up in Window
 
-`window.video.look_up`: Show more of each zoomed picture in the window towards the top.
+`window.video.look_up`: Show more of each zoomed picture in the window towards the top, and turn the view of 360° video that way.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -3270,7 +3335,16 @@ A block's subtitles show all their events. Before, they showed only their forced
 
 #### Look Down in Window
 
-`window.video.look_down`: Show more of each zoomed picture in the window towards the bottom.
+`window.video.look_down`: Show more of each zoomed picture in the window towards the bottom, and turn the view of 360° video that way.
+
+- Acts on every block in a window.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Look to the Front in Window
+
+`window.video.look_to_front`: Turn the view of every 360° video in the window back to the front, and show the middle of each zoomed picture.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -3547,9 +3621,37 @@ A block's subtitles show all their events. Before, they showed only their forced
 - Returns: nothing.
 - Events: none.
 
+#### Next Projection in Every Window
+
+`app.video.next_projection`: Show the picture of every file in every window with its next projection of 360° video.
+
+- Acts on every block in every window.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Previous Projection in Every Window
+
+`app.video.previous_projection`: Show the picture of every file in every window with its previous projection of 360° video.
+
+- Acts on every block in every window.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Projection in Every Window
+
+`app.video.set_projection`: Look around in every file in every window as 360° or 180° video, or show the pictures flat.
+
+- Acts on every block in every window.
+- Arguments:
+  - `projection` (one of off, 360, 180, cube-map, fisheye, optional): `off` shows the picture flat. `360` and `180` are for the most frequent projection (equirectangular) of the whole sphere and of its front half. `cube-map` is for six faces of a cube, and `fisheye` is for one lens of 180°. With none, the picture has the projection that the file names.
+- Returns: nothing.
+- Events: none.
+
 #### Reset Picture in Every Window
 
-`app.video.reset_picture`: Show the picture of every file in every window as it is in the file: not turned, flipped, reshaped, cropped or zoomed. Fit it in its block or fill the block, as Settings say.
+`app.video.reset_picture`: Show the picture of every file in every window as it is in the file: not turned, flipped, reshaped, cropped or zoomed, and with the projection that the file names. Fit it in its block or fill the block, as Settings say.
 
 - Acts on every block in every window.
 - Arguments: none.
@@ -3595,7 +3697,7 @@ A block's subtitles show all their events. Before, they showed only their forced
 
 #### Look Left in Every Window
 
-`app.video.look_left`: Show more of each zoomed picture in every window towards the left.
+`app.video.look_left`: Show more of each zoomed picture in every window towards the left, and turn the view of 360° video that way.
 
 - Acts on every block in every window.
 - Arguments: none.
@@ -3604,7 +3706,7 @@ A block's subtitles show all their events. Before, they showed only their forced
 
 #### Look Right in Every Window
 
-`app.video.look_right`: Show more of each zoomed picture in every window towards the right.
+`app.video.look_right`: Show more of each zoomed picture in every window towards the right, and turn the view of 360° video that way.
 
 - Acts on every block in every window.
 - Arguments: none.
@@ -3613,7 +3715,7 @@ A block's subtitles show all their events. Before, they showed only their forced
 
 #### Look Up in Every Window
 
-`app.video.look_up`: Show more of each zoomed picture in every window towards the top.
+`app.video.look_up`: Show more of each zoomed picture in every window towards the top, and turn the view of 360° video that way.
 
 - Acts on every block in every window.
 - Arguments: none.
@@ -3622,7 +3724,16 @@ A block's subtitles show all their events. Before, they showed only their forced
 
 #### Look Down in Every Window
 
-`app.video.look_down`: Show more of each zoomed picture in every window towards the bottom.
+`app.video.look_down`: Show more of each zoomed picture in every window towards the bottom, and turn the view of 360° video that way.
+
+- Acts on every block in every window.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Look to the Front in Every Window
+
+`app.video.look_to_front`: Turn the view of every 360° video in every window back to the front, and show the middle of each zoomed picture.
 
 - Acts on every block in every window.
 - Arguments: none.
@@ -4545,7 +4656,7 @@ A block shows no notes on what a shortcut changed. Notes on what is wrong still 
 
 - Acts on a block.
 - Arguments: none.
-- Returns: {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, speed, behind_live, looping, ab_loop: {a, b, on} or null, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, effects: {night_mode, dialogue_boost, same_loudness, equalizer: {on, bands}, skip_silence}, picture: {turns, mirrored, aspect_ratio, crop, fit, zoom, center: {x, y}, upscaling, deinterlace, deblocking, debanding, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays, saving_clip}: the fields of block.ls, and the id and title of its window. Times are in seconds, and the duration is null for a live stream. The frame rate is in frames a second, or null for sound alone. `buffering` tells whether the block waits for data to play from. It does so just after it opens or seeks, or after a stream runs out of data. The volume is in percent, from 0 to 200. The speed is 1 at the file's own speed, as block.playback.set_speed takes it. `behind_live` is how many seconds a live stream plays behind its live edge, and null for a file. `ab_loop` gives the points of the A-B loop, each null if it is not set, and whether the loop is on. Without points, it is null. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives the frame rate that the subtitles were timed for, and the frame rate of the video. It is null for subtitles that play as timed. `effects` tells which sound effects are on (block.audio.night_mode.on, block.audio.dialogue_boost.on, block.audio.same_loudness.on, block.audio.equalizer.on, block.audio.skip_silence.on), and gives the gain of each band of the equalizer in decibels, also while it is off. `turns` counts quarter turns clockwise. `fit` is fit or fill, as block.fit takes it. `zoom` is in percent, as block.video.set_zoom takes it, and `center` is the point of the picture in the middle of the block, in percent of the picture. `upscaling` is as block.video.set_upscaling takes it. `deinterlace` tells whether the block deinterlaces its video (block.video.deinterlace.on), `deblocking` is as block.video.set_deblocking takes it, `debanding` is as block.video.set_debanding takes it, and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the output of its own that the block plays through. `visible` lists the panels over its video that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in the countdown to it. `countdown` is null while it does not count down. `stays` tells whether going on to the next file is canceled (block.playback.stay). `saving_clip` is the part of a clip that is saved, from 0 to 1, or null if none is being saved (block.playback.save_clip).
+- Returns: {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, speed, behind_live, looping, ab_loop: {a, b, on} or null, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, effects: {night_mode, dialogue_boost, same_loudness, equalizer: {on, bands}, skip_silence}, picture: {turns, mirrored, aspect_ratio, crop, fit, zoom, center: {x, y}, projection, facing: {yaw, pitch}, upscaling, deinterlace, deblocking, debanding, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays, saving_clip}: the fields of block.ls, and the id and title of its window. Times are in seconds, and the duration is null for a live stream. The frame rate is in frames a second, or null for sound alone. `buffering` tells whether the block waits for data to play from. It does so just after it opens or seeks, or after a stream runs out of data. The volume is in percent, from 0 to 200. The speed is 1 at the file's own speed, as block.playback.set_speed takes it. `behind_live` is how many seconds a live stream plays behind its live edge, and null for a file. `ab_loop` gives the points of the A-B loop, each null if it is not set, and whether the loop is on. Without points, it is null. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives the frame rate that the subtitles were timed for, and the frame rate of the video. It is null for subtitles that play as timed. `effects` tells which sound effects are on (block.audio.night_mode.on, block.audio.dialogue_boost.on, block.audio.same_loudness.on, block.audio.equalizer.on, block.audio.skip_silence.on), and gives the gain of each band of the equalizer in decibels, also while it is off. `turns` counts quarter turns clockwise. `fit` is fit or fill, as block.fit takes it. `zoom` is in percent, as block.video.set_zoom takes it, and `center` is the point of the picture in the middle of the block, in percent of the picture. `projection` is as block.video.set_projection takes it, from the file if the user set none. `facing` is where the view of 360° video looks, in degrees to the right and up from the front. `upscaling` is as block.video.set_upscaling takes it. `deinterlace` tells whether the block deinterlaces its video (block.video.deinterlace.on), `deblocking` is as block.video.set_deblocking takes it, `debanding` is as block.video.set_debanding takes it, and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the output of its own that the block plays through. `visible` lists the panels over its video that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in the countdown to it. `countdown` is null while it does not count down. `stays` tells whether going on to the next file is canceled (block.playback.stay). `saving_clip` is the part of a clip that is saved, from 0 to 1, or null if none is being saved (block.playback.save_clip).
 - Events: none.
 
 #### Go to Block

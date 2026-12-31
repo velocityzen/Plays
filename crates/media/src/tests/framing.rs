@@ -9,6 +9,7 @@ fn framing(orientation: Orientation, aspect: Option<Ratio>, crop: Option<Ratio>)
         orientation,
         aspect,
         crop,
+        projection: None,
     };
     Framing::new(HD, Orientation::UPRIGHT, &adjustments).unwrap()
 }
@@ -306,4 +307,125 @@ fn subtitles_know_how_its_pictures_are_encoded() {
     let encoded = plain.with_ycbcr(Some(hd));
     assert_eq!(subtitles::render::Framing::ycbcr(&encoded), Some(hd));
     assert_eq!(encoded.size, plain.size);
+}
+
+/// What a file with a picture of the whole sphere says.
+fn whole_sphere() -> Immersive {
+    Immersive {
+        spherical: Some(ffmpeg_safe::Spherical {
+            projection: ffmpeg_safe::SphericalProjection::Equirectangular {
+                covers: [0., 0., 1., 1.],
+            },
+            turned: [0.; 3],
+        }),
+        stereo: None,
+    }
+}
+
+/// The framing of a `size` frame of a file that says `file`, as its viewer
+/// adjusted it.
+fn around(size: (u32, u32), file: &Immersive, adjustments: &Adjustments) -> Framing {
+    Framing::new(size, Orientation::UPRIGHT, adjustments)
+        .unwrap()
+        .with_sphere(file, Orientation::UPRIGHT, adjustments)
+}
+
+#[test]
+fn a_view_into_a_sphere_fills_its_block_in_any_shape() {
+    let plain = Adjustments::default();
+    let framing = around((4096, 2048), &whole_sphere(), &plain);
+    assert!(framing.is_sphere());
+    assert_eq!(framing.projection(), Projection::Full);
+    // Its window is as high as the picture, and wide.
+    assert_eq!(framing.size.1, 2048.);
+    assert!((framing.size.0 / framing.size.1 - 16. / 9.).abs() < 1e-3);
+    let tall = Bounds::new(point(px(5.), px(7.)), size(px(200.), px(900.)));
+    for cover in [false, true] {
+        assert_eq!(framing.fit(tall, cover), tall);
+    }
+    let shown = framing.seen(Facing::default(), &Zoom::default(), (200., 900.));
+    assert!(shown.is_sphere());
+    // Subtitles lie on the view, upright and whole.
+    let (placed, _) = framing.place([0.1, 0.2, 0.3, 0.4]);
+    for (at, expected) in placed.into_iter().zip([0.1, 0.2, 0.3, 0.4]) {
+        assert!((at - expected).abs() < 1e-6, "{placed:?}");
+    }
+    assert_eq!(framing.decoded(tall), (200., 900.));
+    // Laid flat, it's the whole picture again.
+    let flat = framing.flat();
+    assert_eq!(flat.size, (4096., 2048.));
+    assert!(!flat.is_sphere());
+    let shown = flat.seen(Facing::default(), &Zoom::default(), (200., 900.));
+    assert!(!shown.is_sphere());
+    assert!(close(shown.part, ContentTransform::IDENTITY));
+}
+
+#[test]
+fn the_user_says_whether_a_picture_covers_a_sphere() {
+    let says = |projection| Adjustments {
+        projection,
+        ..Adjustments::default()
+    };
+    let flat = around((4096, 2048), &whole_sphere(), &says(Some(Projection::Flat)));
+    assert!(!flat.is_sphere());
+    assert_eq!(flat.size, (4096., 2048.));
+    let unnamed = Immersive::default();
+    assert!(!around((4096, 2048), &unnamed, &says(None)).is_sphere());
+    let half = says(Some(Projection::Half));
+    let half = around((2048, 2048), &unnamed, &half);
+    assert_eq!(half.projection(), Projection::Half);
+    // A turn of the head there and back, and none where it's flat.
+    let area = (1600., 900.);
+    let zoom = Zoom::default();
+    let turned = half.moved(Facing::default(), (-100., 0.), &zoom, area);
+    assert!(turned.yaw > 5. && turned.pitch.abs() < 1e-3, "{turned:?}");
+    let back = half.moved(turned, (100., 0.), &zoom, area);
+    assert!(back.yaw.abs() < 1e-3, "{back:?}");
+    assert_eq!(flat.moved(turned, (9., 9.), &zoom, area), Facing::default());
+}
+
+#[test]
+fn one_eye_of_two_shows_and_a_turned_file_the_right_way_up() {
+    // One above the other, the right eye's first.
+    let file = Immersive {
+        stereo: Some(ffmpeg_safe::Stereo::TopBottom { swapped: true }),
+        ..whole_sphere()
+    };
+    let framing = around((4096, 4096), &file, &Adjustments::default());
+    let expected = ContentTransform {
+        origin: [0., 0.5],
+        across: [1., 0.],
+        down: [0., 0.5],
+    };
+    assert!(close(framing.content(), expected));
+    assert_eq!(framing.content_size(), (4096., 2048.));
+    // Stored a quarter turn off: its top is the frame's left.
+    let stream = Orientation::new(1, false);
+    let plain = Adjustments::default();
+    let turned = Framing::new((2048, 4096), stream, &plain)
+        .unwrap()
+        .with_sphere(&whole_sphere(), stream, &plain);
+    assert_eq!(turned.content_size(), (4096., 2048.));
+    let part = turned.content();
+    assert_eq!(sample(part, (0., 0.)), (0., 1.));
+    assert_eq!(sample(part, (1., 0.)), (0., 0.));
+}
+
+#[test]
+fn a_picture_of_a_view_has_all_the_detail_in_its_middle() {
+    let framing = around((4096, 2048), &whole_sphere(), &Adjustments::default());
+    let (once, twice) = (Zoom::default(), Zoom::default().at_scale(2.));
+    let (width, height) = framing.view_size(&once, (160., 90.)).unwrap();
+    // A sphere's 4096 pixels go round 360 degrees, and 100 degrees across
+    // take about as many as a third of them.
+    assert!((width - 1553.).abs() < 2., "{width}");
+    assert!((width / height - 16. / 9.).abs() < 1e-3);
+    let (half, _) = framing.view_size(&twice, (160., 90.)).unwrap();
+    assert!((half - width / 2.).abs() < 1e-2);
+    // Never smaller than it shows.
+    assert_eq!(
+        framing.view_size(&twice, (3200., 1800.)),
+        Some((3200., 1800.))
+    );
+    assert_eq!(framing.flat().view_size(&once, (160., 90.)), None);
 }

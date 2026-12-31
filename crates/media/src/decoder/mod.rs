@@ -108,6 +108,7 @@ use super::orientation::Orientation;
 use super::picking::Wanted;
 use super::picture::SharedTone;
 use super::source::Source;
+use super::sphere::Immersive;
 use super::tags::Tags;
 use super::tracks::{Track, TrackKind};
 use audio::AudioDecoder;
@@ -231,6 +232,9 @@ pub struct MediaInfo {
     pub video_size: Option<(u32, u32)>,
     /// The rotation and mirroring of the video that the file gives.
     pub orientation: Orientation,
+    /// What the file says about the projection of 360° and 180° video, and
+    /// about the pictures of 3D video.
+    pub immersive: Immersive,
     /// The frame rate of the video in frames per second.
     pub frame_rate: Option<f64>,
     /// The name of the video codec in lowercase, such as "hevc".

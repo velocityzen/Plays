@@ -87,6 +87,23 @@ float3 dovi_surface_light(texture2d<float> y_texture, texture2d<float> cb_cr_tex
   return dovi_light(samples, *dovi) / REFERENCE_WHITE_NITS;
 }
 
+// An HDR surface at `at`, as `hdr_output` draws it.
+float4 hdr_surface_color(texture2d<float> y_texture, texture2d<float> cb_cr_texture,
+                         texture2d<float> detail, texture2d<float> gamut, float2 at,
+                         constant HdrSurfaceParams *params, float gamma) {
+  float3 light = hdr_surface_light(y_texture, cb_cr_texture, at, params);
+  return hdr_output(light, params, gamma, shot_detail_at(detail, at), gamut);
+}
+
+// The same, of a Dolby Vision profile 5 one.
+float4 dovi_surface_color(texture2d<float> y_texture, texture2d<float> cb_cr_texture,
+                          texture2d<float> detail, texture2d<float> gamut, float2 at,
+                          constant HdrSurfaceParams *params, constant DoviParams *dovi,
+                          float gamma) {
+  float3 light = dovi_surface_light(y_texture, cb_cr_texture, at, dovi);
+  return hdr_output(light, params, gamma, shot_detail_at(detail, at), gamut);
+}
+
 fragment float4 surface_hdr_fragment(
     SurfaceFragmentInput input [[stage_in]],
     texture2d<float> y_texture [[texture(SurfaceInputIndex_YTexture)]],
@@ -95,10 +112,17 @@ fragment float4 surface_hdr_fragment(
     texture2d<float> gamut [[texture(SurfaceInputIndex_GamutTexture)]],
     constant HdrSurfaceParams *params [[buffer(SurfaceInputIndex_HdrParams)]],
     constant float &gamma [[buffer(SurfaceInputIndex_Gamma)]],
-    constant uint &upscaling [[buffer(SurfaceInputIndex_Upscaling)]]) {
-  float2 position = upscaled_in(y_texture, input.texture_position, upscaling);
-  float3 light = hdr_surface_light(y_texture, cb_cr_texture, position, params);
-  return hdr_output(light, params, gamma, shot_detail_at(detail, position), gamut);
+    constant uint &upscaling [[buffer(SurfaceInputIndex_Upscaling)]],
+    constant Content &content [[buffer(SurfaceInputIndex_Content)]]) {
+  SphereSample at = content_sample(input.texture_position, content, y_texture, upscaling);
+  float4 color =
+      hdr_surface_color(y_texture, cb_cr_texture, detail, gamut, at.position, params, gamma);
+  if (at.mixed > 0.0) {
+    float4 beyond =
+        hdr_surface_color(y_texture, cb_cr_texture, detail, gamut, at.beyond, params, gamma);
+    color = mix(color, beyond, at.mixed);
+  }
+  return float4(color.rgb * at.shown, 1.0);
 }
 
 fragment float4 surface_dovi_fragment(
@@ -110,10 +134,17 @@ fragment float4 surface_dovi_fragment(
     constant HdrSurfaceParams *params [[buffer(SurfaceInputIndex_HdrParams)]],
     constant DoviParams *dovi [[buffer(SurfaceInputIndex_DoviParams)]],
     constant float &gamma [[buffer(SurfaceInputIndex_Gamma)]],
-    constant uint &upscaling [[buffer(SurfaceInputIndex_Upscaling)]]) {
-  float2 position = upscaled_in(y_texture, input.texture_position, upscaling);
-  float3 light = dovi_surface_light(y_texture, cb_cr_texture, position, dovi);
-  return hdr_output(light, params, gamma, shot_detail_at(detail, position), gamut);
+    constant uint &upscaling [[buffer(SurfaceInputIndex_Upscaling)]],
+    constant Content &content [[buffer(SurfaceInputIndex_Content)]]) {
+  SphereSample at = content_sample(input.texture_position, content, y_texture, upscaling);
+  float4 color = dovi_surface_color(y_texture, cb_cr_texture, detail, gamut, at.position, params,
+                                    dovi, gamma);
+  if (at.mixed > 0.0) {
+    float4 beyond = dovi_surface_color(y_texture, cb_cr_texture, detail, gamut, at.beyond, params,
+                                       dovi, gamma);
+    color = mix(color, beyond, at.mixed);
+  }
+  return float4(color.rgb * at.shown, 1.0);
 }
 
 // The part of its frames a surface's picture fills.

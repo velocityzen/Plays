@@ -74,6 +74,7 @@ impl Block {
         };
         let adjustments = self.adjustments();
         let (across, down) = self.zoom().center();
+        let facing = self.facing();
         let chapters: Vec<Value> = self
             .chapters()
             .iter()
@@ -141,6 +142,9 @@ impl Block {
                 // The point of the picture in the middle of the block, in
                 // percent of the picture.
                 "center": {"x": in_percent(across), "y": in_percent(down)},
+                "projection": self.projection().key(),
+                // Degrees from the front of 360° video, right and up.
+                "facing": {"yaw": facing.yaw.round(), "pitch": facing.pitch.round()},
                 "upscaling": self.upscaling().key(),
                 "deinterlace": self.deinterlaces(),
                 "deblocking": self.deblocking().key(),

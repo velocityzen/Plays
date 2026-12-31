@@ -27,6 +27,9 @@ pub(crate) use clip_shape::*;
 // Plays: see `ContentTransform`.
 mod content_transform;
 pub use content_transform::*;
+// Plays: see `SphereView`.
+mod sphere_view;
+pub use sphere_view::*;
 // Plays: see `Projection`.
 mod projection;
 pub use projection::*;
@@ -72,6 +75,9 @@ pub(crate) struct Scene {
     /// Plays: what this frame's sprites are drawn through. See
     /// `Projection`.
     pub(crate) projections: Vec<ProjectionMatrix>,
+    /// Plays: the views into spheres this frame's images are drawn with.
+    /// See `SphereView`.
+    pub(crate) spheres: Vec<Content>,
     /// Plays: what's blurred, each alone at its order. See `BlurLayer`.
     pub(crate) blurs: Vec<BlurLayer>,
     /// Plays: the blur being painted, if one is.
@@ -97,6 +103,7 @@ impl Scene {
         self.clip_edges.clear();
         self.clip_bands.clear();
         self.projections.clear();
+        self.spheres.clear();
         self.blurs.clear();
         self.blurring = None;
     }
@@ -232,6 +239,13 @@ impl Scene {
                             projections[at] = self.projections.len() as u32;
                         }
                         *projection = projections[at];
+                    }
+                    if let Primitive::PolychromeSprite(PolychromeSprite {
+                        sphere: sphere @ 1..,
+                        ..
+                    }) = &mut primitive
+                    {
+                        *sphere = self.push_sphere(prev_scene.spheres[*sphere as usize - 1]);
                     }
                     self.insert_primitive(primitive);
                 }
@@ -987,9 +1001,11 @@ pub(crate) struct PolychromeSprite {
     /// Plays: the part of the image shown, and turned or mirrored how.
     pub content: ContentTransform,
     /// Plays: the `Projection` it's drawn through, numbered from 1, or 0
-    /// for none, and padding to a multiple of 8, as WGSL lays it out.
+    /// for none.
     pub projection: u32,
-    pub projection_pad: u32,
+    /// Plays: the view into the sphere the image covers that it shows, one
+    /// of the scene's `spheres`, numbered from 1, or 0 for none.
+    pub sphere: u32,
 }
 
 // Plays: WGSL puts `ContentTransform`'s vectors on 8-byte boundaries.
@@ -1029,9 +1045,10 @@ pub(crate) struct PaintSurface {
     /// those draws it.
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     pub tone_curve: hdr::ToneCurve,
-    /// Plays: the part of the surface shown, and turned or mirrored how.
+    /// Plays: the part of the surface shown, and turned or mirrored how, or
+    /// the view into the sphere it covers.
     #[cfg(any(target_os = "macos", target_os = "linux", target_os = "freebsd"))]
-    pub content: ContentTransform,
+    pub content: Content,
     /// Plays: how it's scaled up.
     #[cfg(any(target_os = "macos", target_os = "linux", target_os = "freebsd"))]
     pub upscaling: Upscaling,

@@ -113,6 +113,7 @@ fn what_a_block_does_another_plays_does_the_same(tc: TestCase) {
         ),
         aspect: ratio(&tc, &ASPECT_RATIOS),
         crop: ratio(&tc, &CROPS),
+        projection: None,
     };
     let speed = tc.draw(gs::sampled_from(speeds()));
     let tone = ToneMapping {

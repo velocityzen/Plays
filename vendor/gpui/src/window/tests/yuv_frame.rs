@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::{
-    ContentMask, Context, IntoElement, Render, Styled, TestAppContext, VisualTestContext, YuvColor,
+    ContentMask, ContentTransform, Context, IntoElement, Render, Styled, TestAppContext, VisualTestContext, YuvColor,
     YuvFrame, YuvLayout, YuvTransfer, canvas, point, px, size,
 };
 
@@ -117,7 +117,7 @@ fn a_frame_is_painted_as_a_surface_carrying_it_and_how_its_drawn(cx: &mut TestAp
         assert_eq!(first.scene_curve, Some(scene_curve()));
         assert_eq!(first.shot_curve, Some(shot_curve()));
         assert_eq!(first.tone_curve, hdr::ToneCurve::Reinhard);
-        assert_eq!(first.content, RIGHT_HALF_TURNED);
+        assert_eq!(first.content, RIGHT_HALF_TURNED.into());
         assert_eq!(first.upscaling, Upscaling::Nearest);
         assert_eq!(second.bounds, rect(0., 100., 20., 20.).scale(2.));
         assert_eq!(second.content_mask.bounds, mask);
@@ -125,7 +125,7 @@ fn a_frame_is_painted_as_a_surface_carrying_it_and_how_its_drawn(cx: &mut TestAp
         assert_eq!(second.gamma, 1.);
         assert_eq!((second.scene_curve, second.shot_curve), (None, None));
         assert_eq!(second.tone_curve, hdr::ToneCurve::Bt2390);
-        assert_eq!(second.content, ContentTransform::IDENTITY);
+        assert_eq!(second.content, ContentTransform::IDENTITY.into());
         assert_eq!(second.upscaling, Upscaling::Smooth);
     });
 }
