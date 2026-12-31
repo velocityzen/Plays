@@ -1457,3 +1457,31 @@ fn a_surface_is_drawn_by_how_its_handed_over_its_buffer_written_to_never() {
     let mut drawn = |look| drawn_as(&mut drawing, &[&sdr], at, look);
     assert_ne!(drawn(bent), drawn(plain), "an SDR surface's gamma");
 }
+
+/// A surface read back says the primaries its frame has, and shows its
+/// color: copied from the decoder, or converted from another matrix.
+#[test]
+fn a_surface_read_back_has_its_frames_primaries() {
+    use crate::tests::{RED, RED_PRIMARIES, red_hdr10};
+    let mut converter = Converter::new().unwrap();
+    for primaries in RED_PRIMARIES {
+        let frame = red_hdr10(primaries, Pixel::P010LE);
+        let surface = converter.upload(&frame, 16, 16).unwrap();
+        let read = surface.read().unwrap();
+        let said = match primaries {
+            color::Primaries::Unspecified => color::Primaries::BT2020,
+            said => said,
+        };
+        assert_eq!(Colors::of_frame(&read).primaries, said);
+        let (_, _, pixels) =
+            crate::decoder::convert_pixels(&mut None, None, &read, Look::default()).unwrap();
+        let [blue, green, red, _] = pixels.as_chunks::<4>().0[8 * 16 + 8];
+        let near = ([red, green, blue].iter().zip(RED)).all(|(got, want)| got.abs_diff(want) <= 2);
+        assert!(near, "{primaries:?}: {:?}", [red, green, blue]);
+    }
+    let sdr = converter.upload(&planar_8_bit(16, 8), 16, 8).unwrap();
+    assert_eq!(
+        Colors::of_frame(&sdr.read().unwrap()).primaries,
+        color::Primaries::Unspecified
+    );
+}

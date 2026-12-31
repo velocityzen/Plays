@@ -226,7 +226,10 @@ fn prores_raw_is_handed_over_as_its_mosaic_and_read_back_developed() {
     assert_eq!(picture.frame.raw(), Some(&raw.params));
     let color = picture.frame.color();
     assert_eq!(color.transfer, YuvTransfer::Pq);
-    assert_eq!(color.to_srgb_primaries, BT2020_TO_SRGB);
+    assert_eq!(
+        color.to_srgb_primaries,
+        to_srgb_primaries(hdr::Primaries::Bt2020)
+    );
     assert_eq!(color.peak_nits, Some(raw.peak_nits));
     assert!(picture.hdr);
     // Read back for a screenshot, developed on the CPU.
@@ -469,5 +472,30 @@ fn sharp_mixes_the_pixel_an_edge_falls_in_where_nearest_mixes_none_and_smooth_mo
             smaller,
             "{upscaling:?}"
         );
+    }
+}
+
+/// The GPU is handed the matrix of the primaries an HDR frame says it has,
+/// BT.2020's where it says none, and the frame read back says the same.
+#[test]
+fn an_hdr_pictures_primaries_go_with_it_and_come_back_read() {
+    use crate::tests::{RED_PRIMARIES, red_hdr10};
+    // 80, 20 and 10 nits of sRGB's, as light in each of the primaries.
+    let light = |primaries| match primaries {
+        color::Primaries::SMPTE432 => [69.348, 21.992, 11.920],
+        color::Primaries::BT709 => [80.0, 20.0, 10.0],
+        _ => [57.211, 24.032, 12.028],
+    };
+    for primaries in RED_PRIMARIES {
+        let frame = red_hdr10(primaries, Pixel::YUV420P10LE);
+        let picture = YuvConverter::default()
+            .convert(&frame, None)
+            .unwrap()
+            .unwrap();
+        let nits = rgb(&picture.frame.color().to_srgb_primaries, light(primaries));
+        let near =
+            (nits.iter().zip([80.0, 20.0, 10.0])).all(|(a, b): (&f32, f32)| (a - b).abs() < 0.05);
+        assert!(near, "{primaries:?}: {nits:?}");
+        assert_eq!(picture.colors.primaries, primaries);
     }
 }

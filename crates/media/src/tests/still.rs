@@ -479,3 +479,25 @@ fn a_screenshot_is_of_the_field_shown() {
         }
     }
 }
+
+/// A still kept in HDR is in BT.2020, whatever primaries its frame has,
+/// and one tone mapped shows the same color from each.
+#[test]
+fn a_still_has_its_frames_color_from_any_primaries() {
+    use crate::tests::{RED, RED_PRIMARIES, red_hdr10};
+    for primaries in RED_PRIMARIES {
+        let frame = red_hdr10(primaries, Pixel::YUV420P10LE);
+        let kept = of_frame(&frame, Look::default(), true).unwrap();
+        assert_eq!(kept.hdr, Some(Transfer::Pq));
+        let signal = middle(&kept).map(|c| c / 255.0);
+        let near = (signal.iter())
+            .zip([0.45316, 0.37305, 0.31445])
+            .all(|(got, want)| (got - want).abs() < 0.004);
+        assert!(near, "{primaries:?} kept: {signal:?}");
+
+        let mapped = of_frame(&frame, Look::default(), false).unwrap();
+        let shown = middle(&mapped);
+        let near = (shown.iter().zip(RED)).all(|(got, want)| (got - f64::from(want)).abs() <= 2.0);
+        assert!(near, "{primaries:?} mapped: {shown:?}");
+    }
+}

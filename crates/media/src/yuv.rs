@@ -256,8 +256,7 @@ fn planes(
             format.depth,
             format.to_code,
         ),
-        // As `hdr::ToneMapper` takes HDR to be.
-        to_srgb_primaries: BT2020_TO_SRGB,
+        to_srgb_primaries: to_srgb_primaries(hdr::Primaries::of(tags)),
         transfer: match transfer {
             None => YuvTransfer::Sdr,
             Some(hdr::Transfer::Pq) => YuvTransfer::Pq,
@@ -315,7 +314,7 @@ pub fn mosaic(frame: &frame::Video, raw: &ForGpu) -> Result<YuvPicture> {
     let color = YuvColor {
         // It has no Y'CbCr: it develops into BT.2020's light.
         ycbcr_to_rgb: [[0.; 4]; 4],
-        to_srgb_primaries: BT2020_TO_SRGB,
+        to_srgb_primaries: to_srgb_primaries(hdr::Primaries::Bt2020),
         transfer: YuvTransfer::Pq,
         peak_nits: Some(raw.peak_nits),
         chroma_siting: [0.5, 1.],
@@ -377,13 +376,16 @@ fn ycbcr_to_rgb((kr, kb): (f32, f32), full_range: bool, depth: u32, to_code: f32
     ]
 }
 
-/// Linear BT.2020 RGB to linear sRGB (BT.709) RGB, as matrix columns.
-const BT2020_TO_SRGB: [[f32; 4]; 4] = [
-    [1.660_491, -0.124_55, -0.018_151, 0.],
-    [-0.587_641, 1.1329, -0.100_579, 0.],
-    [-0.072_85, -0.008_349, 1.118_73, 0.],
-    [0., 0., 0., 1.],
-];
+/// Linear RGB in `primaries` to linear sRGB (BT.709) RGB, as matrix columns.
+fn to_srgb_primaries(primaries: hdr::Primaries) -> [[f32; 4]; 4] {
+    let [r, g, b] = primaries.to_bt709();
+    [
+        [r[0], g[0], b[0], 0.],
+        [r[1], g[1], b[1], 0.],
+        [r[2], g[2], b[2], 0.],
+        [0., 0., 0., 1.],
+    ]
+}
 
 #[cfg(test)]
 #[path = "tests/yuv.rs"]

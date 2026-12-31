@@ -154,6 +154,32 @@ fn lands_known_signals_on_known_srgb() {
     }
 }
 
+/// One red, coded in each of the primaries a picture can have, comes out
+/// alike: 80, 20 and 10 nits of sRGB's red, green and blue, under the knee,
+/// worked out apart from this code. Taken for BT.2020, P3's is redder.
+#[test]
+fn a_color_lands_alike_from_any_primaries() {
+    let cases = [
+        (Primaries::Bt2020, [0.45316, 0.37305, 0.31445]),
+        (Primaries::DisplayP3, [0.47182, 0.36526, 0.31372]),
+        (Primaries::Bt709, [0.48586, 0.35701, 0.2997]),
+    ];
+    let mut mapper = ToneMapper::new(Transfer::Pq);
+    for (primaries, signal) in cases {
+        let signal = signal.map(|s: f32| (s * 65535.0).round() as u16);
+        mapper.set_primaries(primaries);
+        let [b, g, r, _] = mapper.pixel(signal);
+        let near = [r, g, b]
+            .iter()
+            .zip([168, 88, 63])
+            .all(|(&got, want): (&u8, u8)| got.abs_diff(want) <= 1);
+        assert!(near, "{primaries:?}: {:?}", [r, g, b]);
+        mapper.set_primaries(Primaries::Bt2020);
+        let [_, _, mistaken, _] = mapper.pixel(signal);
+        assert_eq!(mistaken > r + 4, primaries != Primaries::Bt2020);
+    }
+}
+
 /// Gamma bends the sRGB signal after tone mapping: worked out as above.
 #[test]
 fn known_signals_with_gamma() {
@@ -250,6 +276,17 @@ fn encodes(mapper: &ToneMapper, light: [f32; 3], bgra: &[u8], slack: Slack) -> b
         (low.saturating_sub(1)..=high.saturating_add(1)).contains(&got)
     };
     light.iter().zip(bgra).all(|(&c, &got)| near(c, got)) && bgra[3] == 255
+}
+
+/// The primaries an HDR picture can say it has.
+const PRIMARIES: [Primaries; 3] = [Primaries::DisplayP3, Primaries::Bt709, Primaries::Bt2020];
+
+/// `nits` in `primaries` as light in BT.2020's, relative to SDR white.
+fn light_of(nits: [f32; 3], primaries: Primaries) -> [f32; 3] {
+    by_rows(
+        primaries.to_bt2020(),
+        nits.map(|nits| nits / REFERENCE_WHITE_NITS),
+    )
 }
 
 fn transfer(tc: &TestCase) -> Transfer {
@@ -481,7 +518,9 @@ fn a_row_comes_out_as_its_curves_work_out(tc: TestCase) {
     let (shot, own) = (shot_curve(&tc), tone_curve(&tc));
     let gamma = tc.draw(gs::floats::<f32>().min_value(0.5).max_value(2.0));
     let pixels = tc.draw(gs::vecs(gs::arrays::<_, _, 3>(gs::integers::<u16>())).max_size(40));
+    let primaries = tc.draw(gs::sampled_from(PRIMARIES.to_vec()));
     let mut mapper = ToneMapper::new(transfer);
+    mapper.set_primaries(primaries);
     // In either order, its peak and its own curve.
     if tc.draw(gs::booleans()) {
         mapper.set_peak(peak);
@@ -507,27 +546,17 @@ fn a_row_comes_out_as_its_curves_work_out(tc: TestCase) {
             Transfer::Pq => signal.map(pq_to_nits),
             Transfer::Hlg => crate::hlg_scene_to_nits(signal.map(crate::hlg_to_scene)),
         };
-        let [r, g, b] = fitted_by(
-            nits.map(|nits| nits / REFERENCE_WHITE_NITS),
-            peak,
-            curve.as_ref(),
-            shot.as_ref(),
-            own,
-        );
+        let own_light = light_of(nits, primaries);
+        let [r, g, b] = fitted_by(own_light, peak, curve.as_ref(), shot.as_ref(), own);
         let light = [b, g, r];
         assert!(
             encodes(
                 &mapper,
                 light,
                 out,
-                slack(
-                    nits.map(|nits| nits / REFERENCE_WHITE_NITS),
-                    shot.as_ref(),
-                    curve.as_ref(),
-                    own
-                )
+                slack(own_light, shot.as_ref(), curve.as_ref(), own)
             ),
-            "{transfer:?} {rgb:?} of {peak:?}, {curve:?}, {shot:?}, {own:?} at gamma {gamma}: \
+            "{transfer:?} {primaries:?} {rgb:?} of {peak:?}, {curve:?}, {shot:?}, {own:?} at gamma {gamma}: \
              {out:?}, not {light:?}"
         );
     }
@@ -630,7 +659,9 @@ fn a_tv_row_comes_out_in_place_as_its_curves_work_out(tc: TestCase) {
     let (transfer, peak, curve) = (transfer(&tc), peak(&tc), scene_curve(&tc));
     let (shot, own) = (shot_curve(&tc), tone_curve(&tc));
     let pixels = tc.draw(gs::vecs(gs::arrays::<_, _, 3>(gs::integers::<u16>())).max_size(40));
+    let primaries = tc.draw(gs::sampled_from(PRIMARIES.to_vec()));
     let mut mapper = TvMapper::new();
+    mapper.set_primaries(primaries);
     mapper.set_tone_curve(own);
     mapper.set_peak(peak);
     mapper.set_curve(curve.as_ref());
@@ -645,26 +676,16 @@ fn a_tv_row_comes_out_in_place_as_its_curves_work_out(tc: TestCase) {
             Transfer::Pq => signal.map(pq_to_nits),
             Transfer::Hlg => crate::hlg_scene_to_nits(signal.map(crate::hlg_to_scene)),
         };
-        let light = fitted_by(
-            nits.map(|nits| nits / REFERENCE_WHITE_NITS),
-            peak,
-            curve.as_ref(),
-            shot.as_ref(),
-            own,
-        );
+        let own_light = light_of(nits, primaries);
+        let light = fitted_by(own_light, peak, curve.as_ref(), shot.as_ref(), own);
         assert!(
             tv_encodes(
                 &mapper,
                 light,
                 out,
-                slack(
-                    nits.map(|nits| nits / REFERENCE_WHITE_NITS),
-                    shot.as_ref(),
-                    curve.as_ref(),
-                    own
-                )
+                slack(own_light, shot.as_ref(), curve.as_ref(), own)
             ),
-            "{transfer:?} {rgb:?} of {peak:?}, {curve:?}, {shot:?}, {own:?}: {out:?}, \
+            "{transfer:?} {primaries:?} {rgb:?} of {peak:?}, {curve:?}, {shot:?}, {own:?}: {out:?}, \
              not {light:?}"
         );
     }

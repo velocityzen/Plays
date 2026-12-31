@@ -41,9 +41,11 @@ const NUMBERS: [(&str, f32); 18] = [
 const VECTORS: [(&str, [f32; 3]); 2] = [("BT2020_LUMA", BT2020_LUMA), ("BT709_LUMA", BT709_LUMA)];
 
 /// The constants that are matrices, by name, by rows.
-const MATRICES: [(&str, [[f32; 3]; 3]); 6] = [
+const MATRICES: [(&str, [[f32; 3]; 3]); 8] = [
     ("BT2020_TO_BT709", BT2020_TO_BT709),
     ("BT709_TO_BT2020", BT709_TO_BT2020),
+    ("P3_TO_BT2020", P3_TO_BT2020),
+    ("P3_TO_BT709", P3_TO_BT709),
     ("BT709_TO_LMS", BT709_TO_LMS),
     ("LMS_TO_BT709", LMS_TO_BT709),
     ("LMS_TO_ICTCP", LMS_TO_ICTCP),

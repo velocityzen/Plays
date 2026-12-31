@@ -257,6 +257,21 @@ fn fits_hdr10_to_sdr_as_the_cpu_does() {
     }
 }
 
+/// HDR10 in other primaries than BT.2020's is fitted from its own as the
+/// CPU fits it, within a code.
+#[test]
+fn fits_hdr10_from_its_own_primaries_as_the_cpu_does() {
+    for (primaries, coded) in crate::hdr::tests::REDS {
+        let decoded = crate::hdr::tests::red(primaries, coded);
+        let mut encoder = encoder((64, 32), true, None, false);
+        let cpu = encoder.on_cpu(another(&decoded), None, None).unwrap();
+        let made = on_gpu(&mut encoder, another(&decoded), None, None, false);
+        if let Err(err) = near(&made, &cpu, 0.5, 1) {
+            panic!("{primaries:?}: {err}");
+        }
+    }
+}
+
 /// Dolby Vision's IPT, decoded on the GPU, is reshaped as the CPU reshapes
 /// it, within a code: fitted to SDR, or into HDR10 where that's kept. The
 /// pass reshapes it as the player does, which is a quarter of a code from

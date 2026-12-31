@@ -144,6 +144,7 @@ impl Pictures {
                 }
             }
             (Some(mapper), None) => {
+                mapper.set_primaries(hdr::Primaries::of(frame));
                 mapper.set_peak(hdr::peak_nits(frame));
                 mapper.set_curve(hdr::SceneCurve::of(frame).as_ref());
                 mapper.set_shot_curve(hdr::ShotCurve::of(frame).as_ref());

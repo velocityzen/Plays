@@ -4,11 +4,12 @@ use crate::testing;
 use crate::{
     BT709_LUMA, BT709_TO_BT2020, BT709_TO_LMS, BT2020_LUMA, BT2020_TO_BT709, CmVersion,
     DETAIL_ACROSS, DETAIL_DOWN, DETAIL_EDGES, Fit, GAMUT_HUES, GAMUT_INTENSITIES, Gamut, HLG_A,
-    HLG_B, HLG_C, HLG_GAMMA, HLG_PEAK_NITS, ICTCP_TO_LMS, KNEE, LMS_TO_BT709, LMS_TO_ICTCP, PQ_C1,
-    PQ_C2, PQ_C3, PQ_M1, PQ_M2, PQ_PEAK_NITS, Primaries, REFERENCE_WHITE_NITS, SIX_VECTOR_HUES,
-    SQUEEZE_FROM, SceneCurve, ShaderParams, ShotCurve, ShotFit, TV_GAMMA, ToneCurve, Trim,
-    bt709_to_bt2020, bt2020_to_bt709, hlg_nits_to_scene, hlg_scene_to_nits, hlg_to_scene,
-    nits_to_pq, pq_to_nits, reinhard, scene_to_hlg, srgb_decode, srgb_encode, tone_map,
+    HLG_B, HLG_C, HLG_GAMMA, HLG_PEAK_NITS, ICTCP_TO_LMS, KNEE, LMS_TO_BT709, LMS_TO_ICTCP,
+    P3_TO_BT709, P3_TO_BT2020, PQ_C1, PQ_C2, PQ_C3, PQ_M1, PQ_M2, PQ_PEAK_NITS, Primaries,
+    REFERENCE_WHITE_NITS, SIX_VECTOR_HUES, SQUEEZE_FROM, SceneCurve, ShaderParams, ShotCurve,
+    ShotFit, TV_GAMMA, ToneCurve, Trim, bt709_to_bt2020, bt2020_to_bt709, hlg_nits_to_scene,
+    hlg_scene_to_nits, hlg_to_scene, nits_to_pq, pq_to_nits, reinhard, scene_to_hlg, srgb_decode,
+    srgb_encode, tone_map,
 };
 #[cfg(target_os = "macos")]
 use crate::{SCENE_PARAMS, SHOT_PARAMS, TONE_PARAMS};
@@ -42,6 +43,8 @@ fn constants() -> Vec<(&'static str, Vec<f32>)> {
         ("BT709_LUMA", BT709_LUMA.to_vec()),
         ("BT2020_TO_BT709", columns(BT2020_TO_BT709)),
         ("BT709_TO_BT2020", columns(BT709_TO_BT2020)),
+        ("P3_TO_BT2020", columns(P3_TO_BT2020)),
+        ("P3_TO_BT709", columns(P3_TO_BT709)),
         ("BT709_TO_LMS", columns(BT709_TO_LMS)),
         ("LMS_TO_BT709", columns(LMS_TO_BT709)),
         ("LMS_TO_ICTCP", columns(LMS_TO_ICTCP)),

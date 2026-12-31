@@ -173,9 +173,19 @@ fn converts_a_frame_as_the_cpu_does_for_its_encoding() {
         mode,
         Mode::ToSdr {
             transfer: Transfer::Pq,
-            matrix: (0.2627, 0.0593)
+            matrix: (0.2627, 0.0593),
+            primaries: Primaries::Bt2020,
         }
     );
+    let mut p3 = grey(TransferCharacteristic::SMPTE2084, Space::BT2020NCL, 0.5);
+    p3.set_color_primaries(color::Primaries::SMPTE432);
+    assert!(matches!(
+        Mode::of(&p3, false, false).0,
+        Mode::ToSdr {
+            primaries: Primaries::DisplayP3,
+            ..
+        }
+    ));
     assert!(reshaping.is_none());
     assert_eq!(peak, ::hdr::peak_nits(&pq));
     let bt709_pq = grey(TransferCharacteristic::SMPTE2084, Space::BT709, 0.5);

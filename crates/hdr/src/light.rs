@@ -100,12 +100,19 @@ pub fn hlg_nits_to_scene(rgb: [f32; 3]) -> [f32; 3] {
 /// Colors outside BT.709 have negative values.
 #[inline(always)]
 pub fn bt2020_to_bt709(rgb: [f32; 3]) -> [f32; 3] {
-    BT2020_TO_BT709.map(|row| row[0] * rgb[0] + row[1] * rgb[1] + row[2] * rgb[2])
+    by_rows(&BT2020_TO_BT709, rgb)
 }
 
 /// Converts linear BT.709 RGB, which sRGB also uses, to linear BT.2020 RGB.
 pub fn bt709_to_bt2020(rgb: [f32; 3]) -> [f32; 3] {
-    BT709_TO_BT2020.map(|row| row[0] * rgb[0] + row[1] * rgb[1] + row[2] * rgb[2])
+    by_rows(&BT709_TO_BT2020, rgb)
+}
+
+/// Multiplies a color by a matrix that is given by rows, such as
+/// [`Primaries::to_bt2020`](crate::Primaries::to_bt2020).
+#[inline(always)]
+pub fn by_rows(matrix: &[[f32; 3]; 3], rgb: [f32; 3]) -> [f32; 3] {
+    matrix.map(|row| row[0] * rgb[0] + row[1] * rgb[1] + row[2] * rgb[2])
 }
 
 /// Converts linear BT.2020 light to an HDR signal from 0 to 1.
@@ -118,6 +125,18 @@ pub fn encode(light: [f32; 3], transfer: Transfer) -> [f32; 3] {
         Transfer::Pq => nits.map(nits_to_pq),
         Transfer::Hlg => hlg_nits_to_scene(nits).map(scene_to_hlg),
     }
+}
+
+/// Converts an HDR signal from 0 to 1 to linear light, relative to SDR white.
+///
+/// This is the inverse of [`encode`]. The light has the primaries of the
+/// signal.
+pub fn decode(signal: [f32; 3], transfer: Transfer) -> [f32; 3] {
+    let nits = match transfer {
+        Transfer::Pq => signal.map(pq_to_nits),
+        Transfer::Hlg => hlg_scene_to_nits(signal.map(hlg_to_scene)),
+    };
+    nits.map(|nits| nits / REFERENCE_WHITE_NITS)
 }
 
 /// Converts an sRGB color to an HDR signal, with its white at HDR reference

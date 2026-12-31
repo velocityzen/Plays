@@ -23,7 +23,7 @@ use super::decoder::{
     set_colors, set_colorspace, thread_count,
 };
 use super::dovi::{self, Reshaping};
-use super::hdr::{self, ToneMapper, Transfer};
+use super::hdr::{self, Primaries, ToneMapper, Transfer};
 use super::picture::{self, Look, Picture, rows};
 use super::raw::Developer;
 use super::source::Source;
@@ -615,8 +615,8 @@ fn sdr(frame: &frame::Video, look: Look) -> Result<Still> {
     ))
 }
 
-/// HDR10 or HLG as it is: BT.2020 RGB, still PQ or HLG, with its alpha
-/// where it has it.
+/// HDR10 or HLG as it is: BT.2020 RGB, whatever its own primaries, still PQ
+/// or HLG, with its alpha where it has it.
 fn hdr(frame: &frame::Video, transfer: Transfer) -> Result<Still> {
     let depth = ffmpeg_safe::alpha_depth(frame);
     let format = if depth.is_some() {
@@ -630,9 +630,15 @@ fn hdr(frame: &frame::Video, transfer: Transfer) -> Result<Still> {
     let sample = |pixel: &[u8], i: usize| u16::from_le_bytes([pixel[2 * i], pixel[2 * i + 1]]);
     let row =
         |y: usize| data[y * stride..][..width as usize * channels * 2].chunks_exact(channels * 2);
+    let primaries = Primaries::of(frame);
     let pixels = rows(width as usize, height as usize, |y, out| {
         for (pixel, out) in row(y).zip(out) {
-            *out = [0, 1, 2].map(|i| sample(pixel, i));
+            let own = [0, 1, 2].map(|i| sample(pixel, i));
+            *out = if primaries == Primaries::Bt2020 {
+                own
+            } else {
+                in_bt2020(own, primaries, transfer)
+            };
         }
     });
     let alpha = depth
@@ -651,6 +657,13 @@ fn hdr(frame: &frame::Video, transfer: Transfer) -> Result<Still> {
         alpha,
         hdr: Some(transfer),
     })
+}
+
+/// A pixel of `transfer`'s signals in `primaries`, as BT.2020 has its color.
+fn in_bt2020(pixel: [u16; 3], primaries: Primaries, transfer: Transfer) -> [u16; 3] {
+    let light = hdr::decode(pixel.map(|c| f32::from(c) / 65535.0), transfer);
+    let signal = hdr::encode(hdr::by_rows(primaries.to_bt2020(), light), transfer);
+    signal.map(|s| (s.clamp(0.0, 1.0) * 65535.0).round() as u16)
 }
 
 /// A `depth`-bit sample that swscale moved up into 16 bits, stretched to

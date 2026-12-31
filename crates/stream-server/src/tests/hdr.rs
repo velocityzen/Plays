@@ -620,3 +620,44 @@ fn fits_hdr_by_the_matrix_its_coded_in() {
         "{got:?}"
     );
 }
+
+/// One red coded in each of the primaries HDR can say it has: 80, 20 and
+/// 10 nits of BT.709's, in PQ with BT.2020's matrix, worked out apart from
+/// this code.
+pub(crate) const REDS: [(color::Primaries, [f64; 3]); 4] = [
+    (color::Primaries::BT2020, [0.3906, -0.0405, 0.0424]),
+    (color::Primaries::Unspecified, [0.3906, -0.0405, 0.0424]),
+    (color::Primaries::SMPTE432, [0.3902, -0.0406, 0.0554]),
+    (color::Primaries::BT709, [0.3875, -0.0466, 0.0667]),
+];
+
+/// The red of `REDS` coded as `coded` and tagged with `primaries`.
+pub(crate) fn red(primaries: color::Primaries, coded: [f64; 3]) -> frame::Video {
+    let pq = color::TransferCharacteristic::SMPTE2084;
+    let mut frame = flat(pq, color::Space::BT2020NCL, coded);
+    frame.set_color_primaries(primaries);
+    frame
+}
+
+/// HDR is fitted to SDR from the primaries it says it has, BT.2020's where
+/// it says none, by one converter: a red coded in each comes out the same.
+#[test]
+fn fits_hdr_from_the_primaries_it_says() {
+    let mut converter = Converter::default();
+    // Coded for BT.1886 in BT.709's matrix.
+    let [r, g, b] = [80.0, 20.0, 10.0f64].map(|nits| (nits / 203.0).powf(1.0 / 2.4));
+    let y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    let want = [y, (b - y) / 1.8556, (r - y) / 1.5748];
+    for (primaries, coded) in REDS {
+        let mut made = frame::Video::new(Pixel::P010LE, 64, 32);
+        let conversion = Conversion::ToSdr(Transfer::Pq);
+        converter
+            .run(&red(primaries, coded), conversion, [0; 4], &mut made)
+            .unwrap();
+        let got = ycbcr(&made);
+        assert!(
+            want.iter().zip(got).all(|(a, b)| (a - b).abs() < 0.006),
+            "{primaries:?}: want {want:?}, got {got:?}"
+        );
+    }
+}

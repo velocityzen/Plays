@@ -232,6 +232,49 @@ pub fn grey_hdr10_444(luma: u16, alpha: bool) -> ffmpeg_next::frame::Video {
     frame
 }
 
+/// One red all over, 80, 20 and 10 nits of sRGB's red, green and blue, in
+/// PQ with BT.2020's matrix: coded in the primaries it's tagged with, or in
+/// BT.2020's where it says none. Its codes are worked out apart from this
+/// code, and show as `RED` on an SDR screen.
+pub fn red_hdr10(
+    primaries: ffmpeg_next::util::color::Primaries,
+    format: ffmpeg_next::util::format::Pixel,
+) -> ffmpeg_next::frame::Video {
+    use ffmpeg_next::util::{color, format::Pixel};
+    ffmpeg_next::init().unwrap();
+    let [y, cb, cr]: [u16; 3] = match primaries {
+        color::Primaries::SMPTE432 => [406, 476, 562],
+        color::Primaries::BT709 => [403, 470, 572],
+        _ => [406, 476, 550],
+    };
+    let mut frame = ffmpeg_next::frame::Video::new(format, 16, 16);
+    frame.set_color_space(color::Space::BT2020NCL);
+    frame.set_color_primaries(primaries);
+    frame.set_color_transfer_characteristic(color::TransferCharacteristic::SMPTE2084);
+    frame.set_color_range(color::Range::MPEG);
+    let planes: &[&[u16]] = match format {
+        // Its codes in the top bits, its chroma in one plane.
+        Pixel::P010LE => &[&[y << 6], &[cb << 6, cr << 6]],
+        _ => &[&[y], &[cb], &[cr]],
+    };
+    for (plane, codes) in planes.iter().enumerate() {
+        let (data, _) = ffmpeg_safe::plane_mut(&mut frame, plane).unwrap();
+        for (sample, code) in (data.as_chunks_mut::<2>().0.iter_mut()).zip(codes.iter().cycle()) {
+            *sample = code.to_le_bytes();
+        }
+    }
+    frame
+}
+
+/// `red_hdr10` on an SDR screen: red, green and blue.
+pub const RED: [u8; 3] = [168, 88, 63];
+
+/// The primaries `red_hdr10` is coded in, and none said.
+pub const RED_PRIMARIES: [ffmpeg_next::util::color::Primaries; 4] = {
+    use ffmpeg_next::util::color::Primaries::*;
+    [BT2020, Unspecified, SMPTE432, BT709]
+};
+
 /// What `read` gives, read while another thread holds `lock`: it mustn't
 /// wait on it. The lock is let go of once `read` returns, or once a
 /// thread waits on it, which fails.

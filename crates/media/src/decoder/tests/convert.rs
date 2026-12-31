@@ -346,3 +346,20 @@ fn a_frames_colors_are_its_own_its_file_filling_the_gaps() {
     assert_eq!(Colors::of_frame(&frame).space, color::Space::RGB);
     assert_eq!(Colors::of_frame(&frame).transfer, hdr10.transfer);
 }
+
+/// HDR is converted from the primaries it says it has, one frame after
+/// another: a red coded in any of them shows as the same red.
+#[test]
+fn hdr_is_tone_mapped_from_its_own_primaries() {
+    use crate::tests::{RED, RED_PRIMARIES, red_hdr10};
+    let mut scaler = None;
+    let [red, green, blue] = RED;
+    for primaries in RED_PRIMARIES {
+        let frame = red_hdr10(primaries, Pixel::YUV420P10LE);
+        let (_, _, pixels) = convert_pixels(&mut scaler, None, &frame, Look::default()).unwrap();
+        for &pixel in pixels.as_chunks::<4>().0 {
+            let far = apart(pixel, [blue, green, red, 255]);
+            assert!(far <= 2, "{primaries:?}: {pixel:?}");
+        }
+    }
+}

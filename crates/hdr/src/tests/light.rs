@@ -144,3 +144,15 @@ fn encodes_light_back_into_signals() {
     assert!(white.iter().all(|&c| close(c, 0.75, 5e-3)), "{white:?}");
     assert_eq!(sdr_to_hdr([0.0; 3], Transfer::Hlg), [0.0; 3]);
 }
+
+/// Signals decoded and encoded again are the same, either curve's.
+#[hegel::test]
+fn signals_decoded_and_encoded_again_are_the_same(tc: TestCase) {
+    let unit = || tc.draw(gs::floats::<f32>().min_value(0.0).max_value(1.0));
+    let signal = [unit(), unit(), unit()];
+    for transfer in [Transfer::Pq, Transfer::Hlg] {
+        let again = encode(decode(signal, transfer), transfer);
+        let near = signal.iter().zip(again).all(|(&a, b)| close(a, b, 1e-3));
+        assert!(near, "{transfer:?} {signal:?}: {again:?}");
+    }
+}

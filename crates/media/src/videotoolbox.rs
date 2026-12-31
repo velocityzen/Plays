@@ -55,7 +55,7 @@ use ffmpeg_next as ffmpeg;
 use rayon::prelude::*;
 
 use super::dovi::{self, Reshaping};
-use super::hdr::{self, Transfer};
+use super::hdr::{self, Primaries, Transfer};
 use super::picture::Look;
 use super::raw::{self, ForGpu};
 use super::still;
@@ -116,6 +116,8 @@ pub struct Surface {
     hdr: bool,
     /// How an HDR frame's samples encode light; none for Dolby Vision.
     transfer: Option<Transfer>,
+    /// An HDR frame's primaries, as its buffer is tagged.
+    primaries: Primaries,
     /// Dolby Vision's reshaping, and as gpui's own shader takes it, which
     /// does it as it draws.
     reshaping: Option<(Arc<Reshaping>, Arc<[u8; gpui::DOVI_PARAMS_SIZE]>)>,
@@ -258,10 +260,11 @@ impl Surface {
             range,
             space: matrix.space(),
             // SDR is shown as it is, whatever its primaries and curve.
-            primaries: if self.hdr {
-                color::Primaries::BT2020
-            } else {
-                color::Primaries::Unspecified
+            primaries: match self.primaries {
+                _ if !self.hdr => color::Primaries::Unspecified,
+                Primaries::DisplayP3 => color::Primaries::SMPTE432,
+                Primaries::Bt709 => color::Primaries::BT709,
+                Primaries::Bt2020 => color::Primaries::BT2020,
             },
             transfer: match self.transfer {
                 Some(Transfer::Pq) => color::TransferCharacteristic::SMPTE2084,
@@ -384,6 +387,7 @@ impl Mosaics {
             id: next_id(),
             hdr: true,
             transfer: None,
+            primaries: Primaries::Bt2020,
             reshaping: None,
             peak_nits: Some(raw.peak_nits),
             scene_curve: None,
@@ -771,6 +775,11 @@ impl Converter {
             id: next_id(),
             hdr,
             transfer,
+            primaries: if reshaping.is_some() {
+                Primaries::Bt2020
+            } else {
+                Primaries::of(frame)
+            },
             reshaping: reshaping.map(|reshaping| {
                 let params = reshaping.shader_params();
                 let drawn = params.as_bytes().try_into().expect("as long, always");

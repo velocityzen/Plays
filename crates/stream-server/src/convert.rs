@@ -14,7 +14,7 @@ use std::sync::Arc;
 use ::hdr::{
     GRADED_WHITE_NITS, GamutSqueeze, Primaries, REFERENCE_WHITE_NITS, Reshaping, SCENE_PARAMS,
     SHOT_DETAIL_PARAM, SHOT_PARAMS, SceneCurve, ShaderParams, ShotCurve, Squeezes, TONE_PARAMS,
-    TV_GAMMA, ToneMapping, Transfer, WHOLE_PICTURE, bt2020_to_bt709, peak_nits,
+    TV_GAMMA, ToneMapping, Transfer, WHOLE_PICTURE, peak_nits,
 };
 use ffmpeg::util::{chroma, color};
 use ffmpeg::{ffi, frame};
@@ -133,10 +133,11 @@ pub(crate) enum Mode {
     /// Its YCbCr only scaled, into the encoder's levels.
     Scaled,
     /// HDR10's or HLG's YCbCr, coded by the matrix with luma's weights of
-    /// red and blue, fitted to SDR's BT.709.
+    /// red and blue, in its primaries, fitted to SDR's BT.709.
     ToSdr {
         transfer: Transfer,
         matrix: (f32, f32),
+        primaries: Primaries,
     },
     /// Dolby Vision's IPT reshaped by its RPU and fitted to SDR's BT.709.
     ReshapedToSdr,
@@ -168,8 +169,12 @@ impl Mode {
         }
         match hdr::transfer(decoded) {
             Some(transfer) if !keeps_colors => {
-                let matrix = weights(hdr::matrix(decoded));
-                (Self::ToSdr { transfer, matrix }, None, peak_nits(decoded))
+                let mode = Self::ToSdr {
+                    transfer,
+                    matrix: weights(hdr::matrix(decoded)),
+                    primaries: Primaries::of(decoded),
+                };
+                (mode, None, peak_nits(decoded))
             }
             _ => (Self::Scaled, None, None),
         }
@@ -255,15 +260,20 @@ impl Convert {
             [0.0, 1.0, 0.0, 0.0],
             [0.0, 0.0, 1.0, 0.0],
         ];
-        let (transfer, matrix) = match mode {
-            Mode::ToSdr { transfer, matrix } => {
+        let (transfer, matrix, primaries) = match mode {
+            Mode::ToSdr {
+                transfer,
+                matrix,
+                primaries,
+            } => {
                 let number = match transfer {
                     Transfer::Pq => 1,
                     Transfer::Hlg => 2,
                 };
-                (number, ycbcr_to_rgb(matrix))
+                (number, ycbcr_to_rgb(matrix), primaries)
             }
-            _ => (0, identity),
+            // Dolby Vision is reshaped into BT.2020.
+            _ => (0, identity, Primaries::Bt2020),
         };
         let out_matrix = match mode {
             Mode::Scaled => identity,
@@ -306,7 +316,9 @@ impl Convert {
                 adjustments.map_or(1.0, |adjustments| adjustments.gamma as f32),
             ],
             matrix,
-            primaries: primaries(),
+            primaries: primaries
+                .to_bt709()
+                .map(|[red, green, blue]| [red, green, blue, 0.0]),
             out_matrix,
             out_levels: levels(out_bits, false),
             out_most: [
@@ -467,12 +479,6 @@ pub(crate) fn rgb_to_ycbcr((kr, kb): (f32, f32)) -> [[f32; 4]; 3] {
         [-kr / blue, -kg / blue, 0.5, 0.0],
         [0.5, -kg / red, -kb / red, 0.0],
     ]
-}
-
-/// Rows from linear BT.2020 to linear BT.709, the hdr crate's.
-fn primaries() -> [[f32; 4]; 3] {
-    let columns = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].map(bt2020_to_bt709);
-    std::array::from_fn(|row| [columns[0][row], columns[1][row], columns[2][row], 0.0])
 }
 
 /// How the pass fits HDR to SDR: `convert.metal`'s `Tone`, as

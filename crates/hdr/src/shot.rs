@@ -35,9 +35,9 @@
 //! level 1 has no curve.
 
 #[cfg(feature = "frames")]
-use ffmpeg_next::frame;
+use ffmpeg_next::{frame, util::color};
 #[cfg(feature = "frames")]
-use ffmpeg_safe::sys;
+use ffmpeg_safe::{Colors, sys};
 
 use std::sync::Arc;
 
@@ -47,8 +47,8 @@ use crate::{
     Tables, Transfer, nits_to_pq, primaries_code,
 };
 use crate::{
-    Gamut, GamutSqueeze, PQ_C1, PQ_C2, PQ_C3, PQ_M1, PQ_M2, PQ_PEAK_NITS, REFERENCE_WHITE_NITS,
-    Squeezes, pq_to_nits,
+    BT709_TO_BT2020, BT2020_TO_BT709, Gamut, GamutSqueeze, P3_TO_BT709, P3_TO_BT2020, PQ_C1, PQ_C2,
+    PQ_C3, PQ_M1, PQ_M2, PQ_PEAK_NITS, REFERENCE_WHITE_NITS, Squeezes, pq_to_nits,
 };
 
 /// The value of [`ShotFit::picture`] for a frame without bars.
@@ -237,7 +237,8 @@ const PRESET_TARGETS: [(&[u8], f64); 7] = [
     (&[37, 38], 2000.0),
 ];
 
-/// The primaries of a screen, or of the display that a trim was made for.
+/// The primaries of a picture, of a screen, or of the display that a trim was
+/// made for.
 ///
 /// The numbers are those of the Dolby tools, which also have numbers for other
 /// primaries.
@@ -272,7 +273,43 @@ impl Primaries {
             Self::Bt2020 => 2,
         }
     }
+
+    /// Returns the primaries of an HDR picture from the color tags of `frame`.
+    ///
+    /// They are BT.2020 if the frame has no such tag or a different one,
+    /// because HDR10 and HLG use them.
+    #[cfg(feature = "frames")]
+    pub fn of(frame: &frame::Video) -> Self {
+        match Colors::of_frame(frame).primaries {
+            color::Primaries::SMPTE432 => Self::DisplayP3,
+            color::Primaries::BT709 => Self::Bt709,
+            _ => Self::Bt2020,
+        }
+    }
+
+    /// Returns the matrix from linear RGB in these primaries to linear BT.2020
+    /// RGB, by rows.
+    pub fn to_bt2020(self) -> &'static [[f32; 3]; 3] {
+        match self {
+            Self::DisplayP3 => &P3_TO_BT2020,
+            Self::Bt709 => &BT709_TO_BT2020,
+            Self::Bt2020 => &IDENTITY,
+        }
+    }
+
+    /// Returns the matrix from linear RGB in these primaries to linear BT.709
+    /// RGB, by rows. sRGB has the same primaries as BT.709.
+    pub fn to_bt709(self) -> &'static [[f32; 3]; 3] {
+        match self {
+            Self::DisplayP3 => &P3_TO_BT709,
+            Self::Bt709 => &IDENTITY,
+            Self::Bt2020 => &BT2020_TO_BT709,
+        }
+    }
 }
+
+/// The matrix that changes nothing.
+const IDENTITY: [[f32; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
 /// The version of the Dolby content mapping (CM) that the metadata of a shot
 /// is made for.

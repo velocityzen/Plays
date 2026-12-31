@@ -64,6 +64,20 @@ pub const BT709_TO_BT2020: [[f32; 3]; 3] = [
     [0.069_097, 0.919_540, 0.011_362],
     [0.016_391, 0.088_013, 0.895_595],
 ];
+/// The matrix from linear P3 RGB with a D65 white, as in Display P3, to linear
+/// BT.2020 RGB, by rows.
+pub const P3_TO_BT2020: [[f32; 3]; 3] = [
+    [0.753_833, 0.198_597, 0.047_570],
+    [0.045_744, 0.941_777, 0.012_479],
+    [-0.001_210, 0.017_602, 0.983_609],
+];
+/// The matrix from linear P3 RGB with a D65 white to linear BT.709 RGB, by
+/// rows.
+pub const P3_TO_BT709: [[f32; 3]; 3] = [
+    [1.224_94, -0.224_94, 0.0],
+    [-0.042_057, 1.042_057, 0.0],
+    [-0.019_638, -0.078_636, 1.098_274],
+];
 
 /// The matrix from linear BT.709 RGB to linear LMS, by rows.
 ///

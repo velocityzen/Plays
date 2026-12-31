@@ -249,3 +249,31 @@ fn hdr_at_its_size_keeps_its_colors() {
         }
     }
 }
+
+/// HDR is fitted to SDR from the primaries it says it has: one red coded in
+/// BT.2020's and in P3's shows the same, though its codes differ.
+#[test]
+fn hdr_is_fitted_from_its_own_primaries() {
+    let mut pictures = Pictures::default();
+    for (primaries, codes) in [
+        (color::Primaries::BT2020, [406, 476, 550]),
+        (color::Primaries::Unspecified, [406, 476, 550]),
+        (color::Primaries::SMPTE432, [406, 476, 562]),
+    ] {
+        let mut red = frame(Pixel::YUV420P10LE, 64, 36, 0);
+        for (index, code) in codes.into_iter().enumerate() {
+            let (data, _) = ffmpeg_safe::plane_mut(&mut red, index).unwrap();
+            for sample in data.as_chunks_mut::<2>().0 {
+                *sample = u16::to_le_bytes(code);
+            }
+        }
+        red.set_color_range(color::Range::MPEG);
+        red.set_color_space(color::Space::BT2020NCL);
+        red.set_color_primaries(primaries);
+        red.set_color_transfer_characteristic(color::TransferCharacteristic::SMPTE2084);
+        let (_, shown) = width_and_colors(&pictures.make(&red).unwrap());
+        // In the order of its bytes: blue, green, red.
+        let near = (shown.iter().zip([63.0, 88.0, 168.0])).all(|(a, b)| (a - b).abs() <= 2.0);
+        assert!(near, "{primaries:?}: {shown:?}");
+    }
+}

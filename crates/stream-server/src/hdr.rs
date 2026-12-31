@@ -1,8 +1,9 @@
 //! The conversion of HDR frames on the CPU.
 //!
 //! HDR video for a device that shows only SDR becomes SDR, with the tone
-//! mapping of the `hdr` crate. The colors change from BT.2020 to BT.709, and
-//! the brightness follows the BT.1886 curve of a TV, a power of 2.4.
+//! mapping of the `hdr` crate. The colors change from BT.2020, or from the
+//! primaries that the frame names, to BT.709, and the brightness follows the
+//! BT.1886 curve of a TV, a power of 2.4.
 //!
 //! Dolby Vision in the IPT color space is not correct on any device without
 //! its metadata. The metadata of each frame (the RPU) converts it to HDR10, or
@@ -13,7 +14,9 @@ use std::ptr::NonNull;
 
 #[cfg(test)]
 pub(crate) use ::hdr::TV_GAMMA;
-use ::hdr::{Reshaping, SceneCurve, ShotCurve, ToneMapping, Transfer, TvMapper, peak_nits};
+use ::hdr::{
+    Primaries, Reshaping, SceneCurve, ShotCurve, ToneMapping, Transfer, TvMapper, peak_nits,
+};
 use ffmpeg::format::Pixel;
 use ffmpeg::util::color;
 use ffmpeg::{ffi, frame};
@@ -85,8 +88,8 @@ impl Coding {
 }
 
 /// Converts HDR frames for a device: scaled to the size asked for, into
-/// nonlinear BT.2020 RGB48 (or, Dolby Vision's IPT, 16-bit 4:4:4 samples
-/// as they are), each row converted there into RGB48, then that into the
+/// nonlinear RGB48 in its own primaries (or, Dolby Vision's IPT, 16-bit
+/// 4:4:4 samples as they are), each row converted there into RGB48, then that into the
 /// format asked for.
 pub(crate) struct Converter {
     to_work: Option<Scaler>,
@@ -167,10 +170,12 @@ impl Converter {
         };
         self.mapper.set_curve(scene.as_ref());
         self.mapper.set_shot_curve(shot.as_ref());
+        self.mapper.set_primaries(Primaries::of(from));
         let peak = match conversion {
             Conversion::ToSdr(transfer) => {
                 // From its matrix, in the range the frame says, to RGB in
-                // the same light, in BT.2020's primaries.
+                // the same light and primaries, which swscale is told are
+                // BT.2020's on both sides, so that it converts neither.
                 let coding = Coding {
                     primaries: color::Primaries::BT2020,
                     transfer: match transfer {

@@ -1,7 +1,8 @@
 //! HDR video on an SDR screen, converted on the CPU.
 //!
-//! This is for software decoding and for Linux. The pictures are in BT.2020,
-//! with the PQ transfer function (as in HDR10) or HLG. The math and the tone
+//! This is for software decoding and for Linux. The pictures are in BT.2020 or
+//! in the primaries that they name, such as P3, with the PQ transfer function
+//! (as in HDR10) or HLG. The math and the tone
 //! mapping of each row are in the `hdr` crate, which the stream server also
 //! uses. Tone mapping fits the brightness of HDR into the range of the screen.
 //! This module shares the rows of a picture between the CPU cores.
@@ -15,8 +16,8 @@ use ffmpeg::frame;
 use ffmpeg_next as ffmpeg;
 
 pub use ::hdr::{
-    SceneCurve, ShotCurve, ToneCurve, ToneMapper, ToneMapping, Transfer, encode, peak_nits,
-    sdr_to_hdr,
+    Primaries, SceneCurve, ShotCurve, ToneCurve, ToneMapper, ToneMapping, Transfer, by_rows,
+    decode, encode, peak_nits, sdr_to_hdr,
 };
 
 /// Exported for tests.

@@ -203,6 +203,7 @@ fn tone_mapped(
     look: Look,
 ) -> Result<Vec<u8>> {
     mapper.set_gamma(look.gamma_of(true));
+    mapper.set_primaries(hdr::Primaries::of(frame));
     mapper.set_peak(match reshaping {
         Some(reshaping) => reshaping.peak_nits(),
         None => hdr::peak_nits(frame),

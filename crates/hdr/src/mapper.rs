@@ -1,10 +1,10 @@
 //! Conversion of HDR pictures on the CPU, one row at a time.
 //!
 //! [`ToneMapper`] makes 8-bit BGRA for an SDR screen. [`TvMapper`] makes
-//! 16-bit RGB48 for a TV, in SDR or in HDR10. The input is RGB48 in BT.2020
-//! with PQ or HLG signals, or the three planes of a Dolby Vision picture in
-//! IPT. Rows do not depend on each other, so a caller can divide them among
-//! threads.
+//! 16-bit RGB48 for a TV, in SDR or in HDR10. The input is RGB48 with PQ or
+//! HLG signals, in BT.2020 unless the caller sets other primaries, or the three
+//! planes of a Dolby Vision picture in IPT. Rows do not depend on each other,
+//! so a caller can divide them among threads.
 //!
 //! A row is converted in blocks of pixels, with separate channels, so that the
 //! compiler can use vector instructions. On x86_64, the code is also compiled
@@ -13,13 +13,13 @@
 use crate::Squeezes;
 use crate::curve::CurveTable;
 use crate::detail::{Detail, DetailRows};
-use crate::light::bt2020_luma;
+use crate::light::{bt2020_luma, by_rows};
 use crate::profile::{Fit, LightTable};
 use crate::shot::ShotTable;
 use crate::tables::{nearest, unit};
 use crate::{
-    REFERENCE_WHITE_NITS, Reshaping, SceneCurve, ShotCurve, TV_GAMMA, Tables, ToneCurve, Transfer,
-    WHOLE_PICTURE, bt2020_to_bt709, srgb_encode,
+    Primaries, REFERENCE_WHITE_NITS, Reshaping, SceneCurve, ShotCurve, TV_GAMMA, Tables, ToneCurve,
+    Transfer, WHOLE_PICTURE, bt2020_to_bt709, srgb_encode,
 };
 
 /// Steps in the encoding tables, enough that dark tones don't band.
@@ -47,6 +47,8 @@ type DetailBlock = [[f32; BLOCK]; 2];
 /// 3. The general curve, from [`set_tone_curve`](Self::set_tone_curve).
 pub struct ToneMapper {
     transfer: Transfer,
+    /// Those of the pictures' RGB.
+    primaries: Primaries,
     tables: &'static Tables,
     /// Linear light in 0..=1 to an sRGB byte, with `gamma` applied.
     encode: Box<[u8; ENCODE_STEPS + 1]>,
@@ -68,11 +70,12 @@ pub struct ToneMapper {
 impl ToneMapper {
     /// Creates a mapper for pictures with the signal curve `transfer`.
     ///
-    /// At first, the general curve is [`ToneCurve::Reinhard`], the peak is not
-    /// known, and the gamma is 1.
+    /// At first, the primaries are BT.2020, the general curve is
+    /// [`ToneCurve::Reinhard`], the peak is not known, and the gamma is 1.
     pub fn new(transfer: Transfer) -> Self {
         Self {
             transfer,
+            primaries: Primaries::Bt2020,
             tables: Tables::get(),
             encode: Self::encode_table(1.0),
             gamma: 1.0,
@@ -96,6 +99,14 @@ impl ToneMapper {
             };
             (signal * 255.0).round() as u8
         })
+    }
+
+    /// Sets the primaries of the pictures.
+    ///
+    /// [`Primaries::of`] reads them from a frame. Dolby Vision pictures in IPT
+    /// have none, so these have no effect on them.
+    pub fn set_primaries(&mut self, primaries: Primaries) {
+        self.primaries = primaries;
     }
 
     /// Sets the peak of the video in nits, or `None` if it is not known.
@@ -146,10 +157,7 @@ impl ToneMapper {
         height: usize,
         rows: impl Fn(usize) -> &'a [u8] + Sync,
     ) {
-        let signals = Signals {
-            transfer: self.transfer,
-            tables: self.tables,
-        };
+        let signals = Signals::new(self.transfer, self.primaries, self.tables);
         ready(
             &mut self.detail,
             &self.shot,
@@ -200,7 +208,7 @@ impl ToneMapper {
         }
     }
 
-    /// One pixel, from 16-bit nonlinear BT.2020 RGB to BGRA, as in a row.
+    /// One pixel, from 16-bit nonlinear RGB to BGRA, as in a row.
     #[cfg(test)]
     fn pixel(&self, rgb: [u16; 3]) -> [u8; 4] {
         let [[r0, r1], [g0, g1], [b0, b1]] = rgb.map(u16::to_le_bytes);
@@ -239,10 +247,7 @@ impl ToneMapper {
     pub fn row(&self, y: usize, rgb48: &[u8], bgra: &mut [u8]) {
         let (pixels, _) = rgb48.as_chunks::<6>();
         let (out, _) = bgra.as_chunks_mut::<4>();
-        let signals = Signals {
-            transfer: self.transfer,
-            tables: self.tables,
-        };
+        let signals = Signals::new(self.transfer, self.primaries, self.tables);
         run_blocks([pixels], out, &signals, &Srgb(self), self.detail.rows(y));
     }
 
@@ -276,6 +281,8 @@ impl ToneMapper {
 /// pictures to HDR10.
 pub struct TvMapper {
     tables: &'static Tables,
+    /// Those of the pictures' RGB.
+    primaries: Primaries,
     /// Linear light in 0..=1 to a 16-bit BT.1886 sample.
     encode: Box<[u16; ENCODE_STEPS + 1]>,
     /// The brightest pictures get, relative to SDR white, if it's known.
@@ -301,11 +308,12 @@ impl Default for TvMapper {
 impl TvMapper {
     /// Creates a mapper.
     ///
-    /// At first, the general curve is [`ToneCurve::Reinhard`], and the peak is
-    /// not known.
+    /// At first, the primaries are BT.2020, the general curve is
+    /// [`ToneCurve::Reinhard`], and the peak is not known.
     pub fn new() -> Self {
         Self {
             tables: Tables::get(),
+            primaries: Primaries::Bt2020,
             encode: encode_table(|light| (light.powf(1.0 / TV_GAMMA) * 65535.0).round() as u16),
             peak: None,
             curve: Curve::default(),
@@ -313,6 +321,14 @@ impl TvMapper {
             own: OwnCurve::default(),
             detail: Detail::default(),
         }
+    }
+
+    /// Sets the primaries of the pictures.
+    ///
+    /// [`Primaries::of`] reads them from a frame. Dolby Vision pictures in IPT
+    /// have none, so these have no effect on them.
+    pub fn set_primaries(&mut self, primaries: Primaries) {
+        self.primaries = primaries;
     }
 
     /// Sets the peak of the video in nits, or `None` if it is not known.
@@ -359,10 +375,7 @@ impl TvMapper {
         height: usize,
         rows: impl Fn(usize) -> &'a [u8] + Sync,
     ) {
-        let signals = Signals {
-            transfer,
-            tables: self.tables,
-        };
+        let signals = Signals::new(transfer, self.primaries, self.tables);
         ready(
             &mut self.detail,
             &self.shot,
@@ -410,19 +423,15 @@ impl TvMapper {
 
     /// Converts the row `y` of a picture to SDR, in place.
     ///
-    /// `transfer` is the signal curve of the picture, which has BT.2020
-    /// primaries. `rgb48` has 6 bytes for each pixel: red, green and blue as
-    /// 16-bit little-endian values. Bytes after the last whole pixel do not
-    /// change.
+    /// `transfer` is the signal curve of the picture. `rgb48` has 6 bytes for
+    /// each pixel: red, green and blue as 16-bit little-endian values. Bytes
+    /// after the last whole pixel do not change.
     ///
     /// `y` selects the tone detail from [`ready_detail`](Self::ready_detail),
     /// if there is any.
     pub fn row(&self, transfer: Transfer, y: usize, rgb48: &mut [u8]) {
         let (pixels, _) = rgb48.as_chunks_mut::<6>();
-        let signals = Signals {
-            transfer,
-            tables: self.tables,
-        };
+        let signals = Signals::new(transfer, self.primaries, self.tables);
         run_in_place(pixels, &signals, &Bt1886(self), self.detail.rows(y));
     }
 
@@ -602,10 +611,20 @@ trait Light<I, const K: usize> {
 /// RGB48LE pixels' signals, as `transfer` codes light.
 struct Signals<'a> {
     transfer: Transfer,
+    /// From their primaries to BT.2020's; none for BT.2020's own.
+    to_bt2020: Option<&'static [[f32; 3]; 3]>,
     tables: &'a Tables,
 }
 
-impl Signals<'_> {
+impl<'a> Signals<'a> {
+    fn new(transfer: Transfer, primaries: Primaries, tables: &'a Tables) -> Self {
+        Self {
+            transfer,
+            to_bt2020: (primaries != Primaries::Bt2020).then(|| primaries.to_bt2020()),
+            tables,
+        }
+    }
+
     /// PQ signals to light relative to SDR white.
     #[inline(always)]
     fn pq(&self, signal: &Block) -> Block {
@@ -650,10 +669,19 @@ impl Light<[u8; 6], 1> for Signals<'_> {
                 channel[i] = f32::from(code) * (1.0 / 65535.0);
             }
         }
-        match self.transfer {
+        let mut light = match self.transfer {
             Transfer::Pq => self.pq(&signal),
             Transfer::Hlg => self.hlg(&signal),
+        };
+        if let Some(matrix) = self.to_bt2020 {
+            for i in 0..BLOCK {
+                let rgb = by_rows(matrix, [light[0][i], light[1][i], light[2][i]]);
+                for (light, c) in light.iter_mut().zip(rgb) {
+                    light[i] = c;
+                }
+            }
         }
+        light
     }
 }
 

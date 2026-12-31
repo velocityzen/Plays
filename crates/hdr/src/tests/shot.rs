@@ -1479,3 +1479,44 @@ fn an_active_area_is_its_bars_in_frames_of_its_size() {
     assert_eq!(ActiveArea::new([0, 0, 0, 100], [200, 100]), None);
     assert_eq!(ActiveArea::new([1, 0, 0, 0], [0, 0]), None, "no frame");
 }
+
+/// A picture has the primaries it's tagged with where they're ones it's
+/// converted from, and BT.2020's where it says none or others.
+#[test]
+fn a_picture_has_the_primaries_it_says_or_bt2020s() {
+    use color::Primaries as Tag;
+    let of = |tag| {
+        let mut frame = frame_of(TransferCharacteristic::SMPTE2084);
+        frame.set_color_primaries(tag);
+        Primaries::of(&frame)
+    };
+    assert_eq!(of(Tag::SMPTE432), Primaries::DisplayP3);
+    assert_eq!(of(Tag::BT709), Primaries::Bt709);
+    for tag in [Tag::BT2020, Tag::Unspecified, Tag::Reserved, Tag::BT470BG] {
+        assert_eq!(of(tag), Primaries::Bt2020, "{tag:?}");
+    }
+}
+
+/// White is white in any primaries, and a color goes into BT.709's alike
+/// at once and through BT.2020's.
+#[test]
+fn primaries_matrices_keep_white_and_agree() {
+    use crate::{bt2020_to_bt709, by_rows};
+    for primaries in [Primaries::DisplayP3, Primaries::Bt709, Primaries::Bt2020] {
+        for matrix in [primaries.to_bt2020(), primaries.to_bt709()] {
+            let white = by_rows(matrix, [1.0; 3]);
+            assert!(white.iter().all(|&c| close(c, 1.0, 1e-5)), "{white:?}");
+        }
+        for color in [
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [0.7, 0.2, 0.4],
+        ] {
+            let at_once = by_rows(primaries.to_bt709(), color);
+            let through = bt2020_to_bt709(by_rows(primaries.to_bt2020(), color));
+            let near = at_once.iter().zip(through).all(|(&a, b)| close(a, b, 1e-5));
+            assert!(near, "{primaries:?} {color:?}: {at_once:?}, {through:?}");
+        }
+    }
+}
