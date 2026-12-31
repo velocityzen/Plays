@@ -5,22 +5,18 @@
 //! cast. It listens only while a cast has a URL of the server. Media for a
 //! complete media player goes over TLS only, see [`Profile::player()`].
 
-use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{self, Read};
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 
 use ::hdr::ToneMapping;
 use ::subtitles::SubtitleStyle;
 use decoders::pool::Pool;
 use effects::Effects;
 use filters::Filters;
-use network::lock;
-#[cfg(test)]
-use network::sync::Watched;
 
 use crate::adjust::Adjustments;
 use crate::encode::Encoders;
@@ -32,6 +28,7 @@ use crate::mux::OFFSET;
 use crate::plan::{self, Delivery, Pick, Plan, VideoPlan};
 use crate::playlist::{self, SubtitlesRendition, Variant};
 use crate::profile::{Container, HLS_MIME, Profile, Segments};
+use crate::served::{Served, Serving, Table};
 use crate::subtitles::{self, Reading, SubtitleSource, Timing};
 use crate::text::{DrawnText, TextDrawing};
 use crate::wav::Wav;
@@ -39,10 +36,6 @@ use crate::{Error, hvcc, segments};
 
 /// How long segments are, about, in seconds.
 const SEGMENT: f64 = 6.0;
-/// The most MPEG-TS streams of a cast made at once. Each is encoded apart,
-/// and a TV may ask over a few connections at once: past this, the oldest
-/// still made is stopped, so they don't take every hardware encoder.
-const MAX_STREAMS: usize = 2;
 /// The DLNA flags for media: streamed, in the background, and allowed to
 /// stall, by DLNA 1.5.
 const DLNA_FLAGS: &str = "01700000000000000000000000000000";
@@ -148,34 +141,21 @@ impl CastRequest {
 
 /// An HTTP server that sends media to devices.
 ///
-/// If you drop the server, it stops all its casts.
+/// The app holds the table of the casts, see [`Served`]. If you drop the
+/// server, it stops its casts, and removes them from the table.
 pub struct Server {
-    shared: Arc<Shared>,
+    table: Table,
+    /// How long segments are, about, in seconds.
+    segment: f64,
     /// Where it listens: at an unspecified address, at each of this
     /// computer's a cast's device reaches it at, of that IP version; else
     /// at this one alone.
     address: SocketAddr,
     /// Where it listens, while a cast there has a URL of the server's:
     /// media it sends, or subtitles beside media the device fetches itself.
-    places: Mutex<Places>,
+    places: Places,
     /// What opens each cast's source.
     openers: Box<dyn Fn() -> Opener + Send + Sync>,
-}
-
-/// The current load of a server.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Load {
-    /// The number of casts.
-    pub casts: usize,
-    /// The number of open connections from devices.
-    pub connections: usize,
-    /// The number of jobs that make HLS segments now.
-    pub jobs: usize,
-}
-
-struct Shared {
-    casts: Mutex<HashMap<String, Arc<CastState>>>,
-    segment: f64,
 }
 
 impl Server {
@@ -186,8 +166,28 @@ impl Server {
     /// that its devices can reach. `[::]` also serves devices with an IPv4
     /// address. If the port is 0, the system selects a free port each time
     /// that the server starts to listen.
-    pub fn on(address: SocketAddr) -> Self {
-        Self::segmented(address, SEGMENT)
+    ///
+    /// The server calls `reach` each time that it needs the table of the casts,
+    /// also from the threads that answer devices. `reach` must call the
+    /// function that it gets with the table, and hold the lock of the table
+    /// only for that call. If `reach` does not call the function, the server
+    /// has no casts. More than one server can use the same table.
+    pub fn on(
+        address: SocketAddr,
+        reach: impl Fn(&mut dyn FnMut(&mut Served)) + Send + Sync + 'static,
+    ) -> Self {
+        Self::segmented(address, SEGMENT, Table::new(reach))
+    }
+
+    /// With segments about `segment` seconds long, its casts in `table`.
+    pub(crate) fn segmented(address: SocketAddr, segment: f64, table: Table) -> Self {
+        Self {
+            table,
+            segment,
+            address,
+            places: Places::default(),
+            openers: Box::new(Opener::default),
+        }
     }
 
     /// Sets the function that supplies an [`Opener`] for each cast.
@@ -200,23 +200,10 @@ impl Server {
         self
     }
 
-    /// With segments about `segment` seconds long.
-    pub(crate) fn segmented(address: SocketAddr, segment: f64) -> Self {
-        Self {
-            shared: Arc::new(Shared {
-                casts: Mutex::default(),
-                segment,
-            }),
-            address,
-            places: Mutex::default(),
-            openers: Box::new(Opener::default),
-        }
-    }
-
     /// Returns the addresses at which the server listens now, with their real
     /// ports.
     pub fn listening(&self) -> Vec<SocketAddr> {
-        lock(&self.places).listening()
+        self.places.listening()
     }
 
     /// Where a cast to `device` is listened for, and the address its URLs
@@ -235,30 +222,40 @@ impl Server {
 
     /// Start listening at `at`, unless it's listened at, for a cast there
     /// that tells its device `told` to have a URL of it.
-    fn listen(&self, places: &mut Places, at: SocketAddr, told: &Arc<Told>) -> Result<(), Error> {
-        places.listen(at, told, |at| {
-            let shared = Arc::clone(&self.shared);
-            let handler: http::Handler = Arc::new(move |request: &Request| shared.handle(request));
-            let shared = Arc::clone(&self.shared);
+    fn listen(&mut self, at: SocketAddr, told: &Arc<Told>) -> Result<(), Error> {
+        let table = &self.table;
+        self.places.listen(at, told, |at| {
+            let answering = Answering {
+                table: table.clone(),
+                told: Arc::clone(told),
+            };
+            let admitting = answering.clone();
+            let handler: http::Handler =
+                Arc::new(move |request: &Request| answering.handle(request));
             listen(at, Arc::clone(told), handler, move |peer| {
-                shared.serves(peer)
+                admitting.serves(peer)
             })
         })
     }
 
     /// Stop listening where no cast has a URL of the server's; till then,
     /// close the connections from devices no cast there is for.
-    fn settle(&self, places: &mut Places) {
-        // Not held as listening stops: what's listening asks it.
-        let casts: Vec<Kept> = lock(&self.shared.casts)
-            .values()
-            .map(|state| Kept {
-                at: state.at,
-                served: state.served(),
-                device: state.device,
+    fn settle(&mut self) {
+        let places = &self.places;
+        // Not held as listening stops: what's listening asks for the table.
+        let casts: Vec<Kept> = (self.table)
+            .with(|served| {
+                (served.casts.values())
+                    .filter(|serving| places.has(&serving.state.told))
+                    .map(|serving| Kept {
+                        at: serving.state.at,
+                        served: serving.served(),
+                        device: serving.state.device,
+                    })
+                    .collect()
             })
-            .collect();
-        places.settle(&casts);
+            .unwrap_or_default();
+        self.places.settle(&casts);
     }
 
     /// Starts a cast to the device at an address, and returns a handle to it.
@@ -280,7 +277,7 @@ impl Server {
     ///   make.
     /// - The video needs a hardware encoder that this computer does not have.
     /// - The server cannot reach the device or listen for it.
-    pub fn add(&self, request: CastRequest, device: SocketAddr) -> Result<Cast, Error> {
+    pub fn add(&mut self, request: CastRequest, device: SocketAddr) -> Result<Cast, Error> {
         self.add_cancellable(request, device, &Arc::new(AtomicBool::new(false)))
     }
 
@@ -294,7 +291,7 @@ impl Server {
     /// Returns the same errors as [`add`](Self::add). If `cancel` is `true`,
     /// the error is [`Error::Source`].
     pub fn add_cancellable(
-        &self,
+        &mut self,
         request: CastRequest,
         device: SocketAddr,
         cancel: &Arc<AtomicBool>,
@@ -305,7 +302,7 @@ impl Server {
         let (mut opened, info) = open(&opener, &request.source, cancel)?;
         let mut plan = plan::plan(&info, &request)?;
         let live = request.source.is_live() || info.duration.is_none();
-        let segment = self.shared.segment;
+        let segment = self.segment;
         let hls = matches!(plan.delivery, Delivery::Hls(_)) && !live;
         let read = (&request, &opener);
         let cuts = hls.then(|| cut(&mut opened, &info, &mut plan, read, segment, cancel));
@@ -353,19 +350,18 @@ impl Server {
             err
         };
         let token = token().map_err(|err| given_up(err.into()))?;
-        let mut places = lock(&self.places);
         let (at, host) = self.place(device).map_err(given_up)?;
         // Its URLs have the port listened on there.
-        let told = places.told(at);
+        let told = self.places.told(at);
         let secure = request.profile.is_player;
         if secure && let Err(err) = told.certify(host) {
-            self.settle(&mut places);
+            self.settle();
             return Err(given_up(err));
         }
         let fetched = matches!(output, Output::Direct) && request.subtitles.is_none();
-        if !fetched && let Err(err) = self.listen(&mut places, at, &told) {
+        if !fetched && let Err(err) = self.listen(at, &told) {
             // Not listening for it after all.
-            self.settle(&mut places);
+            self.settle();
             return Err(given_up(err));
         }
         let state = Arc::new(CastState {
@@ -381,18 +377,20 @@ impl Server {
             variants,
             hls_subtitles: request.profile.hls_subtitles,
             request,
-            stop,
-            streams: Mutex::default(),
-            subtitles: Mutex::default(),
-            beside: Mutex::default(),
-            #[cfg(test)]
-            asking: Watched::default(),
+            stop: Arc::clone(&stop),
         });
-        state.set_subtitles(state.request.subtitles.clone());
-        lock(&self.shared.casts).insert(token, Arc::clone(&state));
+        let subtitles = state.subtitles_from(state.request.subtitles.clone());
+        let serving = Serving::new(state, subtitles);
+        let cast = serving.cast();
+        let kept = self
+            .table
+            .with(|served| served.casts.insert(token, serving));
         // Listened for subtitles that go into the picture after all.
-        self.settle(&mut places);
-        Ok(Cast { state })
+        self.settle();
+        match kept {
+            Some(_) => Ok(cast),
+            None => Err(given_up(Error::Source("nothing is cast anymore".into()))),
+        }
     }
 
     /// Stops a cast.
@@ -400,44 +398,14 @@ impl Server {
     /// The server stops the jobs of the cast. It also closes the connections
     /// from its device, unless another cast goes to the same device. If no
     /// other cast needs the address of the cast, the server stops listening
-    /// there.
-    pub fn remove(&self, cast: &Cast) {
-        let mut places = lock(&self.places);
-        let removed = lock(&self.shared.casts).remove(&cast.state.token);
-        if let Some(state) = removed {
-            state.close();
+    /// there. This function has no effect for a cast of another server.
+    pub fn remove(&mut self, cast: &Cast) {
+        let state = &cast.state;
+        if self.places.has(&state.told) {
+            // Closed as it's dropped here, not where the table is held.
+            drop(self.table.with(|served| served.casts.remove(&state.token)));
+            self.settle();
         }
-        self.settle(&mut places);
-    }
-
-    /// Returns the current load of the server.
-    pub fn load(&self) -> Load {
-        let (casts, jobs) = {
-            let casts = lock(&self.shared.casts);
-            let jobs = (casts.values())
-                .map(|state| match &state.output {
-                    Output::Vod(versions) => versions.iter().filter(|vod| vod.running()).count(),
-                    Output::Live(live) => usize::from(live.running()),
-                    _ => 0,
-                })
-                .sum();
-            (casts.len(), jobs)
-        };
-        Load {
-            casts,
-            connections: lock(&self.places).connections(),
-            jobs,
-        }
-    }
-
-    /// Returns all casts of the server, in no particular order.
-    pub fn casts(&self) -> Vec<Cast> {
-        lock(&self.shared.casts)
-            .values()
-            .map(|state| Cast {
-                state: Arc::clone(state),
-            })
-            .collect()
     }
 
     /// Replaces the subtitles that the server sends beside the media of a
@@ -451,26 +419,41 @@ impl Server {
     /// This function has no effect for a complete media player, which reads
     /// the subtitles itself, see [`Profile::player()`].
     ///
+    /// `cast` then has the URLs of the new subtitles. Another handle of the
+    /// same cast has those of the subtitles that it knew.
+    ///
     /// # Errors
     ///
     /// Returns an error if the server cannot listen for the device. The cast
     /// then has no subtitles.
     pub fn set_subtitles(
-        &self,
-        cast: &Cast,
+        &mut self,
+        cast: &mut Cast,
         subtitles: Option<SubtitleSource>,
     ) -> Result<(), Error> {
-        let mut places = lock(&self.places);
-        let state = &cast.state;
-        state.set_subtitles(subtitles);
-        if state.served()
-            && let Err(err) = self.listen(&mut places, state.at, &state.told)
-        {
-            state.set_subtitles(None);
-            return Err(err);
+        let state = Arc::clone(&cast.state);
+        cast.has_subtitles = false;
+        if !self.places.has(&state.told) {
+            return Ok(());
         }
-        self.settle(&mut places);
-        Ok(())
+        let subtitles = state.subtitles_from(subtitles);
+        let has_subtitles = subtitles.is_some();
+        let served = self.table.of(&state.token, |serving| {
+            serving.set_subtitles(subtitles);
+            serving.served()
+        });
+        let listening = match served {
+            Some(true) => self.listen(state.at, &state.told),
+            _ => Ok(()),
+        };
+        match listening {
+            Ok(()) => cast.has_subtitles = has_subtitles && served.is_some(),
+            Err(_) => {
+                (self.table).of(&state.token, |serving| serving.set_subtitles(None));
+            }
+        }
+        self.settle();
+        listening
     }
 
     /// Serves a file beside the media of a cast, and returns its URL.
@@ -483,11 +466,11 @@ impl Server {
     ///
     /// Returns an error if the path is not a file, if the cast is not active,
     /// or if the server cannot listen for the device.
-    pub fn add_beside(&self, cast: &Cast, path: &Path) -> Result<String, Error> {
+    pub fn add_beside(&mut self, cast: &Cast, path: &Path) -> Result<String, Error> {
         if !path.is_file() {
             return Err(Error::Source(format!("{} isn't a file", path.display())));
         }
-        self.serve_beside(cast, Beside::File(path.to_owned()))
+        self.serve_beside(cast, Beside::File(path.to_owned()), companion(path))
     }
 
     /// Serves a JPEG or PNG picture beside the media of a cast, and returns
@@ -501,49 +484,42 @@ impl Server {
     /// Returns an error if the data is not a JPEG or PNG picture. Also returns
     /// an error if the cast is not active, or if the server cannot listen for
     /// the device.
-    pub fn add_picture(&self, cast: &Cast, picture: &[u8]) -> Result<String, Error> {
+    pub fn add_picture(&mut self, cast: &Cast, picture: &[u8]) -> Result<String, Error> {
         if picture_extension(picture).is_none() {
             return Err(Error::Source("the picture isn't a JPEG or a PNG".into()));
         }
-        self.serve_beside(cast, Beside::Picture(Arc::new(picture.to_vec())))
+        self.serve_beside(cast, Beside::Picture(Arc::new(picture.to_vec())), None)
     }
 
-    fn serve_beside(&self, cast: &Cast, asked: Beside) -> Result<String, Error> {
+    fn serve_beside(
+        &mut self,
+        cast: &Cast,
+        asked: Beside,
+        sub: Option<PathBuf>,
+    ) -> Result<String, Error> {
         let state = &cast.state;
-        let ours = lock(&self.shared.casts)
-            .get(&state.token)
-            .is_some_and(|served| Arc::ptr_eq(served, state));
-        if !ours {
+        let name = (self.places.has(&state.told))
+            .then(|| {
+                let add = |serving: &mut Serving| serving.add_beside(asked, sub);
+                self.table.of(&state.token, add)
+            })
+            .flatten();
+        let Some(name) = name else {
+            self.settle();
             return Err(Error::Source("the cast isn't served".into()));
-        }
-        let mut places = lock(&self.places);
-        let name = {
-            let mut beside = lock(&state.beside);
-            match beside.iter().find(|(_, served)| *served == asked) {
-                Some((name, _)) => name.clone(),
-                None => {
-                    let given: HashSet<&str> =
-                        beside.iter().map(|(name, _)| name_stem(name)).collect();
-                    let named = beside_names(asked, given.len());
-                    let name = named[0].0.clone();
-                    beside.extend(named);
-                    name
-                }
-            }
         };
-        if let Err(err) = self.listen(&mut places, state.at, &state.told) {
-            lock(&state.beside).retain(|(served, _)| name_stem(served) != name_stem(&name));
-            self.settle(&mut places);
-            return Err(err);
+        let listening = self.listen(state.at, &state.told);
+        if listening.is_err() {
+            (self.table).of(&state.token, |serving| serving.remove_beside(&name));
         }
-        self.settle(&mut places);
-        Ok(format!("{}{name}", state.base()))
+        self.settle();
+        listening.map(|()| format!("{}{name}", state.base()))
     }
 }
 
 /// What is served as it is beside a cast's media.
 #[derive(Clone, PartialEq)]
-enum Beside {
+pub(crate) enum Beside {
     File(PathBuf),
     /// A JPEG or a PNG.
     Picture(Arc<Vec<u8>>),
@@ -560,36 +536,40 @@ fn picture_extension(picture: &[u8]) -> Option<&'static str> {
     }
 }
 
+/// The file that goes with the one at `path`, where it's there: a VobSub
+/// `.idx`'s `.sub`.
+fn companion(path: &Path) -> Option<PathBuf> {
+    if extension_in_url(path)? != "idx" {
+        return None;
+    }
+    (["sub", "SUB", "Sub"].into_iter())
+        .map(|sub| path.with_extension(sub))
+        .find(|sub| sub.is_file())
+}
+
 /// The names `asked` is served by, with `served` files beside a cast's
 /// media already, and what each serves: `beside1.srt`, its extension kept,
-/// as a player may go by it; a VobSub `.idx`'s `.sub` as `beside1.sub`,
-/// where it's there.
-fn beside_names(asked: Beside, served: usize) -> Vec<(String, Beside)> {
+/// as a player may go by it; `sub`, which goes with it, as `beside1.sub`.
+pub(crate) fn beside_names(
+    asked: Beside,
+    sub: Option<PathBuf>,
+    served: usize,
+) -> Vec<(String, Beside)> {
     let stem = format!("beside{}", served + 1);
-    let path = match &asked {
-        Beside::File(path) => path.clone(),
-        Beside::Picture(picture) => {
-            let extension = picture_extension(picture).unwrap_or("jpg");
-            return vec![(format!("{stem}.{extension}"), asked)];
-        }
+    let extension = match &asked {
+        Beside::File(path) => extension_in_url(path),
+        Beside::Picture(picture) => picture_extension(picture).map(str::to_owned),
     };
-    let Some(extension) = extension_in_url(&path) else {
-        return vec![(stem, asked)];
+    let name = match extension {
+        Some(extension) => format!("{stem}.{extension}"),
+        None => stem.clone(),
     };
-    let mut names = vec![(format!("{stem}.{extension}"), asked)];
-    if extension == "idx"
-        && let Some(sub) = ["sub", "SUB", "Sub"]
-            .into_iter()
-            .map(|sub| path.with_extension(sub))
-            .find(|sub| sub.is_file())
-    {
-        names.push((format!("{stem}.sub"), Beside::File(sub)));
-    }
-    names
+    let sub = sub.map(|sub| (format!("{stem}.sub"), Beside::File(sub)));
+    std::iter::once((name, asked)).chain(sub).collect()
 }
 
 /// `name` without its extension.
-fn name_stem(name: &str) -> &str {
+pub(crate) fn name_stem(name: &str) -> &str {
     name.split_once('.').map_or(name, |(stem, _)| stem)
 }
 
@@ -607,11 +587,18 @@ fn beside_mime(name: &str) -> &'static str {
 
 impl Drop for Server {
     fn drop(&mut self) {
-        let places = std::mem::take(&mut *lock(&self.places));
+        let places = std::mem::take(&mut self.places);
+        let gone: Vec<Serving> = (self.table)
+            .with(|served| {
+                (served.casts)
+                    .extract_if(|_, serving| places.has(&serving.state.told))
+                    .map(|(_, serving)| serving)
+                    .collect()
+            })
+            .unwrap_or_default();
+        // Not where the table is held: what's listening asks for it.
         drop(places);
-        for (_, state) in lock(&self.shared.casts).drain() {
-            state.close();
-        }
+        drop(gone);
     }
 }
 
@@ -621,7 +608,9 @@ impl Drop for Server {
 /// To stop it, call [`Server::remove`].
 #[derive(Clone)]
 pub struct Cast {
-    state: Arc<CastState>,
+    pub(crate) state: Arc<CastState>,
+    /// Whether it has subtitles beside its media, as this handle knows.
+    pub(crate) has_subtitles: bool,
 }
 
 impl std::fmt::Debug for Cast {
@@ -726,8 +715,7 @@ impl Cast {
     /// Returns `None` if the cast has no subtitles beside its media. An HLS
     /// playlist can also list these subtitles, see [`Profile::hls_subtitles`].
     pub fn webvtt_url(&self) -> Option<String> {
-        self.state
-            .has_subtitles()
+        self.has_subtitles
             .then(|| format!("{}subs.vtt", self.state.base()))
     }
 
@@ -735,8 +723,7 @@ impl Cast {
     ///
     /// Returns `None` if the cast has no subtitles beside its media.
     pub fn srt_url(&self) -> Option<String> {
-        self.state
-            .has_subtitles()
+        self.has_subtitles
             .then(|| format!("{}subs.srt", self.state.base()))
     }
 
@@ -785,7 +772,8 @@ fn sound_name(container: Container) -> &'static str {
     }
 }
 
-struct CastState {
+/// A cast, but for what changes while it's served (`Serving`).
+pub(crate) struct CastState {
     token: String,
     /// The device it's for, the only one it's served to.
     device: IpAddr,
@@ -795,7 +783,7 @@ struct CastState {
     host: IpAddr,
     /// What its URLs have of there: the port, and the certificate that
     /// proves it's this server.
-    told: Arc<Told>,
+    pub(crate) told: Arc<Told>,
     /// Served only over TLS, as to another Plays, which is told the
     /// certificate.
     secure: bool,
@@ -810,27 +798,37 @@ struct CastState {
     hls_subtitles: bool,
     /// What it was asked for, to plan the media again by.
     request: CastRequest,
-    stop: Arc<AtomicBool>,
-    /// Each MPEG-TS stream made, oldest first, to stop.
-    streams: Mutex<Vec<Arc<job::Stream>>>,
-    subtitles: Mutex<Option<Arc<Subtitles>>>,
-    /// Files and pictures beside the media served as they are, by the
-    /// names they're served by (`Server::add_beside`, `add_picture`).
-    beside: Mutex<Vec<(String, Beside)>>,
-    /// How many streams were asked for, each counted before it waits for
-    /// `streams`, for the tests to see.
-    #[cfg(test)]
-    asking: Watched<usize>,
+    /// Stops what's read for it.
+    pub(crate) stop: Arc<AtomicBool>,
 }
 
 /// A cast's subtitles, served beside its media.
-struct Subtitles {
+pub(crate) struct Subtitles {
     name: String,
     language: Option<String>,
     reading: Arc<Reading>,
     /// What stops reading them: set as others take their place, or the
     /// cast closes.
     stop: Arc<AtomicBool>,
+}
+
+impl Subtitles {
+    pub(crate) fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether they're read no more.
+    #[cfg(test)]
+    pub(crate) fn stopped(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+}
+
+/// Read for nobody anymore.
+impl Drop for Subtitles {
+    fn drop(&mut self) {
+        self.stop();
+    }
 }
 
 impl CastState {
@@ -841,24 +839,24 @@ impl CastState {
         format!("{scheme}://{at}/{}/", self.token)
     }
 
-    /// Whether the device gets anything from the server: all but media it
-    /// fetches itself, and subtitles or other files beside that.
-    fn served(&self) -> bool {
-        !matches!(self.output, Output::Direct)
-            || self.has_subtitles()
-            || !lock(&self.beside).is_empty()
+    /// Whether the device fetches the media itself.
+    pub(crate) fn is_direct(&self) -> bool {
+        matches!(self.output, Output::Direct)
     }
 
-    fn close(&self) {
-        self.stop.store(true, Ordering::Relaxed);
-        for stream in lock(&self.streams).iter() {
-            stream.stop();
-        }
-        if let Some(subtitles) = &*lock(&self.subtitles) {
-            subtitles.stop.store(true, Ordering::Relaxed);
-        }
+    /// How many jobs make its segments now.
+    pub(crate) fn jobs(&self) -> usize {
         match &self.output {
-            Output::Vod(versions) => versions.iter().for_each(|vod| vod.close()),
+            Output::Vod(versions) => versions.iter().filter(|vod| vod.running()).count(),
+            Output::Live(live) => usize::from(live.running()),
+            _ => 0,
+        }
+    }
+
+    /// Stops making its segments.
+    pub(crate) fn close(&self) {
+        match &self.output {
+            Output::Vod(versions) => versions.iter().for_each(Vod::close),
             Output::Live(live) => live.close(),
             _ => {}
         }
@@ -889,17 +887,12 @@ impl CastState {
         }
     }
 
-    fn has_subtitles(&self) -> bool {
-        lock(&self.subtitles).is_some()
-    }
-
-    fn set_subtitles(&self, source: Option<SubtitleSource>) {
+    /// What's served beside the media of the subtitles `source`, read from
+    /// now on: nothing where the video has them, or the device shows them
+    /// itself.
+    fn subtitles_from(&self, source: Option<SubtitleSource>) -> Option<Arc<Subtitles>> {
         // A player shows its subtitles itself.
-        let source = source.filter(|_| !self.request.profile.is_player);
-        let mut slot = lock(&self.subtitles);
-        if let Some(replaced) = slot.take() {
-            replaced.stop.store(true, Ordering::Relaxed);
-        }
+        let source = source.filter(|_| !self.request.profile.is_player)?;
         // Bitmap subtitles have no text to serve; the video has them, if
         // anything, and has text the plan draws into it.
         let bitmaps = |source: &SubtitleSource| match source {
@@ -911,10 +904,9 @@ impl CastState {
             SubtitleSource::Bitmaps { .. } | SubtitleSource::Forced(_) => true,
         };
         let drawn = |source: &SubtitleSource| self.media.plan.subtitles.as_ref() == Some(source);
-        let Some(source) = source.filter(|source| !bitmaps(source) && !drawn(source)) else {
-            *slot = None;
-            return;
-        };
+        if bitmaps(&source) || drawn(&source) {
+            return None;
+        }
         let (name, language) = match &source {
             SubtitleSource::Track(index) | SubtitleSource::Forced(index) => {
                 let stream = self.media.info.stream(*index);
@@ -934,43 +926,51 @@ impl CastState {
                 None,
             ),
         };
-        // Read under the lock: a `close` that's taken it has set this.
-        let stop = Arc::new(AtomicBool::new(self.stop.load(Ordering::Relaxed)));
+        let stop = Arc::<AtomicBool>::default();
         let (media, opener) = (self.media.source.clone(), self.media.opener.clone());
         let reading = Reading::start(source, media, opener, Arc::clone(&stop), None);
-        *slot = Some(Arc::new(Subtitles {
+        Some(Arc::new(Subtitles {
             name,
             language,
             reading,
             stop,
-        }));
+        }))
     }
+}
 
-    fn respond(self: &Arc<Self>, name: &str, request: &Request) -> Response {
+/// What a cast has for a request, as the table had it: it's answered without
+/// that, as making what's asked for takes a while.
+struct Asked {
+    state: Arc<CastState>,
+    subtitles: Option<Arc<Subtitles>>,
+    /// The file or picture beside the media it asks for.
+    beside: Option<Beside>,
+    table: Table,
+}
+
+impl Asked {
+    fn respond(&self, name: &str, request: &Request) -> Response {
         if let Some(response) = self.respond_subtitles(name) {
             return response;
         }
-        let beside = lock(&self.beside)
-            .iter()
-            .find(|(served, _)| served == name)
-            .map(|(_, beside)| beside.clone());
-        match beside {
+        match &self.beside {
             Some(Beside::File(path)) => {
-                return file_response(&path, beside_mime(name))
+                return file_response(path, beside_mime(name))
                     .unwrap_or_else(|| Response::status(404));
             }
             // A picture isn't streamed: DLNA has it fetched in the
             // foreground, or as the TV asks.
             Some(Beside::Picture(picture)) => {
                 let mode = request.header("transferMode.dlna.org");
-                return Response::bytes(beside_mime(name), picture)
+                return Response::bytes(beside_mime(name), Arc::clone(picture))
                     .with("transferMode.dlna.org", mode.unwrap_or("Interactive"));
             }
             None => {}
         }
-        match &self.output {
-            Output::File(path) if name == self.file_name => {
-                match file_response(path, self.mime()) {
+        let state = &self.state;
+        match &state.output {
+            Output::File(path) if name == state.file_name => {
+                match file_response(path, state.mime()) {
                     Some(response) => self.media_response(response, request),
                     None => Response::status(404),
                 }
@@ -993,17 +993,17 @@ impl CastState {
     }
 
     /// `wav`, made from where it's asked for once it's sent.
-    fn wav_response(self: &Arc<Self>, wav: Wav) -> Response {
-        let state = Arc::clone(self);
+    fn wav_response(&self, wav: Wav) -> Response {
+        let (state, table) = (Arc::clone(&self.state), self.table.clone());
         let make = move |from, count| {
             let media = Arc::clone(&state.media);
-            job::wav(media, wav, (from, count), state.new_stream())
+            job::wav(media, wav, (from, count), table.new_stream(&state.token))
         };
         let body = Body::Made {
             len: wav.len(),
             make: Box::new(make),
         };
-        Response::new(200, body).with("Content-Type", self.mime())
+        Response::new(200, body).with("Content-Type", self.state.mime())
     }
 
     /// The headers DLNA TVs look for on media.
@@ -1015,27 +1015,23 @@ impl CastState {
                     .header("transferMode.dlna.org")
                     .unwrap_or("Streaming"),
             )
-            .with("contentFeatures.dlna.org", self.features());
+            .with("contentFeatures.dlna.org", self.state.features());
         // Samsung TVs ask for subtitles this way.
-        if request.header("getcaptionInfo.sec").is_some() && self.has_subtitles() {
-            response = response.with("CaptionInfo.sec", format!("{}subs.srt", self.base()));
+        if request.header("getcaptionInfo.sec").is_some() && self.subtitles.is_some() {
+            response = response.with("CaptionInfo.sec", format!("{}subs.srt", self.state.base()));
         }
         response
     }
 
     fn master(&self) -> Response {
-        let subtitles = match &self.output {
-            Output::Vod(_) if self.hls_subtitles => {
-                lock(&self.subtitles)
-                    .as_ref()
-                    .map(|subtitles| SubtitlesRendition {
-                        language: subtitles.language.clone(),
-                        name: subtitles.name.clone(),
-                    })
-            }
-            _ => None,
-        };
-        let master = playlist::master(&self.variants, subtitles.as_ref());
+        let state = &self.state;
+        let listed = matches!(state.output, Output::Vod(_)) && state.hls_subtitles;
+        let subtitles = self.subtitles.as_ref().filter(|_| listed);
+        let subtitles = subtitles.map(|subtitles| SubtitlesRendition {
+            language: subtitles.language.clone(),
+            name: subtitles.name.clone(),
+        });
+        let master = playlist::master(&state.variants, subtitles.as_ref());
         log::debug!("the master playlist:\n{master}");
         Response::text(HLS_MIME, master)
     }
@@ -1051,7 +1047,7 @@ impl CastState {
         let Some(vod) = versions.get(version) else {
             return Response::status(404);
         };
-        let kind = self.media.kind;
+        let kind = self.state.media.kind;
         match name {
             "master.m3u8" if version == 0 => self.master(),
             "video.m3u8" => listing(vod.playlist()),
@@ -1063,9 +1059,9 @@ impl CastState {
                 }
                 Some(segment) if segment < vod.cuts().listed() => {
                     if vod.plays(segment)
-                        && let Some(variant) = self.variants.get(version)
+                        && let Some(variant) = self.state.variants.get(version)
                     {
-                        log::info!("{} plays the video {variant}", self.device);
+                        log::info!("{} plays the video {variant}", self.state.device);
                     }
                     answer(vod.segment(segment), segment_mime(kind))
                 }
@@ -1076,12 +1072,12 @@ impl CastState {
 
     /// What `name` of a live cast is, as `respond_vod` has it.
     fn respond_live(&self, live: &Arc<Live>, name: &str, head: bool) -> Response {
-        let kind = self.media.kind;
+        let kind = self.state.media.kind;
         match name {
             "master.m3u8" => self.master(),
             "video.m3u8" => match live.window() {
                 Ok(window) => {
-                    let listed = playlist::live(&window, kind, self.media.segment);
+                    let listed = playlist::live(&window, kind, self.state.media.segment);
                     Response::text(HLS_MIME, listed)
                 }
                 .with("Cache-Control", "no-cache"),
@@ -1097,30 +1093,9 @@ impl CastState {
         }
     }
 
-    /// A stream about to be made, stopped by the cast closing, or by
-    /// `MAX_STREAMS` newer ones. One that's ended, or that nothing holds,
-    /// is let go of.
-    fn new_stream(&self) -> Arc<job::Stream> {
-        #[cfg(test)]
-        {
-            *self.asking.lock() += 1;
-        }
-        let mut streams = lock(&self.streams);
-        let stream = Arc::new(job::Stream::default());
-        // Read under the lock: a `close` that's taken it has set this.
-        if self.stop.load(Ordering::Relaxed) {
-            stream.stop();
-        }
-        streams.retain(|stream| Arc::strong_count(stream) > 1 && !stream.made());
-        if streams.len() >= MAX_STREAMS {
-            streams.remove(0).stop();
-        }
-        streams.push(Arc::clone(&stream));
-        stream
-    }
-
     fn respond_stream(&self, request: &Request) -> Response {
-        let duration = self.media.info.duration;
+        let media = &self.state.media;
+        let duration = media.info.duration;
         let seek = request
             .header("TimeSeekRange.dlna.org")
             .and_then(npt_start)
@@ -1137,12 +1112,12 @@ impl CastState {
             Body::Stream(job::Chunks::none())
         } else {
             Body::Stream(job::stream(
-                Arc::clone(&self.media),
-                self.media.info.start + start,
-                self.new_stream(),
+                Arc::clone(media),
+                media.info.start + start,
+                self.table.new_stream(&self.state.token),
             ))
         };
-        let mut response = Response::new(200, body).with("Content-Type", self.mime());
+        let mut response = Response::new(200, body).with("Content-Type", self.state.mime());
         if let Some((_, true)) = seek {
             response = response.with(
                 "TimeSeekRange.dlna.org",
@@ -1164,10 +1139,11 @@ impl CastState {
         if !matches!(name, "subs.vtt" | "subs.srt" | "subs.m3u8") && is_segment.is_none() {
             return None;
         }
-        let Some(subtitles) = lock(&self.subtitles).clone() else {
+        let Some(subtitles) = &self.subtitles else {
             return Some(Response::status(404));
         };
-        let vod = match &self.output {
+        let media = &self.state.media;
+        let vod = match &self.state.output {
             Output::Vod(versions) => versions.first(),
             _ => None,
         };
@@ -1178,8 +1154,8 @@ impl CastState {
             });
         }
         let timing = Timing {
-            delay: self.media.subtitle_delay,
-            speed: self.media.subtitle_speed,
+            delay: media.subtitle_delay,
+            speed: media.subtitle_speed,
         };
         let unread = |err: String| {
             log::warn!("can't serve subtitles: {err}");
@@ -1195,7 +1171,7 @@ impl CastState {
             }),
             (_, Some(segment), Some(vod)) => match vod.cuts().span(segment) {
                 Some((from, to)) => {
-                    let start = self.media.info.start;
+                    let start = media.info.start;
                     let range = (from - start, to - start);
                     let mpegts = ((OFFSET + start) * 90_000.0).round() as u64;
                     // Once read past its end, by their times as they're read:
@@ -1216,10 +1192,27 @@ impl CastState {
     }
 }
 
-impl Shared {
+/// What answers the requests a listener takes: for the casts there alone,
+/// which tell their devices `told`.
+#[derive(Clone)]
+struct Answering {
+    table: Table,
+    told: Arc<Told>,
+}
+
+impl Answering {
+    /// Whether a cast is served here.
+    fn has(&self, cast: &CastState) -> bool {
+        Arc::ptr_eq(&cast.told, &self.told)
+    }
+
     /// Whether `peer` is the device of a cast.
     fn serves(&self, peer: IpAddr) -> bool {
-        lock(&self.casts).values().any(|state| state.device == peer)
+        let served = self.table.with(|served| {
+            let mut casts = served.casts.values().map(|serving| &serving.state);
+            casts.any(|cast| cast.device == peer && self.has(cast))
+        });
+        served.unwrap_or(false)
     }
 
     fn handle(&self, request: &Request) -> Response {
@@ -1228,13 +1221,20 @@ impl Shared {
             log::debug!("{:?} of no cast's file: 404", request.method);
             return Response::status(404);
         };
-        let Some(state) = lock(&self.casts).get(token).cloned() else {
+        let asked = self.table.of(token, |serving| Asked {
+            state: Arc::clone(&serving.state),
+            subtitles: serving.subtitles.clone(),
+            beside: serving.beside(name).cloned(),
+            table: self.table.clone(),
+        });
+        let Some(asked) = asked.filter(|asked| self.has(&asked.state)) else {
             log::debug!(
                 "{:?} {name} of a cast that's over or never was: 404",
                 request.method
             );
             return Response::status(404);
         };
+        let state = &asked.state;
         // Its URL may be seen on the network, but only its device gets it.
         if let Some(peer) = request.peer.filter(|peer| *peer != state.device) {
             log::warn!("{peer} asked for a cast to {}", state.device);
@@ -1245,7 +1245,7 @@ impl Shared {
             log::warn!("{} asked for a cast to it without TLS", state.device);
             return Response::status(404);
         }
-        let response = state.respond(name, request);
+        let response = asked.respond(name, request);
         log::debug!(
             "{:?} {name} by {}: {}",
             request.method,

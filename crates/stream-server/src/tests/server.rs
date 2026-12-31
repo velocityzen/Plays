@@ -4,9 +4,11 @@ use std::thread;
 use std::time::Instant;
 
 use network::clock::Clock;
+use network::lock;
 
 use super::*;
 use crate::profile::AudioCodec;
+use crate::served::Load;
 use crate::subtitles::Cue;
 use crate::testing::nothing_listens_at;
 
@@ -14,13 +16,26 @@ use crate::testing::nothing_listens_at;
 #[path = "server+macos.rs"]
 mod macos;
 
+/// What the tests see of a server.
+impl Server {
+    /// The load of its table.
+    pub(crate) fn load(&self) -> Load {
+        self.table.with(|served| served.load()).unwrap()
+    }
+
+    /// The casts of its table.
+    pub(crate) fn casts(&self) -> Vec<Cast> {
+        self.table.with(|served| served.casts()).unwrap()
+    }
+}
+
 /// The clip.
 fn fixture() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/clip.mp4")
 }
 
 /// A cast of the clip to a device that takes an MPEG-TS stream.
-fn streamed(server: &Server) -> Cast {
+fn streamed(server: &mut Server) -> Cast {
     let clip = fixture();
     let profile = Profile {
         files: Vec::new(),
@@ -143,7 +158,7 @@ fn closed_at_once(mut open: TcpStream) -> bool {
 #[test]
 fn a_server_given_an_opener_opens_each_read_of_a_cast_with_it() {
     let (opener, opened) = crate::tests::noting(None);
-    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0)
+    let mut server = crate::tests::serving((Ipv4Addr::LOCALHOST, 0).into(), 1.0)
         .with_openers(move || opener.clone());
     let clip = crate::tests::fixture("clip.mp4");
     let profile = crate::tests::hls(Segments::Fmp4);
@@ -169,7 +184,7 @@ fn a_server_given_an_opener_opens_each_read_of_a_cast_with_it() {
 #[test]
 fn a_source_its_opener_cannot_open_is_not_cast() {
     let (opener, opened) = crate::tests::noting(Some("refused"));
-    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0)
+    let mut server = crate::tests::serving((Ipv4Addr::LOCALHOST, 0).into(), 1.0)
         .with_openers(move || opener.clone());
     let clip = crate::tests::fixture("clip.mp4");
     let here = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
@@ -193,7 +208,7 @@ fn a_source_its_opener_cannot_open_is_not_cast() {
 /// until the last is gone, and again for the next.
 #[test]
 fn listens_only_while_a_cast_is_served_from_it() {
-    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let mut server = crate::tests::serving((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
     assert_eq!(port_of(&server), None, "before a cast");
     // Served over IPv4, it can't be to a device over IPv6.
     let unreachable = server.add(
@@ -202,7 +217,7 @@ fn listens_only_while_a_cast_is_served_from_it() {
     );
     assert!(matches!(unreachable, Err(Error::Unsupported(_))));
     assert_eq!(port_of(&server), None, "for a cast it can't serve");
-    let first = streamed(&server);
+    let first = streamed(&mut server);
     let port = port_of(&server).expect("listening for it");
     assert!(first.url().contains(&format!(":{port}/")), "{first:?}");
     let second = server
@@ -222,7 +237,7 @@ fn listens_only_while_a_cast_is_served_from_it() {
     assert!(nothing_listens_at(local(port)), "still listening");
     assert!(closed_at_once(open), "a connection kept open");
 
-    let again = streamed(&server);
+    let again = streamed(&mut server);
     let port = port_of(&server).expect("listening again");
     assert!(again.url().contains(&format!(":{port}/")), "{again:?}");
     drop(server);
@@ -233,7 +248,7 @@ fn listens_only_while_a_cast_is_served_from_it() {
 /// beside it are, while it has them.
 #[test]
 fn a_cast_the_device_fetches_itself_is_listened_for_only_for_its_subtitles() {
-    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let mut server = crate::tests::serving((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
     let here = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
     let source = Source::Stream {
         url: crate::tests::streamed("clip.mp4"),
@@ -241,17 +256,17 @@ fn a_cast_the_device_fetches_itself_is_listened_for_only_for_its_subtitles() {
         live: false,
     };
     let request = CastRequest::new(source, Profile::default());
-    let cast = server.add(request.clone(), here).unwrap();
+    let mut cast = server.add(request.clone(), here).unwrap();
     assert_eq!(cast.plan().delivery, Delivery::Direct);
     assert_eq!(port_of(&server), None, "with no subtitles");
     assert_eq!(cast.state.told.port(), 0, "listened for");
 
-    server.set_subtitles(&cast, Some(srt())).unwrap();
+    server.set_subtitles(&mut cast, Some(srt())).unwrap();
     let port = port_of(&server).expect("listening for its subtitles");
     let subtitles = cast.webvtt_url().unwrap();
     assert!(subtitles.contains(&format!(":{port}/")), "{subtitles}");
     assert_eq!(crate::tests::get(&subtitles).status, 200);
-    server.set_subtitles(&cast, None).unwrap();
+    server.set_subtitles(&mut cast, None).unwrap();
     assert_eq!(port_of(&server), None, "their subtitles off");
 
     let with = CastRequest {
@@ -289,9 +304,9 @@ fn a_cast_the_device_fetches_itself_is_listened_for_only_for_its_subtitles() {
 /// to the device as it is.
 #[test]
 fn a_stream_with_a_password_is_cast_through_the_server_and_one_without_as_it_is() {
-    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let mut server = crate::tests::serving((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
     let here = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
-    let cast = |url: &str| {
+    let mut cast = |url: &str| {
         let source = Source::Stream {
             url: url.to_owned(),
             certificate: None,
@@ -322,7 +337,7 @@ fn a_stream_with_a_password_is_cast_through_the_server_and_one_without_as_it_is(
 /// URL reaches it over the connection that pairing encrypts.
 #[test]
 fn a_player_is_told_a_streams_own_url_with_its_user_and_password() {
-    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let mut server = crate::tests::serving((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
     let here = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
     let url = crate::tests::streamed("clip.mp4").replacen("://", "://viewer:secret@", 1);
     let source = Source::Stream {
@@ -341,8 +356,8 @@ fn a_player_is_told_a_streams_own_url_with_its_user_and_password() {
 /// closes at once, while another device's cast is served there.
 #[test]
 fn a_device_no_longer_cast_to_is_let_go_of() {
-    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
-    let to = |device: [u8; 4]| {
+    let mut server = crate::tests::serving((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let mut to = |device: [u8; 4]| {
         server
             .add(
                 CastRequest::new(Source::File(fixture()), Profile::default()),
@@ -364,8 +379,8 @@ fn a_device_no_longer_cast_to_is_let_go_of() {
 /// nothing at the cast's address or answers whatever it's asked.
 #[test]
 fn another_server_is_not_the_one_a_cast_is_served_by() {
-    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
-    let cast = streamed(&server);
+    let mut server = crate::tests::serving((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let cast = streamed(&mut server);
     let [at] = server.listening()[..] else {
         panic!("{:?}", server.listening());
     };
@@ -382,8 +397,8 @@ fn another_server_is_not_the_one_a_cast_is_served_by() {
 /// it's no longer listened at, what's open there closing.
 #[test]
 fn listens_where_each_device_reaches_it_alone() {
-    let server = Server::segmented((Ipv6Addr::UNSPECIFIED, 0).into(), 1.0);
-    let ipv4 = streamed(&server);
+    let mut server = crate::tests::serving((Ipv6Addr::UNSPECIFIED, 0).into(), 1.0);
+    let ipv4 = streamed(&mut server);
     let ipv6 = server
         .add(
             CastRequest::new(Source::File(fixture()), Profile::default()),
@@ -456,7 +471,7 @@ fn network_address() -> Option<IpAddr> {
 
 /// A server, and its cast of the clip to a device at `address`.
 fn cast_to(address: IpAddr) -> (Server, Cast) {
-    let server = Server::segmented((Ipv6Addr::UNSPECIFIED, 0).into(), 1.0);
+    let mut server = crate::tests::serving((Ipv6Addr::UNSPECIFIED, 0).into(), 1.0);
     let cast = server
         .add(
             CastRequest::new(Source::File(fixture()), Profile::default()),
@@ -487,7 +502,7 @@ fn a_device_on_a_network_is_listened_for_at_the_address_it_reaches() {
     let Some(address) = network_address() else {
         return;
     };
-    let (server, cast) = cast_to(address);
+    let (mut server, cast) = cast_to(address);
     listened_at_alone(&server, &cast, address);
     server.remove(&cast);
 }
@@ -502,7 +517,7 @@ fn a_server_at_an_address_of_its_own_says_that_one_to_every_device() {
     };
     let loopback = IpAddr::from(Ipv4Addr::LOCALHOST);
     for (own, device) in [(network, loopback), (loopback, network), (network, network)] {
-        let server = Server::segmented((own, 0).into(), 1.0);
+        let mut server = crate::tests::serving((own, 0).into(), 1.0);
         let cast = server
             .add(
                 CastRequest::new(Source::File(fixture()), Profile::default()),
@@ -522,7 +537,7 @@ fn another_listening_at_loopback_at_the_port_taken_on_a_network_isnt_the_server(
     let Some(address) = network_address() else {
         return;
     };
-    let (server, cast) = cast_to(address);
+    let (mut server, cast) = cast_to(address);
     let port = port_of(&server).unwrap();
     let _other = TcpListener::bind(local(port));
     assert!(listened_at(port), "nothing at {}", local(port));
@@ -534,127 +549,20 @@ fn another_listening_at_loopback_at_the_port_taken_on_a_network_isnt_the_server(
 /// IPv6 isn't cast to, nor listened for.
 #[test]
 fn served_over_ipv4_no_device_over_ipv6_is_listened_for() {
-    let server = Server::segmented((Ipv4Addr::UNSPECIFIED, 0).into(), 1.0);
+    let mut server = crate::tests::serving((Ipv4Addr::UNSPECIFIED, 0).into(), 1.0);
     let unreachable = server.add(
         CastRequest::new(Source::File(fixture()), Profile::default()),
         SocketAddr::from((Ipv6Addr::LOCALHOST, 0)),
     );
     assert!(matches!(unreachable, Err(Error::Unsupported(_))));
     assert_eq!(server.listening(), []);
-    let cast = streamed(&server);
+    let cast = streamed(&mut server);
     let listening = server.listening();
     assert_eq!(
         listening.iter().map(SocketAddr::ip).collect::<Vec<_>>(),
         [IpAddr::from(Ipv4Addr::LOCALHOST)]
     );
     server.remove(&cast);
-}
-
-#[test]
-fn a_stream_past_the_most_stops_the_oldest_still_made() {
-    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
-    let cast = streamed(&server);
-    let state = &cast.state;
-    let stopped = |stream: &Arc<job::Stream>| stream.stopped();
-    let made: Vec<_> = (0..MAX_STREAMS).map(|_| state.new_stream()).collect();
-    assert!(!made.iter().any(stopped));
-
-    let newer = state.new_stream();
-    assert!(stopped(&made[0]), "the oldest stopped");
-    assert!(!made[1..].iter().any(stopped));
-    assert!(!stopped(&newer));
-
-    // One that's ended leaves room: the oldest still made goes on.
-    drop(newer);
-    let newest = state.new_stream();
-    assert!(!made[1..].iter().any(stopped) && !stopped(&newest));
-
-    // Closing the cast stops them all, and any asked for after.
-    state.close();
-    assert!(made[1..].iter().all(stopped) && stopped(&newest));
-    assert!(stopped(&state.new_stream()));
-}
-
-/// Each stream asked for is counted before it waits its turn at the
-/// cast's streams, as `close` holds them: one waiting is counted though
-/// it's made nothing yet, and one asked for once the cast is closed, and
-/// stopped, is counted too.
-#[test]
-fn each_stream_asked_for_is_counted_before_it_waits_its_turn() {
-    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
-    let cast = streamed(&server);
-    let state = Arc::clone(&cast.state);
-    assert_eq!(*state.asking.lock(), 0);
-    let first = state.new_stream();
-    assert_eq!(*state.asking.lock(), 1);
-
-    let streams = lock(&state.streams);
-    let asked = thread::spawn({
-        let state = Arc::clone(&state);
-        move || state.new_stream()
-    });
-    drop(state.asking.wait_until(|asking| *asking == 2));
-    assert_eq!(streams.len(), 1, "made nothing yet");
-    drop(streams);
-    let second = asked.join().unwrap();
-    assert_eq!(lock(&state.streams).len(), 2);
-
-    state.close();
-    assert!(first.stopped() && second.stopped());
-    assert!(state.new_stream().stopped());
-    assert_eq!(*state.asking.lock(), 3, "stopped, still counted");
-}
-
-#[test]
-fn a_stream_asked_for_as_the_cast_closes_is_stopped_too() {
-    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
-    let cast = streamed(&server);
-    let state = Arc::clone(&cast.state);
-    // As `close` does, while a stream is being asked for.
-    let streams = lock(&state.streams);
-    let asked = thread::spawn({
-        let state = Arc::clone(&state);
-        move || state.new_stream()
-    });
-    // It waits for the lock this holds.
-    drop(state.asking.wait_until(|asking| *asking == 1));
-    state.stop.store(true, Ordering::Relaxed);
-    for stream in streams.iter() {
-        stream.stop();
-    }
-    drop(streams);
-    assert!(asked.join().unwrap().stopped());
-}
-
-#[test]
-fn subtitles_switched_from_are_no_longer_read() {
-    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
-    let cast = streamed(&server);
-    let state = &cast.state;
-    let srt = SubtitleSource::File {
-        path: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/clip.srt"),
-        stream: 0,
-        encoding: None,
-        class: None,
-    };
-    let read = |source: Option<SubtitleSource>| {
-        state.set_subtitles(source);
-        lock(&state.subtitles).clone()
-    };
-    let stopped = |subtitles: &Subtitles| subtitles.stop.load(Ordering::Relaxed);
-    let first = read(Some(srt.clone())).unwrap();
-    let second = read(Some(srt.clone())).unwrap();
-    let third = read(Some(srt.clone())).unwrap();
-    assert!(stopped(&first) && stopped(&second), "those switched from");
-    assert!(!stopped(&third), "the one read");
-    assert!(read(None).is_none());
-    assert!(stopped(&third), "switched off");
-
-    let last = read(Some(srt.clone())).unwrap();
-    assert!(!stopped(&last));
-    state.close();
-    assert!(stopped(&last), "the cast closed");
-    assert!(stopped(&read(Some(srt)).unwrap()), "asked for after");
 }
 
 /// What's asked on `open`, read to the end of its head: what asked waits
@@ -673,7 +581,7 @@ fn asked(open: &mut TcpStream) -> String {
 /// read is told to stop, and the cast given up on.
 #[test]
 fn a_cast_called_off_while_its_media_is_read_is_given_up_on_soon() {
-    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let mut server = crate::tests::serving((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
     // A host that takes the request and sends nothing back.
     let host = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let url = format!("http://{}/recording.ts", host.local_addr().unwrap());
@@ -701,7 +609,7 @@ fn a_cast_called_off_while_its_media_is_read_is_given_up_on_soon() {
 }
 
 /// The cast `state` is, its segments found as far as `cuts` says.
-fn found_as(state: &CastState, cuts: Arc<segments::Cuts>) -> CastState {
+fn found_as(state: &CastState, cuts: Arc<segments::Cuts>) -> Asked {
     let output = Output::Vod(vec![Vod::new(Arc::clone(&state.media), &cuts)]);
     cast_as(state, Arc::clone(&state.media), output)
 }
@@ -745,9 +653,10 @@ fn subtitles_timed(state: &CastState, delay: f64, speed: f64) -> Arc<Media> {
     })
 }
 
-/// The cast `state` is, of `media`, made into `output`.
-fn cast_as(state: &CastState, media: Arc<Media>, output: Output) -> CastState {
-    CastState {
+/// The cast `state` is, of `media`, made into `output`, as a request has it
+/// of no app's table.
+fn cast_as(state: &CastState, media: Arc<Media>, output: Output) -> Asked {
+    let state = CastState {
         token: state.token.clone(),
         device: state.device,
         at: state.at,
@@ -768,10 +677,12 @@ fn cast_as(state: &CastState, media: Arc<Media>, output: Output) -> CastState {
         hls_subtitles: true,
         request: state.request.clone(),
         stop: Arc::default(),
-        streams: Mutex::default(),
-        subtitles: Mutex::default(),
-        beside: Mutex::default(),
-        asking: Watched::default(),
+    };
+    Asked {
+        state: Arc::new(state),
+        subtitles: None,
+        beside: None,
+        table: Table::new(|_| {}),
     }
 }
 
@@ -792,8 +703,8 @@ fn listed(response: &Response) -> (String, bool) {
 /// of them once all are found.
 #[test]
 fn serves_the_segments_found_as_they_are() {
-    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
-    let cast = streamed(&server);
+    let mut server = crate::tests::serving((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let cast = streamed(&mut server);
     let found = |end: f64| segments::Timeline {
         starts: vec![0.0, 1.0],
         end,
@@ -801,33 +712,28 @@ fn serves_the_segments_found_as_they_are() {
         forced: Vec::new(),
     };
     let cuts = segments::Cuts::scanned_as(found(1.0), 1.0);
-    let state = found_as(&cast.state, Arc::clone(&cuts));
-    let Output::Vod(versions) = &state.output else {
+    let mut asked = found_as(&cast.state, Arc::clone(&cuts));
+    asked.subtitles = asked.state.subtitles_from(Some(srt()));
+    let Output::Vod(versions) = &asked.state.output else {
         unreachable!();
     };
-    state.set_subtitles(Some(SubtitleSource::File {
-        path: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/clip.srt"),
-        stream: 0,
-        encoding: None,
-        class: None,
-    }));
-    let status = |name: &str| match state.respond_subtitles(name) {
+    let status = |name: &str| match asked.respond_subtitles(name) {
         Some(response) => response.status,
-        None => state.respond_vod(versions, name, false).status,
+        None => asked.respond_vod(versions, name, false).status,
     };
 
-    let (playlist, again) = listed(&state.respond_vod(versions, "video.m3u8", false));
+    let (playlist, again) = listed(&asked.respond_vod(versions, "video.m3u8", false));
     assert!(again && playlist.contains("#EXT-X-PLAYLIST-TYPE:EVENT"));
     assert!(playlist.ends_with("\n0.ts\n"), "{playlist}");
-    let (subtitles, again) = listed(&state.respond_subtitles("subs.m3u8").unwrap());
+    let (subtitles, again) = listed(&asked.respond_subtitles("subs.m3u8").unwrap());
     assert!(again && subtitles.ends_with("\ns0.vtt\n"), "{subtitles}");
     assert_eq!(status("s0.vtt"), 200);
     assert_eq!((status("1.ts"), status("s1.vtt")), (404, 404), "not yet");
 
     cuts.found_as(found(2.0), true);
-    let (playlist, again) = listed(&state.respond_vod(versions, "video.m3u8", false));
+    let (playlist, again) = listed(&asked.respond_vod(versions, "video.m3u8", false));
     assert!(!again && playlist.ends_with("\n1.ts\n#EXT-X-ENDLIST\n"));
-    let (subtitles, again) = listed(&state.respond_subtitles("subs.m3u8").unwrap());
+    let (subtitles, again) = listed(&asked.respond_subtitles("subs.m3u8").unwrap());
     assert!(!again && subtitles.ends_with("\ns1.vtt\n#EXT-X-ENDLIST\n"));
     assert_eq!(status("s1.vtt"), 200);
     assert_eq!(
@@ -835,7 +741,7 @@ fn serves_the_segments_found_as_they_are() {
         (404, 404),
         "past the last"
     );
-    state.close();
+    asked.state.close();
 }
 
 /// A HEAD of a segment makes nothing: one not made is answered at once,
@@ -843,8 +749,8 @@ fn serves_the_segments_found_as_they_are() {
 /// the last isn't there.
 #[test]
 fn a_head_of_a_segment_makes_nothing() {
-    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
-    let cast = streamed(&server);
+    let mut server = crate::tests::serving((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let cast = streamed(&mut server);
     let found = segments::Timeline {
         starts: vec![0.0, 1.0],
         end: 2.0,
@@ -853,41 +759,41 @@ fn a_head_of_a_segment_makes_nothing() {
     };
     let cuts = segments::Cuts::scanned_as(found.clone(), 1.0);
     cuts.found_as(found, true);
-    let state = found_as(&cast.state, cuts);
-    let Output::Vod(versions) = &state.output else {
+    let asked = found_as(&cast.state, cuts);
+    let Output::Vod(versions) = &asked.state.output else {
         unreachable!();
     };
     let vod = &versions[0];
-    let head = state.respond_vod(versions, "1.ts", true);
+    let head = asked.respond_vod(versions, "1.ts", true);
     assert_eq!(vod.waits(), 0, "answered at once");
     assert_eq!(head.status, 200);
     assert!(matches!(head.body, Body::Stream(_)), "of no length known");
     assert!(head.headers.iter().any(|(name, _)| name == "Content-Type"));
     assert!(vod.made(1).is_none(), "nothing made");
 
-    let got = state.respond_vod(versions, "1.ts", false);
+    let got = asked.respond_vod(versions, "1.ts", false);
     let Body::Bytes(bytes) = &got.body else {
         panic!("a segment made, {}", got.status);
     };
-    let head = state.respond_vod(versions, "1.ts", true);
+    let head = asked.respond_vod(versions, "1.ts", true);
     let Body::Bytes(again) = &head.body else {
         panic!("its length known once made");
     };
     assert!(Arc::ptr_eq(bytes, again));
     assert_eq!(
-        state.respond_vod(versions, "2.ts", true).status,
+        asked.respond_vod(versions, "2.ts", true).status,
         404,
         "past the last"
     );
-    state.close();
+    asked.state.close();
 }
 
 /// A HEAD of an init segment, or of a live cast's segment, makes
 /// nothing, and starts nothing: it's answered at once, of no length known.
 #[test]
 fn a_head_of_an_init_segment_or_a_live_one_makes_nothing() {
-    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
-    let cast = streamed(&server);
+    let mut server = crate::tests::serving((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let cast = streamed(&mut server);
     let media = in_segments(&cast.state, Segments::Fmp4);
     let found = segments::Timeline {
         starts: vec![0.0, 1.0],
@@ -898,21 +804,21 @@ fn a_head_of_an_init_segment_or_a_live_one_makes_nothing() {
     let cuts = segments::Cuts::scanned_as(found.clone(), 1.0);
     cuts.found_as(found, true);
     let vod = Vod::new(Arc::clone(&media), &cuts);
-    let state = cast_as(
+    let asked = cast_as(
         &cast.state,
         Arc::clone(&media),
         Output::Vod(vec![vod.clone()]),
     );
-    let head = state.respond_vod(std::slice::from_ref(&vod), "init.mp4", true);
+    let head = asked.respond_vod(std::slice::from_ref(&vod), "init.mp4", true);
     assert!(matches!((head.status, &head.body), (200, Body::Stream(_))));
     assert!(vod.made_init().is_none(), "nothing made");
     assert_eq!(vod.waits(), 0, "answered at once");
-    state.close();
+    asked.state.close();
 
     let live = Live::new(Arc::clone(&media));
-    let state = cast_as(&cast.state, media, Output::Live(Arc::clone(&live)));
+    let asked = cast_as(&cast.state, media, Output::Live(Arc::clone(&live)));
     for name in ["init.mp4", "0.m4s", "3.m4s"] {
-        let head = state.respond_live(&live, name, true);
+        let head = asked.respond_live(&live, name, true);
         assert!(
             matches!((head.status, &head.body), (200, Body::Stream(_))),
             "{name}"
@@ -923,7 +829,7 @@ fn a_head_of_an_init_segment_or_a_live_one_makes_nothing() {
         "nothing made"
     );
     assert_eq!(live.waits(), 0, "answered at once");
-    state.close();
+    asked.state.close();
 }
 
 /// A cast whose subtitles are what `read` reads, and its cuts' segments,
@@ -932,7 +838,7 @@ fn reading_as(
     cast: &Cast,
     (starts, end): (Vec<f64>, f64),
     read: impl FnOnce(&Reading) -> Result<Vec<Cue>, Error> + Send + 'static,
-) -> CastState {
+) -> Asked {
     let found = segments::Timeline {
         starts,
         end,
@@ -941,8 +847,8 @@ fn reading_as(
     };
     let cuts = segments::Cuts::scanned_as(found.clone(), 1.0);
     cuts.found_as(found, true);
-    let state = found_as(&cast.state, cuts);
-    *lock(&state.subtitles) = Some(Arc::new(Subtitles {
+    let mut asked = found_as(&cast.state, cuts);
+    asked.subtitles = Some(Arc::new(Subtitles {
         name: "Subtitles".into(),
         language: None,
         // Its time never passing: what's served waits only for what's
@@ -950,12 +856,12 @@ fn reading_as(
         reading: Reading::timed_by(read, Clock::stepped(Instant::now())),
         stop: Arc::default(),
     }));
-    state
+    asked
 }
 
 /// The body of what's served for `name`, served whole.
-fn served_text(state: &CastState, name: &str) -> String {
-    let response = state.respond_subtitles(name).unwrap();
+fn served_text(asked: &Asked, name: &str) -> String {
+    let response = asked.respond_subtitles(name).unwrap();
     assert_eq!(response.status, 200, "{name}");
     let Body::Bytes(bytes) = &response.body else {
         panic!("a body");
@@ -973,9 +879,9 @@ fn said(start: f64, end: f64, text: &str) -> (f64, Option<f64>, Vec<::subtitles:
 /// at its own delay and speed, and those read are left as they are.
 #[test]
 fn casts_of_the_same_subtitles_serve_them_each_at_its_own_delay_and_speed() {
-    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
-    let cast = streamed(&server);
-    let state = reading_as(&cast, (vec![0.0, 1.0], 2.0), |reading| {
+    let mut server = crate::tests::serving((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let cast = streamed(&mut server);
+    let asked = reading_as(&cast, (vec![0.0, 1.0], 2.0), |reading| {
         let mut gathered = subtitles::Gathered::handing_on(Some(reading));
         gathered.take(said(0.2, 0.8, "One"));
         Ok(gathered.cues())
@@ -987,28 +893,28 @@ fn casts_of_the_same_subtitles_serve_them_each_at_its_own_delay_and_speed() {
         // Over before the start.
         ((-0.9, 1.0), None),
     ] {
-        let media = subtitles_timed(&state, delay, speed);
-        let timed = cast_as(&state, media, Output::File(PathBuf::new()));
-        lock(&timed.subtitles).clone_from(&lock(&state.subtitles));
+        let media = subtitles_timed(&asked.state, delay, speed);
+        let mut timed = cast_as(&asked.state, media, Output::File(PathBuf::new()));
+        timed.subtitles.clone_from(&asked.subtitles);
         let text = served_text(&timed, "subs.vtt");
         match times {
             Some(times) => assert!(text.contains(times), "{text}"),
             None => assert_eq!(text, "WEBVTT\n\n"),
         }
     }
-    let own = served_text(&state, "subs.vtt");
+    let own = served_text(&asked, "subs.vtt");
     assert!(own.contains("00:00:00.200 --> 00:00:00.800"), "{own}");
-    state.close();
+    asked.state.close();
 }
 
 /// A segment's subtitles are served once they're read past its end,
 /// though the rest aren't read yet; one further on waits till they are.
 #[test]
 fn serves_a_segments_subtitles_once_theyre_read_past_its_end() {
-    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
-    let cast = streamed(&server);
+    let mut server = crate::tests::serving((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let cast = streamed(&mut server);
     let (go, held) = std::sync::mpsc::channel::<()>();
-    let state = reading_as(&cast, (vec![0.0, 1.0, 2.0], 3.0), move |reading| {
+    let asked = reading_as(&cast, (vec![0.0, 1.0, 2.0], 3.0), move |reading| {
         let mut gathered = subtitles::Gathered::handing_on(Some(reading));
         gathered.take(said(0.2, 0.8, "One"));
         gathered.take(said(1.5, 1.9, "Two"));
@@ -1017,15 +923,15 @@ fn serves_a_segments_subtitles_once_theyre_read_past_its_end() {
         gathered.take(said(2.5, 2.9, "Three"));
         Ok(gathered.cues())
     });
-    let state = Arc::new(state);
-    let reading = Arc::clone(&lock(&state.subtitles).as_ref().unwrap().reading);
-    let first = served_text(&state, "s0.vtt");
+    let asked = Arc::new(asked);
+    let reading = Arc::clone(&asked.subtitles.as_ref().unwrap().reading);
+    let first = served_text(&asked, "s0.vtt");
     assert!(first.contains("One") && !first.contains("Two"), "{first}");
     // Read up to 1.5: not past the second's end.
     let waits = reading.waits();
     let second = std::thread::spawn({
-        let state = Arc::clone(&state);
-        move || served_text(&state, "s1.vtt")
+        let asked = Arc::clone(&asked);
+        move || served_text(&asked, "s1.vtt")
     });
     reading.waited(waits + 1);
     assert!(!second.is_finished(), "served before it's read");
@@ -1035,9 +941,9 @@ fn serves_a_segments_subtitles_once_theyre_read_past_its_end() {
         second.contains("Two") && !second.contains("Three"),
         "{second}"
     );
-    assert!(served_text(&state, "s2.vtt").contains("Three"));
-    assert!(served_text(&state, "subs.vtt").contains("One"));
-    state.close();
+    assert!(served_text(&asked, "s2.vtt").contains("Three"));
+    assert!(served_text(&asked, "subs.vtt").contains("One"));
+    asked.state.close();
 }
 
 /// Subtitles' delay and speed, and how far into them the end of the first
@@ -1058,9 +964,9 @@ fn read_and_timed(
     cast: &Cast,
     (delay, speed): (f64, f64),
     read: impl FnOnce(&Reading) -> Result<Vec<Cue>, Error> + Send + 'static,
-) -> (CastState, Arc<Reading>) {
-    let state = reading_as(cast, (vec![0.0, 1.0], 2.0), read);
-    let media = subtitles_timed(&state, delay, speed);
+) -> (Asked, Arc<Reading>) {
+    let asked = reading_as(cast, (vec![0.0, 1.0], 2.0), read);
+    let media = subtitles_timed(&asked.state, delay, speed);
     let found = segments::Timeline {
         starts: vec![0.0, 1.0],
         end: 2.0,
@@ -1070,10 +976,10 @@ fn read_and_timed(
     let cuts = segments::Cuts::scanned_as(found.clone(), 1.0);
     cuts.found_as(found, true);
     let output = Output::Vod(vec![Vod::new(Arc::clone(&media), &cuts)]);
-    let timed = cast_as(&state, media, output);
-    let subtitles = lock(&state.subtitles).clone().unwrap();
+    let mut timed = cast_as(&asked.state, media, output);
+    let subtitles = asked.subtitles.clone().unwrap();
     let reading = Arc::clone(&subtitles.reading);
-    *lock(&timed.subtitles) = Some(subtitles);
+    timed.subtitles = Some(subtitles);
     (timed, reading)
 }
 
@@ -1081,11 +987,11 @@ fn read_and_timed(
 /// delay, though those read so far are past its own end.
 #[test]
 fn a_segment_waits_for_the_cues_their_speed_and_delay_put_in_it() {
-    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
-    let cast = streamed(&server);
+    let mut server = crate::tests::serving((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let cast = streamed(&mut server);
     for (timed, end) in SEGMENT_ENDS {
         let (go_on, waits) = std::sync::mpsc::channel();
-        let (state, reading) = read_and_timed(&cast, timed, move |reading| {
+        let (asked, reading) = read_and_timed(&cast, timed, move |reading| {
             let mut gathered = subtitles::Gathered::handing_on(Some(reading));
             gathered.take(said(end - 0.4, end - 0.3, "First"));
             // The rest is read once the segment waits for it.
@@ -1096,14 +1002,14 @@ fn a_segment_waits_for_the_cues_their_speed_and_delay_put_in_it() {
         });
         reading.read_past(end - 0.4).unwrap();
         go_on.send(reading.waits() + 1).unwrap();
-        let first = served_text(&state, "s0.vtt");
+        let first = served_text(&asked, "s0.vtt");
         assert!(
             first.contains("First") && first.contains("Last"),
             "{timed:?}: {first}"
         );
         assert!(!first.contains("Next"), "{timed:?}: {first}");
-        assert!(served_text(&state, "s1.vtt").contains("Next"), "{timed:?}");
-        state.close();
+        assert!(served_text(&asked, "s1.vtt").contains("Next"), "{timed:?}");
+        asked.state.close();
     }
 }
 
@@ -1111,11 +1017,11 @@ fn a_segment_waits_for_the_cues_their_speed_and_delay_put_in_it() {
 /// and delay, though its own end isn't read yet.
 #[test]
 fn a_segment_waits_for_no_cue_their_speed_and_delay_put_past_it() {
-    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
-    let cast = streamed(&server);
+    let mut server = crate::tests::serving((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let cast = streamed(&mut server);
     for (timed, end) in SEGMENT_ENDS {
         let (go_on, waits) = std::sync::mpsc::channel();
-        let (state, reading) = read_and_timed(&cast, timed, move |reading| {
+        let (asked, reading) = read_and_timed(&cast, timed, move |reading| {
             let mut gathered = subtitles::Gathered::handing_on(Some(reading));
             gathered.take(said(end - 0.2, end - 0.1, "Last"));
             gathered.take(said(end + 0.1, end + 0.2, "Next"));
@@ -1125,36 +1031,36 @@ fn a_segment_waits_for_no_cue_their_speed_and_delay_put_past_it() {
         });
         reading.read_past(end).unwrap();
         go_on.send(reading.waits() + 1).unwrap();
-        let status = state.respond_subtitles("s0.vtt").unwrap().status;
+        let status = asked.respond_subtitles("s0.vtt").unwrap().status;
         assert_eq!(status, 200, "{timed:?}");
-        let first = served_text(&state, "s0.vtt");
+        let first = served_text(&asked, "s0.vtt");
         assert!(
             first.contains("Last") && !first.contains("Next"),
             "{timed:?}: {first}"
         );
         assert!(reading.cues().is_err(), "{timed:?}");
-        state.close();
+        asked.state.close();
     }
 }
 
 /// Subtitles that stop being read partway aren't served, read or not.
 #[test]
 fn serves_no_subtitles_that_stopped_being_read() {
-    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
-    let cast = streamed(&server);
-    let state = reading_as(&cast, (vec![0.0, 1.0], 2.0), |reading| {
+    let mut server = crate::tests::serving((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let cast = streamed(&mut server);
+    let asked = reading_as(&cast, (vec![0.0, 1.0], 2.0), |reading| {
         let mut gathered = subtitles::Gathered::handing_on(Some(reading));
         gathered.take(said(0.2, 0.8, "One"));
         gathered.take(said(1.5, 1.9, "Two"));
         Err(Error::Source("the file went away".into()))
     });
-    let subtitles = lock(&state.subtitles).clone().unwrap();
+    let subtitles = asked.subtitles.clone().unwrap();
     assert!(subtitles.reading.read_past(f64::INFINITY).is_err());
     for name in ["s0.vtt", "s1.vtt", "subs.vtt", "subs.srt"] {
-        let response = state.respond_subtitles(name).unwrap();
+        let response = asked.respond_subtitles(name).unwrap();
         assert_eq!(response.status, 500, "{name}");
     }
-    state.close();
+    asked.state.close();
 }
 
 #[test]
@@ -1192,7 +1098,7 @@ fn subtitles_drawn_in_go_as_the_apps_text_does_else_as_by_default() {
 
 #[test]
 fn its_load_counts_the_casts_it_serves_and_the_connections_open() {
-    let server = Server::on(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)));
+    let mut server = crate::tests::serving((Ipv4Addr::LOCALHOST, 0).into(), SEGMENT);
     assert_eq!(server.load(), Load::default());
     let here = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
     let cast = server
@@ -1230,8 +1136,8 @@ fn its_load_counts_the_casts_it_serves_and_the_connections_open() {
 
 #[test]
 fn a_cast_removed_counts_nothing_nor_does_its_connection() {
-    let server = Server::on(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)));
-    let cast = streamed(&server);
+    let mut server = crate::tests::serving((Ipv4Addr::LOCALHOST, 0).into(), SEGMENT);
+    let cast = streamed(&mut server);
     let port = port_of(&server).unwrap();
     let _connection = TcpStream::connect(local(port)).unwrap();
     server.remove(&cast);
@@ -1265,7 +1171,7 @@ fn two_versions(
     kind: Segments,
     found: segments::Timeline,
     done: bool,
-) -> (CastState, Vec<Vod>) {
+) -> (Asked, Vec<Vod>) {
     versions_of(cast, kind, found, done, (2, true))
 }
 
@@ -1276,7 +1182,7 @@ fn two_of_its_sound(
     kind: Segments,
     found: segments::Timeline,
     done: bool,
-) -> (CastState, Vec<Vod>) {
+) -> (Asked, Vec<Vod>) {
     versions_of(cast, kind, found, done, (2, false))
 }
 
@@ -1288,7 +1194,7 @@ fn versions_of(
     found: segments::Timeline,
     done: bool,
     (count, video): (usize, bool),
-) -> (CastState, Vec<Vod>) {
+) -> (Asked, Vec<Vod>) {
     let media = in_segments(&cast.state, kind);
     let media = Arc::new(Media {
         source: media.source.clone(),
@@ -1313,8 +1219,8 @@ fn versions_of(
         cuts.found_as(found, true);
     }
     let versions = Vod::versions((0..count).map(|_| Arc::clone(&media)), &cuts);
-    let state = cast_as(&cast.state, media, Output::Vod(versions.clone()));
-    (state, versions)
+    let asked = cast_as(&cast.state, media, Output::Vod(versions.clone()));
+    (asked, versions)
 }
 
 /// Each version is served under its number: its playlist, and segments
@@ -1326,8 +1232,8 @@ fn versions_of(
 /// device moved.
 #[test]
 fn serves_each_version_and_stops_the_jobs_of_those_not_played() {
-    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
-    let cast = streamed(&server);
+    let mut server = crate::tests::serving((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let cast = streamed(&mut server);
     // Where the second segment ends isn't known: a job waits after the
     // first till it's stopped.
     let found = segments::Timeline {
@@ -1336,10 +1242,10 @@ fn serves_each_version_and_stops_the_jobs_of_those_not_played() {
         keyframes: None,
         forced: Vec::new(),
     };
-    let (state, versions) = two_versions(&cast, Segments::Ts, found, false);
-    let status = |name: &str| state.respond_vod(&versions, name, false).status;
-    let own = listed(&state.respond_vod(&versions, "video.m3u8", false));
-    let lighter = listed(&state.respond_vod(&versions, "1/video.m3u8", false));
+    let (asked, versions) = two_versions(&cast, Segments::Ts, found, false);
+    let status = |name: &str| asked.respond_vod(&versions, name, false).status;
+    let own = listed(&asked.respond_vod(&versions, "video.m3u8", false));
+    let lighter = listed(&asked.respond_vod(&versions, "1/video.m3u8", false));
     assert_eq!(own, lighter);
     assert_eq!(status("master.m3u8"), 200);
     for none in ["2/video.m3u8", "1/master.m3u8", "0/video.m3u8", "1/1.ts"] {
@@ -1358,51 +1264,28 @@ fn serves_each_version_and_stops_the_jobs_of_those_not_played() {
     let till = crate::job::OVERLAP;
     assert!(versions[1].makes_past(till - 1) && !versions[1].makes_past(till));
     assert_eq!(versions[0].played(), Some(0));
-    state.close();
-}
-
-/// The load counts the job of each version making segments: both, where
-/// each is asked for at once, before either stops the other's.
-#[test]
-fn its_load_counts_the_job_of_each_version() {
-    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
-    let cast = streamed(&server);
-    let found = segments::Timeline {
-        starts: vec![0.0, 1.0],
-        end: 1.0,
-        keyframes: None,
-        forced: Vec::new(),
-    };
-    let (state, versions) = two_versions(&cast, Segments::Ts, found, false);
-    let state = Arc::new(state);
-    lock(&server.shared.casts).insert(state.token.clone(), Arc::clone(&state));
-    assert_eq!(server.load().jobs, 0);
-    for vod in &versions {
-        assert!(!vod.segment(0).unwrap().is_empty());
-    }
-    assert_eq!(server.load().jobs, 2);
-    state.close();
+    asked.state.close();
 }
 
 /// The init segment of a version the device moves to is made where it
 /// plays the one before, not from the start.
 #[test]
 fn a_version_moved_to_makes_its_init_segment_where_the_device_plays() {
-    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
-    let cast = streamed(&server);
+    let mut server = crate::tests::serving((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let cast = streamed(&mut server);
     let found = segments::Timeline {
         starts: vec![0.0, 1.0],
         end: 2.0,
         keyframes: None,
         forced: Vec::new(),
     };
-    let (state, versions) = two_versions(&cast, Segments::Fmp4, found, true);
-    let status = |name: &str| state.respond_vod(&versions, name, false).status;
+    let (asked, versions) = two_versions(&cast, Segments::Fmp4, found, true);
+    let status = |name: &str| asked.respond_vod(&versions, name, false).status;
     assert_eq!(status("1.m4s"), 200);
     assert_eq!(status("1/init.mp4"), 200);
     assert_eq!(versions[1].wanted(), 1);
     assert!(versions[1].made(0).is_none(), "nothing made before it");
-    state.close();
+    asked.state.close();
 }
 
 /// The init segment of a version the device moves to in MP4 is made by
@@ -1411,16 +1294,16 @@ fn a_version_moved_to_makes_its_init_segment_where_the_device_plays() {
 /// job stops.
 #[test]
 fn a_version_moved_to_in_mp4_has_the_one_moved_from_made_with_it_from_its_init_segment() {
-    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
-    let cast = streamed(&server);
-    let (state, versions) = two_of_its_sound(&cast, Segments::Fmp4, quarters(true), true);
-    let status = |name: &str| state.respond_vod(&versions, name, false).status;
+    let mut server = crate::tests::serving((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let cast = streamed(&mut server);
+    let (asked, versions) = two_of_its_sound(&cast, Segments::Fmp4, quarters(true), true);
+    let status = |name: &str| asked.respond_vod(&versions, name, false).status;
     assert_eq!(status("1.m4s"), 200);
     assert_eq!(status("1/init.mp4"), 200);
     assert!(versions[0].running(), "made with the other");
     let till = 1 + crate::job::OVERLAP;
     assert!(versions[0].makes_past(till - 1) && !versions[0].makes_past(till));
-    state.close();
+    asked.state.close();
 }
 
 /// The version the device moved from is made with the one it moved to as
@@ -1428,10 +1311,10 @@ fn a_version_moved_to_in_mp4_has_the_one_moved_from_made_with_it_from_its_init_s
 /// moved, as far as the other is made.
 #[test]
 fn the_version_moved_from_is_made_on_as_the_device_plays_the_one_moved_to() {
-    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
-    let cast = streamed(&server);
-    let (state, versions) = two_of_its_sound(&cast, Segments::Ts, quarters(true), true);
-    let status = |name: &str| state.respond_vod(&versions, name, false).status;
+    let mut server = crate::tests::serving((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let cast = streamed(&mut server);
+    let (asked, versions) = two_of_its_sound(&cast, Segments::Ts, quarters(true), true);
+    let status = |name: &str| asked.respond_vod(&versions, name, false).status;
     assert_eq!(status("0.ts"), 200);
     for segment in 1..=4 {
         assert_eq!(status(&format!("1/{segment}.ts")), 200);
@@ -1440,7 +1323,7 @@ fn the_version_moved_from_is_made_on_as_the_device_plays_the_one_moved_to() {
     let till = 1 + crate::job::OVERLAP;
     assert!(versions[0].made(till - 1).is_some(), "made with the other");
     assert!(versions[0].made(till).is_none());
-    state.close();
+    asked.state.close();
 }
 
 /// The device coming back to the version it moved from, made with the
@@ -1448,51 +1331,51 @@ fn the_version_moved_from_is_made_on_as_the_device_plays_the_one_moved_to() {
 /// where it came back.
 #[test]
 fn coming_back_to_the_version_moved_from_has_the_other_made_on() {
-    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
-    let cast = streamed(&server);
-    let (state, versions) = two_of_its_sound(&cast, Segments::Ts, quarters(true), true);
-    let status = |name: &str| state.respond_vod(&versions, name, false).status;
+    let mut server = crate::tests::serving((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let cast = streamed(&mut server);
+    let (asked, versions) = two_of_its_sound(&cast, Segments::Ts, quarters(true), true);
+    let status = |name: &str| asked.respond_vod(&versions, name, false).status;
     assert_eq!(status("0.ts"), 200);
     assert_eq!(status("1/1.ts"), 200);
     assert_eq!(status("2.ts"), 200);
     assert!(versions[1].running(), "made on");
     let till = 2 + crate::job::OVERLAP;
     assert!(versions[1].makes_past(till - 1) && !versions[1].makes_past(till));
-    state.close();
+    asked.state.close();
 }
 
 /// In MP4, it's so from the request for its init segment on.
 #[test]
 fn coming_back_in_mp4_has_the_other_made_on_from_the_init_segment() {
-    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
-    let cast = streamed(&server);
-    let (state, versions) = two_of_its_sound(&cast, Segments::Fmp4, quarters(true), true);
-    let status = |name: &str| state.respond_vod(&versions, name, false).status;
+    let mut server = crate::tests::serving((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let cast = streamed(&mut server);
+    let (asked, versions) = two_of_its_sound(&cast, Segments::Fmp4, quarters(true), true);
+    let status = |name: &str| asked.respond_vod(&versions, name, false).status;
     for name in ["init.mp4", "0.m4s", "1/init.mp4", "1/1.m4s", "init.mp4"] {
         assert_eq!(status(name), 200, "{name}");
     }
     assert!(versions[1].running(), "made on");
     let till = 1 + crate::job::OVERLAP;
     assert!(versions[1].makes_past(till - 1) && !versions[1].makes_past(till));
-    state.close();
+    asked.state.close();
 }
 
 /// A version the device moved on from, to a third, is no longer made
 /// with the one it moved to; the one it moved from last is.
 #[test]
 fn a_version_moved_on_from_is_no_longer_made() {
-    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
-    let cast = streamed(&server);
+    let mut server = crate::tests::serving((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let cast = streamed(&mut server);
     let found = quarters(true);
-    let (state, versions) = versions_of(&cast, Segments::Ts, found, true, (3, false));
-    let status = |name: &str| state.respond_vod(&versions, name, false).status;
+    let (asked, versions) = versions_of(&cast, Segments::Ts, found, true, (3, false));
+    let status = |name: &str| asked.respond_vod(&versions, name, false).status;
     assert_eq!(status("0.ts"), 200);
     assert_eq!(status("1/1.ts"), 200);
     assert_eq!(status("2/2.ts"), 200);
     versions[0].idle();
     assert!(versions[0].made(1 + crate::job::OVERLAP - 1).is_none());
     assert!(versions[1].running(), "the one moved from last");
-    state.close();
+    asked.state.close();
 }
 
 /// What `response` sends, made at once.
@@ -1523,9 +1406,9 @@ fn quarters(all: bool) -> segments::Timeline {
 #[test]
 fn a_device_moving_between_versions_at_each_segment_has_each_answered() {
     for kind in [Segments::Ts, Segments::Fmp4] {
-        let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
-        let cast = streamed(&server);
-        let (state, versions) = two_of_its_sound(&cast, kind, quarters(true), true);
+        let mut server = crate::tests::serving((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+        let cast = streamed(&mut server);
+        let (asked, versions) = two_of_its_sound(&cast, kind, quarters(true), true);
         let extension = crate::playlist::extension(kind);
         let moves = [(0, 0), (1, 1), (2, 0), (2, 1), (3, 1), (4, 0), (7, 1)];
         let mut on = None;
@@ -1536,20 +1419,20 @@ fn a_device_moving_between_versions_at_each_segment_has_each_answered() {
                 format!("{version}/")
             };
             if kind == Segments::Fmp4 && on != Some(version) {
-                let init = state.respond_vod(&versions, &format!("{prefix}init.mp4"), false);
+                let init = asked.respond_vod(&versions, &format!("{prefix}init.mp4"), false);
                 assert_eq!(init.status, 200, "{kind:?}: {version}");
                 assert!(!sent(&init).is_empty(), "{kind:?}: {version}");
             }
             on = Some(version);
             let name = format!("{prefix}{segment}.{extension}");
-            let answer = state.respond_vod(&versions, &name, false);
+            let answer = asked.respond_vod(&versions, &name, false);
             assert_eq!(answer.status, 200, "{kind:?}: {name}");
             assert!(!sent(&answer).is_empty(), "{kind:?}: {name}");
             assert_eq!(versions[0].played(), Some(version), "{kind:?}: {name}");
             let past = segment + crate::job::OVERLAP;
             assert!(!versions[1 - version].makes_past(past), "{kind:?}: {name}");
         }
-        state.close();
+        asked.state.close();
     }
 }
 
@@ -1561,12 +1444,12 @@ fn a_device_moving_between_versions_at_each_segment_has_each_answered() {
 /// other's goes on.
 #[test]
 fn a_request_waiting_as_the_device_moves_to_another_version_is_answered() {
-    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
-    let cast = streamed(&server);
-    let (state, versions) = two_of_its_sound(&cast, Segments::Fmp4, quarters(false), false);
+    let mut server = crate::tests::serving((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let cast = streamed(&mut server);
+    let (asked, versions) = two_of_its_sound(&cast, Segments::Fmp4, quarters(false), false);
     let cuts = versions[0].cuts();
     thread::scope(|scope| {
-        let asking = scope.spawn(|| state.respond_vod(&versions, "init.mp4", false));
+        let asking = scope.spawn(|| asked.respond_vod(&versions, "init.mp4", false));
         // Its job waits to know where the first segment ends.
         cuts.waiting_knowing(1);
         versions[1].plays(0);
@@ -1578,10 +1461,10 @@ fn a_request_waiting_as_the_device_moves_to_another_version_is_answered() {
         assert!(!sent(&answer).is_empty());
     });
     assert!(!versions[0].running(), "stopped once it's answered");
-    assert_eq!(state.respond_vod(&versions, "1/1.m4s", false).status, 200);
+    assert_eq!(asked.respond_vod(&versions, "1/1.m4s", false).status, 200);
     assert!(versions[1].running());
     assert!(!versions[0].running());
-    state.close();
+    asked.state.close();
 }
 
 /// `url`'s path, asked at this computer's `port`: where a device that
@@ -1598,7 +1481,7 @@ fn at_this_computer(url: &str, port: u16) -> String {
 /// player's to show.
 #[test]
 fn every_container_goes_to_a_player_as_its_file() {
-    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let mut server = crate::tests::serving((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
     let here = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
     for name in [
         "clip.mp4",
@@ -1631,7 +1514,7 @@ fn every_container_goes_to_a_player_as_its_file() {
 /// the player shows: nothing is listened for it.
 #[test]
 fn a_stream_goes_to_a_player_by_its_url() {
-    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let mut server = crate::tests::serving((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
     let url = crate::tests::streamed("clip-subs.mkv");
     let request = CastRequest {
         subtitles: Some(srt()),
@@ -1645,13 +1528,13 @@ fn a_stream_goes_to_a_player_by_its_url() {
             Profile::player(),
         )
     };
-    let cast = server
+    let mut cast = server
         .add(request, SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
         .unwrap();
     assert_eq!(cast.plan().delivery, Delivery::Direct);
     assert_eq!(cast.url(), url);
     assert_eq!(port_of(&server), None, "listened for");
-    server.set_subtitles(&cast, Some(srt())).unwrap();
+    server.set_subtitles(&mut cast, Some(srt())).unwrap();
     assert_eq!(port_of(&server), None, "listened for its subtitles");
 }
 
@@ -1678,7 +1561,7 @@ fn a_files_extension_is_in_its_url_only_where_it_can_be() {
     std::fs::create_dir_all(&folder).unwrap();
     let odd = folder.join("film.a b?c");
     std::fs::copy(fixture(), &odd).unwrap();
-    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let mut server = crate::tests::serving((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
     let cast = server
         .add(
             CastRequest::new(Source::File(odd), Profile::default()),
@@ -1696,7 +1579,7 @@ fn a_files_extension_is_in_its_url_only_where_it_can_be() {
 /// token, to the cast's device alone, and only while the cast is.
 #[test]
 fn a_file_beside_is_served_to_its_casts_device_alone() {
-    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let mut server = crate::tests::serving((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
     let here = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
     let stream = Source::Stream {
         url: crate::tests::streamed("clip.mp4"),
@@ -1759,7 +1642,7 @@ fn a_file_beside_is_served_to_its_casts_device_alone() {
 /// beside it is: to its device, under its token, till the cast is gone.
 #[test]
 fn a_picture_beside_is_served_to_its_casts_device() {
-    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let mut server = crate::tests::serving((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
     let here = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
     let stream = Source::Stream {
         url: crate::tests::streamed("clip.mp4"),
@@ -1800,7 +1683,7 @@ fn a_picture_beside_is_served_to_its_casts_device() {
 /// nor a path out of its token.
 #[test]
 fn nothing_but_the_files_given_is_reached_beside_a_cast() {
-    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let mut server = crate::tests::serving((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
     let cast = server
         .add(
             CastRequest::new(Source::File(fixture()), Profile::player()),
@@ -1834,7 +1717,7 @@ fn nothing_but_the_files_given_is_reached_beside_a_cast() {
 /// same name, as a player looks for one beside the other.
 #[test]
 fn a_vobsub_index_takes_its_pictures_with_it() {
-    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let mut server = crate::tests::serving((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
     let cast = server
         .add(
             CastRequest::new(Source::File(fixture()), Profile::player()),
@@ -1868,7 +1751,7 @@ fn a_vobsub_index_takes_its_pictures_with_it() {
 /// A server on this computer, a cast by it of `path` to another Plays, and
 /// the certificate that Plays is told.
 fn to_a_player(path: PathBuf) -> (Server, Cast, String) {
-    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let mut server = crate::tests::serving((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
     let cast = server
         .add(
             CastRequest::new(Source::File(path), Profile::player()),
@@ -1910,7 +1793,7 @@ fn a_player_plays_and_seeks_over_tls() {
 #[test]
 fn a_player_plays_over_tls_at_an_ipv6_address() {
     let here = SocketAddr::from((Ipv6Addr::LOCALHOST, 0));
-    let server = Server::on(here);
+    let mut server = crate::tests::serving(here, SEGMENT);
     let request = CastRequest::new(Source::File(fixture()), Profile::player());
     let cast = server.add(request, here).unwrap();
     let url = cast.url();
@@ -1936,7 +1819,7 @@ fn a_player_plays_only_from_the_server_it_was_told() {
 /// it, or for a file beside it, is answered as one for nothing is.
 #[test]
 fn a_players_cast_isnt_sent_without_tls() {
-    let (server, cast, _) = to_a_player(fixture());
+    let (mut server, cast, _) = to_a_player(fixture());
     let SubtitleSource::File { path, .. } = srt() else {
         unreachable!()
     };
@@ -1955,8 +1838,8 @@ fn a_players_cast_isnt_sent_without_tls() {
 fn a_tv_gets_plain_http_beside_a_player() {
     let here = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
     for player_first in [true, false] {
-        let server = Server::segmented(here, 1.0);
-        let to = |profile| {
+        let mut server = crate::tests::serving(here, 1.0);
+        let mut to = |profile| {
             let request = CastRequest::new(Source::File(fixture()), profile);
             server.add(request, here).unwrap()
         };
@@ -1988,7 +1871,7 @@ fn a_tv_gets_plain_http_beside_a_player() {
 /// again.
 #[test]
 fn a_streams_own_url_has_no_certificate_and_whats_beside_it_does() {
-    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let mut server = crate::tests::serving((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
     let here = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
     let stream = Source::Stream {
         url: crate::tests::streamed("clip.mp4"),
@@ -2006,6 +1889,27 @@ fn a_streams_own_url_has_no_certificate_and_whats_beside_it_does() {
     assert!(told.starts_with("-----BEGIN CERTIFICATE-----"));
 }
 
+/// A cast that ends keeps no HLS segment that it made, and makes no more: a
+/// request that comes to it after is refused.
+#[test]
+fn a_cast_that_ends_makes_no_more_segments() {
+    let here = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+    let mut server = crate::tests::serving(here, 1.0);
+    let profile = Profile {
+        files: Vec::new(),
+        ..Profile::default()
+    };
+    let request = CastRequest::new(Source::File(fixture()), profile);
+    let cast = server.add(request, here).unwrap();
+    let Output::Vod(versions) = &cast.state.output else {
+        panic!("not HLS of a file");
+    };
+    assert!(versions[0].segment(0).is_ok());
+    server.remove(&cast);
+    let refused = versions[0].segment(0).unwrap_err();
+    assert_eq!(refused.to_string(), "the cast has ended");
+}
+
 /// What a player opens names files of this computer in vain: the
 /// certificate is read from a file, and a playlist's segments aren't.
 #[test]
@@ -2013,8 +1917,8 @@ fn what_a_player_is_sent_reaches_no_files() {
     let folder = std::env::temp_dir().join(format!("names-files-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
     let (list, segment) = (folder.join("list.m3u8"), folder.join("segment.ts"));
-    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
-    let made = streamed(&server);
+    let mut server = crate::tests::serving((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let made = streamed(&mut server);
     std::fs::write(&segment, crate::tests::get(&made.url()).body).unwrap();
     let text = format!(
         "#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:10,\nfile://{}\n#EXT-X-ENDLIST\n",

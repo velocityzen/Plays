@@ -1,15 +1,15 @@
-use std::net::{SocketAddr, TcpListener};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::thread;
 
 use gpui::TestAppContext;
-use stream_server::{Hdr, Profile, Segments, UHD, VideoCodec, VideoInfo};
+use stream_server::{Hdr, Profile, Segments, Served, UHD, VideoCodec, VideoInfo};
 
 use super::*;
 
 use crate::cast::fake::{Call, FakeTarget};
 use crate::cast::target::Shows;
-use crate::cast::tests::get;
+use crate::cast::tests::{get, server_of};
 use crate::testing::fixture;
 use media::hdr::{ToneCurve, ToneMapping};
 
@@ -248,12 +248,21 @@ pub(super) fn worker_for(
     device: &Device,
     request: Request,
 ) -> (Worker, Arc<Mutex<Shared>>) {
-    let server = Server::on(SocketAddr::from(([127, 0, 0, 1], 0)));
+    worker_in(&Arc::default(), fake, device, request)
+}
+
+/// `worker_for`, its casts in `served`.
+fn worker_in(
+    served: &Arc<Mutex<Served>>,
+    fake: &FakeTarget,
+    device: &Device,
+    request: Request,
+) -> (Worker, Arc<Mutex<Shared>>) {
     let shared = connecting();
     let worker = Worker::start(
         fake,
         device,
-        (Arc::new(server), Arc::default()),
+        (server_of(served), Arc::default()),
         request,
         Arc::clone(&shared),
     );
@@ -281,15 +290,15 @@ fn connecting() -> Arc<Mutex<Shared>> {
 fn a_link_let_go_of_as_its_cast_is_made_has_the_device_play_nothing() {
     let fake = FakeTarget::default();
     let device = fake.add("TV", Shows::Video);
-    let server = Arc::new(Server::on(SocketAddr::from(([127, 0, 0, 1], 0))));
+    let served = Arc::default();
     let cancel = Arc::new(AtomicBool::new(false));
-    let served = (Arc::clone(&server), Arc::clone(&cancel));
-    let worker = Worker::made(&fake, &device, served, request(), connecting()).unwrap();
-    assert_eq!(server.casts().len(), 1);
+    let server = (server_of(&served), Arc::clone(&cancel));
+    let worker = Worker::made(&fake, &device, server, request(), connecting()).unwrap();
+    assert_eq!(served.lock().casts().len(), 1);
     cancel.store(true, Ordering::Relaxed);
     assert!(worker.begin(&device).is_err());
     assert!(loaded_from(&fake, &device).is_empty(), "told to play it");
-    assert!(server.casts().is_empty(), "still served");
+    assert!(served.lock().casts().is_empty(), "still served");
 }
 
 /// The clip to cast, from the start, playing.
@@ -314,15 +323,27 @@ pub(super) fn request() -> Request {
     }
 }
 
-/// A stream server for this computer's fake devices.
-fn served() -> Arc<Server> {
-    Arc::new(Server::on(SocketAddr::from(([127, 0, 0, 1], 0))))
+/// Where the casts of `served` are listened for, by their URLs.
+fn listened_at(served: &Mutex<Served>) -> Vec<SocketAddr> {
+    let casts = served.lock().casts();
+    let host = |cast: &Cast| {
+        let url = cast.url();
+        let rest = url.split_once("://")?.1;
+        rest.split('/').next()?.parse().ok()
+    };
+    casts.iter().filter_map(host).collect()
 }
 
 /// A link casting the clip to `device`, its task on the test's executor,
-/// which runs it as the test runs what's ready, by the test's time.
-fn linked(cx: &TestAppContext, fake: &FakeTarget, device: &Device, server: &Arc<Server>) -> Link {
-    let (target, server) = (Arc::new(fake.clone()), Arc::clone(server));
+/// which runs it as the test runs what's ready, by the test's time, and its
+/// casts in `served`.
+fn linked(
+    cx: &TestAppContext,
+    fake: &FakeTarget,
+    device: &Device,
+    served: &Arc<Mutex<Served>>,
+) -> Link {
+    let (target, server) = (Arc::new(fake.clone()), server_of(served));
     Link::start(target, device.clone(), server, request(), &cx.executor())
 }
 
@@ -338,7 +359,7 @@ fn calls(fake: &FakeTarget, device: &Device) -> Vec<Call> {
 fn a_link_does_what_its_told_at_once_and_asks_the_device_each_poll(cx: &mut TestAppContext) {
     let fake = FakeTarget::default();
     let device = fake.add("TV", Shows::Video);
-    let mut link = linked(cx, &fake, &device, &served());
+    let mut link = linked(cx, &fake, &device, &Arc::default());
     cx.run_until_parked();
     assert_eq!(loaded_from(&fake, &device), [0.0]);
     link.seek(Seconds(0.25));
@@ -369,7 +390,7 @@ fn a_link_does_what_its_told_at_once_and_asks_the_device_each_poll(cx: &mut Test
 fn a_device_is_loaded_ahead_of_where_it_is_till_told_to_go_elsewhere(cx: &mut TestAppContext) {
     let fake = FakeTarget::default();
     let device = fake.add("TV", Shows::Video);
-    let mut link = linked(cx, &fake, &device, &served());
+    let mut link = linked(cx, &fake, &device, &Arc::default());
     let says = |position: f64, loaded: Option<f64>, cx: &mut TestAppContext| {
         cx.run_until_parked();
         let screen = fake.screen(&device);
@@ -416,7 +437,7 @@ fn a_device_is_loaded_ahead_of_where_it_is_till_told_to_go_elsewhere(cx: &mut Te
 fn a_device_loading_plays_where_it_was_asked_to(cx: &mut TestAppContext) {
     let fake = FakeTarget::default();
     let device = fake.add("TV", Shows::Video);
-    let mut link = linked(cx, &fake, &device, &served());
+    let mut link = linked(cx, &fake, &device, &Arc::default());
     // Once it has done what it was told, it says `state` at the next poll.
     let says = |state, cx: &mut TestAppContext| {
         cx.run_until_parked();
@@ -445,7 +466,7 @@ fn a_device_loading_plays_where_it_was_asked_to(cx: &mut TestAppContext) {
 fn a_device_late_in_saying_where_it_plays_is_not_shown_going_back(cx: &mut TestAppContext) {
     let fake = FakeTarget::default();
     let device = fake.add("TV", Shows::Video);
-    let mut link = linked(cx, &fake, &device, &served());
+    let mut link = linked(cx, &fake, &device, &Arc::default());
     cx.run_until_parked();
     link.seek(Seconds(0.25));
     cx.run_until_parked();
@@ -470,7 +491,7 @@ fn a_device_late_in_saying_where_it_plays_is_not_shown_going_back(cx: &mut TestA
 fn a_link_says_a_change_after_each_round(cx: &mut TestAppContext) {
     let fake = FakeTarget::default();
     let device = fake.add("TV", Shows::Video);
-    let link = linked(cx, &fake, &device, &served());
+    let link = linked(cx, &fake, &device, &Arc::default());
     cx.run_until_parked();
     let seen = crate::testing::changes_here();
     cx.executor().advance_clock(STATUS_POLL);
@@ -486,7 +507,7 @@ fn a_link_that_cant_start_says_a_change_as_it_gives_up(cx: &mut TestAppContext) 
     let fake = FakeTarget::default();
     let device = fake.add("TV", Shows::Video);
     fake.remove(&device);
-    let link = linked(cx, &fake, &device, &served());
+    let link = linked(cx, &fake, &device, &Arc::default());
     let seen = crate::testing::changes_here();
     cx.run_until_parked();
     assert!(matches!(link.phase(), Phase::Over(_)), "{:?}", link.phase());
@@ -624,7 +645,7 @@ fn a_device_playing_on_is_taken_to_be_late_by_no_more_than_late() {
 fn what_is_asked_between_rounds_is_done_in_one(cx: &mut TestAppContext) {
     let fake = FakeTarget::default();
     let device = fake.add("TV", Shows::Video);
-    let mut link = linked(cx, &fake, &device, &served());
+    let mut link = linked(cx, &fake, &device, &Arc::default());
     // Within the clip's 2 s.
     for time in [0.5, 1.0, 1.5] {
         link.seek(Seconds(time));
@@ -644,8 +665,8 @@ fn what_is_asked_between_rounds_is_done_in_one(cx: &mut TestAppContext) {
 fn a_device_gone_ends_the_cast_at_the_next_poll(cx: &mut TestAppContext) {
     let fake = FakeTarget::default();
     let device = fake.add("TV", Shows::Video);
-    let server = served();
-    let link = linked(cx, &fake, &device, &server);
+    let served = Arc::default();
+    let link = linked(cx, &fake, &device, &served);
     cx.run_until_parked();
     assert!(
         matches!(link.phase(), Phase::On { .. }),
@@ -661,7 +682,7 @@ fn a_device_gone_ends_the_cast_at_the_next_poll(cx: &mut TestAppContext) {
     cx.executor().advance_clock(STATUS_POLL);
     cx.run_until_parked();
     assert_eq!(link.phase(), Phase::Over(Error::Gone));
-    assert!(server.casts().is_empty(), "still served");
+    assert!(served.lock().casts().is_empty(), "still served");
 
     fake.screen(&device).lock().gone = false;
     let told = calls(&fake, &device);
@@ -669,20 +690,55 @@ fn a_device_gone_ends_the_cast_at_the_next_poll(cx: &mut TestAppContext) {
     assert_eq!(calls(&fake, &device), told, "told more once gone");
 }
 
-/// The stream server listens while a link casts from it, and stops once
-/// the link is let go of.
+/// A link's stream server listens while the link casts, and stops once it's
+/// let go of.
 #[gpui::test]
 fn the_stream_server_listens_only_while_a_link_casts(cx: &mut TestAppContext) {
     let fake = FakeTarget::default();
     let device = fake.add("TV", Shows::Video);
-    let server = served();
-    assert_eq!(server.listening(), [], "before the link");
-    let link = linked(cx, &fake, &device, &server);
+    let served = Arc::default();
+    let link = linked(cx, &fake, &device, &served);
+    assert_eq!(listened_at(&served), [], "before its task runs");
     cx.run_until_parked();
     assert_eq!(loaded_from(&fake, &device), [0.0]);
-    assert!(!server.listening().is_empty(), "while it casts");
+    let [at] = listened_at(&served)[..] else {
+        panic!("{:?}", listened_at(&served));
+    };
+    assert!(TcpStream::connect(at).is_ok(), "while it casts");
     cx.executor().block_test(link.stop().expect("its task"));
-    assert_eq!(server.listening(), [], "once it's let go of");
+    assert!(TcpStream::connect(at).is_err(), "once it's let go of");
+    assert!(served.lock().casts().is_empty());
+}
+
+/// Links that cast at once each serve their own device: one that ends takes
+/// its cast alone with it, and the other's goes on where it was.
+#[gpui::test]
+fn a_link_that_ends_leaves_the_casts_of_the_others(cx: &mut TestAppContext) {
+    let fake = FakeTarget::default();
+    let served = Arc::default();
+    let links = ["Den", "Attic"].map(|name| {
+        let device = fake.add(name, Shows::Video);
+        let link = linked(cx, &fake, &device, &served);
+        cx.run_until_parked();
+        link
+    });
+    let both = listened_at(&served);
+    assert_eq!(both.len(), 2);
+    assert_ne!(both[0], both[1], "each has a port of its own");
+    let [ended, going] = links;
+    cx.executor().block_test(ended.stop().expect("its task"));
+    let [left] = listened_at(&served)[..] else {
+        panic!("{:?}", listened_at(&served));
+    };
+    assert!(both.contains(&left));
+    for at in both {
+        assert_eq!(TcpStream::connect(at).is_ok(), at == left, "{at}");
+    }
+    cx.executor().advance_clock(STATUS_POLL);
+    cx.run_until_parked();
+    assert!(matches!(going.phase(), Phase::On { .. }), "it goes on");
+    cx.executor().block_test(going.stop().expect("its task"));
+    assert_eq!(served.lock().load(), stream_server::Load::default());
 }
 
 /// A link let go of before its task has made its cast has the device play
@@ -691,12 +747,11 @@ fn the_stream_server_listens_only_while_a_link_casts(cx: &mut TestAppContext) {
 fn a_link_let_go_of_before_its_cast_is_made_has_the_device_play_nothing(cx: &mut TestAppContext) {
     let fake = FakeTarget::default();
     let device = fake.add("TV", Shows::Video);
-    let server = served();
-    drop(linked(cx, &fake, &device, &server));
+    let served = Arc::default();
+    drop(linked(cx, &fake, &device, &served));
     cx.run_until_parked();
     assert!(loaded_from(&fake, &device).is_empty(), "told to play it");
-    assert!(server.casts().is_empty(), "served");
-    assert_eq!(server.listening(), []);
+    assert!(served.lock().casts().is_empty(), "served");
 }
 
 /// Media far away, read to cast it, isn't read on once the link goes: it
@@ -718,7 +773,7 @@ fn a_link_let_go_of_while_its_media_is_read_stops_reading_it() {
     };
     let cancel = Arc::new(AtomicBool::new(false));
     let reading = {
-        let served = (served(), Arc::clone(&cancel));
+        let served = (server_of(&Arc::default()), Arc::clone(&cancel));
         thread::spawn(
             move || match Worker::made(&fake, &device, served, request, connecting()) {
                 Ok(_) => panic!("made with nothing read"),
@@ -778,7 +833,8 @@ fn a_player_is_told_how_to_play_the_file_as_it_is_and_of_each_change() {
         changes: delayed,
         ..request()
     };
-    let (mut worker, shared) = worker_for(&fake, &device, request);
+    let served = Arc::default();
+    let (mut worker, shared) = worker_in(&served, &fake, &device, request);
     let mut played = Played {
         video: Pick::Best,
         audio: Pick::Stream(1),
@@ -862,7 +918,7 @@ fn a_player_is_told_how_to_play_the_file_as_it_is_and_of_each_change() {
     });
     assert_eq!(told(&fake).last(), Some(&Call::Played(Box::new(played))));
     assert_eq!(loaded_from(&fake, &device), [0.0], "loaded again");
-    assert_eq!(worker.server.casts().len(), 1, "served again");
+    assert_eq!(served.lock().casts().len(), 1, "served again");
 }
 
 /// A subtitle file beside the video goes to a device that plays the media
@@ -1401,7 +1457,7 @@ fn other_devices_are_told_no_speed_and_no_frame_step() {
 fn a_device_playing_faster_is_shown_moving_on_as_fast(cx: &mut TestAppContext) {
     let fake = FakeTarget::default();
     let device = fake.add("TV", Shows::Video);
-    let mut link = linked(cx, &fake, &device, &served());
+    let mut link = linked(cx, &fake, &device, &Arc::default());
     cx.run_until_parked();
     link.seek(Seconds(0.25));
     cx.run_until_parked();
@@ -1464,14 +1520,18 @@ fn tone() -> Request {
 
 /// A link casting the clip to `device`, which goes on to what it's given
 /// next, once it's known to.
-fn linked_on(cx: &mut TestAppContext, device: &Device, fake: &FakeTarget) -> (Link, Arc<Server>) {
+fn linked_on(
+    cx: &mut TestAppContext,
+    device: &Device,
+    fake: &FakeTarget,
+) -> (Link, Arc<Mutex<Served>>) {
     fake.screen(device).lock().takes_next = true;
-    let server = served();
-    let link = linked(cx, fake, device, &server);
+    let served = Arc::default();
+    let link = linked(cx, fake, device, &served);
     assert!(!link.takes_next(), "not known before it's connected");
     poll(cx);
     assert!(link.takes_next());
-    (link, server)
+    (link, served)
 }
 
 /// The link asks its device what it does.
@@ -1496,11 +1556,11 @@ fn given_next(fake: &FakeTarget, device: &Device) -> Option<Load> {
 fn a_device_goes_on_to_the_file_its_given_next(cx: &mut TestAppContext) {
     let fake = FakeTarget::default();
     let device = fake.add("TV", Shows::Video);
-    let (mut link, server) = linked_on(cx, &device, &fake);
+    let (mut link, table) = linked_on(cx, &device, &fake);
     link.set_volume(0.5, false);
     link.seek(Seconds(1.0));
     cx.run_until_parked();
-    let clip = server.casts()[0].url();
+    let clip = table.lock().casts()[0].url();
     link.set_next(Some(tone()));
     assert_eq!(link.position(), 1.0, "not waited for");
     assert!(link.phase() != Phase::Connecting);
@@ -1529,7 +1589,7 @@ fn a_device_goes_on_to_the_file_its_given_next(cx: &mut TestAppContext) {
     fake.screen(&device).lock().status.duration = None;
     poll(cx);
     assert_eq!(link.duration(), next.duration, "the TV doesn't say");
-    let served: Vec<String> = server.casts().iter().map(Cast::url).collect();
+    let served: Vec<String> = table.lock().casts().iter().map(Cast::url).collect();
     assert_eq!(served, std::slice::from_ref(&next.url), "not {clip}");
 
     link.reload(Pick::Best, Pick::Best, None);
@@ -1542,7 +1602,7 @@ fn a_device_goes_on_to_the_file_its_given_next(cx: &mut TestAppContext) {
         other => panic!("not loaded again: {other:?}"),
     }
     cx.executor().block_test(link.stop().expect("its task"));
-    assert!(server.casts().is_empty());
+    assert!(table.lock().casts().is_empty());
 }
 
 /// What the block asks of the file the device went on from, before it knows
@@ -1552,7 +1612,7 @@ fn a_device_goes_on_to_the_file_its_given_next(cx: &mut TestAppContext) {
 fn what_is_asked_of_the_file_before_isnt_done_to_the_next(cx: &mut TestAppContext) {
     let fake = FakeTarget::default();
     let device = fake.add("TV", Shows::Video);
-    let (mut link, _server) = linked_on(cx, &device, &fake);
+    let (mut link, _table) = linked_on(cx, &device, &fake);
     link.set_next(Some(tone()));
     cx.run_until_parked();
     let asked = |link: &mut Link| {
@@ -1613,15 +1673,15 @@ fn a_device_that_went_on_from_the_end_isnt_played_from_the_start() {
 fn what_isnt_next_any_more_isnt_served(cx: &mut TestAppContext) {
     let fake = FakeTarget::default();
     let device = fake.add("TV", Shows::Video);
-    let (link, server) = linked_on(cx, &device, &fake);
+    let (link, table) = linked_on(cx, &device, &fake);
     let mut give = |next: Option<Request>| {
         link.set_next(next);
         cx.run_until_parked();
         let given = given_next(&fake, &device).map(|next| next.url);
-        let mut served: Vec<String> = server.casts().iter().map(Cast::url).collect();
+        let mut served: Vec<String> = table.lock().casts().iter().map(Cast::url).collect();
         served.retain(|url| Some(url) == given.as_ref());
         assert_eq!(served.len(), usize::from(given.is_some()));
-        assert_eq!(server.casts().len(), 1 + served.len());
+        assert_eq!(table.lock().casts().len(), 1 + served.len());
         given
     };
     let first = give(Some(tone())).expect("the tone");
@@ -1647,10 +1707,10 @@ fn what_is_next_goes_with_the_cast(cx: &mut TestAppContext) {
     for how in ["stopped", "passed on", "gone"] {
         let fake = FakeTarget::default();
         let device = fake.add("TV", Shows::Video);
-        let (link, server) = linked_on(cx, &device, &fake);
+        let (link, table) = linked_on(cx, &device, &fake);
         link.set_next(Some(tone()));
         cx.run_until_parked();
-        assert_eq!(server.casts().len(), 2);
+        assert_eq!(table.lock().casts().len(), 2);
         match how {
             "stopped" => {}
             "passed on" => link.pass_on(),
@@ -1661,7 +1721,7 @@ fn what_is_next_goes_with_the_cast(cx: &mut TestAppContext) {
             }
         }
         cx.executor().block_test(link.stop().expect("its task"));
-        assert!(server.casts().is_empty(), "{how}");
+        assert!(table.lock().casts().is_empty(), "{how}");
     }
 }
 

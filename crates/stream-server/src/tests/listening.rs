@@ -11,8 +11,9 @@ mod macos;
 
 /// Listening at `at`, answering nothing.
 fn start(at: SocketAddr) -> Result<Listening, Error> {
-    let told = Arc::default();
-    listen(at, told, Arc::new(|_| Response::status(404)), |_| true)
+    listen(at, Told::new(), Arc::new(|_| Response::status(404)), |_| {
+        true
+    })
 }
 
 fn here(ip: impl Into<IpAddr>) -> SocketAddr {

@@ -59,17 +59,19 @@ fn the_stream_server_casts_hls_that_ffmpeg_alone_cannot_read() {
     };
     let here = SocketAddr::from(([127, 0, 0, 1], 0));
 
-    let casting = Casting::local(Vec::new());
-    let cast = casting.server.add(request(), here).unwrap();
+    let mut server = Casting::local(Vec::new()).server();
+    let cast = server.add(request(), here).unwrap();
     let info = cast.media();
     let sizes: Vec<_> = (info.streams.iter())
         .filter_map(|stream| info.video(stream.index))
         .map(|video| (video.width, video.height))
         .collect();
     assert_eq!(sizes, [(480, 270)]);
-    casting.server.remove(&cast);
+    server.remove(&cast);
 
-    let by_ffmpeg = Server::on(here).add(request(), here).map(|cast| cast.url());
+    let by_ffmpeg = stream_server::testing::server(here)
+        .add(request(), here)
+        .map(|cast| cast.url());
     assert!(by_ffmpeg.is_err(), "{by_ffmpeg:?}");
 
     // Over HTTP too.
@@ -85,12 +87,9 @@ fn the_stream_server_casts_hls_that_ffmpeg_alone_cannot_read() {
         hls: Some(Segments::Fmp4),
         ..Profile::default()
     };
-    let cast = casting
-        .server
-        .add(CastRequest::new(source, profile), here)
-        .unwrap();
+    let cast = server.add(CastRequest::new(source, profile), here).unwrap();
     assert_eq!(cast.media().container, stream_server::Container::Hls);
-    casting.server.remove(&cast);
+    server.remove(&cast);
 }
 
 /// What's at `url` of the server's.
@@ -103,7 +102,7 @@ fn fetched(url: &str) -> Vec<u8> {
 /// Apple's `stream` in `ignore/`, served over HTTP and cast to a TV that
 /// plays HLS of MPEG-TS: the server, the cast, the address its segments are
 /// at, and each path asked for. None where it isn't there.
-fn cast_apple(stream: &str) -> Option<(Casting, Cast, String, media::testing::http::Asked)> {
+fn cast_apple(stream: &str) -> Option<(Server, Cast, String, media::testing::http::Asked)> {
     let master = media::testing::ignored(&format!("hls/{stream}/master.m3u8"))?;
     let folder = master.parent().unwrap().to_path_buf();
     let (at, asked) = media::testing::http::serve_noting(folder, None);
@@ -123,13 +122,13 @@ fn cast_apple(stream: &str) -> Option<(Casting, Cast, String, media::testing::ht
         },
         profile,
     );
-    let casting = Casting::local(Vec::new());
+    let mut server = Casting::local(Vec::new()).server();
     let here = SocketAddr::from(([127, 0, 0, 1], 0));
-    let cast = casting.server.add(request, here).unwrap();
+    let cast = server.add(request, here).unwrap();
     let copied = matches!(cast.plan().video, Some(VideoPlan::Copy { .. }));
     assert!(copied, "{:?}", cast.plan());
     let base = cast.url().rsplit_once('/').unwrap().0.to_owned();
-    Some((casting, cast, base, asked))
+    Some((server, cast, base, asked))
 }
 
 /// How many times `asked` has a path ending with `path`.
@@ -144,7 +143,7 @@ fn times(asked: &media::testing::http::Asked, path: &str) -> usize {
 /// none of the stream is downloaded twice.
 #[test]
 fn a_stream_is_cast_from_what_its_playlist_lists_and_downloaded_once() {
-    let Some((casting, cast, base, asked)) = cast_apple("apple-bipbop-fmp4") else {
+    let Some((mut server, cast, base, asked)) = cast_apple("apple-bipbop-fmp4") else {
         return;
     };
     // What says how to read each, and the first two segments of the picture.
@@ -168,14 +167,14 @@ fn a_stream_is_cast_from_what_its_playlist_lists_and_downloaded_once() {
     assert_eq!(times(&asked, "v4/main.mp4"), 1 + 5, "{asked:?}");
     assert_eq!(times(&asked, "a1/main.mp4"), 1 + 5, "{asked:?}");
     assert_eq!(times(&asked, "v2/main.mp4"), 0, "its best version alone");
-    casting.server.remove(&cast);
+    server.remove(&cast);
 }
 
 /// A stream whose segments don't start with keyframes is cut where reading
 /// it finds them, each part downloaded once for that and for the TV.
 #[test]
 fn a_stream_read_for_its_keyframes_is_downloaded_once() {
-    let Some((casting, cast, base, asked)) = cast_apple("apple-bipbop-ts") else {
+    let Some((mut server, cast, base, asked)) = cast_apple("apple-bipbop-ts") else {
         return;
     };
     let mut segment = 0;
@@ -196,5 +195,5 @@ fn a_stream_read_for_its_keyframes_is_downloaded_once() {
         let path = format!("gear2/fileSequence{segment}");
         assert_eq!(times(&asked, &path), 1, "{path}: {asked:?}");
     }
-    casting.server.remove(&cast);
+    server.remove(&cast);
 }

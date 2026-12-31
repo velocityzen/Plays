@@ -4,8 +4,8 @@ use std::fs;
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 
 use effects::Effects;
@@ -13,13 +13,15 @@ use ffmpeg::codec::Id;
 use ffmpeg::ffi;
 use ffmpeg::media::Type;
 use ffmpeg_next as ffmpeg;
+use network::lock;
 
 use crate::encode::Colors;
 use crate::http;
+use crate::served::Table;
 use crate::testing::nothing_listens_at;
 use crate::{
     AudioCodec, AudioPlan, CastRequest, Container, Delivery, Error, MediaInfo, Pick, Profile,
-    Segments, Server, Source, SubtitleSource, VideoCodec, VideoPlan,
+    Segments, Served, Server, Source, SubtitleSource, VideoCodec, VideoPlan,
 };
 
 #[cfg(target_os = "macos")]
@@ -67,10 +69,18 @@ pub(crate) fn ignored(name: &str) -> Option<PathBuf> {
 
 /// A server with one-second segments, so the two-second fixtures have two.
 pub(super) fn server() -> Server {
-    Server::segmented(LOCALHOST, 1.0)
+    serving(LOCALHOST, 1.0)
 }
 
-pub(super) fn cast(server: &Server, name: &str, profile: Profile) -> crate::Cast {
+/// A server at `address`, with segments about `segment` seconds long, its
+/// casts in a table of its own.
+pub(crate) fn serving(address: SocketAddr, segment: f64) -> Server {
+    let served = Mutex::new(Served::default());
+    let table = Table::new(move |work| work(&mut lock(&served)));
+    Server::segmented(address, segment, table)
+}
+
+pub(super) fn cast(server: &mut Server, name: &str, profile: Profile) -> crate::Cast {
     server
         .add(
             CastRequest::new(Source::File(fixture(name)), profile),
@@ -358,7 +368,7 @@ fn close(a: f64, b: f64) -> bool {
 
 /// A cast for the device at 127.0.0.2, and its URL as this computer,
 /// which isn't it, reaches it.
-fn cast_elsewhere(server: &Server) -> (crate::Cast, String) {
+fn cast_elsewhere(server: &mut Server) -> (crate::Cast, String) {
     let device = SocketAddr::from(([127, 0, 0, 2], 0));
     let elsewhere = server
         .add(
@@ -373,8 +383,8 @@ fn cast_elsewhere(server: &Server) -> (crate::Cast, String) {
 /// Served over IPv4 and IPv6 both, each cast to its own device alone.
 #[test]
 fn a_server_on_both_ip_versions_serves_devices_on_either() {
-    let server = Server::segmented((Ipv6Addr::UNSPECIFIED, 0).into(), 1.0);
-    let on = |device: SocketAddr| {
+    let mut server = serving((Ipv6Addr::UNSPECIFIED, 0).into(), 1.0);
+    let mut on = |device: SocketAddr| {
         server
             .add(
                 CastRequest::new(Source::File(fixture("clip.mp4")), Profile::default()),
@@ -402,10 +412,10 @@ fn a_server_on_both_ip_versions_serves_devices_on_either() {
 
 #[test]
 fn a_cast_is_served_only_to_its_device() {
-    let server = server();
-    let (_elsewhere, url) = cast_elsewhere(&server);
+    let mut server = server();
+    let (_elsewhere, url) = cast_elsewhere(&mut server);
     // This computer, the device of a cast of its own, asks for the other.
-    let here = cast(&server, "clip.mp4", Profile::default());
+    let here = cast(&mut server, "clip.mp4", Profile::default());
     assert_eq!(get(&here.url()).status, 200);
     assert_eq!(get(&url).status, 404);
 }
@@ -438,20 +448,20 @@ fn closed_unanswered(mut stream: TcpStream) -> bool {
 /// open, they would take the places a device's connections need.
 #[test]
 fn others_on_the_network_take_none_of_the_connections() {
-    let server = server();
-    let (_elsewhere, url) = cast_elsewhere(&server);
+    let mut server = server();
+    let (_elsewhere, url) = cast_elsewhere(&mut server);
     let others: Vec<_> = (0..=http::LIMITS.all).map(|_| asking(&url)).collect();
     for other in others {
         assert!(closed_unanswered(other));
     }
-    let here = cast(&server, "clip.mp4", Profile::default());
+    let here = cast(&mut server, "clip.mp4", Profile::default());
     assert_eq!(get(&here.url()).status, 200);
 }
 
 #[test]
 fn serves_a_file_as_it_is_with_ranges() {
-    let server = server();
-    let cast = cast(&server, "clip.mp4", Profile::default());
+    let mut server = server();
+    let cast = cast(&mut server, "clip.mp4", Profile::default());
     assert_eq!(cast.plan().delivery, Delivery::File);
     assert_eq!(cast.plan().describe(), "as is");
     assert_eq!(cast.mime(), "video/mp4");
@@ -532,8 +542,8 @@ fn serves_a_file_as_it_is_with_ranges() {
 
 #[test]
 fn keeps_a_connection_open_between_requests() {
-    let server = server();
-    let cast = cast(&server, "clip.mp4", Profile::default());
+    let mut server = server();
+    let cast = cast(&mut server, "clip.mp4", Profile::default());
     let path = cast
         .url()
         .split_once("//")
@@ -557,9 +567,9 @@ fn keeps_a_connection_open_between_requests() {
 
 #[test]
 fn stops_serving_a_cast_once_removed() {
-    let server = server();
-    let removed = cast(&server, "clip.mp4", Profile::default());
-    let kept = cast(&server, "tone.m4a", Profile::default());
+    let mut server = server();
+    let removed = cast(&mut server, "clip.mp4", Profile::default());
+    let kept = cast(&mut server, "tone.m4a", Profile::default());
     server.remove(&removed);
     assert_eq!(server.casts().len(), 1);
     // Its device, casting something else, finds nothing there.
@@ -574,14 +584,14 @@ fn stops_serving_a_cast_once_removed() {
 
 #[test]
 fn plans_the_least_work_that_plays() {
-    let server = server();
-    let mkv = cast(&server, "clip-ip.mkv", Profile::default());
+    let mut server = server();
+    let mkv = cast(&mut server, "clip-ip.mkv", Profile::default());
     assert_eq!(mkv.plan().delivery, Delivery::Hls(Segments::Ts));
     assert_eq!(mkv.plan().describe(), "repackaged");
     assert_eq!(mkv.mime(), "application/vnd.apple.mpegurl");
     assert!(mkv.url().ends_with("/master.m3u8"));
 
-    let tone = cast(&server, "tone.m4a", Profile::default());
+    let tone = cast(&mut server, "tone.m4a", Profile::default());
     assert_eq!(tone.plan().describe(), "as is");
     assert_eq!(tone.mime(), "audio/mp4");
     assert!(tone.plan().video.is_none());
@@ -591,7 +601,7 @@ fn plans_the_least_work_that_plays() {
         audio: vec![AudioCodec::Ac3],
         ..Profile::default()
     };
-    let sound = cast(&server, "clip.mp4", ac3);
+    let sound = cast(&mut server, "clip.mp4", ac3);
     assert_eq!(sound.plan().delivery, Delivery::Hls(Segments::Ts));
     assert!(matches!(sound.plan().video, Some(VideoPlan::Copy { .. })));
     assert!(matches!(
@@ -671,8 +681,8 @@ fn segment_names(playlist: &str) -> Vec<String> {
 
 #[test]
 fn makes_hls_of_mpeg_ts_segments() {
-    let server = server();
-    let cast = cast(&server, "clip-ip.mkv", Profile::default());
+    let mut server = server();
+    let cast = cast(&mut server, "clip-ip.mkv", Profile::default());
     let master = get(&cast.url());
     assert_eq!(master.status, 200);
     assert_eq!(
@@ -726,8 +736,8 @@ fn makes_hls_of_mpeg_ts_segments() {
 
 #[test]
 fn makes_hls_of_fragmented_mp4() {
-    let server = server();
-    let cast = cast(&server, "clip.mp4", hls(Segments::Fmp4));
+    let mut server = server();
+    let cast = cast(&mut server, "clip.mp4", hls(Segments::Fmp4));
     assert_eq!(cast.plan().describe(), "repackaged");
     let master = get(&cast.url()).text();
     assert!(
@@ -771,7 +781,7 @@ fn makes_hls_of_fragmented_mp4() {
 /// the init segment says what is in them, which only a packet tells.
 #[test]
 fn makes_hls_of_fragmented_mp4_with_ac3_and_eac3_sound() {
-    let server = server();
+    let mut server = server();
     let surround = Profile {
         audio: vec![AudioCodec::Aac, AudioCodec::Ac3, AudioCodec::Eac3],
         max_channels: 8,
@@ -781,7 +791,7 @@ fn makes_hls_of_fragmented_mp4_with_ac3_and_eac3_sound() {
         ("clip-sound-ac3.mkv", "ac-3", Id::AC3, b"dac3"),
         ("clip-sound-eac3.mkv", "ec-3", Id::EAC3, b"dec3"),
     ] {
-        let cast = cast(&server, name, surround.clone());
+        let cast = cast(&mut server, name, surround.clone());
         assert_eq!(cast.plan().describe(), "repackaged", "{name}");
         let master = get(&cast.url()).text();
         assert!(master.contains(&format!(",{codec}\"")), "{master}");
@@ -819,13 +829,13 @@ fn seeks_into_the_middle() {
         // Asked for first, the second segment is made by a job starting
         // there; it holds what the one made from the start does.
         let (expected_video, expected_audio) = {
-            let server = server();
-            let cast = cast(&server, "clip.mp4", hls(kind));
+            let mut server = server();
+            let cast = cast(&mut server, "clip.mp4", hls(kind));
             fetch(&cast.url(), kind, 0);
             fetch(&cast.url(), kind, 1)
         };
-        let server = server();
-        let cast = cast(&server, "clip.mp4", hls(kind));
+        let mut server = server();
+        let cast = cast(&mut server, "clip.mp4", hls(kind));
         let (video, audio) = fetch(&cast.url(), kind, 1);
         let audio = audio.unwrap();
         assert!(video.keys[0], "{kind:?}");
@@ -840,12 +850,12 @@ fn seeks_into_the_middle() {
 
 #[test]
 fn re_encodes_sound_the_device_lacks() {
-    let server = server();
+    let mut server = server();
     let profile = Profile {
         audio: vec![AudioCodec::Ac3],
         ..Profile::default()
     };
-    let cast = cast(&server, "clip.mp4", profile);
+    let cast = cast(&mut server, "clip.mp4", profile);
     let master = get(&cast.url()).text();
     assert!(master.contains(",ac-3\""), "{master}");
     let mut all = Vec::new();
@@ -884,10 +894,10 @@ fn re_encoded_sound_keeps_to_the_picture_over_a_gap_in_it() {
         let first = times.clone().fold(f64::INFINITY, f64::min);
         (first, times.fold(f64::NEG_INFINITY, f64::max) + frame)
     };
-    let gap = |server: &Server| cast(server, "clip-sound-gap.mkv", hls(Segments::Ts));
+    let gap = |server: &mut Server| cast(server, "clip-sound-gap.mkv", hls(Segments::Ts));
 
-    let whole = server();
-    let cast = gap(&whole);
+    let mut whole = server();
+    let cast = gap(&mut whole);
     assert!(
         matches!(
             cast.plan().audio,
@@ -915,8 +925,8 @@ fn re_encoded_sound_keeps_to_the_picture_over_a_gap_in_it() {
         "from {late}, where the first stops: {stops}"
     );
 
-    let middle = server();
-    let again = fetch(&gap(&middle).url(), Segments::Ts, 1)
+    let mut middle = server();
+    let again = fetch(&gap(&mut middle).url(), Segments::Ts, 1)
         .1
         .expect("sound");
     let (again, until) = span(&again, 11.0);
@@ -979,7 +989,7 @@ fn a_read_failing_partway_through_a_file_is_tried_again() {
     // Ten frames into the first segment.
     let location = path.to_string_lossy().into_owned();
     crate::job::BREAKS.lock().unwrap().push((location, 10));
-    let server = server();
+    let mut server = server();
     let cast = server
         .add(
             CastRequest::new(Source::File(path), hls(Segments::Ts)),
@@ -999,14 +1009,14 @@ fn a_read_failing_partway_through_a_file_is_tried_again() {
 
 #[test]
 fn streams_mpeg_ts_from_where_asked() {
-    let server = server();
+    let mut server = server();
     let profile = Profile {
         files: Vec::new(),
         hls: None,
         stream: true,
         ..Profile::default()
     };
-    let cast = cast(&server, "clip.mp4", profile);
+    let cast = cast(&mut server, "clip.mp4", profile);
     assert_eq!(cast.plan().delivery, Delivery::Stream);
     assert_eq!(cast.mime(), "video/mp2t");
     assert!(cast.url().ends_with("/stream.ts"));
@@ -1052,7 +1062,7 @@ fn streams_mpeg_ts_from_where_asked() {
 
 #[test]
 fn streams_a_videos_sound_alone_to_a_speaker_taking_only_files() {
-    let server = server();
+    let mut server = server();
     // Devialet's take AAC and FLAC; Sonos's FLAC and no AAC.
     let speaker = Profile {
         files: vec![Container::Aac, Container::Flac],
@@ -1066,14 +1076,14 @@ fn streams_a_videos_sound_alone_to_a_speaker_taking_only_files() {
         sound_stream: vec![Container::Flac],
         ..speaker.clone()
     };
-    let sound_of = |name: &str, profile: Profile| {
+    let mut played = |name: &str, video, profile: Profile| {
         let mut request = CastRequest::new(Source::File(fixture(name)), profile);
-        request.video = Pick::Off;
+        request.video = video;
         server.add(request, LOCALHOST)
     };
 
     // AAC goes as it is, with ADTS headers.
-    let cast = sound_of("clip.mp4", speaker.clone()).unwrap();
+    let cast = played("clip.mp4", Pick::Off, speaker.clone()).unwrap();
     assert_eq!(cast.plan().delivery, Delivery::Sound(Container::Aac));
     assert_eq!(cast.plan().video, None);
     assert!(matches!(cast.plan().audio, Some(AudioPlan::Copy { .. })));
@@ -1113,7 +1123,7 @@ fn streams_a_videos_sound_alone_to_a_speaker_taking_only_files() {
     assert!(half.abs_diff(all / 2) <= 3, "{half} of {all} frames");
 
     // Other sound is re-encoded, to the first it takes.
-    let cast = sound_of("clip-opus.mkv", speaker.clone()).unwrap();
+    let cast = played("clip-opus.mkv", Pick::Off, speaker.clone()).unwrap();
     assert!(matches!(
         cast.plan().audio,
         Some(AudioPlan::Encode {
@@ -1127,7 +1137,7 @@ fn streams_a_videos_sound_alone_to_a_speaker_taking_only_files() {
     assert!(audio.times.len() >= 90, "{} frames", audio.times.len());
 
     // To FLAC for one that takes no AAC, the whole of it.
-    let cast = sound_of("clip.mp4", flac_only.clone()).unwrap();
+    let cast = played("clip.mp4", Pick::Off, flac_only.clone()).unwrap();
     assert_eq!(cast.plan().delivery, Delivery::Sound(Container::Flac));
     assert_eq!(cast.mime(), "audio/flac");
     assert!(cast.url().ends_with("/sound.flac"));
@@ -1144,10 +1154,8 @@ fn streams_a_videos_sound_alone_to_a_speaker_taking_only_files() {
 
     // The picture and the sound together don't go this way, nor does the
     // sound to a speaker that doesn't take a stream of it.
-    let mut both = CastRequest::new(Source::File(fixture("clip.mp4")), speaker.clone());
-    both.video = Pick::Best;
     assert!(matches!(
-        server.add(both, LOCALHOST),
+        played("clip.mp4", Pick::Best, speaker.clone()),
         Err(Error::Unsupported(_))
     ));
     let files_only = Profile {
@@ -1155,7 +1163,7 @@ fn streams_a_videos_sound_alone_to_a_speaker_taking_only_files() {
         ..speaker
     };
     assert!(matches!(
-        sound_of("clip.mp4", files_only),
+        played("clip.mp4", Pick::Off, files_only),
         Err(Error::Unsupported(_))
     ));
 }
@@ -1172,12 +1180,12 @@ fn takes_wav() -> Profile {
 }
 
 /// `name`'s sound alone to a speaker taking a WAV made of it.
-fn sound_in_wav(server: &Server, name: &str) -> crate::Cast {
+fn sound_in_wav(server: &mut Server, name: &str) -> crate::Cast {
     sound_with(server, name, Effects::default())
 }
 
 /// The same with `effects`, the sound a quiet one.
-fn sound_with(server: &Server, name: &str, effects: Effects) -> crate::Cast {
+fn sound_with(server: &mut Server, name: &str, effects: Effects) -> crate::Cast {
     let mut request = CastRequest::new(Source::File(fixture(name)), takes_wav());
     request.video = Pick::Off;
     request.effects = effects;
@@ -1205,8 +1213,8 @@ fn loudness(samples: &[i16]) -> f64 {
 
 #[test]
 fn serves_sound_as_a_wav_that_says_how_long_it_is() {
-    let server = server();
-    let cast = sound_in_wav(&server, "tune.flac");
+    let mut server = server();
+    let cast = sound_in_wav(&mut server, "tune.flac");
     assert_eq!(cast.plan().delivery, Delivery::Sound(Container::Wav));
     assert!(!cast.plan().delivery.starts_at_url());
     assert!(cast.url().ends_with("/sound.wav"));
@@ -1238,8 +1246,8 @@ fn serves_sound_as_a_wav_that_says_how_long_it_is() {
 /// or the header is cut.
 #[test]
 fn a_wav_is_the_same_from_any_of_its_bytes() {
-    let server = server();
-    let cast = sound_in_wav(&server, "tune.flac");
+    let mut server = server();
+    let cast = sound_in_wav(&mut server, "tune.flac");
     let whole = get(&cast.url()).body;
     let end = whole.len();
     for (from, to) in [
@@ -1269,8 +1277,8 @@ fn a_wav_is_the_same_from_any_of_its_bytes() {
 /// comes from the middle as it does from the start.
 #[test]
 fn a_wav_of_compressed_sound_goes_on_the_same_from_the_middle() {
-    let server = server();
-    let cast = sound_in_wav(&server, "clip.mp4");
+    let mut server = server();
+    let cast = sound_in_wav(&mut server, "clip.mp4");
     let whole = get(&cast.url()).body;
     // Two seconds of 16 bits at 48 kHz, on one channel.
     assert_eq!(whole.len(), 44 + 2 * 96_000);
@@ -1288,12 +1296,12 @@ fn a_wav_of_compressed_sound_goes_on_the_same_from_the_middle() {
 /// sound is as long.
 #[test]
 fn a_wav_of_quiet_sound_is_as_loud_as_others() {
-    let server = server();
+    let mut server = server();
     let as_loud = Effects {
         same_loudness: true,
         ..Effects::default()
     };
-    let body = |effects| get(&sound_with(&server, "clip.mp4", effects).url()).body;
+    let mut body = |effects| get(&sound_with(&mut server, "clip.mp4", effects).url()).body;
     let (plain, louder) = (body(Effects::default()), body(as_loud));
     assert_eq!(plain.len(), louder.len());
     assert_eq!(plain[..44], louder[..44], "the header");
@@ -1314,12 +1322,12 @@ fn a_wav_of_quiet_sound_is_as_loud_as_others() {
 /// middle.
 #[test]
 fn a_wav_with_effects_goes_on_the_same_from_the_middle() {
-    let server = server();
+    let mut server = server();
     let night_mode = Effects {
         night_mode: true,
         ..Effects::default()
     };
-    let cast = sound_with(&server, "clip.mp4", night_mode);
+    let cast = sound_with(&mut server, "clip.mp4", night_mode);
     assert!(cast.plan().effects.is_some());
     let whole = get(&cast.url()).body;
     assert_eq!(whole.len(), 44 + 2 * 96_000);
@@ -1338,8 +1346,8 @@ fn a_wav_with_effects_goes_on_the_same_from_the_middle() {
 /// A gap in the sound is silence as long, and what's after it at its time.
 #[test]
 fn a_wav_keeps_the_sound_in_its_places() {
-    let server = server();
-    let cast = sound_in_wav(&server, "clip-sound-gap.mkv");
+    let mut server = server();
+    let cast = sound_in_wav(&mut server, "clip-sound-gap.mkv");
     let whole = samples(&get(&cast.url()).body[44..]);
     // 2.008 s at 48 kHz, though the sound itself ends before.
     assert_eq!(whole.len(), 96_384);
@@ -1352,7 +1360,7 @@ fn a_wav_keeps_the_sound_in_its_places() {
 
 #[test]
 fn sound_with_no_end_goes_in_no_wav() {
-    let server = server();
+    let mut server = server();
     let source = Source::Stream {
         url: streamed("clip-sound-ac3.mkv"),
         certificate: None,
@@ -1366,7 +1374,7 @@ fn sound_with_no_end_goes_in_no_wav() {
 
 #[test]
 fn serves_a_live_stream_as_it_comes() {
-    let server = server();
+    let mut server = server();
     let source = Source::Stream {
         url: streamed("clip-ip.mkv"),
         certificate: None,
@@ -1397,7 +1405,7 @@ fn serves_a_live_stream_as_it_comes() {
 /// init segment comes with the first segment made.
 #[test]
 fn serves_a_live_stream_in_fragmented_mp4() {
-    let server = server();
+    let mut server = server();
     let source = Source::Stream {
         url: streamed("clip-sound-ac3.mkv"),
         certificate: None,
@@ -1437,8 +1445,8 @@ fn serves_a_live_stream_in_fragmented_mp4() {
 
 #[test]
 fn serves_a_file_that_never_says_how_long_it_is_as_the_device_plays_it() {
-    let server = server();
-    let cast = cast(&server, "clip-no-duration.mkv", hls(Segments::Ts));
+    let mut server = server();
+    let cast = cast(&mut server, "clip-no-duration.mkv", hls(Segments::Ts));
     let playlist = sibling(&cast.url(), "video.m3u8");
     assert!(get(&playlist).text().contains("#EXT-X-MEDIA-SEQUENCE:0"));
     // A device slow to ask for the first segment finds the file still
@@ -1468,7 +1476,7 @@ const SRT: &str = "1\n00:00:00,200 --> 00:00:01,000\nFirst\n\n\
 
 #[test]
 fn serves_subtitles_from_a_file() {
-    let server = server();
+    let mut server = server();
     let mut request_ = CastRequest::new(Source::File(fixture("clip.mp4")), Profile::default());
     request_.subtitles = Some(SubtitleSource::File {
         path: fixture("clip.srt"),
@@ -1476,7 +1484,7 @@ fn serves_subtitles_from_a_file() {
         encoding: None,
         class: None,
     });
-    let cast = server.add(request_, LOCALHOST).unwrap();
+    let mut cast = server.add(request_, LOCALHOST).unwrap();
     let vtt = get(&cast.webvtt_url().unwrap());
     assert_eq!(vtt.header("Content-Type"), Some("text/vtt; charset=utf-8"));
     assert_eq!(vtt.text(), VTT);
@@ -1486,14 +1494,14 @@ fn serves_subtitles_from_a_file() {
     let media = request("HEAD", &cast.url(), &[("getcaptionInfo.sec", "1")]);
     assert_eq!(media.header("CaptionInfo.sec"), cast.srt_url().as_deref());
 
-    server.set_subtitles(&cast, None).unwrap();
+    server.set_subtitles(&mut cast, None).unwrap();
     assert_eq!(cast.webvtt_url(), None);
     assert_eq!(get(&sibling(&cast.url(), "subs.vtt")).status, 404);
 }
 
 #[test]
 fn serves_the_captions_a_videos_packets_carry() {
-    let server = server();
+    let mut server = server();
     let captions = SubtitleSource::Captions(0, subtitles::captions::Kind::Cea608);
     let mut request_ =
         CastRequest::new(Source::File(fixture("clip-eia608.mp4")), hls(Segments::Ts));
@@ -1528,8 +1536,8 @@ fn serves_the_captions_a_videos_packets_carry() {
 
 #[test]
 fn serves_subtitles_later_or_earlier_than_their_times() {
-    let server = server();
-    let delayed = |delay| {
+    let mut server = server();
+    let mut delayed = |delay| {
         let mut request = CastRequest::new(Source::File(fixture("clip.mp4")), Profile::default());
         request.subtitles = Some(SubtitleSource::File {
             path: fixture("clip.srt"),
@@ -1579,7 +1587,7 @@ fn serves_subtitles_later_or_earlier_than_their_times() {
 }
 
 /// A cast of `name` with its sound `delay` seconds after its picture.
-fn delayed(server: &Server, name: &str, profile: Profile, delay: f64) -> crate::Cast {
+fn delayed(server: &mut Server, name: &str, profile: Profile, delay: f64) -> crate::Cast {
     let mut request = CastRequest::new(Source::File(fixture(name)), profile);
     request.audio_delay = delay;
     server.add(request, LOCALHOST).unwrap()
@@ -1587,10 +1595,10 @@ fn delayed(server: &Server, name: &str, profile: Profile, delay: f64) -> crate::
 
 #[test]
 fn delays_the_sound_it_repackages() {
-    let server = server();
+    let mut server = server();
     // A device that would take the file gets it repackaged, for its sound
     // to be moved.
-    let later = delayed(&server, "clip.mp4", Profile::default(), 0.5);
+    let later = delayed(&mut server, "clip.mp4", Profile::default(), 0.5);
     assert_eq!(later.plan().delivery, Delivery::Hls(Segments::Ts));
     assert!(matches!(later.plan().audio, Some(AudioPlan::Copy { .. })));
     assert_eq!(later.plan().audio_delay, 0.5);
@@ -1599,7 +1607,7 @@ fn delays_the_sound_it_repackages() {
     let audio = audio.unwrap();
     assert!(close(audio.first(), 10.5), "{}", audio.first());
 
-    let earlier = delayed(&server, "clip.mp4", Profile::default(), -0.5);
+    let earlier = delayed(&mut server, "clip.mp4", Profile::default(), -0.5);
     let (_, first) = fetch(&earlier.url(), Segments::Ts, 0);
     let (_, second) = fetch(&earlier.url(), Segments::Ts, 1);
     let (first, second) = (first.unwrap(), second.unwrap());
@@ -1609,7 +1617,7 @@ fn delays_the_sound_it_repackages() {
     assert!(last < 11.5 && last > 11.4, "{last}");
 
     let kind = Segments::Fmp4;
-    let later = delayed(&server, "clip.mp4", hls(kind), 0.5);
+    let later = delayed(&mut server, "clip.mp4", hls(kind), 0.5);
     let (_, audio) = fetch(&later.url(), kind, 0);
     let audio = audio.unwrap();
     assert!(close(audio.first(), 10.5), "{}", audio.first());
@@ -1622,8 +1630,8 @@ fn delays_the_sound_of_a_segment_made_from_there() {
     // the keyframe the segment starts at, MP4 here further on.
     for name in ["clip.mp4", "clip-subs.mkv"] {
         let made = |first: bool| {
-            let server = server();
-            let cast = delayed(&server, name, Profile::default(), 0.5);
+            let mut server = server();
+            let cast = delayed(&mut server, name, Profile::default(), 0.5);
             let before = first.then(|| fetch(&cast.url(), Segments::Ts, 0).1.unwrap().times);
             (before, fetch(&cast.url(), Segments::Ts, 1).1.unwrap().times)
         };
@@ -1643,8 +1651,8 @@ fn delays_the_sound_of_a_segment_made_from_there() {
 /// same times on, in each segment.
 #[test]
 fn sound_with_effects_is_in_its_segments_as_ever() {
-    let server = server();
-    let cast = |effects| {
+    let mut server = server();
+    let mut cast = |effects| {
         let mut request = CastRequest::new(Source::File(fixture("clip.mp4")), hls(Segments::Ts));
         request.audio_delay = 0.25;
         request.effects = effects;
@@ -1673,12 +1681,12 @@ fn sound_with_effects_is_in_its_segments_as_ever() {
 
 #[test]
 fn delays_the_sound_it_re_encodes() {
-    let server = server();
+    let mut server = server();
     let profile = Profile {
         audio: vec![AudioCodec::Ac3],
         ..Profile::default()
     };
-    let cast = delayed(&server, "clip.mp4", profile, 0.5);
+    let cast = delayed(&mut server, "clip.mp4", profile, 0.5);
     assert!(matches!(cast.plan().audio, Some(AudioPlan::Encode { .. })));
     let (_, audio) = fetch(&cast.url(), Segments::Ts, 0);
     let audio = audio.unwrap();
@@ -1688,7 +1696,7 @@ fn delays_the_sound_it_re_encodes() {
 
 #[test]
 fn serves_subtitles_from_a_track_with_hls() {
-    let server = server();
+    let mut server = server();
     let mut request_ = CastRequest::new(Source::File(fixture("clip-subs.mkv")), Profile::default());
     request_.subtitles = Some(SubtitleSource::Track(2));
     let cast = server.add(request_, LOCALHOST).unwrap();
@@ -1738,7 +1746,7 @@ fn serves_subtitles_from_a_track_with_hls() {
 }
 
 /// A cast of the fixture with DVD subtitles, with its subtitles or none.
-pub(super) fn dvd_cast(server: &Server, profile: Profile, subtitles: bool) -> crate::Cast {
+pub(super) fn dvd_cast(server: &mut Server, profile: Profile, subtitles: bool) -> crate::Cast {
     let mut request = CastRequest::new(Source::File(fixture("clip-dvdsub.mkv")), profile);
     request.subtitles = subtitles.then_some(SubtitleSource::Track(2));
     server.add(request, LOCALHOST).expect("the fixture casts")
@@ -1746,14 +1754,14 @@ pub(super) fn dvd_cast(server: &Server, profile: Profile, subtitles: bool) -> cr
 
 #[test]
 fn sends_the_file_without_bitmap_subtitles_to_a_device_that_takes_only_files() {
-    let server = server();
+    let mut server = server();
     let files = Profile {
         files: vec![Container::Matroska],
         hls: None,
         stream: false,
         ..Profile::default()
     };
-    let cast = dvd_cast(&server, files, true);
+    let cast = dvd_cast(&mut server, files, true);
     assert_eq!(cast.plan().delivery, Delivery::File);
     assert_eq!(cast.plan().subtitles, None);
     assert_eq!(cast.drawn_subtitles(Some(&SubtitleSource::Track(2))), None);

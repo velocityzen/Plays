@@ -418,7 +418,7 @@ impl Sent {
     /// Starts the server.
     pub fn start() -> Self {
         let local = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
-        let server = stream_server::Server::on(local);
+        let mut server = stream_server::testing::server(local);
         let file = stream_server::Source::File(Self::file());
         let request = stream_server::CastRequest::new(file, stream_server::Profile::player());
         let cast = server.add(request, local).expect("it casts");
@@ -455,10 +455,10 @@ impl Cast {
     /// track to include.
     pub fn of(path: PathBuf, subtitles: Option<usize>) -> Self {
         use stream_server::{
-            CastRequest, Hdr, Profile, Segments, Server, Source, SubtitleSource, VideoCodec,
+            CastRequest, Hdr, Profile, Segments, Source, SubtitleSource, VideoCodec,
         };
         let local = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
-        let server = Server::on(local);
+        let mut server = stream_server::testing::server(local);
         let profile = Profile {
             files: Vec::new(),
             hls: Some(Segments::Fmp4),

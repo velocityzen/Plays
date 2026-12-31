@@ -4,6 +4,7 @@ use std::net::TcpStream;
 use std::rc::Rc;
 
 use super::*;
+use crate::testing::fixture;
 
 fn device(kind: Protocol, id: &str, name: &str, ip: [u8; 4]) -> Device {
     Device {
@@ -46,11 +47,34 @@ fn devices_of_a_protocol_sharing_a_name_are_told_apart_by_address() {
     );
 }
 
-/// Casting is set up with the app; the stream server listens only once a
-/// cast needs it.
+/// A link's stream server for this computer's fake devices, its casts in
+/// `served`.
+pub(super) fn server_of(served: &Arc<Mutex<Served>>) -> Server {
+    let served = Arc::clone(served);
+    let here = SocketAddr::from(([127, 0, 0, 1], 0));
+    Server::on(here, move |work| work(&mut served.lock()))
+}
+
+/// Each link gets a server of its own, all with their casts in the app's
+/// table, and none listens until a cast needs it.
 #[test]
-fn the_stream_server_doesnt_listen_until_a_cast_needs_it() {
-    assert_eq!(Casting::local(Vec::new()).server.listening(), []);
+fn each_link_has_a_server_which_doesnt_listen_until_a_cast_needs_it() {
+    let casting = Casting::local(Vec::new());
+    let [mut first, mut second] = [casting.server(), casting.server()];
+    assert_eq!((first.listening(), second.listening()), (vec![], vec![]));
+    let here = SocketAddr::from(([127, 0, 0, 1], 0));
+    let clip = || {
+        let clip = stream_server::Source::File(fixture("clip.mp4"));
+        stream_server::CastRequest::new(clip, stream_server::Profile::default())
+    };
+    first.add(clip(), here).unwrap();
+    assert_eq!(first.listening().len(), 1);
+    assert_eq!(second.listening(), []);
+    second.add(clip(), here).unwrap();
+    assert_ne!(first.listening(), second.listening());
+    assert_eq!(casting.served.lock().load().casts, 2);
+    drop(first);
+    assert_eq!(casting.served.lock().load().casts, 1);
 }
 
 /// A device shows once its target rings, a moment after: nothing asks for
@@ -168,7 +192,7 @@ fn the_stream_server_reads_an_hls_playlist_as_plays_does() {
     let source = stream_server::Source::File(master);
     let request = stream_server::CastRequest::new(source, stream_server::Profile::default());
     let here = SocketAddr::from(([127, 0, 0, 1], 0));
-    let refused = casting.server.add(request, here).map(|cast| cast.url());
+    let refused = casting.server().add(request, here).map(|cast| cast.url());
     let Err(stream_server::Error::Source(why)) = refused else {
         panic!("{refused:?}")
     };

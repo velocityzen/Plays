@@ -904,10 +904,10 @@ fn a_crop_of_0_cuts_the_bars_and_an_unknown_one_none() {
 /// it, told the certificate.
 fn sent_over_tls(
     name: &str,
-    beside: impl FnOnce(&stream_server::Server, &stream_server::Cast, &mut Load),
+    beside: impl FnOnce(&mut stream_server::Server, &stream_server::Cast, &mut Load),
 ) -> (stream_server::Server, Load) {
     let here = std::net::SocketAddr::from(([127, 0, 0, 1], 0));
-    let server = stream_server::Server::on(here);
+    let mut server = stream_server::testing::server(here);
     let file = stream_server::Source::File(testing::fixture(name));
     let request = stream_server::CastRequest::new(file, stream_server::Profile::player());
     let cast = server.add(request, here).unwrap();
@@ -920,7 +920,7 @@ fn sent_over_tls(
         autoplay: false,
         ..Load::new(url)
     };
-    beside(&server, &cast, &mut load);
+    beside(&mut server, &cast, &mut load);
     (server, load)
 }
 

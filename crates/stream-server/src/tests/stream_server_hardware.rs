@@ -20,7 +20,7 @@ fn reshapes_dolby_visions_ipt_for_a_device() {
     if !(encodes_here(VideoCodec::H264, false) && encodes_here(VideoCodec::Hevc, true)) {
         return;
     }
-    let server = server();
+    let mut server = server();
     let apple_tv = Profile {
         video: vec![VideoCodec::H264, VideoCodec::Hevc],
         max_bit_depth: 10,
@@ -31,7 +31,7 @@ fn reshapes_dolby_visions_ipt_for_a_device() {
         (apple_tv, Segments::Fmp4, Some(Hdr::Hdr10)),
         (hls(Segments::Ts), Segments::Ts, None),
     ] {
-        let cast = cast(&server, "clip-dv-ipt.mp4", profile);
+        let cast = cast(&mut server, "clip-dv-ipt.mp4", profile);
         let plan = &cast.plan().video;
         assert!(
             matches!(plan, Some(VideoPlan::Encode { hdr: planned, .. }) if *planned == hdr),
@@ -118,7 +118,7 @@ fn casts_dolby_vision_profile_7_composed() {
     if !(encodes_here(VideoCodec::Hevc, true) && encodes_here(VideoCodec::H264, false)) {
         return;
     }
-    let server = server();
+    let mut server = server();
     let apple_tv = Profile {
         video: vec![VideoCodec::H264, VideoCodec::Hevc],
         max_bit_depth: 10,
@@ -205,9 +205,9 @@ fn re_encodes_video_it_would_copy_to_draw_bitmap_subtitles_in() {
     if !encodes_here(VideoCodec::H264, false) {
         return;
     }
-    let server = server();
+    let mut server = server();
     for profile in [Profile::default(), hls(Segments::Ts)] {
-        let drawn = dvd_cast(&server, profile.clone(), true);
+        let drawn = dvd_cast(&mut server, profile.clone(), true);
         assert_eq!(drawn.plan().delivery, Delivery::Hls(Segments::Ts));
         assert!(matches!(drawn.plan().video, Some(VideoPlan::Encode { .. })));
         assert_eq!(drawn.plan().subtitles, Some(SubtitleSource::Track(2)));
@@ -221,7 +221,7 @@ fn re_encodes_video_it_would_copy_to_draw_bitmap_subtitles_in() {
         assert_eq!(get(&sibling(&drawn.url(), "subs.vtt")).status, 404);
 
         // Without them it's copied, and served again with them.
-        let plain = dvd_cast(&server, profile, false);
+        let plain = dvd_cast(&mut server, profile, false);
         assert!(matches!(plain.plan().video, Some(VideoPlan::Copy { .. })));
         assert_eq!(plain.plan().subtitles, None);
         assert_eq!(

@@ -39,8 +39,9 @@ use std::time::Duration;
 use gpui::{App, BorrowAppContext, Global, Task};
 use media::decoder::{Downloads, OpenedAgain, open_again};
 use network::events::Receiver;
+use parking_lot::Mutex;
 use peers::Capabilities;
-use stream_server::{Opener, Server};
+use stream_server::{Opener, Served, Server};
 
 pub use certificates::Certificates;
 pub use hls_only::HlsOnly;
@@ -209,8 +210,8 @@ impl Kept {
     }
 }
 
-/// The casting protocols, the devices that they have found, and the stream
-/// server.
+/// The casting protocols, the devices that they have found, and the casts that
+/// the stream servers serve.
 pub struct Casting {
     protocols: Vec<Kept>,
     /// What the targets had found when last asked, by name.
@@ -219,8 +220,11 @@ pub struct Casting {
     bell: Bell,
     /// Hears it, until watched.
     rung: Option<Receiver<Rang>>,
-    /// The stream server, which listens only while a cast has a URL of it.
-    server: Arc<Server>,
+    /// What the servers of all links serve. Each link has its own server, as
+    /// casts share nothing there.
+    served: Arc<Mutex<Served>>,
+    /// Where each of the servers listens.
+    address: SocketAddr,
     /// Where protocols stop looking and pairing goes on.
     spawner: Spawner,
 }
@@ -237,9 +241,9 @@ impl Casting {
     /// Creates the casting state. No protocol looks for devices until
     /// [`look_as_set`](Self::look_as_set) or [`watch`](Self::watch) runs.
     ///
-    /// The stream server does not listen at every address of this computer.
-    /// While a cast is served, it listens only at the address where that
-    /// device reaches this computer, over IPv4 or IPv6.
+    /// Each cast has a stream server, which does not listen at every address
+    /// of this computer. It listens only at the address where the device
+    /// reaches this computer, over IPv4 or IPv6.
     pub fn new(lookers: Vec<Looker>) -> Self {
         let kept = lookers
             .into_iter()
@@ -258,7 +262,8 @@ impl Casting {
             devices: Vec::new(),
             bell,
             rung: Some(rung),
-            server: Arc::new(Server::on(address).with_openers(opener)),
+            served: Arc::default(),
+            address,
             spawner: Spawner::Threads,
         };
         casting.devices = casting.found(None);
@@ -322,11 +327,18 @@ impl Casting {
         })
     }
 
-    /// Returns the current load of the stream server.
+    /// A server for one link, which listens only while one of its casts has a
+    /// URL of it.
+    fn server(&self) -> Server {
+        let served = Arc::clone(&self.served);
+        Server::on(self.address, move |work| work(&mut served.lock())).with_openers(opener)
+    }
+
+    /// Returns the current load of the stream servers.
     #[cfg(debug_assertions)]
     pub fn load(cx: &App) -> stream_server::Load {
         cx.try_global::<Self>()
-            .map(|casting| casting.server.load())
+            .map(|casting| casting.served.lock().load())
             .unwrap_or_default()
     }
 
@@ -424,7 +436,7 @@ impl Casting {
     /// protocol of `device` does not run.
     pub fn start_cast(cx: &App, device: &Device, request: Request) -> Result<Link, String> {
         let target = Self::target(cx, device)?;
-        let server = Arc::clone(&cx.global::<Self>().server);
+        let server = cx.global::<Self>().server();
         let executor = cx.background_executor();
         Ok(Link::start(
             target,

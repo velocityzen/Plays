@@ -18,14 +18,14 @@ use std::io::{self, Read};
 use std::net::{SocketAddr, TcpStream};
 use std::path::Path;
 use std::process::Command;
-use std::sync::Arc;
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, mpsc};
 
 use ffmpeg::ffi::AVColorSpace::AVCOL_SPC_BT2020_NCL;
 use ffmpeg::ffi::AVColorTransferCharacteristic::AVCOL_TRC_SMPTE2084;
 use ffmpeg::format::Pixel;
 use ffmpeg::frame;
 use ffmpeg_next as ffmpeg;
+use network::lock;
 #[cfg(target_os = "macos")]
 use subtitles::Showing;
 use subtitles::typeset::Target;
@@ -39,7 +39,15 @@ use crate::hdr::{Conversion, Converter};
 use crate::layer::{self, Blend, Frames, Layer, Text};
 use crate::media::{Opener, Source};
 use crate::overlay::{Coding, Image};
-use crate::{SubtitleSource, VideoCodec};
+use crate::{Served, Server, SubtitleSource, VideoCodec};
+
+/// Creates a server whose table of casts no other server uses.
+///
+/// For the address, see [`Server::on`].
+pub fn server(address: SocketAddr) -> Server {
+    let served = Mutex::new(Served::default());
+    Server::on(address, move |work| work(&mut lock(&served)))
+}
 
 /// Returns `true` if this computer has a hardware encoder for a codec.
 ///

@@ -344,7 +344,7 @@ impl Link {
     pub fn start(
         target: Arc<dyn Target>,
         device: Device,
-        server: Arc<Server>,
+        server: Server,
         request: Request,
         executor: &BackgroundExecutor,
     ) -> Self {
@@ -748,7 +748,7 @@ trait Hooks {
 /// stops the device unless the block passes it on (`Link::pass_on`), or the
 /// device goes away.
 async fn run(
-    (target, device, served): (&dyn Target, &Device, (Arc<Server>, Arc<AtomicBool>)),
+    (target, device, served): (&dyn Target, &Device, (Server, Arc<AtomicBool>)),
     request: Request,
     mut commands: UnboundedReceiver<Asking>,
     shared: Arc<Mutex<Shared>>,
@@ -838,7 +838,7 @@ impl Item {
     fn serve(
         session: &dyn Session,
         profile: &Profile,
-        (server, stop): (&Server, &Arc<AtomicBool>),
+        (server, stop): (&mut Server, &Arc<AtomicBool>),
         address: SocketAddr,
         request: Request,
     ) -> Result<Self, Error> {
@@ -903,7 +903,7 @@ struct Worker {
     session: Box<dyn Session>,
     /// What it plays, as it said once connected.
     profile: Profile,
-    server: Arc<Server>,
+    server: Server,
     /// Set as the link goes: the media isn't read on for it.
     stop: Arc<AtomicBool>,
     address: SocketAddr,
@@ -930,7 +930,7 @@ impl Worker {
     fn start(
         target: &dyn Target,
         device: &Device,
-        served: (Arc<Server>, Arc<AtomicBool>),
+        served: (Server, Arc<AtomicBool>),
         request: Request,
         shared: Arc<Mutex<Shared>>,
     ) -> Result<Self, Error> {
@@ -942,7 +942,7 @@ impl Worker {
     fn made(
         target: &dyn Target,
         device: &Device,
-        (server, stop): (Arc<Server>, Arc<AtomicBool>),
+        (mut server, stop): (Server, Arc<AtomicBool>),
         request: Request,
         shared: Arc<Mutex<Shared>>,
     ) -> Result<Self, Error> {
@@ -951,7 +951,7 @@ impl Worker {
         let (video, audio) = (request.video, request.audio);
         let (changes, speed) = (request.changes, request.speed);
         let looping = request.looping;
-        let served = (&*server, &stop);
+        let served = (&mut server, &stop);
         let item = Item::serve(&*session, &profile, served, device.address, request)?;
         let mut worker = Self {
             session,
@@ -1136,12 +1136,14 @@ impl Worker {
     /// nothing. It plays on where that can't be done, which isn't said: the
     /// block has it play what's next then.
     fn serve_next(&mut self, next: Option<Request>) -> Result<(), Error> {
-        let served = (&*self.server, &self.stop);
         // As it says now: not as for one it refused.
         let profile = self.session.profile();
         let next = next
             .filter(|_| self.session.takes_next())
-            .map(|next| Item::serve(&*self.session, &profile, served, self.address, next))
+            .map(|next| {
+                let served = (&mut self.server, &self.stop);
+                Item::serve(&*self.session, &profile, served, self.address, next)
+            })
             .transpose()
             .inspect_err(|err| log::info!("casting: can't serve what's next: {err}"))
             .ok()
@@ -1282,11 +1284,11 @@ impl Worker {
     /// The subtitles picked, as a device that plays the media itself shows
     /// them: a file's served beside the media, as it is. None where it
     /// can't be served.
-    fn played_subtitles(&self) -> Option<PlayedSubtitles> {
+    fn played_subtitles(&mut self) -> Option<PlayedSubtitles> {
         let choice = self.item.subtitles.as_ref()?;
         let cast = &self.item.cast;
         let certificate = |url: &str| cast.certificate_of(url).map(str::to_owned);
-        let beside = |path: &std::path::Path| {
+        let mut beside = |path: &std::path::Path| {
             self.server
                 .add_beside(cast, path)
                 .inspect_err(|err| {
@@ -1367,7 +1369,7 @@ impl Worker {
             return self.serve_again(request, subtitles, start, autoplay);
         }
         self.server
-            .set_subtitles(&self.item.cast, request.subtitles.clone())
+            .set_subtitles(&mut self.item.cast, request.subtitles.clone())
             .map_err(|err| Error::Failed(format!("can't serve the subtitles: {err}")))?;
         self.item.subtitles = subtitles;
         self.item.request = request;
@@ -1402,7 +1404,7 @@ impl Worker {
             cast_id: std::mem::take(&mut self.item.load.cast_id),
             cover: cover(
                 &*self.session,
-                &self.server,
+                &mut self.server,
                 &self.item.cast,
                 self.item.cover.as_deref(),
             ),
@@ -1590,7 +1592,7 @@ fn load_for(cast: &Cast) -> Load {
 /// without.
 fn cover(
     session: &dyn Session,
-    server: &Server,
+    server: &mut Server,
     cast: &Cast,
     picture: Option<&[u8]>,
 ) -> Option<Cover> {

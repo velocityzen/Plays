@@ -22,7 +22,6 @@ use crate::http::{self, Handler};
 #[derive(Default)]
 pub(crate) struct Places(HashMap<SocketAddr, Place>);
 
-#[derive(Default)]
 struct Place {
     told: Arc<Told>,
     listening: Option<Listening>,
@@ -30,19 +29,33 @@ struct Place {
 
 /// What casts' devices are told of an address the server is reached at,
 /// the same while there's a cast there.
-#[derive(Debug, Default)]
 pub(crate) struct Told {
     /// The port last listened on, 0 till it is.
     port: AtomicU16,
     /// What it proves itself with to another Plays, once one is cast to
     /// there.
     certificate: OnceLock<Certificate>,
+    /// Those open there, whenever it's listened at.
+    connections: Arc<Connections>,
 }
 
 impl Told {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            port: AtomicU16::default(),
+            certificate: OnceLock::new(),
+            connections: Connections::new(http::LIMITS),
+        })
+    }
+
     /// The port there, which casts have their URLs at.
     pub(crate) fn port(&self) -> u16 {
         self.port.load(Ordering::Relaxed)
+    }
+
+    /// The connections from devices open there.
+    pub(crate) fn connections(&self) -> &Connections {
+        &self.connections
     }
 
     /// The certificate there, if it has one.
@@ -73,7 +86,16 @@ pub(crate) struct Kept {
 impl Places {
     /// What a cast at `at` tells its device of it.
     pub(crate) fn told(&mut self, at: SocketAddr) -> Arc<Told> {
-        Arc::clone(&self.0.entry(at).or_default().told)
+        let place = self.0.entry(at).or_insert_with(|| Place {
+            told: Told::new(),
+            listening: None,
+        });
+        Arc::clone(&place.told)
+    }
+
+    /// Whether a cast that tells its device `told` is at one of these.
+    pub(crate) fn has(&self, told: &Arc<Told>) -> bool {
+        self.0.values().any(|place| Arc::ptr_eq(&place.told, told))
     }
 
     /// Listen at `at`, unless it's listened at, as `start` does, for casts
@@ -117,15 +139,6 @@ impl Places {
         });
     }
 
-    /// How many connections from devices are open, wherever it listens.
-    pub(crate) fn connections(&self) -> usize {
-        self.0
-            .values()
-            .filter_map(|place| place.listening.as_ref())
-            .map(|listening| listening.connections().open().len())
-            .sum()
-    }
-
     /// Where it's listened, at the port the system picked, in order.
     pub(crate) fn listening(&self) -> Vec<SocketAddr> {
         let mut at: Vec<_> = self
@@ -148,7 +161,7 @@ pub(crate) fn listen(
     admit: impl Fn(IpAddr) -> bool + Send + 'static,
 ) -> Result<Listening, Error> {
     let clock = Clock::system();
-    let timed = (Connections::new(http::LIMITS), clock.clone());
+    let timed = (Arc::clone(&told.connections), clock.clone());
     let listening = Listening::start(address, "stream-server", timed, admit, move |taken| {
         http::serve(&taken, &clock, &handler, told.certificate());
     })?;

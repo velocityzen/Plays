@@ -20,7 +20,7 @@ use super::*;
 #[test]
 fn repackages_dolby_vision_as_it_is_for_a_device_that_shows_its_profile() {
     use crate::Hdr;
-    let server = Server::segmented(LOCALHOST, 6.0);
+    let mut server = crate::tests::serving(LOCALHOST, 6.0);
     let apple_tv = |profiles: &[u8]| Profile {
         video: vec![VideoCodec::H264, VideoCodec::Hevc],
         max_size: Some(crate::UHD),
@@ -115,7 +115,7 @@ fn carries_rpu(sample: &[u8]) -> bool {
 /// top field first, its frames filtered as `filters` say, to a device
 /// `profile` describes; None where the sample isn't there or nothing
 /// here encodes H.264.
-fn broadcast_cast(server: &Server, filters: Filters, profile: Profile) -> Option<crate::Cast> {
+fn broadcast_cast(server: &mut Server, filters: Filters, profile: Profile) -> Option<crate::Cast> {
     let path = ignored("subtitles/scte20.ts")?;
     if !crate::testing::encodes_here(VideoCodec::H264, false) {
         return None;
@@ -150,14 +150,14 @@ fn frames_in(cast: &crate::Cast, number: usize) -> Vec<f64> {
 /// and decodes from the picture's keyframe before the segment.
 #[test]
 fn broadcast_video_asked_for_from_its_last_segment_back_holds_the_frames_it_does_in_turn() {
-    let server = server();
-    let Some(in_turn) = broadcast_cast(&server, Filters::default(), hls(Segments::Ts)) else {
+    let mut server = server();
+    let Some(in_turn) = broadcast_cast(&mut server, Filters::default(), hls(Segments::Ts)) else {
         return;
     };
     let segments = segments_of(&in_turn);
     assert!(segments >= 6, "{segments} segments");
     let wanted: Vec<_> = (0..segments).map(|n| frames_in(&in_turn, n)).collect();
-    let backward = broadcast_cast(&server, Filters::default(), hls(Segments::Ts)).unwrap();
+    let backward = broadcast_cast(&mut server, Filters::default(), hls(Segments::Ts)).unwrap();
     for number in (segments - 3..segments).rev() {
         let got = frames_in(&backward, number);
         let wanted = &wanted[number];
@@ -198,8 +198,8 @@ const DEINTERLACED: Filters = Filters {
 /// debanded, a frame each frame, as it goes asked for nothing.
 #[test]
 fn sends_interlaced_video_it_re_encodes_deinterlaced_a_frame_each_field() {
-    let server = server();
-    let Some(plain) = broadcast_cast(&server, Filters::default(), hls(Segments::Ts)) else {
+    let mut server = server();
+    let Some(plain) = broadcast_cast(&mut server, Filters::default(), hls(Segments::Ts)) else {
         return;
     };
     // The time of the last frame, each segment fetched in turn.
@@ -230,7 +230,7 @@ fn sends_interlaced_video_it_re_encodes_deinterlaced_a_frame_each_field() {
     assert!(all_near(&frames, 1.0), "a frame each frame: {frames:?}");
     assert_eq!(frame_rate(&plain), "29.970");
 
-    let fields = broadcast_cast(&server, DEINTERLACED, hls(Segments::Ts)).unwrap();
+    let fields = broadcast_cast(&mut server, DEINTERLACED, hls(Segments::Ts)).unwrap();
     assert_eq!(fields.plan().filters, DEINTERLACED);
     assert!(fields.plan().describe().contains(", deinterlaced"));
     let halves = frame_steps(&fields);
@@ -251,7 +251,7 @@ fn sends_interlaced_video_it_re_encodes_deinterlaced_a_frame_each_field() {
         deblock: Deblock::Strong,
         deband: Deband::Strong,
     };
-    let cast = broadcast_cast(&server, smoothed, hls(Segments::Ts)).unwrap();
+    let cast = broadcast_cast(&mut server, smoothed, hls(Segments::Ts)).unwrap();
     assert_eq!(cast.plan().filters, smoothed);
     assert!(cast.plan().describe().ends_with(", deblocked, debanded"));
     let frames = frame_steps(&cast);
@@ -263,8 +263,8 @@ fn sends_interlaced_video_it_re_encodes_deinterlaced_a_frame_each_field() {
 /// it is, whatever's asked, asking never having it re-encoded.
 #[test]
 fn names_deinterlaced_video_as_encoded_and_sends_video_copied_as_it_is() {
-    let server = server();
-    let Some(fmp4) = broadcast_cast(&server, DEINTERLACED, hls(Segments::Fmp4)) else {
+    let mut server = server();
+    let Some(fmp4) = broadcast_cast(&mut server, DEINTERLACED, hls(Segments::Fmp4)) else {
         return;
     };
     let master = get(&fmp4.url()).text();
@@ -291,7 +291,7 @@ fn names_deinterlaced_video_as_encoded_and_sends_video_copied_as_it_is() {
         deblock: Deblock::Light,
         deband: Deband::Light,
     };
-    let copied = broadcast_cast(&server, both, mpeg2).unwrap();
+    let copied = broadcast_cast(&mut server, both, mpeg2).unwrap();
     assert!(matches!(copied.plan().video, Some(VideoPlan::Copy { .. })));
     assert_eq!(copied.plan().filters, Filters::default());
     let frames = frame_steps(&copied);
@@ -365,7 +365,7 @@ fn casts_a_ladder_of_versions_each_made_as_the_device_asks_for_it() {
     if !crate::testing::encodes_here(VideoCodec::Hevc, true) {
         return;
     }
-    let server = Server::segmented(LOCALHOST, 2.0);
+    let mut server = crate::tests::serving(LOCALHOST, 2.0);
     let cast = server
         .add(
             CastRequest::new(Source::File(path.clone()), apple_tv_4k()),
@@ -456,7 +456,7 @@ fn a_device_moving_between_versions_at_each_segment_sees_each_frame_once() {
     if !crate::testing::encodes_here(VideoCodec::Hevc, true) {
         return;
     }
-    let server = Server::segmented(LOCALHOST, 2.0);
+    let mut server = crate::tests::serving(LOCALHOST, 2.0);
     let cast = server
         .add(
             CastRequest::new(Source::File(path), apple_tv_4k()),
@@ -506,7 +506,7 @@ fn a_device_moving_between_versions_at_each_segment_sees_each_frame_once() {
 #[test]
 fn prores_is_sent_as_its_own_kind() {
     use decoders::ProRes;
-    let server = Server::segmented(LOCALHOST, 6.0);
+    let mut server = crate::tests::serving(LOCALHOST, 6.0);
     for (name, kind) in [
         ("prores/Sequence_1-Apple_ProRes_422_LT.mov", ProRes::Lt),
         ("prores/prores4444_with_transparency.mov", ProRes::P4444),

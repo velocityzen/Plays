@@ -1,15 +1,15 @@
-use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 
 use gpui::TestAppContext;
+use parking_lot::Mutex;
 use peers::fake::{Fake, paired_with};
-use stream_server::{Server, Source};
+use stream_server::{Served, Source};
 
 use super::*;
 use crate::cast::link::{Link, Phase, Request, STATUS_POLL};
 use crate::cast::spawner::Spawner;
 use crate::cast::target::Shows;
-use crate::cast::tests::get_proven;
+use crate::cast::tests::{get_proven, server_of};
 use crate::files::Folder;
 use crate::resources::Resources;
 use crate::testing::{fixture, wait_until};
@@ -197,7 +197,7 @@ fn a_plays_forgotten_here_is_forgotten_whether_or_not_it_hears(cx: &mut TestAppC
 #[gpui::test]
 fn a_plays_that_forgets_this_one_as_it_casts_there_ends_the_cast(cx: &mut TestAppContext) {
     let fake = Fake::start();
-    let (link, _server) = casting(
+    let (link, _served) = casting(
         cx,
         &fake,
         able(&[Codec::H264], &[]),
@@ -360,15 +360,15 @@ fn casting(
     fake: &Fake,
     capabilities: Capabilities,
     request: Request,
-) -> (Link, Arc<Server>) {
+) -> (Link, Arc<Mutex<Served>>) {
     let pairings = pairings();
     let (target, device) = found(fake, capabilities, &pairings);
     paired(fake, &pairings);
-    let server = Arc::new(Server::on(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))));
+    let served = Arc::default();
     let link = Link::start(
         Arc::new(target),
         device,
-        Arc::clone(&server),
+        server_of(&served),
         request,
         &cx.executor(),
     );
@@ -378,13 +378,13 @@ fn casting(
         "{:?}",
         link.phase()
     );
-    (link, server)
+    (link, served)
 }
 
 #[gpui::test]
 fn a_file_goes_to_another_plays_as_it_is_with_how_to_play_it(cx: &mut TestAppContext) {
     let fake = Fake::start();
-    let (link, server) = casting(
+    let (link, served) = casting(
         cx,
         &fake,
         able(&[Codec::H264], &[]),
@@ -393,7 +393,7 @@ fn a_file_goes_to_another_plays_as_it_is_with_how_to_play_it(cx: &mut TestAppCon
     let played = fake.wait_until(|played| played.loaded.is_some());
     let loaded = played.loaded.clone().unwrap();
     drop(played);
-    let cast = server.casts().remove(0);
+    let cast = served.lock().casts().remove(0);
     assert_eq!(cast.plan().delivery, stream_server::Delivery::File);
     assert_eq!(loaded.url, cast.url());
     assert_eq!(
@@ -435,7 +435,7 @@ fn another_plays_goes_above_full_volume_itself(cx: &mut TestAppContext) {
         volume: 1.5,
         ..request(Source::File(fixture("clip.mp4")))
     };
-    let (mut link, _server) = casting(cx, &fake, able(&[Codec::H264], &[]), loud);
+    let (mut link, _served) = casting(cx, &fake, able(&[Codec::H264], &[]), loud);
     let played = fake.wait_until(|played| played.loaded.is_some());
     assert_eq!(played.loaded.as_ref().unwrap().volume, 1.5);
     drop(played);
@@ -458,12 +458,12 @@ fn a_stream_goes_to_another_plays_by_its_own_url(cx: &mut TestAppContext) {
         certificate: None,
         live: false,
     };
-    let (_link, server) = casting(cx, &fake, able(&[Codec::H264], &[]), request(stream));
+    let (_link, served) = casting(cx, &fake, able(&[Codec::H264], &[]), request(stream));
     let played = fake.wait_until(|played| played.loaded.is_some());
     let loaded = played.loaded.as_ref().unwrap();
     assert_eq!((&loaded.url, &loaded.certificate), (&url, &None));
     assert_eq!(
-        server.casts()[0].plan().delivery,
+        served.lock().casts()[0].plan().delivery,
         stream_server::Delivery::Direct
     );
 }
@@ -478,12 +478,12 @@ fn a_stream_at_another_scheme_goes_to_another_plays_by_its_own_url(cx: &mut Test
         certificate: None,
         live: false,
     };
-    let (_link, server) = casting(cx, &fake, able(&[Codec::H264], &[]), request(stream));
+    let (_link, served) = casting(cx, &fake, able(&[Codec::H264], &[]), request(stream));
     let played = fake.wait_until(|played| played.loaded.is_some());
     let loaded = played.loaded.as_ref().unwrap();
     assert_eq!((&loaded.url, &loaded.certificate), (&url, &None));
     assert_eq!(
-        server.casts()[0].plan().delivery,
+        served.lock().casts()[0].plan().delivery,
         stream_server::Delivery::Direct
     );
 }
@@ -493,13 +493,13 @@ fn other_tracks_subtitles_and_changes_are_told_and_nothing_is_served_again(
     cx: &mut TestAppContext,
 ) {
     let fake = Fake::start();
-    let (mut link, server) = casting(
+    let (mut link, served) = casting(
         cx,
         &fake,
         able(&[Codec::H264], &[]),
         request(Source::File(fixture("clip-subs.mkv"))),
     );
-    let first = server.casts().remove(0).url();
+    let first = served.lock().casts().remove(0).url();
     fake.wait_until(|played| played.loaded.is_some());
 
     link.reload(Pick::Stream(0), Pick::Stream(1), None);
@@ -543,7 +543,7 @@ fn other_tracks_subtitles_and_changes_are_told_and_nothing_is_served_again(
         "{told:?}"
     );
     drop(played);
-    let casts = server.casts();
+    let casts = served.lock().casts();
     assert_eq!(casts.len(), 1);
     assert_eq!(casts[0].url(), first, "served again");
 
@@ -572,7 +572,7 @@ fn a_subtitle_file_beside_the_video_is_served_and_its_url_given(cx: &mut TestApp
         }),
         ..request(Source::File(fixture("clip.mp4")))
     };
-    let (_link, _server) = casting(cx, &fake, able(&[Codec::H264], &[]), request);
+    let (_link, _served) = casting(cx, &fake, able(&[Codec::H264], &[]), request);
     let played = fake.wait_until(|played| played.loaded.is_some());
     let Some(peers::Subtitles::File {
         url,
@@ -754,7 +754,7 @@ fn another_plays_is_told_its_speed_and_each_frame_step(cx: &mut TestAppContext) 
         speed: 1.5,
         ..request(Source::File(fixture("clip.mp4")))
     };
-    let (mut link, _server) = casting(cx, &fake, able(&[Codec::H264], &[]), request);
+    let (mut link, _served) = casting(cx, &fake, able(&[Codec::H264], &[]), request);
     let played = fake.wait_until(|played| played.loaded.is_some());
     assert_eq!(played.loaded.as_ref().map(|load| load.speed), Some(1.5));
     drop(played);

@@ -3,10 +3,10 @@ use crate::Adjustments;
 
 #[test]
 fn re_encodes_video_whose_keyframes_are_too_far_apart_to_cut_it_at() {
-    let server = server();
+    let mut server = server();
     // Its only keyframe is its first: copied, its six seconds would be one
     // segment, all of it held at once.
-    let cast = cast(&server, "clip-one-key.mp4", hls(Segments::Ts));
+    let cast = cast(&mut server, "clip-one-key.mp4", hls(Segments::Ts));
     assert!(
         matches!(cast.plan().video, Some(VideoPlan::Encode { .. })),
         "{:?}",
@@ -19,7 +19,7 @@ fn re_encodes_video_whose_keyframes_are_too_far_apart_to_cut_it_at() {
     assert!(video.keys[0], "it starts with a keyframe");
     assert_eq!(video.times.len(), 25);
     // Keyframes a second apart are cut at as they are.
-    let near = self::cast(&server, "clip.mp4", hls(Segments::Ts));
+    let near = self::cast(&mut server, "clip.mp4", hls(Segments::Ts));
     assert!(matches!(near.plan().video, Some(VideoPlan::Copy { .. })));
 }
 
@@ -31,8 +31,8 @@ fn re_encodes_video_on_the_hardware_encoder() {
         ..hls(kind)
     };
     for kind in [Segments::Ts, Segments::Fmp4] {
-        let server = server();
-        let cast = cast(&server, "clip.mp4", profile(kind));
+        let mut server = server();
+        let cast = cast(&mut server, "clip.mp4", profile(kind));
         assert!(matches!(
             cast.plan().video,
             Some(VideoPlan::Encode {
@@ -76,8 +76,8 @@ fn re_encodes_video_on_the_hardware_encoder() {
         }
         assert_eq!(frames, 50, "{kind:?}");
         // Made by a job starting there, the second segment is the same.
-        let fresh = self::server();
-        let middle = self::cast(&fresh, "clip.mp4", profile(kind));
+        let mut fresh = self::server();
+        let middle = self::cast(&mut fresh, "clip.mp4", profile(kind));
         let (video, audio) = fetch(&middle.url(), kind, 1);
         assert_eq!(video.times, segments[1].0.times, "{kind:?}");
         let audio = audio.unwrap();
@@ -87,13 +87,13 @@ fn re_encodes_video_on_the_hardware_encoder() {
 
 #[test]
 fn re_encodes_video_whose_colors_ffmpeg_has_no_names_for() {
-    let server = server();
+    let mut server = server();
     let profile = Profile {
         video: vec![VideoCodec::Hevc],
         max_bit_depth: 10,
         ..hls(Segments::Fmp4)
     };
-    let cast = cast(&server, "clip-odd-colors.mkv", profile);
+    let cast = cast(&mut server, "clip-odd-colors.mkv", profile);
     assert!(
         matches!(
             cast.plan().video,
@@ -124,8 +124,8 @@ fn re_encodes_video_whose_colors_ffmpeg_has_no_names_for() {
 /// PQ's code for it is taken for BT.709's (143 of 235).
 #[test]
 fn fits_hdr_to_sdr_for_a_device_not_given_it() {
-    let server = server();
-    let cast = cast(&server, "clip-hdr10.mkv", hls(Segments::Ts));
+    let mut server = server();
+    let cast = cast(&mut server, "clip-hdr10.mkv", hls(Segments::Ts));
     assert!(
         matches!(
             cast.plan().video,
@@ -151,8 +151,8 @@ fn fits_hdr_to_sdr_for_a_device_not_given_it() {
 
 #[test]
 fn turns_and_mirrors_the_video_it_re_encodes() {
-    let server = server();
-    let adjusted = |adjustments| {
+    let mut server = server();
+    let mut adjusted = |adjustments| {
         let mut request = CastRequest::new(Source::File(fixture("clip.mp4")), Profile::default());
         request.adjustments = Some(adjustments);
         server.add(request, LOCALHOST).unwrap()
@@ -227,7 +227,7 @@ fn turns_and_mirrors_the_video_it_re_encodes() {
 /// pixels' shape, re-encoded where a copy keeps it in neither.
 #[test]
 fn shows_video_as_its_file_says() {
-    let server = server();
+    let mut server = server();
     let luma = |cast: &crate::Cast| {
         let segment = get(&sibling(&cast.url(), "0.ts"));
         assert_eq!(segment.status, 200);
@@ -239,7 +239,7 @@ fn shows_video_as_its_file_says() {
     };
     // A phone's, a quarter turn counterclockwise, as a viewer turning it
     // would have it.
-    let turned = cast(&server, "shapes/turned.mp4", hls(Segments::Ts));
+    let turned = cast(&mut server, "shapes/turned.mp4", hls(Segments::Ts));
     assert_eq!(encoded(&turned), Some((120, 160)));
     let (video, _) = fetch(&turned.url(), Segments::Ts, 0);
     assert_eq!((video.width, video.height), (120, 160));
@@ -258,11 +258,11 @@ fn shows_video_as_its_file_says() {
         / shown.len() as f64;
     assert!(apart < 2.0, "{apart}");
     // Fragmented MP4 keeps its display matrix.
-    let kept = cast(&server, "shapes/turned.mp4", hls(Segments::Fmp4));
+    let kept = cast(&mut server, "shapes/turned.mp4", hls(Segments::Fmp4));
     assert_eq!(encoded(&kept), None);
 
     // Its coded pictures' shape, which a copy keeps, re-encoded wider.
-    let wide = cast(&server, "shapes/wide.mp4", hls(Segments::Ts));
+    let wide = cast(&mut server, "shapes/wide.mp4", hls(Segments::Ts));
     assert_eq!(encoded(&wide), None);
     let mut request = CastRequest::new(Source::File(fixture("shapes/wide.mp4")), hls(Segments::Ts));
     request.adjustments = Some(Adjustments::default());
@@ -271,7 +271,7 @@ fn shows_video_as_its_file_says() {
     let (video, _) = fetch(&wide.url(), Segments::Ts, 0);
     assert_eq!((video.width, video.height), (214, 120));
     // Its container's alone, which a copy loses.
-    let container = cast(&server, "shapes/wide.mkv", hls(Segments::Fmp4));
+    let container = cast(&mut server, "shapes/wide.mkv", hls(Segments::Fmp4));
     assert_eq!(encoded(&container), Some((214, 120)));
 }
 
@@ -279,7 +279,7 @@ fn shows_video_as_its_file_says() {
 /// to fill that goes fitted to it, black either side of the picture.
 #[test]
 fn fits_video_to_a_screen_that_stretches_it() {
-    let server = server();
+    let mut server = server();
     let frame = |cast: &crate::Cast| {
         let segment = get(&sibling(&cast.url(), "0.ts"));
         assert_eq!(segment.status, 200);
@@ -294,7 +294,7 @@ fn fits_video_to_a_screen_that_stretches_it() {
     };
     // 4:3, 160 × 120, in 214 × 120: 26 columns of black to its left, 28
     // to its right.
-    let fitted = cast(&server, "clip.mp4", stretches);
+    let fitted = cast(&mut server, "clip.mp4", stretches);
     assert!(
         matches!(
             fitted.plan().video,
@@ -337,12 +337,12 @@ fn fits_video_to_a_screen_that_stretches_it() {
 /// where they'd be on the picture alone.
 #[test]
 fn draws_subtitles_on_the_picture_fitted_to_a_screen() {
-    let server = server();
+    let mut server = server();
     let stretches = Profile {
         fills: Some(16.0 / 9.0),
         ..hls(Segments::Ts)
     };
-    let frames = |profile: &Profile, subtitles: bool| {
+    let mut frames = |profile: &Profile, subtitles: bool| {
         let mut request =
             CastRequest::new(Source::File(fixture("clip-dvdsub.mkv")), profile.clone());
         request.subtitles = subtitles.then_some(SubtitleSource::Track(2));
@@ -358,7 +358,7 @@ fn draws_subtitles_on_the_picture_fitted_to_a_screen() {
             .unwrap()
     };
     // The first and last columns it lights, on the rows it's on.
-    let lit = |profile: &Profile, width: usize| {
+    let mut lit = |profile: &Profile, width: usize| {
         let with = showing(&frames(profile, true));
         let without = showing(&frames(profile, false));
         let columns: Vec<usize> = (0..width)
@@ -437,7 +437,7 @@ fn draws_bitmap_subtitles_later_than_their_times() {
         max_size: Some((80, 60)),
         ..hls(Segments::Ts)
     };
-    let server = server();
+    let mut server = server();
     let mut request = CastRequest::new(Source::File(fixture("clip-dvdsub.mkv")), profile.clone());
     request.subtitles = Some(SubtitleSource::Track(2));
     request.subtitle_delay = 5.0;
@@ -447,7 +447,7 @@ fn draws_bitmap_subtitles_later_than_their_times() {
     request.subtitle_delay = 0.0;
     request.subtitle_speed = 20.0;
     let slow = server.add(request, LOCALHOST).unwrap();
-    let plain = dvd_cast(&server, profile, false);
+    let plain = dvd_cast(&mut server, profile, false);
     let (late, slow, plain) = (
         first_frames(&late),
         first_frames(&slow),
@@ -499,8 +499,8 @@ fn draws_a_files_bitmap_subtitles_into_video_it_re_encodes() {
         stream: 0,
         forced: false,
     };
-    let server = server();
-    let cast = |subtitles: Option<&SubtitleSource>| {
+    let mut server = server();
+    let mut cast = |subtitles: Option<&SubtitleSource>| {
         let mut request = CastRequest::new(Source::File(media.clone()), profile.clone());
         request.subtitles = subtitles.cloned();
         server.add(request, LOCALHOST).unwrap()
@@ -558,7 +558,7 @@ fn text_drawing(cx: &gpui::TestAppContext, always: bool) -> crate::TextDrawing {
 /// `file` cast to a device that takes it as `profile` says, with
 /// `subtitles` drawn in as the app draws them, `delay` late.
 fn text_cast(
-    server: &Server,
+    server: &mut Server,
     drawing: crate::TextDrawing,
     file: std::path::PathBuf,
     profile: &Profile,
@@ -610,11 +610,11 @@ fn pictures(frames: &[(f64, Vec<Vec<u8>>)]) -> Vec<&Vec<Vec<u8>>> {
 #[test]
 fn draws_text_subtitles_into_video_it_re_encodes_as_the_app_draws_them() {
     let cx = gpui::TestAppContext::with_native_text();
-    let server = server();
-    let cast = |subtitles: Option<&SubtitleSource>| {
+    let mut server = server();
+    let mut cast = |subtitles: Option<&SubtitleSource>| {
         let clip = fixture("clip-subs.mkv");
         text_cast(
-            &server,
+            &mut server,
             text_drawing(&cx, false),
             clip,
             &too_small(),
@@ -668,13 +668,13 @@ fn draws_text_subtitles_into_video_it_re_encodes_as_the_app_draws_them() {
 #[test]
 fn draws_text_subtitles_into_video_it_would_copy_if_always() {
     let cx = gpui::TestAppContext::with_native_text();
-    let server = server();
+    let mut server = server();
     let track = SubtitleSource::Track(2);
-    let cast = |always| {
+    let mut cast = |always| {
         let clip = fixture("clip-subs.mkv");
         let drawing = text_drawing(&cx, always);
         text_cast(
-            &server,
+            &mut server,
             drawing,
             clip,
             &hls(Segments::Ts),
@@ -701,10 +701,10 @@ fn draws_text_subtitles_into_video_it_would_copy_if_always() {
 #[test]
 fn draws_text_subtitles_in_when_and_where_theyre_to_show() {
     let cx = gpui::TestAppContext::with_native_text();
-    let server = server();
-    let cast = |file, subtitles: Option<&SubtitleSource>, delay| {
+    let mut server = server();
+    let cast = |server: &mut Server, file, subtitles: Option<&SubtitleSource>, delay| {
         text_cast(
-            &server,
+            server,
             text_drawing(&cx, false),
             file,
             &too_small(),
@@ -712,10 +712,10 @@ fn draws_text_subtitles_in_when_and_where_theyre_to_show() {
         )
     };
     let (clip, track) = (fixture("clip-subs.mkv"), SubtitleSource::Track(2));
-    let drawn = first_frames(&cast(clip.clone(), Some(&track), 0.0));
-    let plain = first_frames(&cast(clip.clone(), None, 0.0));
+    let drawn = first_frames(&cast(&mut server, clip.clone(), Some(&track), 0.0));
+    let plain = first_frames(&cast(&mut server, clip.clone(), None, 0.0));
     // Later than their times: past the clip's end, not at all.
-    let late = cast(clip.clone(), Some(&track), 5.0);
+    let late = cast(&mut server, clip.clone(), Some(&track), 5.0);
     assert!(first_frames(&late) == plain, "past the end");
     // Their times multiplied by 20, past the clip's end too.
     let mut request = CastRequest::new(Source::File(clip.clone()), too_small());
@@ -724,9 +724,9 @@ fn draws_text_subtitles_in_when_and_where_theyre_to_show() {
     request.subtitle_speed = 20.0;
     let slow = server.add(request, LOCALHOST).unwrap();
     assert!(first_frames(&slow) == plain, "slowed past the end");
-    let bitmaps = cast(fixture("clip-dvdsub.mkv"), Some(&track), 0.0);
+    let bitmaps = cast(&mut server, fixture("clip-dvdsub.mkv"), Some(&track), 0.0);
     assert!(
-        first_frames(&bitmaps) == first_frames(&dvd_cast(&server, too_small(), true)),
+        first_frames(&bitmaps) == first_frames(&dvd_cast(&mut server, too_small(), true)),
         "as bitmaps"
     );
 
@@ -742,7 +742,7 @@ fn draws_text_subtitles_in_when_and_where_theyre_to_show() {
         .status()
         .expect("ffmpeg makes the test's Matroska");
     assert!(made.success());
-    let later = first_frames(&cast(later, Some(&clip_srt()), 0.0));
+    let later = first_frames(&cast(&mut server, later, Some(&clip_srt()), 0.0));
     assert!(pictures(&later) == pictures(&drawn), "from its start");
 
     // A script's line where it places it, at the top.
@@ -765,7 +765,7 @@ fn draws_text_subtitles_in_when_and_where_theyre_to_show() {
     };
     // The line's rows far apart from the plain video's; the rest of the
     // picture only by what the encoder makes of them.
-    let top = first_frames(&cast(clip, Some(&script), 0.0));
+    let top = first_frames(&cast(&mut server, clip, Some(&script), 0.0));
     for ((time, with), (_, without)) in top.iter().zip(&plain) {
         let at = time - 10.0;
         let low = luma_apart(&with[0], &without[0], 40..60);
@@ -788,9 +788,9 @@ fn draws_bitmap_subtitles_into_video_it_re_encodes() {
         max_size: Some((80, 60)),
         ..hls(Segments::Ts)
     };
-    let server = server();
-    let drawn = dvd_cast(&server, profile.clone(), true);
-    let plain = dvd_cast(&server, profile.clone(), false);
+    let mut server = server();
+    let drawn = dvd_cast(&mut server, profile.clone(), true);
+    let plain = dvd_cast(&mut server, profile.clone(), false);
     assert_eq!(drawn.plan().subtitles, Some(SubtitleSource::Track(2)));
     assert_eq!(
         drawn.plan().describe(),

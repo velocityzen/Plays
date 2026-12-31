@@ -16,7 +16,8 @@
 //!
 //! To cast media to a device, do these steps:
 //!
-//! 1. Create a [`Server`] with [`Server::on`].
+//! 1. Create a [`Server`] with [`Server::on`], and a [`Served`], which holds the
+//!    casts of the server.
 //! 2. Make a [`CastRequest`] with the [`Source`] and the [`Profile`] of the
 //!    device.
 //! 3. Call [`Server::add`] with the address of the device. It returns a
@@ -53,9 +54,14 @@
 //! # Examples
 //!
 //! ```no_run
-//! use stream_server::{CastRequest, Profile, Server, Source};
+//! use std::sync::{Arc, Mutex};
 //!
-//! let server = Server::on("[::]:0".parse().unwrap());
+//! use stream_server::{CastRequest, Profile, Served, Server, Source};
+//!
+//! let served = Arc::new(Mutex::new(Served::default()));
+//! let mut server = Server::on("[::]:0".parse().unwrap(), move |work| {
+//!     work(&mut served.lock().unwrap());
+//! });
 //! let request = CastRequest::new(Source::File("movie.mkv".into()), Profile::default());
 //! let device = "192.168.1.20:0".parse().unwrap();
 //!
@@ -94,6 +100,7 @@ mod playlist;
 mod profile;
 mod seeking;
 mod segments;
+mod served;
 mod server;
 mod sound;
 mod subtitles;
@@ -129,7 +136,8 @@ pub use media::{
 pub use metal_textures::Textures;
 pub use plan::{AudioPlan, Delivery, Pick, Plan, VideoPlan};
 pub use profile::{AudioCodec, Container, FULL_HD, Hdr, Profile, Segments, UHD, VideoCodec};
-pub use server::{Cast, CastRequest, Load, Server};
+pub use served::{Load, Served};
+pub use server::{Cast, CastRequest, Server};
 pub use sound::SoundEffects;
 pub use subtitles::SubtitleSource;
 pub use text::TextDrawing;
