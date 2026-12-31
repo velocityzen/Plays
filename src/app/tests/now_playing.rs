@@ -14,7 +14,7 @@ use plist::{Dictionary, Value as Plist};
 use super::*;
 use crate::api::Invocation;
 use crate::api::commands::output;
-use crate::audio::{self, Bluetooth, Devices, Local, Speakers};
+use crate::audio::{self, Bluetooth, Devices, Local, Route, Speakers};
 use crate::cast::fake::FakeTarget;
 use crate::cast::{AppPairings, Casting, Shows};
 use crate::player_window::{PlayerWindowHandle, all};
@@ -330,14 +330,15 @@ fn through(
         name: listed.name,
     };
     cx.dispatch_action(output::set_device(Some(&device)));
+    // The tone is heard only once a tick starts it, with its sound decoded: on
+    // the app's clock, which stands still here, the window ticks it too early
+    // or not at all.
     testing::wait_until(&mut cx, |cx| {
-        let heard = speaker
-            .state()
-            .samples()
-            .iter()
-            .any(|&sample| sample != 0.0);
-        heard && testing::tick_and_check_started(window, 1, cx)
+        let started = testing::tick_and_check_started(window, 1, cx);
+        let route = cx.read(|cx| AudioEngine::route(cx).cloned());
+        started && matches!(route, Some(Route::Device { playing, .. }) if playing.name == name)
     });
+    speaker.wait_for(|state| state.samples().iter().any(|&sample| sample != 0.0));
     // Open from the first speaker played through on.
     (window, cx, speakers.remote_port())
 }
