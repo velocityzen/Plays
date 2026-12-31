@@ -717,16 +717,19 @@ impl Converter {
         // A frame as the surface would be is the surface: copying an 8K
         // frame takes about as long as it shows. Not an SDR one that may be
         // kept, which the decoder's pool would hold on to once it's let go
-        // of.
-        let drawn = as_drawn(&source, format, width, height).filter(|matrix| {
-            if hdr {
-                *matrix == DrawnMatrix::Bt2020
+        // of: a copy of it is.
+        let drawn = as_drawn(&source, format, width, height)
+            .filter(|matrix| !hdr || *matrix == DrawnMatrix::Bt2020);
+        let copied = !hdr && self.kept && holder == Holder::Decoder;
+        let destination = if let Some(matrix) = drawn {
+            if copied {
+                let destination = pixel_buffer(width, height, format)?;
+                copy_planes(&source, &destination)?;
+                tag_converted(&source, &destination, matrix);
+                destination
             } else {
-                !(self.kept && holder == Holder::Decoder)
+                source.clone()
             }
-        });
-        let destination = if drawn.is_some() {
-            source.clone()
         } else {
             let matrix = if hdr {
                 DrawnMatrix::Bt2020
@@ -943,6 +946,51 @@ impl DrawnMatrix {
             Self::Bt2020 => color::Space::BT2020NCL,
         }
     }
+}
+
+/// Copies the planes of `source` into `destination`, a buffer of the same
+/// format and size, byte for byte, rows in parallel. A transfer session
+/// takes longer, and leaves other bits below the 10 of a sample than the
+/// source has: without a hardware scaler, as in a virtual machine, it fills
+/// them. gpui draws by all 16, so a grey would get a tint.
+fn copy_planes(source: &CVPixelBuffer, destination: &CVPixelBuffer) -> Result<()> {
+    let status = source.lock_base_address(kCVPixelBufferLock_ReadOnly);
+    ensure!(status == 0, "couldn't lock a pixel buffer (error {status})");
+    let status = destination.lock_base_address(0);
+    if status != 0 {
+        source.unlock_base_address(kCVPixelBufferLock_ReadOnly);
+        bail!("couldn't lock a pixel buffer (error {status})");
+    }
+    let copied = (0..source.get_plane_count()).try_for_each(|plane| {
+        let (stride, into_stride) = (
+            source.get_bytes_per_row_of_plane(plane),
+            destination.get_bytes_per_row_of_plane(plane),
+        );
+        let rows = source.get_height_of_plane(plane);
+        // SAFETY: locked, both planes are their rows, as many, times the
+        // bytes a row. Nothing writes to the source once it's decoded, and
+        // nothing else has the destination yet.
+        let (from, into) = unsafe {
+            let from = source.get_base_address_of_plane(plane).cast::<u8>();
+            let into = destination.get_base_address_of_plane(plane).cast::<u8>();
+            if from.is_null() || into.is_null() {
+                return None;
+            }
+            (
+                slice::from_raw_parts(from, stride * rows),
+                slice::from_raw_parts_mut(into, into_stride * rows),
+            )
+        };
+        // A row of either holds the picture's, and may be longer.
+        let row = stride.min(into_stride);
+        into.par_chunks_mut(into_stride)
+            .zip(from.par_chunks(stride))
+            .for_each(|(into, from)| into[..row].copy_from_slice(&from[..row]));
+        Some(())
+    });
+    destination.unlock_base_address(0);
+    source.unlock_base_address(kCVPixelBufferLock_ReadOnly);
+    copied.context("a pixel buffer has no memory")
 }
 
 /// Give a surface the source's color tags (primaries, transfer function and

@@ -1,3 +1,5 @@
+use core_foundation::number::CFNumber;
+
 use super::*;
 use crate::dovi::tests::rpu_frame;
 use crate::tests::look;
@@ -656,6 +658,82 @@ fn an_sdr_buffer_as_drawn_is_its_own_surface() {
                 assert_eq!(samples, expected, "{what}, kept: {kept}");
             }
         }
+    }
+}
+
+/// The copy of a decoder's buffer that may be kept has every byte of its
+/// picture, the bits below a sample's 10 too, which gpui draws by. The
+/// decoder's rows are longer than the copy's, and its size is odd.
+#[test]
+fn an_sdr_buffer_that_may_be_kept_is_copied_byte_for_byte() {
+    const SIZE: (u32, u32) = (17, 9);
+    let bytes_of = |buffer: &CVPixelBuffer, wide: bool| -> Vec<Vec<u8>> {
+        assert_eq!(buffer.lock_base_address(kCVPixelBufferLock_ReadOnly), 0);
+        let samples = [17, 18].map(|samples| samples * (1 + usize::from(wide)));
+        let rows = (0..2).flat_map(|plane| {
+            let stride = buffer.get_bytes_per_row_of_plane(plane);
+            // SAFETY: locked, the plane is its rows times the bytes a row.
+            let bytes = unsafe {
+                let base = buffer.get_base_address_of_plane(plane).cast::<u8>();
+                slice::from_raw_parts(base, stride * buffer.get_height_of_plane(plane))
+            };
+            let rows = bytes.chunks(stride);
+            rows.map(move |row| row[..samples[plane]].to_vec())
+        });
+        let rows = rows.collect();
+        buffer.unlock_base_address(kCVPixelBufferLock_ReadOnly);
+        rows
+    };
+    let mut converter = Converter::new().unwrap();
+    converter.set_kept(true);
+    for (code, range, ..) in SDR_FORMATS {
+        let wide = code == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
+            || code == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange;
+        let format = if wide { Pixel::P010LE } else { Pixel::NV12 };
+        let mut frame = frame::Video::new(format, SIZE.0, SIZE.1);
+        frame.set_color_space(color::Space::BT709);
+        frame.set_color_range(range);
+
+        let no_properties = CFDictionary::<CFString, CFType>::from_CFType_pairs(&[]);
+        let attributes = CFDictionary::from_CFType_pairs(&[
+            (
+                CFString::from(CVPixelBufferKeys::IOSurfaceProperties),
+                no_properties.as_CFType(),
+            ),
+            (
+                CFString::from(CVPixelBufferKeys::BytesPerRowAlignment),
+                CFNumber::from(1024).as_CFType(),
+            ),
+        ]);
+        let (width, height) = (SIZE.0 as usize, SIZE.1 as usize);
+        let source = CVPixelBuffer::new(code, width, height, Some(&attributes)).unwrap();
+        assert_eq!(source.lock_base_address(0), 0);
+        for plane in 0..2 {
+            let length =
+                source.get_bytes_per_row_of_plane(plane) * source.get_height_of_plane(plane);
+            // SAFETY: locked, the plane is its rows times the bytes a row.
+            let bytes = unsafe {
+                let base = source.get_base_address_of_plane(plane).cast::<u8>();
+                slice::from_raw_parts_mut(base, length)
+            };
+            // No row is a multiple of 251 bytes, so each differs.
+            for (at, byte) in bytes.iter_mut().enumerate() {
+                *byte = (at % 251) as u8;
+            }
+        }
+        source.unlock_base_address(0);
+
+        let raw = source.as_concrete_TypeRef();
+        let surface = converter
+            .convert_buffer(&frame, (raw, Holder::Decoder), SIZE.0, SIZE.1)
+            .unwrap();
+        let copy = surface.buffer();
+        assert_ne!(copy.as_concrete_TypeRef(), raw, "{code:#x}");
+        assert_eq!(copy.get_pixel_format(), code);
+        assert_eq!(DrawnMatrix::of(copy), Some(DrawnMatrix::Bt709), "{code:#x}");
+        let strides = [&source, copy].map(|buffer| buffer.get_bytes_per_row_of_plane(0));
+        assert!(strides[0] > strides[1], "{code:#x}: {strides:?}");
+        assert_eq!(bytes_of(copy, wide), bytes_of(&source, wide), "{code:#x}");
     }
 }
 
