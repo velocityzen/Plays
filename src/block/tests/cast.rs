@@ -938,6 +938,22 @@ fn the_next_episode_goes_as_the_one_before_plays(cx: &mut gpui::TestAppContext) 
     assert_eq!(cast.loaded().len(), loads, "served as it plays here");
 }
 
+/// A TV cast to again right as its cast ends plays on: the end of the cast
+/// before doesn't stop the new one.
+#[gpui::test]
+fn a_tv_cast_to_again_at_once_plays(cx: &mut gpui::TestAppContext) {
+    let (cast, mut cx) = Playlist::cast(cx, &[fixture("clip.mp4")], Shows::Video);
+    for loads in 2..10 {
+        cast.block.update(&mut cx, |block, cx| {
+            block.cast_to(None, cx);
+            block.cast_to(Some(cast.tv.clone()), cx);
+        });
+        cast.rounds(&mut cx);
+        assert_eq!(cast.loaded().len(), loads);
+        assert!(cast.block.read_with(&cx, |block, _| block.is_playing()));
+    }
+}
+
 /// A TV is given nothing next while the block loops or stays on its file,
 /// and what it was given is taken back.
 #[gpui::test]

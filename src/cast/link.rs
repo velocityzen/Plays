@@ -9,6 +9,10 @@
 //! The task carries out each command when it arrives. It also asks the device
 //! for its state regularly. In a test, the task runs on the background
 //! executor of gpui, and uses the time of the test.
+//!
+//! As a link ends, it stops its device, which stops whatever plays there by
+//! then. The next link to the same device therefore waits until the links
+//! before it have ended ([`Ends`]).
 
 use std::net::SocketAddr;
 use std::pin::pin;
@@ -19,6 +23,7 @@ use std::time::{Duration, Instant};
 use filters::{Deband, Deblock, Filters};
 use futures::StreamExt as _;
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
+use futures::channel::oneshot;
 use futures::future::{Either, select};
 use gpui::{BackgroundExecutor, Task};
 use parking_lot::Mutex;
@@ -312,6 +317,36 @@ struct Asked {
     playing: bool,
 }
 
+/// The links that have not ended yet, for the next link to a device to wait for
+/// those that let go of it.
+#[derive(Default)]
+pub struct Ends(Vec<End>);
+
+/// The end of a link.
+struct End {
+    device: Device,
+    /// The link's, set as it's let go of.
+    stop: Arc<AtomicBool>,
+    /// Closed as the link's task ends, once it has done all it does to the
+    /// device. Nothing is sent.
+    ended: oneshot::Receiver<()>,
+}
+
+impl Ends {
+    /// The ends of the links to `device` that were let go of, for a link that
+    /// starts now to wait for. One that still casts is another block's: the
+    /// new link takes its place, and the device says so.
+    fn due(&mut self, device: &Device) -> Vec<oneshot::Receiver<()>> {
+        self.0.retain_mut(|end| end.ended.try_recv() == Ok(None));
+        self.0
+            .extract_if(.., |end| {
+                end.device.is(device) && end.stop.load(Ordering::Relaxed)
+            })
+            .map(|end| end.ended)
+            .collect()
+    }
+}
+
 /// A cast to one device.
 ///
 /// If you drop the link, the device stops in the background, unless
@@ -341,11 +376,15 @@ impl Link {
     /// A task on `executor` connects to `device`, lets `server` serve the
     /// media, and loads it on the device. Read [`phase`](Self::phase) to find
     /// out whether this succeeded.
+    ///
+    /// The task first waits for the links in `ends` that were dropped or
+    /// stopped but still have to stop `device`. `ends` then has this link too.
     pub fn start(
         target: Arc<dyn Target>,
         device: Device,
         server: Server,
         request: Request,
+        ends: &mut Ends,
         executor: &BackgroundExecutor,
     ) -> Self {
         let (commands, receiver) = mpsc::unbounded();
@@ -366,6 +405,13 @@ impl Link {
             playing: request.autoplay,
         };
         let stop = Arc::new(AtomicBool::new(false));
+        let before = ends.due(&device);
+        let (ending, ended) = oneshot::channel::<()>();
+        ends.0.push(End {
+            device: device.clone(),
+            stop: Arc::clone(&stop),
+            ended,
+        });
         let spawned = {
             let device = device.clone();
             let shared = Arc::clone(&shared);
@@ -373,6 +419,11 @@ impl Link {
             let name = decoders::thread_name("cast to", &device.name);
             let looping = executor.clone();
             Hooked::apart(name, executor, async move {
+                // Dropped as the task ends, however it does.
+                let _ending = ending;
+                for end in before {
+                    let _ = end.await;
+                }
                 let link = (&*target, &device, served);
                 run(link, request, receiver, shared, &looping).await;
             })
@@ -718,7 +769,7 @@ trait Hooks {
         executor: &BackgroundExecutor,
         link: impl Future<Output = ()> + Send + 'static,
     ) -> std::io::Result<Task<()>> {
-        let (done, ended) = futures::channel::oneshot::channel::<()>();
+        let (done, ended) = oneshot::channel::<()>();
         std::thread::Builder::new().name(name).spawn(move || {
             // Dropped as the thread ends, however it does.
             let _done = done;

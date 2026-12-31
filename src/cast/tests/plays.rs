@@ -6,7 +6,7 @@ use peers::fake::{Fake, paired_with};
 use stream_server::{Served, Source};
 
 use super::*;
-use crate::cast::link::{Link, Phase, Request, STATUS_POLL};
+use crate::cast::link::{Ends, Link, Phase, Request, STATUS_POLL};
 use crate::cast::spawner::Spawner;
 use crate::cast::target::Shows;
 use crate::cast::tests::{get_proven, server_of};
@@ -370,6 +370,7 @@ fn casting(
         device,
         server_of(&served),
         request,
+        &mut Ends::default(),
         &cx.executor(),
     );
     wait_until(cx, |_| link.phase() != Phase::Connecting);

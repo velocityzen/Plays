@@ -343,8 +343,20 @@ fn linked(
     device: &Device,
     served: &Arc<Mutex<Served>>,
 ) -> Link {
+    linked_after(&mut Ends::default(), cx, fake, device, served)
+}
+
+/// `linked`, after the links in `ends`.
+fn linked_after(
+    ends: &mut Ends,
+    cx: &TestAppContext,
+    fake: &FakeTarget,
+    device: &Device,
+    served: &Arc<Mutex<Served>>,
+) -> Link {
     let (target, server) = (Arc::new(fake.clone()), server_of(served));
-    Link::start(target, device.clone(), server, request(), &cx.executor())
+    let executor = cx.executor();
+    Link::start(target, device.clone(), server, request(), ends, &executor)
 }
 
 /// What `device` was told, in order.
@@ -1723,6 +1735,77 @@ fn what_is_next_goes_with_the_cast(cx: &mut TestAppContext) {
         cx.executor().block_test(link.stop().expect("its task"));
         assert!(table.lock().casts().is_empty(), "{how}");
     }
+}
+
+/// A device cast to again as its link is let go of stops what it played
+/// before it's given anything, whichever link's task runs first: else it would
+/// stop what it was just given.
+#[gpui::test]
+fn a_device_stops_for_the_link_before_ahead_of_what_the_next_gives_it(cx: &mut TestAppContext) {
+    let fake = FakeTarget::default();
+    let device = fake.add("TV", Shows::Video);
+    let served = Arc::default();
+    let mut ends = Ends::default();
+    let mut link = linked_after(&mut ends, cx, &fake, &device, &served);
+    for again in 0..10 {
+        cx.run_until_parked();
+        assert!(matches!(link.phase(), Phase::On { .. }));
+        if again % 2 == 0 {
+            link.pass_on();
+        }
+        drop(link);
+        link = linked_after(&mut ends, cx, &fake, &device, &served);
+    }
+    cx.run_until_parked();
+    let calls = calls(&fake, &device);
+    assert_eq!(calls.len(), 21, "{calls:?}");
+    for told in calls.chunks(2) {
+        assert!(
+            matches!(told, [Call::Load(_), Call::Stop] | [Call::Load(_)]),
+            "{calls:?}"
+        );
+    }
+    assert_eq!(ends.0.len(), 1, "those over are forgotten");
+}
+
+/// A link waits only for one that was let go of, and only on its own device.
+/// Let go of as it waits, it has the device play nothing.
+#[gpui::test]
+fn a_link_waits_only_for_one_let_go_of_on_its_device(cx: &mut TestAppContext) {
+    let fake = FakeTarget::default();
+    let [tv, other] = ["TV", "Another TV"].map(|name| fake.add(name, Shows::Video));
+    let served = Arc::default();
+    let mut ends = Ends::default();
+    let (ending, ended) = oneshot::channel();
+    let stop = Arc::new(AtomicBool::new(false));
+    ends.0.push(End {
+        device: tv.clone(),
+        stop: Arc::clone(&stop),
+        ended,
+    });
+
+    // Another block casts there: this one takes its place at once.
+    let taking = linked_after(&mut ends, cx, &fake, &tv, &served);
+    cx.run_until_parked();
+    assert_eq!(loaded_from(&fake, &tv).len(), 1);
+
+    stop.store(true, Ordering::Relaxed);
+    let elsewhere = linked_after(&mut ends, cx, &fake, &other, &served);
+    let waiting = linked_after(&mut ends, cx, &fake, &tv, &served);
+    cx.run_until_parked();
+    assert_eq!(loaded_from(&fake, &other).len(), 1);
+    assert_eq!(loaded_from(&fake, &tv).len(), 1, "not yet");
+    assert_eq!(waiting.phase(), Phase::Connecting);
+
+    drop(waiting);
+    let last = linked_after(&mut ends, cx, &fake, &tv, &served);
+    cx.run_until_parked();
+    assert_eq!(last.phase(), Phase::Connecting, "that one waits too");
+    drop(ending);
+    cx.run_until_parked();
+    assert_eq!(loaded_from(&fake, &tv).len(), 2, "only the last");
+    assert!(matches!(last.phase(), Phase::On { .. }));
+    drop((taking, elsewhere));
 }
 
 /// Of what's next asked for at once, only the last is served.

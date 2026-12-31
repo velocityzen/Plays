@@ -32,6 +32,7 @@ mod session;
 pub mod spawner;
 pub mod target;
 
+use std::cell::RefCell;
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
@@ -45,7 +46,7 @@ use stream_server::{Opener, Served, Server};
 
 pub use certificates::Certificates;
 pub use hls_only::HlsOnly;
-pub use link::{Changes, Link, Phase, Request, SubtitleChoice};
+pub use link::{Changes, Ends, Link, Phase, Request, SubtitleChoice};
 pub use pairings::{AppPairings, Pairings};
 pub use plays_pairings::{AppPlaysPairings, PlaysPairings};
 pub use roon_servers::{AppRoonServers, RoonServers};
@@ -225,6 +226,9 @@ pub struct Casting {
     served: Arc<Mutex<Served>>,
     /// Where each of the servers listens.
     address: SocketAddr,
+    /// The links that have not ended yet, each waited for by the next to its
+    /// device.
+    ends: RefCell<Ends>,
     /// Where protocols stop looking and pairing goes on.
     spawner: Spawner,
 }
@@ -264,6 +268,7 @@ impl Casting {
             rung: Some(rung),
             served: Arc::default(),
             address,
+            ends: RefCell::default(),
             spawner: Spawner::Threads,
         };
         casting.devices = casting.found(None);
@@ -436,13 +441,14 @@ impl Casting {
     /// protocol of `device` does not run.
     pub fn start_cast(cx: &App, device: &Device, request: Request) -> Result<Link, String> {
         let target = Self::target(cx, device)?;
-        let server = cx.global::<Self>().server();
+        let casting = cx.global::<Self>();
         let executor = cx.background_executor();
         Ok(Link::start(
             target,
             device.clone(),
-            server,
+            casting.server(),
             request,
+            &mut casting.ends.borrow_mut(),
             executor,
         ))
     }
