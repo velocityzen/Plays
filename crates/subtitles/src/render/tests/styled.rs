@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::rc::Rc;
+use std::slice;
 use std::sync::Arc;
 
 use gpui::{Hsla, Point, Projection, ShapedGlyph, TestAppContext, point, rgba, size};
@@ -9,7 +10,7 @@ use super::shape::FEATURES;
 use super::wrap::rows;
 use super::*;
 use crate::ass::{self as script, Dialogue, Edge, Script};
-use crate::cue::{CueContent, Fonts};
+use crate::cue::{CueContent, FontLoader as _, Fonts};
 use crate::render::layout::{row_widths, text_marks};
 use crate::render::testing::{Canvas, GREY, Turned, Upright, canvas, extent, installed, near};
 use crate::render::{CueLayout, raster};
@@ -98,7 +99,18 @@ fn lines_in(
     style: &SubtitleStyle,
     place: &TextPlace,
 ) -> Vec<(Rc<WrappedLine>, Bounds<Pixels>, TextAlign)> {
+    lines_with(Vec::new(), texts, style, place)
+}
+
+/// The lines as `lines_in` has them, once the fonts of `files` are loaded.
+fn lines_with(
+    files: Vec<Vec<u8>>,
+    texts: Vec<Text>,
+    style: &SubtitleStyle,
+    place: &TextPlace,
+) -> Vec<(Rc<WrappedLine>, Bounds<Pixels>, TextAlign)> {
     let mut cx = TestAppContext::with_native_text();
+    cx.update(|cx| cx.text_system().load(files));
     let cue = Arc::new(CueContent {
         texts,
         bitmaps: Vec::new(),
@@ -269,8 +281,14 @@ fn laid_out(
 /// `texts` laid out and drawn as a screenshot draws them, over a grey
 /// picture 640 × 360.
 fn drawn(texts: Vec<Text>, style: &SubtitleStyle) -> Canvas {
+    drawn_with(Vec::new(), texts, style)
+}
+
+/// The picture `drawn` makes, once the fonts of `files` are loaded.
+fn drawn_with(files: Vec<Vec<u8>>, texts: Vec<Text>, style: &SubtitleStyle) -> Canvas {
     let mut cx = TestAppContext::with_native_text();
     let text_system = cx.update(|cx| cx.text_system().clone());
+    text_system.load(files);
     let cue = Arc::new(CueContent {
         texts,
         bitmaps: Vec::new(),
@@ -3211,6 +3229,8 @@ fn widths_in(cx: &mut TestAppContext, lines: &[(&Script, &str)]) -> Vec<f32> {
         lines
             .iter()
             .map(|(script, text)| {
+                let files = (*script).clone().take_font_files();
+                window.text_system().load(files);
                 let source = format!("0,0,Default,,0,0,0,,{text}");
                 let line = Dialogue::parse(&source);
                 let texts = vec![script::parse(line.text, Some((script, &line))).unwrap()];
@@ -3284,8 +3304,9 @@ fn a_files_fonts_and_each_of_a_collection_are_drawn_with_those_that_load() {
         return;
     }
     let font = renamed("/System/Library/Fonts/Times.ttc", "Times", "Plays");
-    let fonts = Fonts::new(vec![b"not a font".to_vec(), font], None);
+    let (fonts, files) = Fonts::new(&[b"not a font".to_vec(), font], None);
     let brings = script_in("Plays").with_fonts(fonts.clone());
+    let brings = brings.with_font_files(files);
     let times = script_in("Times");
     let (text, bold) = ("Subtitles here", r"{\b1}Subtitles here");
     // By its family in any case too, which is no full name.
@@ -3374,7 +3395,7 @@ fn a_font_brought_again_is_added_once() {
     let verdana = widths_in(&mut cx, &[(&script_in("Verdana"), text)]);
     near(found[0], verdana[0], 0.01);
     // Brought once more, it's none the text system hasn't.
-    let faces = Fonts::new(vec![font], None).unwrap().take();
+    let (_, faces) = Fonts::new(&[font], None);
     let text_system = cx.update(|cx| cx.text_system().clone());
     let added = text_system.add_fonts(faces.into_iter().map(Cow::Owned).collect());
     assert_eq!(added.unwrap(), 0);
@@ -3412,10 +3433,11 @@ fn a_line_is_as_tall_as_its_fonts_win_ascent_and_descent_or_else_its_ascent_and_
     // How big a line 36 tall is drawn, and its ascent and descent, the
     // same for the next line in it.
     let sized = |name: &str, win: [i16; 2]| {
-        let script = script_bringing(name, &verdana_with_win(name, win));
+        let mut script = script_bringing(name, &verdana_with_win(name, win));
         let mut texts = line_of(&script, "Subtitles");
         texts.extend(line_of(&script, "More"));
-        let lines = lines_in(
+        let lines = lines_with(
+            script.take_font_files(),
             texts,
             &SubtitleStyle::default(),
             &place(640.0, 360.0, false),
@@ -3442,11 +3464,12 @@ fn a_line_is_as_tall_as_its_fonts_win_ascent_and_descent_or_else_its_ascent_and_
         0.01,
     );
     // Adding up to less than half an em, a line still, one on the other.
-    let script = script_bringing("Playsae", &verdana_with_win("Playsae", [10, 10]));
+    let mut script = script_bringing("Playsae", &verdana_with_win("Playsae", [10, 10]));
     let mut texts = line_of(&script, "Subtitles");
     texts.extend(line_of(&script, "More"));
     let place = place(640.0, 360.0, false);
-    let lines = lines_in(texts, &SubtitleStyle::default(), &place);
+    let files = script.take_font_files();
+    let lines = lines_with(files, texts, &SubtitleStyle::default(), &place);
     let [(_, low, _), (_, high, _)] = &lines[..] else {
         panic!("two lines");
     };
@@ -3638,8 +3661,10 @@ fn a_lines_baseline_is_its_fonts_win_ascent_down() {
     }
     // The top of its letters, drawn.
     let top = |name: &str, win: [i16; 2]| {
-        let script = script_bringing(name, &verdana_with_win(name, win));
-        ink(&drawn(line_of(&script, "HHHH"), &SubtitleStyle::default())).unwrap()[1]
+        let mut script = script_bringing(name, &verdana_with_win(name, win));
+        let files = script.take_font_files();
+        let line = line_of(&script, "HHHH");
+        ink(&drawn_with(files, line, &SubtitleStyle::default())).unwrap()[1]
     };
     // Both an em, one 300 units of it lower.
     let (high, low) = (top("Playsaa", [1500, 548]), top("Playsab", [1800, 248]));
@@ -4793,8 +4818,13 @@ fn a_family_of_cff_outlines_brought_alone_and_with_more_of_it_is_found_each_way(
     let regular = std::fs::read(format!("{SUPPLEMENTAL}/STIXGeneral.otf")).unwrap();
     let bold = std::fs::read(format!("{SUPPLEMENTAL}/STIXGeneralBol.otf")).unwrap();
     // The same face, named for each set of the family it's in.
-    let alone = script_in("STIXGeneral").with_fonts(Fonts::new(vec![regular.clone()], None));
-    let both = script_in("STIXGeneral").with_fonts(Fonts::new(vec![regular, bold], None));
+    let with = |fonts: &[Vec<u8>]| {
+        let (fonts, files) = Fonts::new(fonts, None);
+        script_in("STIXGeneral")
+            .with_fonts(fonts)
+            .with_font_files(files)
+    };
+    let (alone, both) = (with(slice::from_ref(&regular)), with(&[regular, bold]));
     let text = "Subtitles here";
     let found = widths(&[
         (&alone, text),

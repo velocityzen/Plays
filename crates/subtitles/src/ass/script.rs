@@ -83,6 +83,8 @@ pub struct Script {
     pub(super) ycbcr: Option<YCbCr>,
     /// The fonts its `[Fonts]` brings, then its file's.
     pub(super) fonts: Option<Arc<Fonts>>,
+    /// The files of those, till they're taken.
+    font_files: Vec<Vec<u8>>,
     /// How many of its lines read so far are in each of its styles, then
     /// in libass's, and how many of those are placed by `\pos` or `\move`.
     tally: Box<[Tally]>,
@@ -262,6 +264,7 @@ impl Script {
         } else {
             layout
         };
+        let (fonts, font_files) = Fonts::new(&fonts, None);
         Self {
             canvas,
             tally: vec![Tally::default(); styles.len() + 1].into(),
@@ -272,7 +275,8 @@ impl Script {
             layout,
             kerning,
             ycbcr,
-            fonts: Fonts::new(fonts, None),
+            fonts,
+            font_files,
         }
     }
 
@@ -285,6 +289,22 @@ impl Script {
             None => file,
         };
         self
+    }
+
+    /// Returns the script with the files of the fonts of its media file, which
+    /// [`Fonts::new`] returned, after its own.
+    #[must_use]
+    pub fn with_font_files(mut self, files: Vec<Vec<u8>>) -> Self {
+        self.font_files.extend(files);
+        self
+    }
+
+    /// Returns the files of the fonts of the script, for a
+    /// [`FontLoader`](crate::FontLoader).
+    ///
+    /// The script does not keep them, so a second call returns none.
+    pub fn take_font_files(&mut self) -> Vec<Vec<u8>> {
+        std::mem::take(&mut self.font_files)
     }
 
     /// The style a line names, as libass finds it: leading `*`s aside and

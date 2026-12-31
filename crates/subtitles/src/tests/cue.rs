@@ -1,3 +1,5 @@
+use std::slice;
+
 use super::*;
 use crate::ass::{Dialogue, Script};
 use crate::sfnt::Face;
@@ -527,26 +529,38 @@ fn a_scroll_moves_a_unit_each_delay_in_whole_pixels_of_its_layout() {
     assert_eq!(shift(i32::MAX, Some(320.0), None, 1000), most);
 }
 
+/// The fonts of `files`, there being some, their files aside.
+fn fonts_of(files: &[Vec<u8>], then: Option<Arc<Fonts>>) -> Arc<Fonts> {
+    Fonts::new(files, then).0.unwrap()
+}
+
 #[test]
-fn fonts_are_taken_once_their_own_then_their_files() {
-    let file = Fonts::new(vec![vec![1], vec![2]], None);
-    let own = Fonts::new(vec![vec![3]], file.clone()).unwrap();
-    assert_eq!(own.take(), [vec![3], vec![1], vec![2]]);
-    assert!(own.take().is_empty());
-    // The file's taken by another track first are its no longer.
-    let file = Fonts::new(vec![vec![1]], None);
-    let own = Fonts::new(vec![vec![3]], file.clone()).unwrap();
-    assert_eq!(file.as_ref().unwrap().take(), [vec![1]]);
-    assert_eq!(own.take(), [vec![3]]);
-    // None of its own are just its file's.
-    let file = Fonts::new(vec![vec![1]], None);
-    let own = Fonts::new(Vec::new(), file.clone()).unwrap();
-    assert!(Arc::ptr_eq(&own, file.as_ref().unwrap()));
-    assert!(Fonts::new(Vec::new(), None).is_none());
-    assert_eq!(*own, *own);
-    let other = Fonts::new(vec![vec![1]], None).unwrap();
-    assert_ne!(*own, *other);
-    assert_eq!(format!("{other:?}"), "Fonts { pending: 1, then: None }");
+fn fonts_are_the_same_only_as_themselves_and_none_of_their_own_are_their_files() {
+    let (file, files) = Fonts::new(&[vec![1], vec![2]], None);
+    assert_eq!(files, [vec![1], vec![2]], "no fonts, as they were");
+    let file = file.unwrap();
+    // None of its own are just its file's, with nothing more to load.
+    let (own, files) = Fonts::new(&[], Some(file.clone()));
+    assert!(Arc::ptr_eq(&own.unwrap(), &file) && files.is_empty());
+    assert_eq!(Fonts::new(&[], None), (None, vec![]));
+    assert_eq!(*file, *file);
+    let other = fonts_of(&[vec![1], vec![2]], None);
+    assert_ne!(*file, *other);
+    assert_eq!(format!("{other:?}"), "Fonts { names: 0, then: None }");
+}
+
+#[test]
+fn fonts_loaded_by_a_channel_come_out_of_it_and_go_where_nobody_listens() {
+    let (loader, loaded) = mpsc::channel();
+    let load = |loader: &dyn FontLoader, file: &[u8]| loader.load(vec![file.to_vec()]);
+    load(&loader, b"a");
+    load(&loader, b"b");
+    assert_eq!(
+        loaded.try_iter().collect::<Vec<_>>(),
+        [[b"a".to_vec()], [b"b".to_vec()]]
+    );
+    drop(loaded);
+    load(&loader, b"c");
 }
 
 /// The font file `name` among macOS's, if this machine has it.
@@ -571,8 +585,9 @@ fn fonts_are_found_by_their_names_prefixed_their_own_then_their_files() {
     else {
         return;
     };
-    let file = Fonts::new(vec![georgia], None);
-    let own = Fonts::new(vec![verdana], file.clone()).unwrap();
+    let (file, mut faces) = Fonts::new(&[georgia], None);
+    let (own, own_faces) = Fonts::new(&[verdana], file.clone());
+    let own = own.unwrap();
     let (prefix, files) = (prefix_of(&own, "Verdana"), prefix_of(&own, "Georgia"));
     assert_eq!(prefix.len(), 17, "{prefix}");
     assert_ne!(prefix, files, "each family its own");
@@ -587,8 +602,8 @@ fn fonts_are_found_by_their_names_prefixed_their_own_then_their_files() {
     );
     assert_eq!(own.named("Arial"), None);
     assert_eq!(file.as_deref().unwrap().named("Verdana"), None);
-    // Each of its faces, named so.
-    let faces = own.take();
+    // Each of their faces, named so.
+    faces.splice(..0, own_faces);
     assert_eq!(faces.len(), 2);
     let families: Vec<_> = faces
         .iter()
@@ -609,16 +624,19 @@ fn the_same_faces_of_a_family_are_named_the_same_however_theyre_brought() {
     ) else {
         return;
     };
-    let alone = Fonts::new(vec![verdana.clone()], None).unwrap();
-    let again = Fonts::new(vec![verdana.clone()], None).unwrap();
-    let with = Fonts::new(vec![georgia, verdana.clone()], None).unwrap();
+    let made = |files: &[Vec<u8>]| {
+        let (fonts, faces) = Fonts::new(files, None);
+        (fonts.unwrap(), faces)
+    };
+    let (alone, face) = made(slice::from_ref(&verdana));
+    let (again, face_again) = made(slice::from_ref(&verdana));
+    let (with, faces) = made(&[georgia, verdana.clone()]);
     assert_eq!(prefix_of(&alone, "Verdana"), prefix_of(&again, "Verdana"));
     assert_eq!(prefix_of(&alone, "Verdana"), prefix_of(&with, "Verdana"));
-    let face = alone.take();
-    assert_eq!(face, again.take());
-    assert_eq!(face[..], with.take()[1..]);
+    assert_eq!(face, face_again);
+    assert_eq!(face[..], faces[1..]);
     // With another face of its family, both are another family's.
-    let both = Fonts::new(vec![verdana.clone(), bold.clone()], None).unwrap();
+    let (both, _) = made(&[verdana.clone(), bold.clone()]);
     assert_ne!(prefix_of(&both, "Verdana"), prefix_of(&alone, "Verdana"));
     assert_eq!(
         prefix_of(&both, "Verdana"),
@@ -629,7 +647,7 @@ fn the_same_faces_of_a_family_are_named_the_same_however_theyre_brought() {
         prefix_of(&both, "Verdana-Bold")
     );
     // Whichever comes first.
-    let turned = Fonts::new(vec![bold, verdana], None).unwrap();
+    let (turned, _) = made(&[bold, verdana]);
     assert_eq!(prefix_of(&turned, "Verdana"), prefix_of(&both, "Verdana"));
 }
 
@@ -642,28 +660,17 @@ fn fonts_followed_by_another_files_are_found_with_their_own_files_then_those() {
     ) else {
         return;
     };
-    let file = Fonts::new(vec![georgia], None);
-    let own = Fonts::new(vec![verdana], file).unwrap();
-    let other = Fonts::new(vec![times], None);
-    let followed = own.chain(other.clone());
+    let own = fonts_of(&[verdana], Some(fonts_of(&[georgia], None)));
+    let other = fonts_of(&[times], None);
+    let followed = own.chain(Some(other.clone()));
     assert_eq!(followed.named("Verdana"), own.named("Verdana"));
     assert_eq!(followed.named("Georgia"), own.named("Georgia"));
     assert_eq!(
         followed.named("Times New Roman"),
-        other.as_deref().unwrap().named("Times New Roman")
+        other.named("Times New Roman")
     );
-    // Its own and its file's taken with it, the other file's with that.
-    assert!(own.take().is_empty());
-    assert_eq!(followed.take().len(), 3);
-    assert!(other.unwrap().take().is_empty());
-    let file = Fonts::new(vec![b"file".to_vec()], None);
-    let own = Fonts::new(vec![b"own".to_vec()], file).unwrap();
-    let followed = own.chain(Fonts::new(vec![b"other".to_vec()], None));
-    let taken = followed.take();
-    assert_eq!(
-        taken,
-        [b"own".to_vec(), b"file".to_vec(), b"other".to_vec()]
-    );
+    assert_eq!(own.named("Times New Roman"), None, "as they were");
+    assert_eq!(followed.named("Arial"), None);
 }
 
 /// A collection of a face of each of `families`, each its name table and
@@ -711,18 +718,19 @@ fn a_tracks_fonts_are_kept_to_256_mb_renamed_and_faces_past_that_left_out() {
     // A file of a quarter of that, renamed four times over, as a
     // collection's faces share their tables.
     let families = ["A", "B", "C", "D"];
-    let fonts = Fonts::new(vec![sharing(&families, MAX_FONTS / 4)], None).unwrap();
+    let (fonts, kept) = Fonts::new(&[sharing(&families, MAX_FONTS / 4)], None);
+    let fonts = fonts.unwrap();
     for family in &families[..3] {
         assert!(fonts.named(family).is_some(), "{family}");
     }
     assert_eq!(fonts.named("D"), None);
-    let kept = fonts.take();
     assert_eq!(kept.len(), 3);
     assert!(kept.iter().map(Vec::len).sum::<usize>() <= MAX_FONTS);
     // Smaller, all of them.
-    let fonts = Fonts::new(vec![sharing(&families, 1000)], None).unwrap();
+    let (fonts, kept) = Fonts::new(&[sharing(&families, 1000)], None);
+    let fonts = fonts.unwrap();
     assert!(families.iter().all(|family| fonts.named(family).is_some()));
-    assert_eq!(fonts.take().len(), 4);
+    assert_eq!(kept.len(), 4);
 }
 
 #[test]

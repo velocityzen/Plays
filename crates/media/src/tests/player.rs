@@ -1322,6 +1322,102 @@ fn shows_subtitles_of_each_kind() {
     }
 }
 
+/// `ASS` with a font of its own, "own" as libass reads it.
+fn ass_with_a_font() -> String {
+    ASS.replace("[Events]", "[Fonts]\nfontname: own.ttf\n<X>O\n\n[Events]")
+}
+
+/// `path` opened as `wanted` wants, half a second in, and the fonts its
+/// subtitles have loaded, as they come.
+fn with_fonts_loaded(path: &Path, wanted: Wanted) -> (Player, mpsc::Receiver<Vec<Vec<u8>>>) {
+    let (loader, loaded) = mpsc::channel();
+    let options = stepped(false, false);
+    let options = PlayerOptions {
+        wanted,
+        resources: Resources {
+            fonts: Some(Arc::new(loader)),
+            ..options.resources
+        },
+        ..options
+    };
+    let mut player = Player::open(Source::File(path.to_owned()), None, options);
+    ticked_till(&mut player, |player| {
+        assert!(player.error().is_none(), "{:?}", player.error());
+        player.frame_pts().is_some() && player.subtitles_settled()
+    });
+    player.seek(Seconds(0.5));
+    (player, loaded)
+}
+
+/// The fonts of an ASS track and of its file are loaded before a line of it
+/// shows, however large they are, and the file's once: it keeps none of them.
+/// A track of another kind can't use them, so it loads none.
+#[test]
+fn an_ass_tracks_fonts_are_loaded_before_its_lines_show_and_its_files_once() {
+    let picture = halves("160x120", "25", "1");
+    let plain = SUBRIP.replace("Hello there", "Plain");
+    let (ass, large) = (ass_with_a_font(), "font".repeat(8 << 20));
+    let inputs = [("s.ass", &ass), ("s.srt", &plain), ("large.ttf", &large)];
+    let args = "-i s.ass -i s.srt -attach large.ttf -metadata:s:t mimetype=font/ttf \
+                -map 0 -map 1 -map 2 -metadata:s:s:0 language=eng \
+                -metadata:s:s:1 language=ger -disposition:s 0 -c:v libx264 -c:s copy";
+    let args: Vec<_> = (["-f", "lavfi", "-i", &picture].into_iter())
+        .chain(args.split_whitespace())
+        .collect();
+    let path = made::made_from("ffmpeg", "fonts.mkv", &inputs, &args);
+    let own = || b"own".to_vec();
+
+    let (mut player, loaded) = with_fonts_loaded(&path, Wanted::default());
+    let info = player.info().unwrap();
+    let tracks: Vec<_> = (info.tracks(TrackKind::Subtitle))
+        .map(|track| track.index)
+        .collect();
+    let mut show = |track, line: &str| {
+        player.select_track(TrackKind::Subtitle, Some(track));
+        // Picked again, a track shows the line on now once it's read again.
+        player.seek(Seconds(0.5));
+        ticked_till(&mut player, |player| words(player).0 == line);
+        loaded.try_iter().collect::<Vec<_>>()
+    };
+    assert!(show(tracks[1], "Plain").is_empty());
+    let all = [vec![own(), large.clone().into_bytes()]];
+    assert!(show(tracks[0], "Hello there") == all, "its own, its file's");
+    assert!(show(tracks[1], "Plain").is_empty());
+    assert!(show(tracks[0], "Hello there") == [[own()]], "its own again");
+
+    // The same where they show from the start.
+    let english = Wanted {
+        subtitle_languages: vec!["en".to_owned()],
+        ..Wanted::default()
+    };
+    let (mut player, loaded) = with_fonts_loaded(&path, english);
+    ticked_till(&mut player, |player| words(player).0 == "Hello there");
+    assert!(
+        loaded.try_iter().collect::<Vec<_>>() == all,
+        "from the start"
+    );
+}
+
+/// So are those of an ASS file beside a video, which a thread of its own
+/// reads.
+#[test]
+fn an_ass_files_fonts_are_loaded_before_its_lines_show() {
+    let path = made::in_own_folder(
+        &made_as("clip.mkv", "160x120", false, "-c:v libx264"),
+        "fonts-ass",
+        &[("clip.ass", ass_with_a_font())],
+    );
+    let (mut player, loaded) = with_fonts_loaded(&path, Wanted::default());
+    ticked_till(&mut player, |player| {
+        (player.info().unwrap().tracks(TrackKind::Subtitle)).count() == 1
+    });
+    let info = player.info().unwrap();
+    let track = info.tracks(TrackKind::Subtitle).next().unwrap().index;
+    player.select_track(TrackKind::Subtitle, Some(track));
+    ticked_till(&mut player, |player| words(player).0 == "Hello there");
+    assert_eq!(loaded.try_iter().collect::<Vec<_>>(), [[b"own".to_vec()]]);
+}
+
 /// DVB's bitmap subtitles, as broadcast in MPEG-TS, show where they're
 /// drawn: those of `clip-dvdsub.mkv`, 80×16 at (40, 96) or (40, 8) of
 /// 160×120.

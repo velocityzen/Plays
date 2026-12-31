@@ -521,7 +521,8 @@ pub(super) fn start_subtitles(
         decoders.forced_alone = forced;
         let started = decoders.read_subtitles(index, shared).and_then(|read| {
             if !read {
-                let decoder = decoders.open_subtitles(index)?;
+                let mut decoder = decoders.open_subtitles(index)?;
+                decoders.load_fonts(&mut decoder);
                 decoders.subtitle = Some(decoder.forced_alone(forced));
             }
             Ok(())

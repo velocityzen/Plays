@@ -53,6 +53,8 @@ pub(super) struct Decoders {
     /// The fonts the file's attachments hold, which its ASS and SSA tracks,
     /// and those of the files beside it, are drawn with.
     fonts: Option<Arc<Fonts>>,
+    /// The files of those, till a track that can use them plays.
+    font_files: Vec<Vec<u8>>,
     /// The IFO beside a DVD's VOB, which its subpictures' palette is in.
     palette: Option<PathBuf>,
     /// The file it is, where it's one, whose movie may say more of its
@@ -100,13 +102,15 @@ impl Decoders {
             Source::File(path) => Some(path.clone()),
             Source::Url(_) => None,
         };
+        let (fonts, font_files) = Fonts::new(&ffmpeg_safe::attached_fonts(input), None);
         Self {
             streams: input.streams().map(|s| StreamInfo::of(&s)).collect(),
             options,
             canvas: None,
             frame_rate: None,
             files: Vec::new(),
-            fonts: Fonts::new(ffmpeg_safe::attached_fonts(input), None),
+            fonts,
+            font_files,
             palette: file.as_deref().and_then(vobsub::ifo_beside),
             file,
             video: None,
@@ -628,15 +632,31 @@ impl Decoders {
     /// read to), from `file`, or else `queue`'s packets, if any.
     fn play_subtitles(
         &mut self,
-        decoder: SubtitleDecoder,
+        mut decoder: SubtitleDecoder,
         file: Option<SubtitleFile>,
         queue: Option<PacketQueue>,
         demuxer: &Demuxer,
     ) {
         self.reading = None;
+        self.load_fonts(&mut decoder);
         self.subtitle = Some(decoder.forced_alone(self.forced_alone));
         self.subtitle_file = file;
         demuxer.select(TrackKind::Subtitle, queue);
+    }
+
+    /// Load the fonts `decoder`'s lines are drawn with, if it's of an ASS or
+    /// SSA track: those the track brings, and its file's, once. None of their
+    /// files is kept here.
+    pub(super) fn load_fonts(&mut self, decoder: &mut SubtitleDecoder) {
+        let Some(mut files) = decoder.take_font_files() else {
+            return;
+        };
+        files.append(&mut self.font_files);
+        if let Some(loader) = &self.options.fonts
+            && !files.is_empty()
+        {
+            loader.load(files);
+        }
     }
 
     /// The packets to queue for `video`: its stream's, and its enhancement

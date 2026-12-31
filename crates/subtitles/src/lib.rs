@@ -88,9 +88,9 @@ pub mod webvtt;
 mod ycbcr;
 
 pub use cue::{
-    Align, Bitmap, Blank, BorderStyle, Clip, Cue, CueContent, CueQueue, CueTiming, Drawn, Fonts,
-    Karaoke, KaraokeEffect, Look, Marquee, Placement, Scroll, ScrollDirection, ShapeClip, Showing,
-    Singing, Span, Styled, Syllable, Text, TextBox, Turn, Wrap, same_cues,
+    Align, Bitmap, Blank, BorderStyle, Clip, Cue, CueContent, CueQueue, CueTiming, Drawn,
+    FontLoader, Fonts, Karaoke, KaraokeEffect, Look, Marquee, Placement, Scroll, ScrollDirection,
+    ShapeClip, Showing, Singing, Span, Styled, Syllable, Text, TextBox, Turn, Wrap, same_cues,
 };
 pub use style::{
     Rgb, SUBTITLE_COLORS, SUBTITLE_POSITION_RANGE, SUBTITLE_SIZE_RANGE, SubtitleArea, SubtitleEdge,

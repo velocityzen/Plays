@@ -190,7 +190,10 @@ fn set_up(
     cx.set_global(settings);
     // Set up again, its windows wait on the same, and share the same.
     cx.default_global::<Nudge>();
-    cx.default_global::<Resources>().gamma.set(gamma);
+    let text_system = cx.text_system().clone();
+    let resources = cx.default_global::<Resources>();
+    resources.gamma.set(gamma);
+    resources.media.fonts = Some(text_system);
     let folder = Folder::of(cx);
     cx.set_global(Progress::load(&folder));
     cx.set_global(Presets::load(&folder));

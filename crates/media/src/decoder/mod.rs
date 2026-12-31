@@ -74,8 +74,8 @@ use ::decoders::pool::Pool;
 use anyhow::{Result, bail};
 use ffmpeg::{Rational, codec, media};
 use ffmpeg_next as ffmpeg;
-use subtitles::CueTiming;
 use subtitles::captions::Cea708;
+use subtitles::{CueTiming, FontLoader};
 
 pub use convert::output_size;
 pub(super) use convert::{convert_pixels, set_aspect, set_colors, set_colorspace};
@@ -357,6 +357,9 @@ pub struct DecodeOptions {
     pub tone: SharedTone,
     /// The filters for the frames. A change applies to the next frame.
     pub filters: SharedFilters,
+    /// Where the fonts go that ASS and SSA subtitles bring, before the first
+    /// cue that uses them. See [`Resources::fonts`](crate::Resources::fonts).
+    pub fonts: Option<Arc<dyn FontLoader>>,
 }
 
 /// Starts to decode `source` on a new thread.

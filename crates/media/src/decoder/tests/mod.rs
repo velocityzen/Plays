@@ -36,6 +36,7 @@ pub(in crate::decoder) fn decoding(max_short_side: Option<u32>, hardware: bool) 
         certificates: Certificates::default(),
         tone: SharedTone::default(),
         filters: SharedFilters::default(),
+        fonts: None,
     }
 }
 

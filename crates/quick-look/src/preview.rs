@@ -2,6 +2,7 @@
 
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 use media::clock::Time;
@@ -77,6 +78,8 @@ pub struct Stop {
 /// A file that plays in a preview.
 pub struct Preview {
     player: Player,
+    /// The files of the fonts that the subtitles bring.
+    fonts: Receiver<Vec<Vec<u8>>>,
     tone: SharedTone,
     /// The path of the file, as an error names it, and the name of the file.
     path: String,
@@ -96,6 +99,7 @@ impl Preview {
         let source = Source::File(path.to_owned());
         let (path, name) = (source.to_string(), source.name());
         let tone = SharedTone::default();
+        let (brings, fonts) = mpsc::channel();
         let options = PlayerOptions {
             autoplay: false,
             looping: false,
@@ -114,10 +118,14 @@ impl Preview {
             nudge: Nudge::default(),
             certificates: Certificates::default(),
             // One file plays at a time: nothing to share.
-            resources: Resources::new(),
+            resources: Resources {
+                fonts: Some(Arc::new(brings)),
+                ..Resources::new()
+            },
         };
         Self {
             player: Player::open(source, Some(mixer), options),
+            fonts,
             tone,
             path,
             name,
@@ -218,6 +226,12 @@ impl Preview {
     /// Returns the subtitles to show now.
     pub fn subtitles(&self) -> Showing {
         self.player.subtitles()
+    }
+
+    /// Returns the files of the fonts that the subtitles bring, as they come.
+    /// Load them before you draw the subtitles.
+    pub fn fonts(&self) -> &Receiver<Vec<Vec<u8>>> {
+        &self.fonts
     }
 
     /// Returns the picture on screen, or `None` if there is none yet.

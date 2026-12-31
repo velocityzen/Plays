@@ -1,6 +1,7 @@
 //! The subtitles over the picture of a preview.
 
 use std::sync::Arc;
+use std::sync::mpsc::Receiver;
 
 use gpui::{DevicePixels, HostedScene, RenderImage, SharedString, Size, WindowTextSystem, px};
 use media::framing::Framing;
@@ -9,14 +10,16 @@ use objc2_app_kit::{NSView, NSWindowOrderingMode};
 use objc2_core_foundation::CGRect;
 use subtitles::render::theme::LAYOUT_HEIGHT;
 use subtitles::render::{CueLayout, Places, paint_cues};
-use subtitles::{Showing, SubtitleStyle, same_cues};
+use subtitles::{FontLoader as _, Showing, SubtitleStyle, same_cues};
 
 /// The font of the system.
 const FONT: SharedString = SharedString::new_static(".SystemUIFont");
 
 /// The subtitles to show, and where.
-pub struct Cues {
+pub struct Cues<'a> {
     pub cues: Showing,
+    /// The files of the fonts that they bring.
+    pub fonts: &'a Receiver<Vec<Vec<u8>>>,
     /// The place of the picture in the preview.
     pub picture: CGRect,
     pub framing: Framing,
@@ -111,6 +114,9 @@ impl Made {
                 self.keep_images(Vec::new());
             }
             return;
+        }
+        for files in wanted.fonts.try_iter() {
+            self.text.load(files);
         }
         self.view().setFrame(wanted.picture);
         let now = Drawn {

@@ -161,7 +161,7 @@ impl Words {
     /// `decoder` is the open decoder of the track. `encoding` is the `iconv`
     /// name of the text encoding. If it is `None`, the reader guesses the
     /// encoding of text that is not UTF-8. ASS and SSA tracks use the fonts in
-    /// their script first, and then `fonts`.
+    /// their script first, and then `fonts`. See [`Words::take_font_files`].
     pub fn of_track(
         id: codec::Id,
         decoder: &ffmpeg::decoder::Subtitle,
@@ -218,6 +218,25 @@ impl Words {
     pub fn with_class(mut self, class: Option<String>) -> Self {
         self.class = class;
         self
+    }
+
+    /// Adds the files of the fonts of the media file, which [`Fonts::new`]
+    /// returned. A track that is not ASS or SSA does not keep them, because its
+    /// text cannot use them.
+    #[must_use]
+    pub fn with_font_files(mut self, files: Vec<Vec<u8>>) -> Self {
+        self.script = self.script.map(|script| script.with_font_files(files));
+        self
+    }
+
+    /// Returns the files of the fonts that the text can use: the ones of the
+    /// script, and the ones from [`Words::with_font_files`]. Give them to a
+    /// [`FontLoader`](subtitles::FontLoader) before the text is drawn.
+    ///
+    /// Returns `None` for a track that is not ASS or SSA. The reader does not
+    /// keep the files, so a second call returns none of them.
+    pub fn take_font_files(&mut self) -> Option<Vec<Vec<u8>>> {
+        self.script.as_mut().map(Script::take_font_files)
     }
 
     /// Decodes a packet and returns its content.

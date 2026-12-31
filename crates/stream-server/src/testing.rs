@@ -19,6 +19,7 @@ use std::net::{SocketAddr, TcpStream};
 use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
+use std::sync::mpsc;
 
 use ffmpeg::ffi::AVColorSpace::AVCOL_SPC_BT2020_NCL;
 use ffmpeg::ffi::AVColorTransferCharacteristic::AVCOL_TRC_SMPTE2084;
@@ -63,7 +64,8 @@ pub fn encodes_here(codec: VideoCodec, ten_bit: bool) -> bool {
 /// Returns all cues of the first stream of a subtitle file.
 ///
 /// Each cue has its start and its end in seconds, and its texts. The texts are
-/// in the form that a cast draws into the video.
+/// in the form that a cast draws into the video. The fonts of the file are not
+/// loaded.
 ///
 /// # Panics
 ///
@@ -76,8 +78,9 @@ pub fn cues(path: &Path) -> Vec<(f64, f64, Vec<subtitles::Text>)> {
         class: None,
     };
     let media = Source::File("unused.mp4".into());
-    let stop = Arc::default();
-    let cues = crate::subtitles::read(&file, (&media, &Opener::default()), stop, true, None);
+    let (stop, (loader, _)) = (Arc::default(), mpsc::channel());
+    let opener = Opener::default();
+    let cues = crate::subtitles::read(&file, (&media, &opener), stop, Some(&loader), None);
     let cues = cues.expect("reading the subtitles");
     cues.into_iter()
         .map(|cue| (cue.start, cue.end, cue.texts))

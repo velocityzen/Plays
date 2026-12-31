@@ -97,6 +97,24 @@ impl SubtitleDecoder {
         })
     }
 
+    /// Adds the files of the fonts of the file, which [`Fonts::new`] returned.
+    /// Only an ASS or SSA track keeps them.
+    #[must_use]
+    pub fn with_font_files(mut self, files: Vec<Vec<u8>>) -> Self {
+        self.words = self.words.with_font_files(files);
+        self
+    }
+
+    /// Returns the files of the fonts that the lines of an ASS or SSA track can
+    /// use. Give them to a [`FontLoader`](subtitles::FontLoader) before a line
+    /// is drawn.
+    ///
+    /// Returns `None` for other tracks. The decoder does not keep the files, so
+    /// a second call returns none of them.
+    pub fn take_font_files(&mut self) -> Option<Vec<Vec<u8>>> {
+        self.words.take_font_files()
+    }
+
     /// Shows only the forced events of a bitmap track if `alone` is `true`.
     /// With `false`, nothing changes. The index of a VobSub track can also
     /// request this.

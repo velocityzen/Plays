@@ -1,5 +1,6 @@
 //! Draws text into the frames of a video with the text system of gpui.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use gpui::{Bounds, ContentTransform, Pixels, SharedString, TextSystem, WindowTextSystem};
@@ -9,7 +10,7 @@ use gpui::OffscreenRenderer;
 
 use super::{CueLayout, Framing, Places, raster};
 use crate::typeset::{self, Picture, Target, Typeset};
-use crate::{Showing, SubtitleStyle, YCbCr};
+use crate::{FontLoader, Showing, SubtitleStyle, YCbCr};
 
 /// A [`typeset::Typesetter`] that uses the text system of an app.
 ///
@@ -25,6 +26,25 @@ impl Typesetter {
     /// `font` is the font family to use if the style does not name one.
     pub fn new(text_system: Arc<TextSystem>, font: SharedString) -> Self {
         Self { text_system, font }
+    }
+}
+
+/// The text system remembers which fonts it has. It frees a file that it has
+/// already, and it keeps a font as long as the app runs.
+impl FontLoader for TextSystem {
+    fn load(&self, files: Vec<Vec<u8>>) {
+        // One at a time, so one that won't load keeps none of the others out.
+        for file in files {
+            if let Err(err) = self.add_fonts(vec![Cow::Owned(file)]) {
+                log::warn!("a subtitle track's font won't load: {err:#}");
+            }
+        }
+    }
+}
+
+impl FontLoader for Typesetter {
+    fn load(&self, files: Vec<Vec<u8>>) {
+        self.text_system.load(files);
     }
 }
 

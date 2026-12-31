@@ -10,8 +10,8 @@ use ffmpeg::util::color;
 use ffmpeg_safe::Tags;
 use gpui::TestAppContext;
 use network::clock::Clock;
-use subtitles::Showing;
 use subtitles::typeset::Target;
+use subtitles::{FontLoader, Showing};
 
 use super::*;
 use crate::layer::Layer;
@@ -36,6 +36,11 @@ const BT709: YCbCr = YCbCr {
 #[derive(Default)]
 pub(crate) struct Bars {
     pub pictures: Mutex<Vec<Picture>>,
+}
+
+/// It needs none.
+impl FontLoader for Bars {
+    fn load(&self, _: Vec<Vec<u8>>) {}
 }
 
 impl Typesetter for Bars {
@@ -163,7 +168,7 @@ fn drawn(path: PathBuf, typesetter: Arc<dyn Typesetter>) -> DrawnText {
         media,
         Default::default(),
         Arc::new(AtomicBool::new(false)),
-        true,
+        Some(typesetter.clone()),
     );
     drawn_from(reading, typesetter)
 }
@@ -479,7 +484,7 @@ fn cues_read_after_a_job_started_without_them_are_drawn_once_theyre_in() {
                 &subtitles,
                 (&media, &Default::default()),
                 Arc::new(AtomicBool::new(false)),
-                true,
+                Some(&Bars::default()),
                 None,
             )
         },

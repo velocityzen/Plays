@@ -902,22 +902,22 @@ fn an_ass_files_lines_are_drawn_with_its_fonts_then_the_videos() {
                   Effect, Text\n\
                   Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hello\n";
     fs::write(&path, script).unwrap();
+    let (fonts, _) = Fonts::new(&[b"video's".to_vec()], None);
     let video = Video {
-        fonts: Fonts::new(vec![b"video's".to_vec()], None),
+        fonts: fonts.clone(),
         ..Video::default()
     };
     let (mut decoder, mut file) =
         SubtitleFile::open((&path, 0), 0, &video, &AtomicBool::new(false)).unwrap();
     let due = file.next(f64::INFINITY).unwrap();
     let content = cue_of(due, &mut decoder, 0.0).unwrap().content.unwrap();
-    let fonts = content.texts[0]
-        .styled
-        .as_ref()
-        .unwrap()
-        .fonts
-        .as_ref()
-        .unwrap();
-    assert_eq!(fonts.take(), [b"own".to_vec(), b"video's".to_vec()]);
+    assert_eq!(decoder.take_font_files(), Some(vec![b"own".to_vec()]));
+    assert_eq!(decoder.take_font_files(), Some(vec![]), "kept no longer");
+    let styled = content.texts[0].styled.as_ref().unwrap();
+    assert!(
+        styled.fonts.is_some() && styled.fonts != fonts,
+        "its own first"
+    );
 }
 
 #[test]
@@ -933,8 +933,9 @@ fn a_subtitle_files_lines_are_drawn_with_its_attachments_then_the_videos() {
         Some(("S_TEXT/ASS", script, line.as_bytes())),
         &[("own.ttf", "font/ttf", b"own")],
     );
+    let (fonts, _) = Fonts::new(&[b"video's".to_vec()], None);
     let video = Video {
-        fonts: Fonts::new(vec![b"video's".to_vec()], None),
+        fonts: fonts.clone(),
         ..Video::default()
     };
     let (mut decoder, mut file) =
@@ -942,14 +943,13 @@ fn a_subtitle_files_lines_are_drawn_with_its_attachments_then_the_videos() {
     let due = file.next(f64::INFINITY).unwrap();
     let content = cue_of(due, &mut decoder, 0.0).unwrap().content.unwrap();
     assert_eq!(content.texts[0].text, "Hello");
-    let fonts = content.texts[0]
-        .styled
-        .as_ref()
-        .unwrap()
-        .fonts
-        .as_ref()
-        .unwrap();
-    assert_eq!(fonts.take(), [b"own".to_vec(), b"video's".to_vec()]);
+    assert_eq!(decoder.take_font_files(), Some(vec![b"own".to_vec()]));
+    assert_eq!(decoder.take_font_files(), Some(vec![]), "kept no longer");
+    let styled = content.texts[0].styled.as_ref().unwrap();
+    assert!(
+        styled.fonts.is_some() && styled.fonts != fonts,
+        "its own first"
+    );
 }
 
 /// What `decoder`, CEA-708's, gives of a packet of a picture shown at

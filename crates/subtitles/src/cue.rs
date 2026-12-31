@@ -26,7 +26,7 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::fmt;
 use std::hash::{BuildHasher, RandomState};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, OnceLock, mpsc};
 
 use crate::ass::{self, Drawing, Moment, Timed};
 use crate::bitmap::{Image, fit};
@@ -575,16 +575,16 @@ pub struct Styled {
     pub scroll: Option<Box<Scroll>>,
 }
 
-/// The fonts that a subtitle track brings.
+/// The names of the fonts that a subtitle track brings.
 ///
-/// They come from the `[Fonts]` section of the script and from the attachments
-/// of the file. The names of the fonts get a prefix, so that only the text of
-/// this track finds them. [`Fonts::named`] gives the name with the prefix.
+/// The fonts come from the `[Fonts]` section of the script and from the
+/// attachments of the file. The names of the fonts get a prefix, so that only
+/// the text of this track finds them. [`Fonts::named`] gives the name with the
+/// prefix.
 ///
-/// A renderer calls [`Fonts::take`] to add the fonts to its text system. At
-/// most 256 MiB of fonts are kept, and the rest are left out.
+/// The font files are not in here. [`Fonts::new`] returns them, for a
+/// [`FontLoader`].
 pub struct Fonts {
-    pending: Mutex<Vec<Vec<u8>>>,
     /// The names its faces are found by, in lower case, and the names
     /// they're found by instead.
     names: HashMap<String, String>,
@@ -592,48 +592,46 @@ pub struct Fonts {
     then: Option<Arc<Fonts>>,
 }
 
+/// Loads the fonts that subtitles bring, to draw text with them.
+///
+/// A sender of a channel is one too. Use it if the renderer comes later than
+/// the fonts.
+pub trait FontLoader: Send + Sync {
+    /// Loads the font files that [`Fonts::new`] returned.
+    ///
+    /// Call this before the first text that uses the fonts is drawn. The files
+    /// belong to the loader from then on, and it frees the ones that it has
+    /// already.
+    fn load(&self, files: Vec<Vec<u8>>);
+}
+
+impl FontLoader for mpsc::Sender<Vec<Vec<u8>>> {
+    fn load(&self, files: Vec<Vec<u8>>) {
+        // Nothing draws any more where nobody listens.
+        let _ = self.send(files);
+    }
+}
+
 impl Fonts {
     /// Creates a set from the contents of font files, followed by the fonts of
     /// `then`.
     ///
-    /// Returns `then` if `fonts` is empty. A file that is not a font is kept
-    /// unchanged, so that the text system can report it.
-    pub fn new(fonts: Vec<Vec<u8>>, then: Option<Arc<Self>>) -> Option<Arc<Self>> {
-        if fonts.is_empty() {
-            return then;
-        }
-        let (pending, names) = scoped(&fonts);
-        Some(Arc::new(Self {
-            pending: Mutex::new(pending),
-            names,
-            then,
-        }))
-    }
-
-    /// Takes the font files that nobody took before, first its own and then
-    /// those that follow.
+    /// Also returns the files to load, with the names changed. A file that is
+    /// not a font is returned unchanged, so that the text system can report
+    /// it. At most 256 MiB of files are returned, and the rest are left out.
     ///
-    /// Each font is returned only once, so a second call returns an empty
-    /// list.
-    pub fn take(&self) -> Vec<Vec<u8>> {
-        let mut fonts = self.take_own();
-        if let Some(then) = &self.then {
-            fonts.append(&mut then.take());
+    /// Returns `then` and no files if `fonts` is empty.
+    pub fn new(fonts: &[Vec<u8>], then: Option<Arc<Self>>) -> (Option<Arc<Self>>, Vec<Vec<u8>>) {
+        if fonts.is_empty() {
+            return (then, Vec::new());
         }
-        fonts
-    }
-
-    fn take_own(&self) -> Vec<Vec<u8>> {
-        std::mem::take(&mut *self.pending.lock().unwrap_or_else(PoisonError::into_inner))
+        let (files, names) = scoped(fonts);
+        (Some(Arc::new(Self { names, then })), files)
     }
 
     /// Returns these fonts, followed by the fonts of `file`.
-    ///
-    /// The new set gets the fonts of this set that nobody took yet. A later
-    /// call to [`Fonts::take`] on this set does not return them.
     pub fn chain(&self, file: Option<Arc<Self>>) -> Arc<Self> {
         Arc::new(Self {
-            pending: Mutex::new(self.take_own()),
             names: self.names.clone(),
             then: match &self.then {
                 Some(then) => Some(then.chain(file)),
@@ -723,13 +721,8 @@ fn scoped(fonts: &[Vec<u8>]) -> (Vec<Vec<u8>>, HashMap<String, String>) {
 
 impl fmt::Debug for Fonts {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let pending = self
-            .pending
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .len();
         f.debug_struct("Fonts")
-            .field("pending", &pending)
+            .field("names", &self.names.len())
             .field("then", &self.then)
             .finish()
     }

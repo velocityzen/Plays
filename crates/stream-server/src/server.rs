@@ -950,7 +950,7 @@ impl CastState {
         // Read under the lock: a `close` that's taken it has set this.
         let stop = Arc::new(AtomicBool::new(self.stop.load(Ordering::Relaxed)));
         let (media, opener) = (self.media.source.clone(), self.media.opener.clone());
-        let reading = Reading::start(source, media, opener, Arc::clone(&stop), false);
+        let reading = Reading::start(source, media, opener, Arc::clone(&stop), None);
         *slot = Some(Arc::new(Subtitles {
             name,
             language,
@@ -1529,7 +1529,7 @@ fn drawn_text(
             media,
             opener.clone(),
             Arc::clone(stop),
-            true,
+            Some(drawing.typesetter.clone()),
         ),
         drawing: drawing.clone(),
     })

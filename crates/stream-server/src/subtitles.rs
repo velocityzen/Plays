@@ -23,7 +23,7 @@ use subtitles::demuxed::Demuxed;
 use subtitles::srt;
 use subtitles::ttml;
 use subtitles::webvtt;
-use subtitles::{Fonts, Text};
+use subtitles::{FontLoader, Fonts, Text};
 
 use crate::Error;
 use crate::media::{Opener, Source};
@@ -188,16 +188,18 @@ impl Reading {
     /// Starts a thread that reads all cues of the subtitles.
     ///
     /// `opener` opens `source` for subtitles that are part of the media. If
-    /// `drawn` is `true`, the cues keep the styles and positions of their
-    /// script. The thread ends when `stop` becomes `true`.
+    /// the subtitles are `drawn` into the video, the cues keep the styles and
+    /// positions of their script, and the thread loads the fonts of the script
+    /// and its file there. The thread ends when `stop` becomes `true`.
     pub fn start(
         subtitles: SubtitleSource,
         source: Source,
         opener: Opener,
         stop: Arc<AtomicBool>,
-        drawn: bool,
+        drawn: Option<Arc<dyn FontLoader>>,
     ) -> Arc<Self> {
         Self::read_by(move |reading| {
+            let drawn = drawn.as_deref();
             read(&subtitles, (&source, &opener), stop, drawn, Some(reading))
         })
     }
@@ -368,7 +370,8 @@ impl Reading {
 
 /// Read every cue of `subtitles`, for media from `source`, opened as
 /// given: as a script
-/// draws them, with the fonts its file brings, if they're `drawn`, else
+/// draws them, if they're `drawn` with the fonts it and its file bring,
+/// which are loaded there before any cue is handed on, else
 /// as a cast writes them (`cast`). Those of a track or captions are
 /// handed on to `reading`, if they're read for one, as they're read, the
 /// rest given back; a file of its own is read at once.
@@ -376,7 +379,7 @@ pub(crate) fn read(
     subtitles: &SubtitleSource,
     (source, opener): (&Source, &Opener),
     stop: Arc<AtomicBool>,
-    drawn: bool,
+    drawn: Option<&dyn FontLoader>,
     reading: Option<&Reading>,
 ) -> Result<Vec<Cue>, Error> {
     if let SubtitleSource::File { path, .. } = subtitles
@@ -449,20 +452,26 @@ pub(crate) fn read(
         .map_err(|err| Error::Source(format!("can't read the subtitles: {err}")))?;
     set_discard(&mut input, Some(index));
 
-    let file_fonts = || Fonts::new(ffmpeg_safe::attached_fonts(&input), None);
-    let fonts = drawn.then(file_fonts).flatten();
+    let attached = drawn.map(|_| ffmpeg_safe::attached_fonts(&input));
+    let (fonts, font_files) = Fonts::new(&attached.unwrap_or_default(), None);
     let given = matches!(subtitles, SubtitleSource::File { .. })
         && ffmpeg_safe::has_durations(input.format().name(), parameters.id());
     let mut words = Words::of_track(parameters.id(), &decoder, encoding, fonts)
+        .with_font_files(font_files)
         .with_durations(given)
         .with_class(class.map(str::to_owned));
+    if let Some(files) = words.take_font_files().filter(|files| !files.is_empty())
+        && let Some(loader) = drawn
+    {
+        loader.load(files);
+    }
     let mut gathered = Gathered::handing_on(reading);
     for (stream, packet) in input.packets() {
         if stream.index() != index {
             continue;
         }
         if let Some(shown) = words.read(&mut decoder, &packet, at) {
-            gathered.take(kept(shown, drawn));
+            gathered.take(kept(shown, drawn.is_some()));
         }
     }
     Ok(gathered.cues())

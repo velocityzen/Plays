@@ -532,7 +532,8 @@ impl SubtitleFile {
             let file = Self::webvtt(path, encoding)?;
             return Ok((SubtitleDecoder::predecoded(index), file));
         }
-        let fonts = Fonts::new(ffmpeg_safe::attached_fonts(&input), video.fonts.clone());
+        let (fonts, font_files) =
+            Fonts::new(&ffmpeg_safe::attached_fonts(&input), video.fonts.clone());
         let decoder = SubtitleDecoder::new(
             index,
             &parameters,
@@ -543,6 +544,7 @@ impl SubtitleFile {
             None,
         )?
         .in_file(path, id)
+        .with_font_files(font_files)
         .with_durations(ffmpeg_safe::has_durations(
             input.format().name(),
             parameters.id(),

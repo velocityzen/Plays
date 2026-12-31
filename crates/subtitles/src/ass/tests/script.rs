@@ -733,10 +733,11 @@ fn uuencoded(bytes: &[u8], width: usize) -> String {
 
 /// The fonts `header`'s script brings, as they're taken.
 fn fonts_of(header: &str) -> Vec<Vec<u8>> {
-    Script::parse(header)
-        .fonts
-        .map(|fonts| fonts.take())
-        .unwrap_or_default()
+    let mut script = Script::parse(header);
+    let files = script.take_font_files();
+    assert_eq!(script.fonts.is_some(), !files.is_empty());
+    assert!(script.take_font_files().is_empty(), "kept no longer");
+    files
 }
 
 #[test]
@@ -793,12 +794,19 @@ fn fonts_of_no_bytes_or_a_letter_over_are_none() {
 
 #[test]
 fn a_scripts_fonts_come_before_its_files() {
-    let file = || Fonts::new(vec![b"file".to_vec()], None);
+    let file = || Fonts::new(&[b"file".to_vec()], None);
     let header = format!("[Fonts]\nfontname: a\n{}", uuencoded(b"own", 80));
-    let script = Script::parse(&header).with_fonts(file());
-    let fonts = script.fonts.unwrap();
-    assert_eq!(fonts.take(), [b"own".to_vec(), b"file".to_vec()]);
-    let script = Script::parse("").with_fonts(file());
-    assert_eq!(script.fonts.unwrap().take(), [b"file".to_vec()]);
+    let brings = |header: &str| {
+        let (fonts, files) = file();
+        let script = Script::parse(header).with_fonts(fonts.clone());
+        let mut script = script.with_font_files(files);
+        (script.fonts.clone(), fonts, script.take_font_files())
+    };
+    let (own, file, files) = brings(&header);
+    assert_ne!(own, file, "followed by its file's");
+    assert_eq!(files, [b"own".to_vec(), b"file".to_vec()]);
+    let (own, file, files) = brings("");
+    assert_eq!(own, file);
+    assert_eq!(files, [b"file".to_vec()]);
     assert!(Script::parse("").with_fonts(None).fonts.is_none());
 }

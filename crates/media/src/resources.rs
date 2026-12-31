@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use decoders::pool::{Admission, Policy, Pool};
+use subtitles::FontLoader;
 
 use crate::frame_cache::{Files, Sharing};
 
@@ -19,8 +20,8 @@ pub const POLICY: Policy = Policy {
     ..Policy::POOLED
 };
 
-/// What the players of one app share: the hardware that decodes video, and the
-/// memory for decoded frames.
+/// What the players of one app share: the hardware that decodes video, the
+/// memory for decoded frames, and what draws their subtitles.
 ///
 /// Create one value for the whole app, and give a clone of it to each player.
 /// Clones share the same values. Two separate values know nothing of each
@@ -31,15 +32,20 @@ pub struct Resources {
     pub decoders: Arc<Pool>,
     /// The caches of decoded frames, one for each open file.
     pub files: Arc<Files>,
+    /// Where the players load the fonts that ASS and SSA subtitles bring: what
+    /// draws the subtitles, for example the text system of gpui. With `None`,
+    /// the text shows in other fonts.
+    pub fonts: Option<Arc<dyn FontLoader>>,
 }
 
 impl Resources {
     /// Creates a pool of decoders with the [`POLICY`] and an empty set of
-    /// caches.
+    /// caches. There is nothing that loads fonts yet.
     pub fn new() -> Self {
         Self {
             decoders: Pool::new(POLICY),
             files: Arc::new(Files::new(Sharing::SHARED)),
+            fonts: None,
         }
     }
 }

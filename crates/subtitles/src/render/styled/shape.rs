@@ -1,6 +1,5 @@
 //! The letters of a line, in the fonts and sizes of its script.
 
-use std::borrow::Cow;
 use std::iter;
 use std::ops::Range;
 use std::rc::Rc;
@@ -134,7 +133,6 @@ fn faces(
     family: &SharedString,
     text_system: &WindowTextSystem,
 ) -> (Vec<Face>, Vec<usize>) {
-    add_fonts(styled, text_system);
     let brought = styled.fonts.as_deref();
     let mut families = vec![family_of(&styled.font, family, brought, text_system)];
     let mut fonts = Vec::with_capacity(text.fonts.len() + 1);
@@ -183,20 +181,6 @@ fn sizing((font, size): (u8, f32), styled: &Styled, fonts: &[usize], tallest: f3
         } else {
             scale.clamp(1e-3, tallest.max(1.0))
         },
-    }
-}
-
-/// Hands the fonts `styled`'s track brings to the text system, if they
-/// aren't yet, one at a time so one that won't load keeps none of the
-/// others out.
-fn add_fonts(styled: &Styled, text_system: &WindowTextSystem) {
-    let Some(fonts) = &styled.fonts else {
-        return;
-    };
-    for font in fonts.take() {
-        if let Err(err) = text_system.add_fonts(vec![Cow::Owned(font)]) {
-            log::warn!("a subtitle track's font won't load: {err:#}");
-        }
     }
 }
 

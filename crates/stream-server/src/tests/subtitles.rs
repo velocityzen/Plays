@@ -1,6 +1,7 @@
 use super::*;
 
 use std::sync::atomic::AtomicBool;
+use std::sync::mpsc;
 
 use subtitles::testing::{
     mov_text_entry, mov_text_mp4, mov_text_mp4_on, mov_text_sample, webvtt_mkv, webvtt_mp4,
@@ -174,14 +175,14 @@ fn a_subtitle_file_is_opened_as_its_media_is() {
     let media = Source::File(std::path::PathBuf::from("unused.mp4"));
     let stop = || Arc::new(AtomicBool::new(false));
     let (opener, opened) = crate::tests::noting(None);
-    let cues = read(&subtitles, (&media, &opener), stop(), false, None).unwrap();
+    let cues = read(&subtitles, (&media, &opener), stop(), None, None).unwrap();
     assert_eq!(cues.len(), 1);
     assert_eq!(
         *network::lock(&opened),
         [(path.display().to_string(), false)]
     );
     let (refusing, _) = crate::tests::noting(Some("refused"));
-    let refused = read(&subtitles, (&media, &refusing), stop(), false, None).map(|_| ());
+    let refused = read(&subtitles, (&media, &refusing), stop(), None, None).map(|_| ());
     assert!(matches!(refused, Err(Error::Source(why)) if why.ends_with(": refused")));
     // A track of the media's own, read from the media as it's opened.
     let media = Source::File(
@@ -193,7 +194,7 @@ fn a_subtitle_file_is_opened_as_its_media_is() {
         &SubtitleSource::Track(2),
         (&media, &opener),
         stop(),
-        false,
+        None,
         None,
     )
     .unwrap();
@@ -224,7 +225,7 @@ fn cues_in((path, stream): (std::path::PathBuf, usize), class: Option<&str>) -> 
         &subtitles,
         (&media, &Default::default()),
         Arc::new(AtomicBool::new(false)),
-        false,
+        None,
         None,
     )
     .unwrap()
@@ -250,7 +251,7 @@ fn a_ttml_file_longer_than_subtitles_are_isnt_read() {
     };
     let media = Source::File(std::path::PathBuf::from("unused.mp4"));
     let stop = Arc::new(AtomicBool::new(false));
-    let refused = read(&subtitles, (&media, &Default::default()), stop, false, None).unwrap_err();
+    let refused = read(&subtitles, (&media, &Default::default()), stop, None, None).unwrap_err();
     assert!(
         matches!(&refused, Error::Source(why) if why.ends_with("it's longer than 64 MB")),
         "{refused:?}"
@@ -313,7 +314,7 @@ fn has_the_cues_it_reads_as_soon_as_theyre_read() {
                 &subtitles,
                 (&media, &Default::default()),
                 stop,
-                false,
+                None,
                 Some(reading),
             )
         },
@@ -365,7 +366,7 @@ fn keeps_a_scripts_lines_as_it_draws_them_with_its_files_fonts_where_theyre_draw
         class: None,
     };
     let media = Source::File(std::path::PathBuf::from("unused.mp4"));
-    let read = |drawn| {
+    let read = |drawn: Option<&dyn FontLoader>| {
         read(
             &subtitles,
             (&media, &Default::default()),
@@ -375,13 +376,16 @@ fn keeps_a_scripts_lines_as_it_draws_them_with_its_files_fonts_where_theyre_draw
         )
         .unwrap()
     };
-    let drawn = read(true);
+    let (loader, loaded) = mpsc::channel();
+    let drawn = read(Some(&loader));
     let styled = drawn[0].texts[0].styled.as_ref().unwrap();
     assert_eq!(styled.position, Some((10.0, 20.0)));
     assert_eq!(styled.drawings.len(), 1);
-    assert_eq!(styled.fonts.as_ref().unwrap().take(), [b"own".to_vec()]);
+    assert!(styled.fonts.is_some());
+    assert_eq!(loaded.try_iter().collect::<Vec<_>>(), [[b"own".to_vec()]]);
     // Written, as it reads without its script.
-    let cast = read(false);
+    let cast = read(None);
+    assert_eq!(loaded.try_iter().count(), 0);
     assert!(cast[0].texts[0].styled.is_none());
     assert_eq!(cast[0].texts[0].text, "Hi");
 }
@@ -567,7 +571,7 @@ fn a_ttml_file_is_read_whole_its_regions_cast_where_they_are() {
             &file,
             (&media, &Default::default()),
             Arc::new(AtomicBool::new(false)),
-            false,
+            None,
             None
         )
         .is_err()
@@ -635,7 +639,7 @@ fn subtitles_ffmpeg_demuxes_but_cant_decode_are_cast_as_the_crate_reads_them() {
         &SubtitleSource::Track(0),
         (&Source::File(mkv), &Default::default()),
         stop.clone(),
-        false,
+        None,
         None,
     )
     .unwrap();
@@ -646,7 +650,7 @@ fn subtitles_ffmpeg_demuxes_but_cant_decode_are_cast_as_the_crate_reads_them() {
         &SubtitleSource::Track(0),
         (&Source::File(mp4), &Default::default()),
         stop,
-        false,
+        None,
         None,
     )
     .unwrap();
@@ -832,7 +836,7 @@ fn captions_a_videos_packets_carry_show_in_the_order_its_pictures_do() {
             &subtitles,
             (&Source::File(media), &Default::default()),
             Arc::new(AtomicBool::new(false)),
-            false,
+            None,
             None,
         )
     };

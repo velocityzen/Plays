@@ -144,3 +144,26 @@ fn text_is_rendered_into_a_texture_the_size_asked_for() {
     assert!(typeset.render(&showing(&[]), (8, 8)).is_ok());
     cx.quit();
 }
+
+/// The text system has each font after it's loaded, however large, and frees
+/// the file of one it has already. One that won't load, as on macOS, keeps
+/// none of the others out.
+#[test]
+fn fonts_are_loaded_once_and_none_keeps_another_out() {
+    let cx = TestAppContext::with_native_text();
+    let text_system = cx.update(|cx| cx.text_system().clone());
+    let typesetter = Typesetter::new(text_system.clone(), FONT.into());
+    let (large, small) = (vec![1; 64 << 20], b"no font either".to_vec());
+    let new = |file: &[u8]| {
+        let file = Cow::Owned(file.to_vec());
+        // On macOS, one that will not load says so.
+        text_system.add_fonts(vec![file]).unwrap_or(1)
+    };
+    typesetter.load(vec![large.clone(), small.clone()]);
+    assert_eq!([new(&large), new(&small)], [0, 0]);
+    assert_eq!(new(b"another"), 1);
+    // What it has already is passed over.
+    typesetter.load(vec![large, small]);
+    typesetter.load(Vec::new());
+    cx.quit();
+}

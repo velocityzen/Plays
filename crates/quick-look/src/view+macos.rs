@@ -425,6 +425,7 @@ impl PreviewView {
         let picture = shown.framing.fit(bounds, false);
         let cues = Cues {
             cues: preview.subtitles(),
+            fonts: preview.fonts(),
             picture: rect(picture),
             framing: shown.framing,
             controls_top: has_controls.then(|| self.parts().controls.view().frame().origin.y),

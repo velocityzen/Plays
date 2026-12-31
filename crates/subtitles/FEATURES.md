@@ -111,8 +111,8 @@ Drawn, fonts:
 - The name can be the family, the full name or the PostScript name, in upper or
   lower case
 - Each font from a file has a name for its track only, which comes from its
-  family (`sfnt.rs`). Other subtitles cannot find the font, and the crate adds
-  it only once.
+  family (`sfnt.rs`). Other subtitles cannot find the font, and a `FontLoader`
+  adds it only once.
 - Each run has its own font and size, on the baseline of its row. The size is
   `\fs` multiplied by `\fscy`. If `\fscy` is zero, the size is `\fs`. The size
   sets the sum of win ascent and win descent, and is at most the height of the

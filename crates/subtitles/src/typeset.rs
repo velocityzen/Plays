@@ -6,7 +6,7 @@
 //!
 //! With the `gpui` feature, `render::Typesetter` implements the trait.
 
-use crate::{Showing, SubtitleStyle, YCbCr};
+use crate::{FontLoader, Showing, SubtitleStyle, YCbCr};
 
 /// Pixels that subtitles can be drawn into, for example a frame of a video.
 pub trait Target {
@@ -47,7 +47,9 @@ pub struct Picture {
 }
 
 /// A renderer that can lay out text subtitles.
-pub trait Typesetter: Send + Sync {
+///
+/// Load the fonts that the subtitles bring before it draws them.
+pub trait Typesetter: FontLoader {
     /// Returns an object that draws text in `style` on `picture`.
     ///
     /// Keep the object for the whole video, because it remembers data between

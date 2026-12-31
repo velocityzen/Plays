@@ -456,6 +456,7 @@ impl Player {
             decoders: options.resources.decoders.clone(),
             tone: options.tone.clone(),
             filters: options.filters.clone(),
+            fonts: options.resources.fonts.clone(),
         };
         let preview = (options.previews && !network).then(|| {
             Preview::new(

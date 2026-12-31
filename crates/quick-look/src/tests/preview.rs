@@ -115,6 +115,30 @@ fn with_tracks() -> Preview {
     ready(&made_from("ffmpeg", "quick-look-tracks.mkv", &files, &args))
 }
 
+/// The fonts that a script brings wait for the view that draws its lines, which
+/// comes with the first of them.
+#[test]
+fn the_fonts_of_the_subtitles_wait_until_they_are_drawn() {
+    let script = "[Script Info]\nScriptType: v4.00+\n\n\
+        [Fonts]\nfontname: own.ttf\n<X>O\n\n\
+        [Events]\nFormat: Layer, Start, End, Style, Text\n\
+        Dialogue: 0,0:00:00.00,0:00:02.00,Default,Hello\n";
+    let args = "-f lavfi -i testsrc=size=160x120:rate=25:duration=2 -i lines.ass \
+        -map 0 -map 1 -c:v libx264 -c:s copy -disposition:s 0";
+    let args: Vec<_> = args.split_whitespace().collect();
+    let files = [("lines.ass", script)];
+    let mut preview = ready(&made_from("ffmpeg", "quick-look-fonts.mkv", &files, &args));
+    assert_eq!(preview.fonts().try_iter().count(), 0, "none show");
+    let track = preview.items(Menu::Subtitles).last().unwrap().pick;
+    preview.pick(track);
+    until(|| {
+        preview.tick();
+        !preview.subtitles().is_empty()
+    });
+    let files: Vec<_> = preview.fonts().try_iter().collect();
+    assert_eq!(files, [[b"own".to_vec()]]);
+}
+
 /// The title of the present choice in `menu`.
 fn picked(preview: &Preview, menu: Menu) -> String {
     let items = preview.items(menu);

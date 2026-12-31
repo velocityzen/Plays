@@ -752,6 +752,7 @@ fn draws_text_subtitles_in_when_and_where_theyre_to_show() {
         "[Script Info]\nScriptType: v4.00+\nPlayResX: 160\nPlayResY: 120\n\n\
          [V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, Alignment\n\
          Style: Default,Helvetica,24,&H00FFFFFF,8\n\n\
+         [Fonts]\nfontname: own.ttf\n<X>O\n\n\
          [Events]\nFormat: Layer, Start, End, Style, Text\n\
          Dialogue: 0,0:00:00.00,0:00:02.00,Default,Top\n",
     )
@@ -774,6 +775,9 @@ fn draws_text_subtitles_in_when_and_where_theyre_to_show() {
             "at {at:.2}: {low} low, {high} high"
         );
     }
+    // The script's font went to what draws it.
+    let fonts = cx.update(|cx| cx.text_system().clone());
+    assert_eq!(fonts.add_fonts(vec![b"own".into()]).unwrap(), 0);
     cx.quit();
 }
 
