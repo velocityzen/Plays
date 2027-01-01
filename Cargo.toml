@@ -296,7 +296,7 @@ objc2-quartz-core = { version = "0.3", default-features = false, features = [
 ashpd = { version = "0.14", default-features = false, features = ["async-io", "inhibit"] }
 # The media controls of the desktop, over D-Bus (MPRIS); the zbus and the
 # runtime gpui's portal already takes. They find a cover by its URL.
-zbus = { version = "6.10", default-features = false, features = ["default-rt", "service"] }
+zbus = { version = "6.12", default-features = false, features = ["default-rt", "service"] }
 url = { workspace = true }
 # The mouse, and black windows over the other monitors, for Black out other
 # screens; the version gpui uses.
@@ -362,7 +362,7 @@ x11rb = { version = "0.13", features = ["xtest"] }
 wayland-server = "0.31"
 wayland-protocols-wlr = { version = "0.3", features = ["server"] }
 # The media controls asked over a connection of a test's own, with no bus.
-zbus = { version = "6.10", default-features = false, features = ["default-rt", "p2p", "proxy"] }
+zbus = { version = "6.12", default-features = false, features = ["default-rt", "p2p", "proxy"] }
 
 [profile.dev]
 # Video decoding and pixel conversion are painfully slow without optimizations.
