@@ -1200,11 +1200,16 @@ fn a_job_of_two_versions_stops_once_neither_is_wanted() {
         assert!(Arc::ptr_eq(&job, &stops(&versions[1])[1]), "one job");
         let (first, last) = (&versions[1 - last], &versions[last]);
         let [stop, _] = stops(first);
-        first.rest(&mut first.lock());
+        // Under one lock, which the job waits for: the version moved from is
+        // made a little further alone, and the job then ends by itself.
+        let mut states = first.lock();
+        let made = |states: &States, vod: &Vod| states.versions[vod.number].job.is_some();
+        first.rest(&mut states);
         assert!(stopped(&stop) && !stopped(&job), "makes the other");
-        assert!(!first.running() && last.running());
-        last.rest(&mut last.lock());
+        assert!(!made(&states, first) && made(&states, last));
+        last.rest(&mut states);
         assert!(stopped(&job));
+        drop(states);
         for vod in versions {
             vod.close();
         }
