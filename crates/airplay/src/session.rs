@@ -115,7 +115,8 @@ pub(crate) struct Control {
     /// writes sound has each packet to send as it's due, and can't wait for
     /// an answer. Who casts video opens the media with the TV connected,
     /// and sends it nothing meanwhile: for 0.3 s from a disk, and 30 s from
-    /// a server that took 5 s for each answer.
+    /// a server that took 5 s for each answer. An Apple TV 3 closes the
+    /// connection after 30 s with no request, whether it plays or not.
     connection: Arc<Mutex<Connection>>,
     /// To close the connection without waiting for whoever holds it.
     control_stream: Option<TcpStream>,
