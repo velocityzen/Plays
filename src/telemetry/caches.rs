@@ -17,11 +17,9 @@ use media::frame_cache::FrameCache;
 pub fn frame_caches(cx: &App) -> Vec<Arc<FrameCache>> {
     let mut caches: Vec<Arc<FrameCache>> = Vec::new();
     for block in crate::player_window::all::blocks(cx) {
-        let Some(cache) = block.read(cx).player().frame_cache() else {
-            continue;
-        };
-        if !caches.iter().any(|kept| Arc::ptr_eq(kept, &cache)) {
-            caches.push(cache);
+        let cache = block.read(cx).player().frame_cache();
+        if !caches.iter().any(|kept| Arc::ptr_eq(kept, cache)) {
+            caches.push(Arc::clone(cache));
         }
     }
     caches

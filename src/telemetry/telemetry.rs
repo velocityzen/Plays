@@ -168,15 +168,13 @@ pub fn read(usage: Usage, before: Option<&Usage>, cx: &App) -> Facts {
         let block = block.read(cx);
         let player = block.player();
         let name = block.header_title().to_string();
-        let Some(cache) = player.frame_cache() else {
-            continue;
-        };
-        if !caches.iter().any(|(kept, _)| Arc::ptr_eq(kept, &cache)) {
+        let cache = player.frame_cache();
+        if !caches.iter().any(|(kept, _)| Arc::ptr_eq(kept, cache)) {
             let (used, bound) = cache.usage();
             let file = player.source().name();
             let (players, frames) = (cache.players(), cache.len());
             caches.push((
-                cache,
+                Arc::clone(cache),
                 Cache {
                     file,
                     players,

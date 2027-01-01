@@ -1086,8 +1086,10 @@ impl Block {
 
     /// Take in what its player's threads found out: whether that was
     /// anything. It ticks then, to tell whoever goes by it.
-    pub(crate) fn hear(&mut self) -> bool {
-        self.playback.hear()
+    pub(crate) fn hear(&mut self, cx: &mut App) -> bool {
+        let heard = self.playback.hear();
+        self.playback.share_frames(cx);
+        heard
     }
 
     /// Move playback along, as its window draws a frame: frame queues, end
@@ -1100,6 +1102,7 @@ impl Block {
         self.hooks.ticking();
         self.open_held(cx);
         let tick = self.playback.tick();
+        self.playback.share_frames(cx);
         self.follow_recap(cx);
         self.follow_bars(cx);
         self.watch_cues(cx);

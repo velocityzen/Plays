@@ -28,6 +28,7 @@ use super::{CONTENT_GROUP, PlayerWindow, PlayerWindowEvent, TOOLBAR, toolbar_spa
 use crate::api::{self, Invocation};
 use crate::app::updates;
 use crate::block::{Graveyard, update_note};
+use crate::frame_caches::FrameCaches;
 use crate::hooks::Unhooked;
 use crate::settings::Settings;
 use media::nudge::Nudge;
@@ -206,6 +207,9 @@ fn keep_ticking(window: &mut Window, cx: &mut Context<PlayerWindowView>) -> Task
                 for slot in &this.grid.slots {
                     slot.view.update(cx, |view, cx| view.background_tick(cx));
                 }
+                // A player gone, in any window, wakes them all: its frames leave
+                // room to those of the others.
+                FrameCaches::settle(cx);
                 this.hooks.ticked();
                 this.player_window.update(cx, |player_window, cx| {
                     player_window.update_on_top(window, cx);

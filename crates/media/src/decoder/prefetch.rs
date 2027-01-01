@@ -23,7 +23,7 @@ use super::demux::{next_packet_of, packet_time};
 use super::hooks::{PrefetchHooked, PrefetchHooks as _, changed};
 use super::video::{Keeping, Threading, VideoDecoder};
 use super::{DecodeOptions, Session, Shared, StreamInfo, open_input};
-use crate::frame_cache::{FrameCache, Keeper, Made};
+use crate::frame_cache::{FrameCache, Keeper, Made, Place};
 use crate::source::Source;
 
 /// How far around the playhead it fills first, then next, in seconds.
@@ -429,7 +429,10 @@ impl Prefetcher {
         let work = self.work.as_mut().expect("opened for it");
         work.decoder.pick = around.made.pick;
         work.decoder.keeping = Some(Keeping {
-            cache: self.cache.clone(),
+            place: Place {
+                cache: self.cache.clone(),
+                taker: around.taker,
+            },
             keeper: Some(Keeper {
                 taker: around.taker,
                 seek: around.seek,

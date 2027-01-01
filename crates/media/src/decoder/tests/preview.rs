@@ -6,7 +6,7 @@ use futures::FutureExt as _;
 
 use super::hooks::Watched;
 use super::*;
-use crate::frame_cache::{FrameCache, Place};
+use crate::frame_cache::FrameCache;
 use crate::testing::made::{damaged, damaged_within};
 use crate::testing::{Gate, fixture, until};
 use ::hdr::ToneCurve;
@@ -127,6 +127,7 @@ impl ByHand {
         // So it starts no thread.
         preview.orders = Some(orders.clone());
         let line = Line {
+            cache: None,
             control: preview.control.clone(),
             orders: receiver,
             tells: preview.tells.clone(),
@@ -762,17 +763,17 @@ fn keeping_one() -> Arc<FrameCache> {
 
 /// Previews of `clip.mp4` looking in `cache` first, as the player's pick
 /// `pick` of its video, letting go of what they hold as `idling` says.
-fn previewing_kept(cache: Arc<FrameCache>, pick: u64, idling: (Idle, Time)) -> Previewing {
+fn previewing_kept(cache: &Arc<FrameCache>, pick: u64, idling: (Idle, Time)) -> Previewing {
     let source = Source::File(fixture("clip.mp4"));
-    let place = Arc::new(Place::of_its_own(cache));
     let nudge = Nudge::default();
-    let preview = Preview::idling(source, options(false), idling, Some(place), nudge);
+    let preview = Preview::idling(source, options(false), idling, Some(cache), nudge);
     Previewing::of(preview, 0, pick, 2.0)
 }
 
 #[test]
 fn a_frame_the_cache_keeps_shows_scaled_down_without_decoding_one() {
-    let previewing = previewing_kept(keeping_one(), 7, (IDLE, Time::System));
+    let cache = keeping_one();
+    let previewing = previewing_kept(&cache, 7, (IDLE, Time::System));
     let thumbnail = exact(&previewing, 0.5);
     assert_eq!(frame(&thumbnail), 12);
     assert_eq!(size(&thumbnail.image), (384, 192), "within its long side");
@@ -782,11 +783,12 @@ fn a_frame_the_cache_keeps_shows_scaled_down_without_decoding_one() {
 
 #[test]
 fn where_the_cache_keeps_none_it_decodes_its_own() {
-    let previewing = previewing_kept(keeping_one(), 7, (IDLE, Time::System));
+    let cache = keeping_one();
+    let previewing = previewing_kept(&cache, 7, (IDLE, Time::System));
     assert_eq!(frame(&exact(&previewing, 1.5)), 37);
     assert_eq!((previewing.cached(), previewing.starts()), (0, 1));
     // Nor another pick's, the track picked again.
-    let another = previewing_kept(keeping_one(), 8, (IDLE, Time::System));
+    let another = previewing_kept(&cache, 8, (IDLE, Time::System));
     assert_eq!(frame(&exact(&another, 0.5)), 12);
     assert_eq!((another.cached(), another.starts()), (0, 1));
 }
@@ -798,7 +800,8 @@ fn looking_in_the_cache_it_keeps_its_pictures_till_let_go_of() {
         pictures: Duration::from_millis(300),
     };
     let time = Time::stepped(Instant::now());
-    let previewing = previewing_kept(keeping_one(), 7, (idle, time.clone()));
+    let cache = keeping_one();
+    let previewing = previewing_kept(&cache, 7, (idle, time.clone()));
     exact(&previewing, 0.5);
     exact(&previewing, 1.5);
     time.step(idle.pictures);
@@ -900,7 +903,8 @@ fn a_preview_is_read_as_the_colors_picked() {
 /// shows for a spot asked for in others.
 #[test]
 fn a_frame_kept_in_other_colors_is_not_the_preview() {
-    let mut previewing = previewing_kept(keeping_one(), 7, (IDLE, Time::System));
+    let cache = keeping_one();
+    let mut previewing = previewing_kept(&cache, 7, (IDLE, Time::System));
     previewing.of.colors = Some(ColorFormat::Hlg);
     assert_eq!(frame(&exact(&previewing, 0.5)), 12);
     assert_eq!((previewing.cached(), previewing.starts()), (0, 1));

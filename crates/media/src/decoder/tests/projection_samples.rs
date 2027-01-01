@@ -17,7 +17,12 @@ fn a_video_with_a_mesh_for_each_eye_opens_as_the_left_one_of_180_degrees() {
     let source = Source::File(path);
     let input = open_input(&source, &Certificates::default(), None, || false).unwrap();
     let options = decoding(None, false);
-    let mut decoders = Decoders::new(&input, options.clone(), &source);
+    let mut decoders = Decoders::new(
+        &input,
+        options.clone(),
+        &source,
+        crate::frame_cache::Place::of_its_own(),
+    );
     let cover = open_best_video(&input, &mut decoders, &options, (&source, &Time::System));
     assert!(cover.is_none());
     let video = decoders.video.expect("video");

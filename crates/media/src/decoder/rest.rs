@@ -126,7 +126,7 @@ impl Rest {
             shared.hooks().resting(true);
         }
         if self.lets_go(idle, now, limits) {
-            shared.let_go_of_kept();
+            decoders.let_go_of_kept(shared);
         }
     }
 

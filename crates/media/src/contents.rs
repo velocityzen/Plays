@@ -54,6 +54,29 @@ pub(crate) struct Contents {
     offered: Offered,
     /// The frames kept for it are gone, and nobody was told yet.
     kept_gone: bool,
+    file: File,
+}
+
+/// What tells its file apart, to share frames with the other players of it.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) enum File {
+    /// Not read yet: the disk may take a while.
+    #[default]
+    Unread,
+    /// Read, and its player has yet to join them: nothing tells a stream apart.
+    Read(Option<String>),
+    Joined,
+}
+
+impl File {
+    fn take(&mut self) -> Option<Option<String>> {
+        let Self::Read(file) = self else {
+            return None;
+        };
+        let file = file.take();
+        *self = Self::Joined;
+        Some(file)
+    }
 }
 
 impl Contents {
@@ -72,6 +95,7 @@ impl Contents {
             cover: Cover::default(),
             offered: Offered::default(),
             kept_gone: false,
+            file: File::default(),
         }
     }
 
@@ -88,6 +112,7 @@ impl Contents {
 
     fn take(&mut self, report: Report, now: f64) {
         match report {
+            Report::File(file) => self.file = File::Read(file),
             Report::Opened(info, partway) => {
                 self.tell_loudness(&info);
                 self.known = Some(Known {
@@ -165,6 +190,17 @@ impl Contents {
     /// asked.
     pub(crate) fn take_kept_gone(&mut self) -> bool {
         std::mem::take(&mut self.kept_gone)
+    }
+
+    /// What tells its file apart.
+    pub(crate) fn file(&self) -> &File {
+        &self.file
+    }
+
+    /// What tells its file apart, if that's read and its player has yet to join
+    /// the others of it, as it does now.
+    pub(crate) fn join_file(&mut self) -> Option<Option<String>> {
+        self.file.take()
     }
 
     /// What its file holds, once it's open.

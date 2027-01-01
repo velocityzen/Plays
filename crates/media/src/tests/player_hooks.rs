@@ -275,6 +275,6 @@ impl Player {
     pub fn caches(&self, time: f64) -> bool {
         let pick = self.contents.pick_number(TrackKind::Video);
         let colors = self.decoding.tone.colors();
-        (self.shared.cache()).is_some_and(|cache| cache.peek(pick, colors, time).is_some())
+        (self.joined.cache.peek(pick, colors, time)).is_some()
     }
 }

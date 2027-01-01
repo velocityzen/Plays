@@ -266,8 +266,8 @@ fn a_skip_before_any_keyframe_known_isnt_landed() {
 }
 
 /// Files of their own, shared as `sharing` says.
-fn files(sharing: Sharing) -> Arc<Files> {
-    Arc::new(Files::new(sharing))
+fn files(sharing: Sharing) -> Files {
+    Files::new(sharing)
 }
 
 /// For `taker`'s playhead at `around` after its seek `seek`.
@@ -282,20 +282,23 @@ fn of(taker: u64, seek: u64, around: f64) -> Keeper {
 
 #[test]
 fn players_of_one_file_share_its_cache_its_bound_growing_with_them() {
-    let files = files(Sharing::SHARED);
-    let one = files.join(Some("a".into()));
-    let two = files.join(Some("a".into()));
-    let other = files.join(Some("b".into()));
+    let mut files = files(Sharing::SHARED);
+    let one = files.joined(Some("a".into()));
+    let two = files.joined(Some("a".into()));
+    let other = files.joined(Some("b".into()));
     assert!(Arc::ptr_eq(&one.cache, &two.cache));
     assert!(!Arc::ptr_eq(&one.cache, &other.cache), "another file's");
     assert_ne!(one.taker, two.taker);
     assert_eq!(one.cache.usage().1, 2 * CACHE_BYTES);
     assert_eq!(other.cache.usage().1, CACHE_BYTES);
+    assert!(!files.needs_balance());
     drop(two);
+    assert!(files.needs_balance(), "one left");
+    drop(files.balance());
     assert_eq!(one.cache.usage().1, CACHE_BYTES, "shrunk back");
     drop((one, other));
     assert_eq!(files.len(), 0, "let go of with its last player");
-    let again = files.join(Some("a".into()));
+    let again = files.joined(Some("a".into()));
     assert_eq!(again.cache.usage(), (0, CACHE_BYTES), "afresh");
 }
 
@@ -313,11 +316,14 @@ fn the_apps_players_of_one_file_share_its_cache_and_of_another_or_a_stream_dont(
 
 #[test]
 fn apart_or_for_a_stream_each_player_has_a_cache_of_its_own() {
-    let shared = files(Sharing::SHARED);
-    let (a, b) = (shared.join(None), shared.join(None));
+    let mut shared = files(Sharing::SHARED);
+    let (a, b) = (shared.joined(None), shared.joined(None));
     assert!(!Arc::ptr_eq(&a.cache, &b.cache), "a stream's");
-    let apart = files(Sharing::APART);
-    let (a, b) = (apart.join(Some("a".into())), apart.join(Some("a".into())));
+    let mut apart = files(Sharing::APART);
+    let (a, b) = (
+        apart.joined(Some("a".into())),
+        apart.joined(Some("a".into())),
+    );
     assert!(!Arc::ptr_eq(&a.cache, &b.cache));
     assert_eq!(apart.len(), 0);
 }
@@ -355,8 +361,8 @@ fn a_tests_players_join_its_threads_own_files() {
         .join()
         .unwrap();
     assert!(!Arc::ptr_eq(&here.cache, &there), "another thread's");
-    let files = crate::testing::resources().files;
-    assert_eq!(files.state.lock().budget, hooks::TEST_BUDGET);
+    let budget = hooks::with_files(|files| files.budget);
+    assert_eq!(budget, hooks::TEST_BUDGET);
 }
 
 #[test]
@@ -799,17 +805,6 @@ fn a_cache_going_is_a_change() {
     assert_eq!(gone.strong_count(), 0);
 }
 
-/// A place joining its file's cache is a change: a test waiting for a
-/// player to join one looks again then.
-#[test]
-fn a_place_joining_its_cache_is_a_change() {
-    let place = Place::waiting(files(Sharing::SHARED));
-    let seen = crate::testing::changes_here();
-    place.join(|| Some("joining".into()));
-    assert!(place.cache().is_some());
-    assert!(crate::testing::changes_here() > seen, "no change said");
-}
-
 /// A hold let go of while another is kept leaves the cache, which a test
 /// waiting for it to go waits on.
 #[test]
@@ -861,32 +856,118 @@ fn cleared_under_a_follower_it_rings_it_to_find_its_frames_gone() {
     assert_eq!(follows(&cache, FOUR[1], true), Seen::Not);
 }
 
-/// A place joins its file's cache once what tells the file apart is read;
-/// let go of before that, or while it's read, it joins none, and the file
-/// has no cache left joined.
+/// A player that joins the cache another of its file made has its frames and
+/// the keyframes it knows moved there, wanted as they were. The cache it had
+/// takes none after that.
 #[test]
-fn a_place_let_go_of_before_it_joins_joins_nothing() {
-    let files = files(Sharing::SHARED);
-    let place = Place::waiting(files.clone());
-    assert!(place.cache().is_none(), "joined before it's read");
-    place.join(|| Some("a".into()));
-    assert!(place.cache().is_some_and(|cache| cache.players() == 1));
-    place.leave();
-    assert!(place.cache().is_none());
-    assert_eq!(files.len(), 0);
+fn the_frames_a_player_kept_before_it_joined_its_file_move_into_its_cache() {
+    let mut files = files(Sharing::SHARED);
+    let first = files.joined(Some("a".into()));
+    first.cache.open_for(first.taker, made(0));
+    let mut second = Joined::alone();
+    second.cache.open_for(second.taker, made(0));
+    let kept_at = of(second.taker, 3, 1.0);
+    for (pts, after) in [(1.0, None), (1.0 + FRAME, Some(1.0))] {
+        assert!((second.cache).keep(made(0), decoded(pts, after, 400), kept_at));
+    }
+    second.cache.keyframe(made(0), 1.0, Some(4.0));
 
-    let before = Place::waiting(files.clone());
-    before.leave();
-    before.join(|| panic!("read once let go of"));
-    assert!(before.cache().is_none());
+    let before = files
+        .join(&mut second, Some("a".into()))
+        .expect("another's");
+    assert!(Arc::ptr_eq(&first.cache, &second.cache));
+    assert_eq!(before.taker, second.taker, "as the one it was");
+    second.cache.open_for(second.taker, made(0));
+    before.cache.move_to(&second.cache);
+    assert!(second.cache.has(made(0), 1.0) && second.cache.has(made(0), 1.0 + FRAME));
+    assert_eq!(second.cache.keyframes(), [(1.0, Some(4.0)), (4.0, None)]);
+    let found = second.cache.find_for(first.taker, made(0), 1.0, 1);
+    assert!(found.is_some(), "the other's now too");
 
-    let reading = Place::waiting(files.clone());
-    reading.join(|| {
-        reading.leave();
-        Some("b".into())
-    });
-    assert!(reading.cache().is_none());
-    assert_eq!(files.len(), 0, "left again");
+    assert!(before.cache.is_empty() && !before.cache.takes());
+    let late = decoded(2.0, None, 400);
+    assert!(!before.cache.keep(made(0), late, kept_at), "moved on");
+    // Of its seek before, they go first once it seeks on.
+    drop(second.cache.set_bound(2 * 400));
+    let on = of(second.taker, 4, 9.0);
+    assert!((second.cache).keep(made(0), decoded(9.0, None, 400), on));
+    assert!(second.cache.has(made(0), 9.0) && second.cache.len() == 2);
+}
+
+/// Frames no player makes so in the cache they move to aren't kept there, nor
+/// those it has no room for.
+#[test]
+fn frames_moved_where_none_take_them_or_there_is_no_room_go() {
+    let from = |made: Made| {
+        let cache = FrameCache::new(8 * 400);
+        cache.open_for(2, made);
+        for pts in [1.0, 2.0] {
+            assert!(cache.keep(made, decoded(pts, None, 400), of(2, 1, 1.0)));
+        }
+        cache.keyframe(made, 1.0, None);
+        cache
+    };
+    let to = FrameCache::new(400);
+    to.open_for(1, made(0));
+    from(made(1)).move_to(&to);
+    assert!(to.is_empty() && to.keyframes().is_empty(), "another pick's");
+    from(made(0)).move_to(&to);
+    assert!(to.has(made(0), 1.0), "the nearest");
+    assert_eq!((to.len(), to.used()), (1, 400));
+}
+
+/// Where there is room for one of the frames moved, that of the later seek
+/// stays.
+#[test]
+fn frames_moved_stay_as_important_as_they_were() {
+    let from = FrameCache::new(8 * 400);
+    from.open_for(2, made(0));
+    for (seek, pts) in [(1, 1.0), (2, 5.0)] {
+        assert!(from.keep(made(0), decoded(pts, None, 400), of(2, seek, pts)));
+    }
+    let to = FrameCache::new(400);
+    to.open_for(2, made(0));
+    from.move_to(&to);
+    assert!(to.has(made(0), 5.0) && to.len() == 1);
+}
+
+/// A player let go of before it joins the cache of its file leaves nothing
+/// there, and one that joined leaves it.
+#[test]
+fn a_player_gone_leaves_no_cache_of_its_file() {
+    let mut files = files(Sharing::SHARED);
+    drop(Joined::alone());
+    assert_eq!((files.len(), files.needs_balance()), (0, false));
+    let mut joined = Joined::alone();
+    assert!(
+        files.join(&mut joined, Some("a".into())).is_none(),
+        "its own"
+    );
+    drop(files.balance());
+    // A thread of it holds the cache still.
+    let held = joined.clone();
+    drop(joined);
+    assert_eq!((files.len(), files.needs_balance()), (0, true));
+    let next = files.joined(Some("a".into()));
+    assert!(!Arc::ptr_eq(&next.cache, &held.cache), "afresh");
+}
+
+/// The pictures of frames a cache lets go of as the memory is divided come
+/// back, for the app to drop away from what draws.
+#[test]
+fn pictures_let_go_of_as_the_memory_is_divided_come_back() {
+    let mut files = Files::with_budget(Sharing::SHARED, CACHE_BYTES);
+    let joined = files.joined(None);
+    joined.cache.open_for(joined.taker, made(0));
+    joined.cache.drawn_now();
+    drop(files.balance());
+    let kept = decoded(1.0, None, CACHE_BYTES / 2);
+    let id = kept.picture.id();
+    assert!((joined.cache).keep(made(0), kept, of(joined.taker, 1, 1.0)));
+    assert!(files.set_pressure(Pressure::Warning).is_empty(), "room yet");
+    let gone = files.set_pressure(Pressure::Critical);
+    assert_eq!(gone.iter().map(Picture::id).collect::<Vec<_>>(), [id]);
+    assert!(joined.cache.is_empty());
 }
 
 /// A picture let go of to make room for another is dropped once the
@@ -913,19 +994,19 @@ fn a_picture_let_go_of_is_dropped_once_the_lock_is() {
 }
 
 /// Files of their own keeping `budget` bytes of frames in all.
-fn budgeted(budget: usize) -> Arc<Files> {
-    Arc::new(Files::with_budget(Sharing::SHARED, budget))
+fn budgeted(budget: usize) -> Files {
+    Files::with_budget(Sharing::SHARED, budget)
 }
 
 /// `n` caches of their own, of `files`, each taking frames for its one
 /// player, drawn one after another.
-fn taking(files: &Arc<Files>, n: usize) -> Vec<Joined> {
-    let joined: Vec<Joined> = (0..n).map(|_| files.join(None)).collect();
+fn taking(files: &mut Files, n: usize) -> Vec<Joined> {
+    let joined: Vec<Joined> = (0..n).map(|_| files.joined(None)).collect();
     for one in &joined {
         one.cache.open_for(one.taker, made(0));
         one.cache.drawn_now();
     }
-    files.balance();
+    drop(files.balance());
     joined
 }
 
@@ -936,7 +1017,7 @@ fn bounds(caches: &[Joined]) -> Vec<usize> {
 
 #[test]
 fn caches_within_their_budget_keep_as_much_as_they_would_alone() {
-    let caches = taking(&budgeted(3 * CACHE_BYTES), 3);
+    let caches = taking(&mut budgeted(3 * CACHE_BYTES), 3);
     assert_eq!(bounds(&caches), [CACHE_BYTES; 3]);
     assert!(caches.iter().all(|one| !one.cache.is_short()));
 }
@@ -947,8 +1028,8 @@ fn caches_within_their_budget_keep_as_much_as_they_would_alone() {
 /// left.
 #[test]
 fn caches_over_their_budget_keep_least_where_paused_and_drawn_earliest() {
-    let files = budgeted(2 * CACHE_BYTES);
-    let caches = taking(&files, 3);
+    let mut files = budgeted(2 * CACHE_BYTES);
+    let caches = taking(&mut files, 3);
     let [playing, early, late] = &caches[..] else {
         unreachable!("three");
     };
@@ -964,12 +1045,12 @@ fn caches_over_their_budget_keep_least_where_paused_and_drawn_earliest() {
             .keep(made(0), frame, keeper_at(early.taker, 1, 0.0))
     );
     playing.cache.play_for(playing.taker, Some(1.0), 0.0);
-    files.balance();
+    drop(files.balance());
     assert_eq!(bounds(&caches), [CACHE_BYTES, 0, CACHE_BYTES]);
     assert_eq!(early.cache.usage().0, 0, "its frames let go of");
     assert!(early.cache.is_short() && !late.cache.is_short());
     early.cache.drawn_now();
-    files.balance();
+    drop(files.balance());
     assert_eq!(
         bounds(&caches),
         [CACHE_BYTES, CACHE_BYTES, 0],
@@ -977,7 +1058,7 @@ fn caches_over_their_budget_keep_least_where_paused_and_drawn_earliest() {
     );
     // One that takes no frames keeps least.
     early.cache.close_for(early.taker);
-    files.balance();
+    drop(files.balance());
     assert_eq!(
         bounds(&caches),
         [CACHE_BYTES, 0, CACHE_BYTES],
@@ -985,6 +1066,8 @@ fn caches_over_their_budget_keep_least_where_paused_and_drawn_earliest() {
     );
     let mut caches = caches;
     drop(caches.remove(0));
+    assert!(files.needs_balance());
+    drop(files.balance());
     assert_eq!(bounds(&caches), [CACHE_BYTES; 2], "one let go of");
 }
 
@@ -993,14 +1076,14 @@ fn caches_over_their_budget_keep_least_where_paused_and_drawn_earliest() {
 /// much as before once it's over.
 #[test]
 fn memory_pressure_shrinks_the_caches_till_its_over() {
-    let files = budgeted(4 * CACHE_BYTES);
-    let caches = taking(&files, 4);
+    let mut files = budgeted(4 * CACHE_BYTES);
+    let caches = taking(&mut files, 4);
     assert_eq!(bounds(&caches), [CACHE_BYTES; 4]);
-    files.set_pressure(Pressure::Warning);
+    drop(files.set_pressure(Pressure::Warning));
     assert_eq!(bounds(&caches), [0, 0, CACHE_BYTES, CACHE_BYTES]);
-    files.set_pressure(Pressure::Critical);
+    drop(files.set_pressure(Pressure::Critical));
     assert_eq!(bounds(&caches), [0, 0, 0, CACHE_BYTES]);
-    files.set_pressure(Pressure::Normal);
+    drop(files.set_pressure(Pressure::Normal));
     assert_eq!(bounds(&caches), [CACHE_BYTES; 4], "over");
 }
 

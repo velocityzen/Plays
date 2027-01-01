@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use futures::FutureExt;
 use subtitles::webvtt::Line;
 use subtitles::{Placement, Text};
 
@@ -10,6 +11,7 @@ use super::*;
 use crate::added::{Added, AddedKind};
 use crate::audio::Mixer;
 use crate::decoder::{MediaInfo, Prefetch, Previewed, Shared};
+use crate::frame_cache;
 use crate::still::{self, Still};
 use crate::testing::http::Unsized;
 use crate::testing::test_folder;
@@ -3242,7 +3244,7 @@ fn a_step_waits_for_the_seek_on_its_way_to_show_its_frame() {
 
     // The step's frame is kept, decoded ahead of the one shown, and the
     // seek's isn't, further on than the 16 frames decoded ahead.
-    let kept = |player: &Player, time: f64| player.shared.joined().has(player.made(), time);
+    let kept = |player: &Player, time: f64| player.frame_cache().has(player.made(), time);
     waited_till(&player, |player| kept(player, 0.82));
     assert!(!kept(&player, 1.62));
     player.seek(Seconds(1.62));
@@ -3256,10 +3258,10 @@ fn a_step_waits_for_the_seek_on_its_way_to_show_its_frame() {
     assert_eq!(player.seeking_to(), None);
 
     // A seek in the meantime lets go of it; neither seek's frame kept.
-    player.shared.joined().close();
+    player.frame_cache().close();
     player.seek(Seconds(1.54));
     player.step_to(Seconds(0.42));
-    player.shared.joined().close();
+    player.frame_cache().close();
     player.seek(Seconds(1.42));
     assert!(near(player.seeking_to(), 1.42));
     assert_eq!(shown_till_landed(&mut player), [20, 35]);
@@ -3360,7 +3362,7 @@ fn decoded_around(player: &Player) -> Option<Around> {
 /// and knows the keyframe after each before `to`, where a skip lands.
 fn prefetched(player: &mut Player, from: f64, to: f64) {
     ticked_till(player, |player| {
-        let (cache, made) = (player.shared.joined(), player.made());
+        let (cache, made) = (player.frame_cache().clone(), player.made());
         let keyframes = cache.keyframes();
         let known = (keyframes.iter())
             .filter(|&&(key, _)| key < to)
@@ -3456,14 +3458,11 @@ fn a_seek_onto_a_frame_not_kept_decodes_it() {
     // Its own frame's kept as it's decoded, made as they're made now,
     // before it ticks.
     decoded_since_seek(&player);
-    assert!(
-        player.shared.joined().has(player.made(), 0.2),
-        "its own kept"
-    );
+    assert!(player.frame_cache().has(player.made(), 0.2), "its own kept");
     shown_till_landed(&mut player);
     // Those decoded since are kept.
     ticked_till(&mut player, |player| {
-        player.shared.joined().has(player.made(), 0.28)
+        player.frame_cache().has(player.made(), 0.28)
     });
     assert!(at_once(&mut player, 0.28), "decoded since");
 
@@ -3481,7 +3480,7 @@ fn a_seek_onto_a_frame_not_kept_decodes_it() {
     shown_till_landed(&mut player);
     // On to the frame decoded after it, once kept: picked again there,
     // past the one at 0.4.
-    let kept = |player: &Player| player.shared.joined().has(player.made(), 0.45);
+    let kept = |player: &Player| player.frame_cache().has(player.made(), 0.45);
     waited_till(&player, kept);
     assert!(at_once(&mut player, 0.45), "kept");
     player.select_track(TrackKind::Video, None);
@@ -3493,14 +3492,11 @@ fn a_seek_onto_a_frame_not_kept_decodes_it() {
     player.seek(Seconds(1.0));
     shown_till_landed(&mut player);
     player.play();
-    assert!(player.shared.joined().is_empty(), "let go of as it plays");
+    assert!(player.frame_cache().is_empty(), "let go of as it plays");
     // Five frames decoded and shown as it plays.
     played_steps(&mut player, None, FRAME, 5);
     assert_eq!(frame_number(&player), Some(30));
-    assert!(
-        player.shared.joined().is_empty(),
-        "none kept while it plays"
-    );
+    assert!(player.frame_cache().is_empty(), "none kept while it plays");
     player.pause();
     assert!(!at_once(&mut player, 1.04), "nothing kept then");
 }
@@ -3555,7 +3551,7 @@ fn prefetching_fills_around_the_playhead_while_paused_and_gives_way_at_once() {
 
     // A seek to a frame it doesn't reach, 5 s past the playhead and no
     // keyframe, however much it's kept meanwhile.
-    let cache = player.shared.joined();
+    let cache = player.frame_cache().clone();
     let far = 5.7;
     assert!(!cache.has(player.made(), far));
     player.seek(Seconds(far));
@@ -3594,7 +3590,7 @@ fn a_seek_onto_the_frame_shown_leaves_it_drawn_and_one_onto_another_retires_it()
     let fixture = crate::testing::fixture("clip.mp4");
     let mut player = Player::open(Source::File(fixture), None, stepped(false, false));
     shown_till_landed(&mut player);
-    let kept = |player: &Player, time: f64| player.shared.joined().has(player.made(), time);
+    let kept = |player: &Player, time: f64| player.frame_cache().has(player.made(), time);
     waited_till(&player, |player| kept(player, 0.01) && kept(player, 0.2));
     assert!(player.tick().retired.is_none());
     let first = player.frame().unwrap().id();
@@ -3618,7 +3614,7 @@ fn frames_kept_are_let_go_of_with_the_player() {
     let mut player = Player::open(Source::File(fixture), None, prefetching());
     shown_till_landed(&mut player);
     ticked_till(&mut player, |player| decoded_around(player).is_some());
-    let cache = Arc::downgrade(&player.shared.joined());
+    let cache = Arc::downgrade(player.frame_cache());
     assert!(!cache.upgrade().unwrap().is_empty());
     drop(player);
     // Once each of its threads has let go of them: the cache going is a
@@ -3684,7 +3680,7 @@ fn previewed(player: &mut Player, time: f64) -> Previewed {
 fn playing_it_keeps_its_frames_beside_another_player_of_its_file_telling_the_cache_its_speed() {
     let clip = Source::File(crate::testing::fixture("clip.mp4"));
     let mut one = Player::open(clip.clone(), None, stepped(false, false));
-    let (cache, taker) = (joined(&mut one), one.shared.taker());
+    let (cache, taker) = (joined(&mut one), one.joined.taker);
     assert_eq!(cache.taker(taker), Some(None), "paused");
     one.play();
     assert_eq!(cache.taker(taker), None, "playing alone");
@@ -3703,50 +3699,163 @@ fn playing_it_keeps_its_frames_beside_another_player_of_its_file_telling_the_cac
     assert_eq!(cache.taker(taker), None, "alone again");
 }
 
-/// The cache of `player`'s file, once its decode thread joins it: told
-/// how it plays.
-fn joined(player: &mut Player) -> Arc<frame_cache::FrameCache> {
-    until(|| player.frame_cache().is_some());
+/// The cache of `player`'s file, joined once its decode thread says which
+/// file it is: told how it plays.
+fn joined(player: &mut Player) -> Arc<FrameCache> {
+    until(|| {
+        player.hear();
+        player.has_frames_to_share()
+    });
     player.keep_frames();
-    player.frame_cache().expect("joined")
+    frame_cache::hooks::share(player);
+    player.frame_cache().clone()
 }
 
 /// What tells a file apart, to share its frame cache, is read on its
 /// decode thread, not where it's opened: while its disk doesn't answer,
-/// its players are opened, and join no cache. Once it answers, they join
-/// one, which takes the frames of the paused one from then on, as it
-/// would have from its opening, and not those of the one playing.
+/// its players are opened, and each keeps its frames by itself. Once it
+/// answers, they join one cache, which takes the frames of the paused one,
+/// and not those of the one playing.
 #[test]
 fn a_file_is_told_apart_on_its_decode_thread_not_where_it_opens() {
     let clip = crate::testing::fixture("clip.mp4");
     let path = made::in_own_folder(&clip, "told-apart", &[] as &[(&str, &[u8])]);
     let held = frame_cache::hooks::hold(&path);
     let clip = Source::File(path);
-    let paused = Player::open(clip.clone(), None, stepped(false, false));
-    let playing = Player::open(clip, None, stepped(true, false));
+    let mut paused = Player::open(clip.clone(), None, stepped(false, false));
+    let mut playing = Player::open(clip, None, stepped(true, false));
     assert!(!held.read_where_held(), "read where it was opened");
     held.gate.wait_reached(2);
-    assert!(paused.frame_cache().is_none() && playing.frame_cache().is_none());
+    for player in [&mut paused, &mut playing] {
+        player.hear();
+        assert!(!player.has_frames_to_share(), "not told apart yet");
+        frame_cache::hooks::share(player);
+        assert_eq!(player.frame_cache().players(), 1, "by itself");
+    }
+    assert_eq!(frame_cache::hooks::with_files(|files| files.len()), 0);
     held.gate.open();
-    until(|| paused.frame_cache().is_some() && playing.frame_cache().is_some());
-    let cache = paused.frame_cache().unwrap();
-    assert!(
-        Arc::ptr_eq(&playing.frame_cache().unwrap(), &cache),
-        "one cache"
-    );
+    let cache = joined(&mut paused);
+    assert!(Arc::ptr_eq(&joined(&mut playing), &cache), "one cache");
     assert_eq!(cache.players(), 2);
-    assert_eq!(cache.taker(paused.shared.taker()), Some(None), "paused");
-    assert_eq!(cache.taker(playing.shared.taker()), None, "playing");
+    assert_eq!(cache.taker(paused.joined.taker), Some(None), "paused");
+    assert_eq!(
+        cache.taker(playing.joined.taker),
+        Some(Some(1.0)),
+        "beside it"
+    );
+}
+
+/// A player closed before its disk says which file it is joins nothing, and
+/// what its decode thread says later finds nobody.
+#[test]
+fn a_player_closed_before_its_file_is_told_apart_joins_nothing() {
+    let clip = crate::testing::fixture("clip.mp4");
+    let path = made::in_own_folder(&clip, "closed-early", &[] as &[(&str, &[u8])]);
+    let held = frame_cache::hooks::hold(&path);
+    let player = Player::open(Source::File(path), None, stepped(false, false));
+    held.gate.wait_reached(1);
+    let cache = Arc::downgrade(player.frame_cache());
+    drop(player);
+    held.gate.open();
+    // Its decode thread ends, and lets go of the cache it had for itself.
+    until(|| cache.strong_count() == 0);
+    let (files, unbalanced) =
+        frame_cache::hooks::with_files(|files| (files.len(), files.needs_balance()));
+    assert_eq!((files, unbalanced), (0, false));
+}
+
+/// The frames a paused player decoded before it joined the cache another
+/// player of its file made are found there: a seek onto one shows it at once,
+/// for the other player as well.
+#[test]
+fn frames_decoded_before_a_player_joined_its_file_are_in_its_cache() {
+    let clip = Source::File(crate::testing::fixture("clip.mp4"));
+    let mut first = Player::open(clip.clone(), None, stepped(false, false));
+    shown_till_landed(&mut first);
+    let cache = joined(&mut first);
+    let mut second = Player::open(clip, None, stepped(false, false));
+    shown_till_landed(&mut second);
+    second.seek(Seconds(1.5));
+    shown_till_landed(&mut second);
+    assert!(!Arc::ptr_eq(second.frame_cache(), &cache), "by itself yet");
+    let made = second.made();
+    assert!(second.frame_cache().has(made, 1.5) && !cache.has(made, 1.5));
+
+    let before = Arc::downgrade(second.frame_cache());
+    assert!(Arc::ptr_eq(&joined(&mut second), &cache));
+    until(|| cache.has(made, 1.5));
+    until(|| before.strong_count() == 0);
+    assert_eq!(cache.usage().1, 2 * frame_cache::CACHE_BYTES);
+    for player in [&mut first, &mut second] {
+        player.seek(Seconds(1.51));
+        assert!(!player.is_seeking(), "kept");
+    }
+    // As are those decoded from then on.
+    assert!(!cache.has(made, 1.0));
+    second.seek(Seconds(1.0));
+    shown_till_landed(&mut second);
+    assert!(cache.has(made, 1.0), "decoded since");
+    drop(second);
+    let balanced = frame_cache::hooks::with_files(|files| {
+        assert!(files.needs_balance(), "one left");
+        drop(files.balance());
+        files.needs_balance()
+    });
+    assert!(!balanced);
+    assert_eq!(cache.usage().1, frame_cache::CACHE_BYTES, "shrunk back");
+}
+
+/// The frames around a paused player are decoded into the cache it joined, the
+/// ones it had filled before moved there.
+#[test]
+fn a_player_that_joined_its_file_goes_on_filling_that_cache() {
+    let clip = Source::File(crate::testing::fixture("clip-one-key.mp4"));
+    let mut first = Player::open(clip.clone(), None, stepped(false, false));
+    shown_till_landed(&mut first);
+    let cache = joined(&mut first);
+    let mut second = Player::open(clip, None, prefetching());
+    shown_till_landed(&mut second);
+    ticked_till(&mut second, |player| decoded_around(player).is_some());
+    assert!(Arc::ptr_eq(&joined(&mut second), &cache));
+    second.seek(Seconds(3.0));
+    shown_till_landed(&mut second);
+    prefetched(&mut second, 0.0, 6.0);
+}
+
+/// A player that leaves wakes the app's windows, for one to divide the memory
+/// again.
+#[test]
+fn a_player_that_goes_wakes_the_windows() {
+    let clip = Source::File(crate::testing::fixture("clip.mp4"));
+    let options = stepped(false, false);
+    let nudge = options.nudge.clone();
+    let player = Player::open(clip, None, options);
+    let nudged = nudge.listen();
+    drop(player);
+    assert!(nudged.now_or_never().is_some());
 }
 
 #[test]
 fn its_previews_look_first_in_the_cache_of_its_file() {
-    let place = Arc::new(frame_cache::Place::waiting(
-        crate::testing::resources().files,
-    ));
-    let shared = Shared::caching(None, 1.0, time_of_its_own(), place.clone());
-    let previews = previews_from(&shared).expect("a cache");
-    assert!(Arc::ptr_eq(&previews, &place));
+    let clip = Source::File(crate::testing::fixture("clip.mp4"));
+    let mut first = Player::open(clip.clone(), None, stepped(false, false));
+    shown_till_landed(&mut first);
+    let cache = joined(&mut first);
+    first.seek(Seconds(1.5));
+    shown_till_landed(&mut first);
+    // Previewing already as it joins, or from then on.
+    for previewing in [true, false] {
+        let mut second = Player::open(clip.clone(), None, stepped(false, false));
+        shown_till_landed(&mut second);
+        if previewing {
+            assert!(matches!(previewed(&mut second, 1.0), Previewed::Exact(_)));
+        }
+        let watched = second.preview_thread().expect("its previews");
+        let found = watched.cached();
+        assert!(Arc::ptr_eq(&joined(&mut second), &cache));
+        assert!(matches!(previewed(&mut second, 1.5), Previewed::Exact(_)));
+        assert_eq!(watched.cached(), found + 1, "previewing: {previewing}");
+    }
 }
 
 #[test]
@@ -3893,10 +4002,10 @@ fn without_a_tests_hooks_previews_look_in_the_frame_cache_first() {
 fn previews_look_in_the_players_frame_cache_unless_its_hooks_say_not() {
     let fixture = crate::testing::fixture("clip.mp4");
     let player = Player::open(Source::File(fixture), None, stepped(false, false));
-    let place = previews_from(player.shared()).expect("its file's");
-    assert!(Arc::ptr_eq(&place, player.shared().place()));
+    let cache = previews_from(player.frame_cache()).expect("the player's");
+    assert!(Arc::ptr_eq(cache, player.frame_cache()));
     crate::decoder::preview::hooks::set_from_cache(false);
-    assert!(previews_from(player.shared()).is_none());
+    assert!(previews_from(player.frame_cache()).is_none());
 }
 
 #[test]
@@ -4464,7 +4573,7 @@ fn resting_a_while_longer_it_lets_go_of_the_frames_kept_but_those_queued() {
     let mixer = Mixer::patient(48_000);
     let pictures = Duration::from_millis(300);
     let (mut player, at) = resting_at("clip.mp4", &mixer, pictures, 1.5);
-    let cache = player.shared.joined();
+    let cache = player.frame_cache().clone();
     assert!(!cache.is_empty(), "kept while paused");
     // Kept till it's rested that long, from the step it rested at.
     rests_after(&mut player, pictures - STEP);
@@ -4474,7 +4583,7 @@ fn resting_a_while_longer_it_lets_go_of_the_frames_kept_but_those_queued() {
     assert_eq!(frame_number(&player), Some(at));
     // Taken again for once it's next ticked.
     player.tick();
-    assert_eq!(cache.taker(player.shared.taker()), Some(None), "taken");
+    assert_eq!(cache.taker(player.joined.taker), Some(None), "taken");
     // Decoded again for a seek back onto it.
     player.step_to(Seconds(1.46));
     assert_eq!(*shown_till_landed(&mut player).last().unwrap(), 36);
@@ -4535,7 +4644,7 @@ fn rested_and_let_go_its_decoder_sleeps_till_rung() {
     let (mut player, at) = resting_at("clip.mp4", &mixer, pictures, 1.5);
     looked_again(&mut player);
     assert_eq!(player.shared.sleeps_at_most(), Some(pictures), "to let go");
-    let cache = player.shared.joined();
+    let cache = player.frame_cache().clone();
     rests_after(&mut player, pictures);
     assert!(cache.is_empty(), "{} kept", cache.len());
     assert_eq!(player.shared.sleeps_at_most(), None, "till rung");
@@ -5490,8 +5599,8 @@ fn a_tick_that_changes_nothing_it_tells_its_cache_doesnt_lock_it() {
         let mut player = Player::open(Source::File(clip), None, options);
         shown_till_landed(&mut player);
         let cache = joined(&mut player);
-        let taker = player.shared.taker();
-        let keeps = |cache: &frame_cache::FrameCache| cache.taker(taker).is_some();
+        let taker = player.joined.taker;
+        let keeps = |cache: &FrameCache| cache.taker(taker).is_some();
         assert_eq!(keeps(&cache), !autoplay, "playing: {autoplay}");
         player.tick();
         assert_eq!(
@@ -5533,14 +5642,14 @@ fn kept_awake_its_frames_kept_go_once_paused_as_long_as_resting_would_take() {
     shown_till_landed(&mut player);
     player.seek(Seconds(1.5));
     shown_till_landed(&mut player);
-    let cache = player.shared.joined();
+    let cache = player.frame_cache().clone();
     assert!(!cache.is_empty(), "kept while paused");
     assert!(!rests_after(&mut player, REST + pictures - STEP), "rested");
     assert!(!cache.is_empty(), "let go of early");
     assert!(!rests_after(&mut player, STEP), "rested");
     assert!(cache.is_empty(), "{} kept", cache.len());
     player.tick();
-    assert_eq!(cache.taker(player.shared.taker()), Some(None), "taken");
+    assert_eq!(cache.taker(player.joined.taker), Some(None), "taken");
     // Paused that long again, with nothing kept since, they go once.
     assert!(!rests_after(&mut player, REST + pictures));
     player.seek(Seconds(0.5));
@@ -5570,13 +5679,17 @@ fn over_the_budget_the_cache_of_the_player_drawn_latest_keeps_its_frames() {
     let late_cache = joined(&mut late);
     known.open();
     shown_till_landed(&mut late);
+    frame_cache::hooks::share(&mut late);
     assert!(!Arc::ptr_eq(&early_cache, &late_cache), "another file's");
     assert_eq!(late_cache.usage().1, frame_cache::CACHE_BYTES);
     assert!(!late_cache.is_empty(), "kept");
     assert_eq!(early_cache.usage(), (0, 0), "drawn before");
     early.seek(Seconds(1.0));
     shown_till_landed(&mut early);
+    frame_cache::hooks::share(&mut early);
     assert_eq!(early_cache.usage().1, frame_cache::CACHE_BYTES);
+    early.seek(Seconds(0.5));
+    shown_till_landed(&mut early);
     assert!(!early_cache.is_empty(), "kept after its seek");
     assert_eq!(late_cache.usage(), (0, 0), "drawn before then");
 }

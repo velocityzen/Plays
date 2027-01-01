@@ -11,8 +11,7 @@ fn the_pool_keeps_decoders_for_reuse_closes_them_apart_and_admits_the_background
     assert_eq!(policy.admission, Admission::Adaptive);
 }
 
-/// Clones share a pool and caches; two made apart share neither, in one
-/// process.
+/// Clones share a pool; two made apart don't, in one process.
 #[test]
 fn clones_share_what_two_made_apart_dont() {
     let (one, other) = (Resources::new(), Resources::new());
@@ -20,10 +19,4 @@ fn clones_share_what_two_made_apart_dont() {
     let _room = one.decoders.admit();
     assert_eq!(clone.decoders.background(), 1);
     assert_eq!(other.decoders.background(), 0);
-
-    let join = |resources: &Resources| resources.files.join(Some("a".into()));
-    let (here, there, apart) = (join(&one), join(&clone), join(&other));
-    assert!(Arc::ptr_eq(&here.cache, &there.cache));
-    assert!(!Arc::ptr_eq(&here.cache, &apart.cache));
-    assert_eq!((here.cache.players(), apart.cache.players()), (2, 1));
 }

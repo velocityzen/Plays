@@ -10,6 +10,9 @@ use crate::tracks::{Track, TrackKind};
 /// What a decoder thread found out, for the player to take in as it ticks
 /// (`Contents::hear`).
 pub(crate) enum Report {
+    /// What tells its file apart from others, to share frames with the other
+    /// players of it (`frame_cache::file_key`): nothing does a stream.
+    File(Option<String>),
     /// The media is open: what it holds, and where the stream asks to
     /// start, if that's not at its beginning.
     Opened(Box<MediaInfo>, Option<Partway>),

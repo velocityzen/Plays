@@ -18,7 +18,6 @@ use crate::clock::Time;
 use crate::decoder::demux::{self, Demuxer, Feed};
 use crate::decoder::hooks::Hooks;
 use crate::decoder::rest::Limits;
-use crate::frame_cache::FrameCache;
 use crate::picture::Offered;
 use crate::source::Source;
 use crate::testing::{Gate, Work};
@@ -550,12 +549,6 @@ impl Shared {
     /// Whether its video decoder rests.
     pub fn is_resting(&self) -> bool {
         self.hooks().resting.load(Ordering::Relaxed)
-    }
-
-    /// The cache its decode thread joined, for tests that look in it once
-    /// it's decoded.
-    pub fn joined(&self) -> Arc<FrameCache> {
-        self.cache().expect("its file's cache joined")
     }
 
     /// How many times a read waiting on the network was told to give up

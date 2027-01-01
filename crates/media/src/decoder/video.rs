@@ -23,7 +23,7 @@ use super::hooks::Hooks as _;
 use super::{DecodeOptions, Session, Shared, StreamInfo, VideoFrame, codec_name};
 use crate::clock::{Clock, Time};
 use crate::filtering::SharedFilters;
-use crate::frame_cache::{FrameCache, Keeper, Made};
+use crate::frame_cache::{Keeper, Made, Place};
 use crate::hdr;
 use crate::orientation::Orientation;
 use crate::picture::{Look, Picture, SharedTone};
@@ -155,7 +155,7 @@ pub(super) struct VideoDecoder {
 /// Where a decoder keeps the frames it decodes, as made into pictures to
 /// show as they are: not those filtered, nor those of two layers composed.
 pub(super) struct Keeping {
-    pub(super) cache: Arc<FrameCache>,
+    pub(super) place: Place,
     /// Whom for: prefetching's playhead; else, for the player's own
     /// decoder, where its clock is after its seek.
     pub(super) keeper: Option<Keeper>,
@@ -165,10 +165,10 @@ pub(super) struct Keeping {
 }
 
 impl Keeping {
-    /// For the player's own decoder, in `cache`.
-    pub(super) fn decoder(cache: Arc<FrameCache>) -> Self {
+    /// For the player's own decoder, in `place`.
+    pub(super) fn decoder(place: Place) -> Self {
         Self {
-            cache,
+            place,
             keeper: None,
             refused: None,
         }
@@ -416,7 +416,7 @@ impl VideoDecoder {
     /// Whether it keeps the frames it decodes now: its player's paused,
     /// or plays beside another of the file.
     fn keeps(&self) -> bool {
-        self.keeping.as_ref().is_some_and(|k| k.cache.takes())
+        self.keeping.as_ref().is_some_and(|k| k.place.cache.takes())
     }
 
     /// How the frames it makes now are made, as kept.
@@ -1321,9 +1321,9 @@ impl VideoDecoder {
     /// `look` says, is kept, if it's kept anywhere and that takes frames
     /// now.
     fn keep_of(&self, after: Option<f64>, look: Look, session: &Session) -> Option<Keep> {
-        let keeping = self.keeping.as_ref().filter(|k| k.cache.takes())?;
+        let keeping = self.keeping.as_ref().filter(|k| k.place.cache.takes())?;
         Some(Keep {
-            cache: keeping.cache.clone(),
+            cache: keeping.place.cache.clone(),
             made: Made {
                 pick: self.pick,
                 look,
@@ -1331,7 +1331,7 @@ impl VideoDecoder {
             keeper: keeping.keeper.unwrap_or_else(|| {
                 let clock = session.shared.clock();
                 Keeper {
-                    taker: session.shared.taker(),
+                    taker: keeping.place.taker,
                     seek: session.serial,
                     around: clock.now(),
                     playing: clock.is_running(),

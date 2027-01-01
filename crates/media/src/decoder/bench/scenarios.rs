@@ -62,6 +62,7 @@ fn tick_until(
     while start.elapsed() < most {
         for player in players.iter_mut() {
             player.tick();
+            frame_cache::hooks::share(player);
         }
         if done(players) {
             return true;
@@ -259,10 +260,8 @@ fn blocks_on_one_file(
             steps += (-10..=10)
                 .filter(|&k| player.caches(spot + (f64::from(k) + 0.5) / fps))
                 .count();
-            let Some(cache) = player.frame_cache() else {
-                continue;
-            };
-            if seen.insert(Arc::as_ptr(&cache)) {
+            let cache = player.frame_cache();
+            if seen.insert(Arc::as_ptr(cache)) {
                 frames += cache.taken();
                 let (u, b) = cache.usage();
                 used += u;
@@ -776,7 +775,7 @@ fn scenario_playing_beside_background() {
                 let before: Vec<_> = players.iter().map(Player::stats).collect();
                 let taken_before: u64 = players[playing..]
                     .iter()
-                    .filter_map(|p| p.frame_cache().map(|cache| cache.taken()))
+                    .map(|p| p.frame_cache().taken())
                     .sum();
                 pool().reset_stats();
                 let start = Instant::now();
@@ -794,6 +793,7 @@ fn scenario_playing_beside_background() {
                     }
                     for player in players.iter_mut() {
                         player.tick();
+                        frame_cache::hooks::share(player);
                     }
                     for player in &players[..playing] {
                         if let Some(late) = player.stats().lateness {
@@ -809,7 +809,7 @@ fn scenario_playing_beside_background() {
                     .sum();
                 let taken: u64 = players[playing..]
                     .iter()
-                    .filter_map(|p| p.frame_cache().map(|cache| cache.taken()))
+                    .map(|p| p.frame_cache().taken())
                     .sum::<u64>()
                     - taken_before;
                 let stats = pool().stats();

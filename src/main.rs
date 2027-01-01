@@ -12,6 +12,7 @@ mod cli;
 mod equalizer;
 mod files;
 mod folded;
+mod frame_caches;
 mod hooks;
 mod hotkeys;
 mod id;

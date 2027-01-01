@@ -2,7 +2,7 @@
 //! test's budget, how often it locks a cache, files whose
 //! keys are held being read, and what a test reads and does to a cache.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
@@ -54,28 +54,41 @@ pub fn locks_here() -> usize {
     LOCKS.with(Cell::get)
 }
 
-/// The files the players this thread opens join.
-fn files() -> Arc<Files> {
-    crate::testing::resources().files
+thread_local! {
+    /// The caches of the players this thread opens, as an app has them.
+    static FILES: RefCell<Files> = RefCell::new(Files::new(Sharing::SHARED));
 }
 
-/// Have the caches this thread's players join keep `budget` bytes of
-/// frames in all.
+/// Do `act` with the caches of this thread's players.
+pub fn with_files<T>(act: impl FnOnce(&mut Files) -> T) -> T {
+    FILES.with_borrow_mut(act)
+}
+
+/// Have the caches of this thread's players keep `budget` bytes of frames in
+/// all.
 pub fn set_budget(budget: usize) {
-    files().state.lock().budget = budget;
-    files().balance();
+    with_files(|files| {
+        files.budget = budget;
+        drop(files.balance());
+    });
 }
 
 /// Share players' caches as `sharing` says, for those this thread joins
 /// from now on.
 #[cfg(target_os = "macos")]
 pub fn set_sharing(sharing: Sharing) {
-    files().state.lock().sharing = sharing;
+    with_files(|files| files.sharing = sharing);
 }
 
 /// Join the cache of the file `file` names, of this thread's files.
 pub fn join(file: Option<String>) -> Joined {
-    files().join(file)
+    with_files(|files| files.joined(file))
+}
+
+/// Have `player` share its frames with the others this thread opened, as an
+/// app does once it's heard or ticked.
+pub fn share(player: &mut crate::Player) {
+    drop(with_files(|files| player.share_frames(files)));
 }
 
 static HELD: Mutex<Vec<Weak<Held>>> = Mutex::new(Vec::new());
@@ -214,24 +227,21 @@ impl Sharing {
     };
 }
 
-impl Place {
-    /// One in `cache` as `taker`.
-    pub fn taking(cache: Arc<FrameCache>, taker: u64) -> Self {
-        Self::in_cache(cache, taker)
-    }
-}
-
 impl Files {
-    /// Join the cache of the file `file` names, made for the first to
-    /// join: one of its own where none's named, or caches aren't shared.
-    /// Its bound grows with the players joined, as its sharing says.
-    pub fn join(self: &Arc<Self>, file: Option<String>) -> Joined {
-        self.join_as(file, TAKERS.fetch_add(1, Atomic::Relaxed))
+    /// Join the cache of the file `file` names as a new player does, the
+    /// memory divided again.
+    pub fn joined(&mut self, file: Option<String>) -> Joined {
+        let mut joined = Joined::alone();
+        drop(self.join(&mut joined, file));
+        drop(self.balance());
+        joined
     }
 
     /// How many files have a cache players are joined to.
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
-        self.state.lock().caches.len()
+        (self.caches.values())
+            .filter(|cache| with_players(cache).is_some())
+            .count()
     }
 }

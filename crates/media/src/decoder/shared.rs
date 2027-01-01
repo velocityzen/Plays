@@ -21,7 +21,7 @@ use super::{MediaInfo, Partway};
 use crate::audio::{AudioSource, Rung};
 use crate::clock::{Clock, Time, Wake};
 use crate::cover::Found;
-use crate::frame_cache::{self, CACHE_BYTES, FrameCache, Place};
+use crate::frame_cache;
 use crate::nudge::Nudge;
 use crate::picture::{Offered, Picture};
 use crate::tracks::{Track, TrackKind};
@@ -195,9 +195,6 @@ pub struct Shared {
     /// The index the next track found or added takes: after the file's
     /// streams and the subtitle files beside it, once it's open.
     next_track: AtomicUsize,
-    /// Where frames decoded while paused are kept, to show again without
-    /// decoding: the cache of its file, once its decode thread joins it.
-    place: Arc<Place>,
     /// Where the media starts on its streams' timeline (`f64` bits), NaN
     /// till that's known: what's taken off every frame's time.
     start_offset: AtomicU64,
@@ -229,21 +226,6 @@ impl Shared {
     /// Creates the state in the same way as [`new`](Self::new), but the clock
     /// and the decoder read the time from `time`.
     pub fn on(sample_rate: Option<u32>, volume: f32, time: Time) -> Self {
-        let cache = Arc::new(FrameCache::new(CACHE_BYTES));
-        Self::caching(
-            sample_rate,
-            volume,
-            time,
-            Arc::new(Place::of_its_own(cache)),
-        )
-    }
-
-    /// Creates the state in the same way as [`on`](Self::on), but keeps frames
-    /// in the cache that `place` joins.
-    ///
-    /// This is the cache of the file, which other players can share. The
-    /// decode thread joins it when it starts.
-    pub fn caching(sample_rate: Option<u32>, volume: f32, time: Time, place: Arc<Place>) -> Self {
         let wake = Arc::new(Doorbell::default());
         let waiting: Arc<dyn Wake> = wake.clone();
         time.register_wake(Arc::downgrade(&waiting));
@@ -272,7 +254,6 @@ impl Shared {
             picture_waits: AtomicBool::new(false),
             wake,
             next_track: AtomicUsize::new(0),
-            place,
             start_offset: AtomicU64::new(f64::NAN.to_bits()),
             recording: OnceLock::new(),
             refresh_length: AtomicU64::new(f64::NAN.to_bits()),
@@ -316,12 +297,16 @@ impl Shared {
         changed();
     }
 
-    /// Let go of the frames kept for the player, as it rests long. It's
-    /// told without a nudge: as it ticks, it has them kept again.
-    pub(crate) fn let_go_of_kept(&self) {
-        if self.place.close() {
-            let _ = self.reports.send(Report::KeptGone);
-        }
+    /// Have the player know that the frames kept for it are gone, as it rests
+    /// long. It's told without a nudge: as it ticks, it has them kept again.
+    pub(crate) fn kept_gone(&self) {
+        let _ = self.reports.send(Report::KeptGone);
+    }
+
+    /// Say what tells its file apart, for the player to join the cache of its
+    /// frames: nothing does a stream.
+    pub(crate) fn told_apart(&self, file: Option<String>) {
+        self.report(Report::File(file));
     }
 
     /// Records how long a refresh of the screen lasts, in seconds. Only macOS
@@ -342,22 +327,6 @@ impl Shared {
     pub(crate) fn queued_until(&self) -> Option<f64> {
         let queue = self.video.lock();
         queue.frames.back().map(|frame| frame.pts)
-    }
-
-    /// Returns the frame cache, or `None` before the decode thread joins it
-    /// and after the player is gone.
-    pub fn cache(&self) -> Option<Arc<FrameCache>> {
-        self.place.cache()
-    }
-
-    /// Returns the place of the player in the frame cache of its file.
-    pub fn place(&self) -> &Arc<Place> {
-        &self.place
-    }
-
-    /// Returns the number of the player in its frame cache.
-    pub fn taker(&self) -> u64 {
-        self.place.taker()
     }
 
     /// Where the media starts on its streams' timeline, once known: what's

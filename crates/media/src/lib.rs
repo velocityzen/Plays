@@ -35,6 +35,7 @@
 //!
 //! use media::clock::Time;
 //! use media::filtering::SharedFilters;
+//! use media::frame_cache::{Files, Sharing};
 //! use media::nudge::Nudge;
 //! use media::picking::Wanted;
 //! use media::picture::SharedTone;
@@ -66,9 +67,12 @@
 //! };
 //! let source = Source::File("movie.mkv".into());
 //! let mut player = Player::open(source, Some(mixer), options);
+//! // One for all players: they share the memory for decoded frames.
+//! let mut files = Files::new(Sharing::SHARED);
 //!
 //! while !player.has_played_out() && player.error().is_none() {
 //!     player.tick();
+//!     drop(player.share_frames(&mut files));
 //!     if let Some(picture) = player.frame() {
 //!         // Draw the picture here.
 //!         println!("{:?} at {:.2} s", picture.size(), player.position());

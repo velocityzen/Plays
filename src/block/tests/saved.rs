@@ -28,9 +28,9 @@ fn starts(block: &Entity<Block>, cx: &mut VisualTestContext) {
 
 fn known(block: &Entity<Block>, cx: &mut VisualTestContext) {
     wait_until(cx, |cx| {
-        block.update(cx, |block, _| {
+        block.update(cx, |block, cx| {
             // It's in no window that ticks it.
-            block.hear();
+            block.hear(cx);
             block.player().is_known()
         })
     });

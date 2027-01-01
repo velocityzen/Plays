@@ -80,12 +80,12 @@ fn frames_of_4k_video_kept_take_no_more_than_the_bound() {
     // Full, of those nearest the playhead.
     let nearest = [10.0 - 1.0 / 60.0, 10.0, 10.0 + 1.0 / 60.0];
     ticked_till(&mut player, |player| {
-        let (cache, made) = (player.shared.joined(), player.made());
+        let (cache, made) = (player.frame_cache().clone(), player.made());
         let (used, kept) = (cache.used(), cache.len());
         let full = kept > 0 && used + used / kept > CACHE_BYTES;
         full && nearest.iter().all(|&time| cache.has(made, time))
     });
-    let cache = player.shared.joined();
+    let cache = player.frame_cache().clone();
     let (used, kept) = (cache.used(), cache.len());
     assert!(used <= CACHE_BYTES, "{used} bytes in {kept} frames");
 }

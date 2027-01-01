@@ -23,6 +23,7 @@ use super::video::{Keeping, VideoDecoder};
 use super::{DecodeOptions, Session, Shared, StreamInfo, projection};
 use crate::details::{AudioDetails, VideoDetails};
 use crate::external::{self, Reading, SubtitleFile};
+use crate::frame_cache::{Joined, Place};
 use crate::source::Source;
 use crate::subtitles::SubtitleDecoder;
 use crate::tracks::{Track, TrackKind};
@@ -61,6 +62,9 @@ pub(super) struct Decoders {
     /// subtitles than FFmpeg gives.
     file: Option<PathBuf>,
     pub(super) video: Option<VideoDecoder>,
+    /// Where the frames of its video are kept: the cache of its file, once
+    /// its player joined it (`join`).
+    pub(super) place: Place,
     /// The video track let go of as it rests, paused, or follows another
     /// player of the file: opened again at the next seek (`wake`), or to
     /// play on (`wake_on`).
@@ -92,11 +96,13 @@ pub(super) struct Decoders {
 }
 
 impl Decoders {
-    /// For `input`'s streams, opened from `source`, none of them open.
+    /// For `input`'s streams, opened from `source`, none of them open, the
+    /// frames kept in `place`.
     pub(super) fn new(
         input: &ffmpeg::format::context::Input,
         options: DecodeOptions,
         source: &Source,
+        place: Place,
     ) -> Self {
         let file = match source {
             Source::File(path) => Some(path.clone()),
@@ -118,6 +124,7 @@ impl Decoders {
             palette: file.as_deref().and_then(vobsub::ifo_beside),
             file,
             video: None,
+            place,
             resting: None,
             audio: None,
             sound_file: None,
@@ -201,9 +208,8 @@ impl Decoders {
             }),
         });
         demuxer.select(TrackKind::Video, None);
-        if let Some(cache) = shared.cache() {
-            cache.follow_for(shared.taker(), Some(shared.bell()));
-        }
+        let Place { cache, taker } = &self.place;
+        cache.follow_for(*taker, Some(shared.bell()));
     }
 
     /// How it follows another player of the file, if it does: the pick of
@@ -229,27 +235,46 @@ impl Decoders {
     }
 
     /// No longer resting, nor following.
-    fn woken(&mut self, shared: &Shared) -> Option<Resting> {
+    fn woken(&mut self) -> Option<Resting> {
         let resting = self.resting.take()?;
-        if resting.follows.is_some()
-            && let Some(cache) = shared.cache()
-        {
-            cache.follow_for(shared.taker(), None);
+        if resting.follows.is_some() {
+            self.place.cache.follow_for(self.place.taker, None);
         }
         Some(resting)
+    }
+
+    /// Keep frames in `place` from now on, its player having joined the cache
+    /// of the file, and those kept till now in the cache of `before`, too.
+    pub(super) fn join(&mut self, place: Place, before: &Joined) {
+        if let Some(video) = &mut self.video {
+            // The picture made apart last is put where those before it are.
+            video.converted();
+            if let Some(keeping) = &mut video.keeping {
+                keeping.place = place.clone();
+            }
+        }
+        before.cache.move_to(&place.cache);
+        self.place = place;
+    }
+
+    /// Let go of the frames kept, as it rests long: its player has them kept
+    /// again (`Report::KeptGone`).
+    pub(super) fn let_go_of_kept(&self, shared: &Shared) {
+        self.place.cache.close_for(self.place.taker);
+        shared.kept_gone();
     }
 
     /// Open the video decoder let go of as it rested again, its packets
     /// read from the next seek, which decodes what was queued again.
     pub(super) fn wake(&mut self, demuxer: &Demuxer, shared: &Shared) -> Result<()> {
-        let Some(Resting { index, pick, .. }) = self.woken(shared) else {
+        let Some(Resting { index, pick, .. }) = self.woken() else {
             return Ok(());
         };
         let decoder = self.reopened(index, shared)?;
         let queue = self.video_queue(&decoder);
         self.video = Some(decoder);
         demuxer.select(TrackKind::Video, queue);
-        self.keep_video(pick, shared);
+        self.keep_video(pick);
         Ok(())
     }
 
@@ -265,7 +290,7 @@ impl Decoders {
         now: f64,
         start_offset: f64,
     ) -> Result<()> {
-        let Some(resting) = self.woken(shared) else {
+        let Some(resting) = self.woken() else {
             return Ok(());
         };
         let mut decoder = self.reopened(resting.index, shared)?;
@@ -277,7 +302,7 @@ impl Decoders {
             let target = ((from + start_offset).max(0.0) * AV_TIME_BASE) as i64;
             demuxer.rewind(queue, target);
         }
-        self.keep_video(resting.pick, shared);
+        self.keep_video(resting.pick);
         Ok(())
     }
 
@@ -416,20 +441,17 @@ impl Decoders {
         }
         // The frames it keeps from now on are of this pick.
         if kind == TrackKind::Video {
-            self.keep_video(pick, shared);
+            self.keep_video(pick);
         }
     }
 
     /// Keep the frames the video decoder decodes, of pick `pick` of its
     /// track, while its player's paused.
-    pub(super) fn keep_video(&mut self, pick: u64, shared: &Shared) {
+    pub(super) fn keep_video(&mut self, pick: u64) {
         if let Some(video) = &mut self.video {
             video.pick = pick;
-            if video.keeping.is_none()
-                && let Some(cache) = shared.cache()
-            {
-                video.keeping = Some(Keeping::decoder(cache));
-            }
+            let place = &self.place;
+            (video.keeping).get_or_insert_with(|| Keeping::decoder(place.clone()));
         }
     }
 
@@ -559,7 +581,7 @@ impl Decoders {
                 });
                 self.video = Some(decoder);
                 // Awake, with the track picked.
-                self.woken(shared);
+                self.woken();
             }
             TrackKind::Audio => {
                 let output = shared

@@ -107,7 +107,7 @@ use super::chapters::Chapters;
 use super::cover::Found;
 use super::details::{AudioDetails, ContainerDetails, VideoDetails};
 use super::filtering::SharedFilters;
-use super::frame_cache::{self, Follow, Followed, Made};
+use super::frame_cache::{self, Follow, Followed, Joined, Made};
 use super::loudness::{self, Measured};
 use super::orientation::Orientation;
 use super::picking::Wanted;
@@ -206,6 +206,15 @@ pub enum Command {
     /// continues from the queued frames. If the decoder is open, it stays open
     /// for a while.
     Wake,
+    /// Keep frames in the cache of the file from now on, which other players
+    /// of the file use too.
+    Join {
+        /// The place of the player in that cache.
+        place: frame_cache::Place,
+        /// The cache that the player had for itself. Its frames move into the
+        /// cache of the file, and then the player leaves it.
+        before: Joined,
+    },
     /// Keep the video decoder open during a long pause, or let it close again.
     ///
     /// This is needed, for example, while the block casts.
@@ -376,13 +385,15 @@ pub struct DecodeOptions {
 /// The thread carries out the requests from `commands`, and puts frames, sound
 /// and errors into `shared`. `wanted` says which tracks to play first. `tone`
 /// and `filters` are the settings of the block, and a change of them applies
-/// to the next frame.
+/// to the next frame. The frames that the player keeps go into the cache of
+/// `place`, until [`Command::Join`] gives another.
 pub fn spawn(
     source: Source,
     shared: Arc<Shared>,
     options: DecodeOptions,
     wanted: Wanted,
     commands: Receiver<Command>,
+    place: frame_cache::Place,
 ) {
     let name = source.name();
     let told = shared.clone();
@@ -392,11 +403,9 @@ pub fn spawn(
             // What tells its file apart is read here, as reading it may
             // wait on the file's disk.
             let limit = options.max_short_side;
-            shared
-                .place()
-                .join(|| frame_cache::file_key(&source, limit));
+            shared.told_apart(frame_cache::file_key(&source, limit));
             guarded(&shared, &source, || {
-                run(&source, &shared, options, &wanted, &commands)
+                run(&source, &shared, options, &wanted, &commands, place)
             });
             // It decodes no more, failed or done: a test waiting on it
             // looks again.
@@ -651,6 +660,7 @@ fn run(
     options: DecodeOptions,
     wanted: &Wanted,
     commands: &Receiver<Command>,
+    place: frame_cache::Place,
 ) -> Result<()> {
     // The subtitle files beside it are looked for, and opened, while it
     // opens and plays, and those added to it before: each can take a
@@ -663,7 +673,7 @@ fn run(
     let name = source.name();
     let mut tracks: Vec<Track> = input.streams().filter_map(|s| Track::of(&s)).collect();
     loudness::tag_only_track(&input, &mut tracks);
-    let mut decoders = Decoders::new(&input, options.clone(), source);
+    let mut decoders = Decoders::new(&input, options.clone(), source, place);
     let looking = match looking {
         Some(looking) if waits_for_files(&wanted.added) => {
             let found = found(&looking, || shared.stopped())?;
@@ -766,7 +776,7 @@ fn run(
     if let Some(index) = sound_file {
         decoders.switch(TrackKind::Audio, Some(index), 0, &demuxer, shared, &session);
     }
-    decoders.keep_video(0, shared);
+    decoders.keep_video(0);
 
     decode_until_stopped(
         &mut session,
@@ -830,10 +840,14 @@ fn decode_until_stopped(
             timing,
             wake,
             stay_awake,
+            join,
         }) = receive(commands)
         else {
             return;
         };
+        if let Some((place, before)) = join {
+            decoders.join(place, &before);
+        }
         decoders.timing = timing.unwrap_or(decoders.timing);
         if let Some(awake) = stay_awake {
             rest.keep_awake(awake);
@@ -971,6 +985,9 @@ struct Received {
     wake: bool,
     /// Whether it never rests from now on (`Command::StayAwake`).
     stay_awake: Option<bool>,
+    /// The cache to keep frames in from now on, and the one before
+    /// (`Command::Join`): a player joins one once.
+    join: Option<(frame_cache::Place, Joined)>,
 }
 
 /// A pick, with its number: of a track of a kind, or none, or of the
@@ -991,6 +1008,7 @@ fn receive(commands: &Receiver<Command>) -> Option<Received> {
     let mut timing = None;
     let mut wake = false;
     let mut stay_awake = None;
+    let mut join = None;
     let first = match commands.try_recv() {
         Ok(command) => Some(command),
         Err(TryRecvError::Empty) => None,
@@ -1010,6 +1028,7 @@ fn receive(commands: &Receiver<Command>) -> Option<Received> {
                 Command::Timing(times) => timing = Some(times),
                 Command::Wake => wake = true,
                 Command::StayAwake(awake) => stay_awake = Some(awake),
+                Command::Join { place, before } => join = Some((place, before)),
             }
             command = match commands.try_recv() {
                 Ok(next) => next,
@@ -1024,6 +1043,7 @@ fn receive(commands: &Receiver<Command>) -> Option<Received> {
         timing,
         wake,
         stay_awake,
+        join,
     })
 }
 
@@ -1229,9 +1249,7 @@ fn decode_video(session: &mut Session, decoders: &mut Decoders, demuxer: &Demuxe
 fn follow(session: &Session, decoders: &mut Decoders, demuxer: &Demuxer) -> bool {
     let shared = session.shared;
     let clock = shared.clock();
-    let Some(cache) = shared.cache() else {
-        return false;
-    };
+    let frame_cache::Place { cache, taker } = decoders.place.clone();
     if !session.settled
         || session.scrub
         || !clock.is_running()
@@ -1250,7 +1268,7 @@ fn follow(session: &Session, decoders: &mut Decoders, demuxer: &Demuxer) -> bool
         return false;
     };
     let follower = Follow {
-        taker: shared.taker(),
+        taker,
         made: v.made(),
         seek: session.serial,
         now: clock.now(),
@@ -1286,11 +1304,10 @@ fn follow_on(
     }
     let clock = shared.clock();
     let now = clock.now();
-    if !decoders.plays_captions()
-        && let Some(cache) = shared.cache()
-    {
+    if !decoders.plays_captions() {
+        let frame_cache::Place { cache, taker } = decoders.place.clone();
         let follower = Follow {
-            taker: shared.taker(),
+            taker,
             made: Made {
                 pick,
                 look: decoders.options.tone.look(),

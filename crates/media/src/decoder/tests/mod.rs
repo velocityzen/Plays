@@ -20,7 +20,7 @@ use crate::certificates::Certificates;
 use crate::clock::Time;
 use crate::filtering::SharedFilters;
 use crate::frame_cache::tests::picture;
-use crate::frame_cache::{self, Decoded, FrameCache, Keeper, Made, Place};
+use crate::frame_cache::{self, Decoded, FrameCache, Keeper, Made};
 use crate::picture::SharedTone;
 use crate::player::{Player, PlayerOptions};
 use crate::source::Source;
@@ -234,7 +234,12 @@ fn a_video_is_wide_by_its_size_and_its_pixels_shape_or_where_unknown() {
 fn a_scrub_waits_for_the_one_decoding_to_its_frame() {
     let clip = fixture("clip.mp4");
     let input = ffmpeg_safe::input_file(&clip).unwrap();
-    let mut decoders = Decoders::new(&input, decoding(None, false), &Source::File(clip));
+    let mut decoders = Decoders::new(
+        &input,
+        decoding(None, false),
+        &Source::File(clip),
+        frame_cache::Place::of_its_own(),
+    );
     let picture = StreamInfo::of(&input.streams().best(ffmpeg::media::Type::Video).unwrap());
     decoders.video = Some(VideoDecoder::new(&picture, None, false).unwrap());
     let shared = Arc::new(Shared::new(None, 1.0));
@@ -384,7 +389,12 @@ const MAKING: Duration = Duration::from_millis(200);
 fn scrubbing_apart(shared: &Arc<Shared>) -> (Decoders, Demuxer) {
     let clip = fixture("clip.mp4");
     let input = ffmpeg_safe::input_file(&clip).unwrap();
-    let mut decoders = Decoders::new(&input, decoding(None, false), &Source::File(clip));
+    let mut decoders = Decoders::new(
+        &input,
+        decoding(None, false),
+        &Source::File(clip),
+        frame_cache::Place::of_its_own(),
+    );
     let picture = StreamInfo::of(&input.streams().best(ffmpeg::media::Type::Video).unwrap());
     decoders.video = Some(VideoDecoder::new(&picture, None, false).unwrap());
     shared.reset_queues(shared.serial());
@@ -551,7 +561,12 @@ fn a_players_frames_decoded_on_the_gpu_are_made_into_pictures_apart_on_macos() {
 fn read_through(shared: &Arc<Shared>) -> (Decoders, Demuxer, bool) {
     let clip = fixture("clip-ip.mkv");
     let mut input = ffmpeg_safe::input_file(&clip).unwrap();
-    let mut decoders = Decoders::new(&input, decoding(None, false), &Source::File(clip));
+    let mut decoders = Decoders::new(
+        &input,
+        decoding(None, false),
+        &Source::File(clip),
+        frame_cache::Place::of_its_own(),
+    );
     let video = VideoDecoder::new(&decoders.streams[0], None, true).unwrap();
     let on_gpu = video.on_hardware();
     let queue = decoders.video_queue(&video);
@@ -787,9 +802,13 @@ fn beside(ahead: usize) -> (Decoders, Demuxer, Arc<Shared>, Beside) {
     ];
     let cache = joined[0].cache.clone();
     let time = Time::stepped(Instant::now());
-    let place = Arc::new(Place::taking(cache.clone(), 2));
-    let shared = Arc::new(Shared::caching(None, 1.0, time.clone(), place));
-    let (decoders, demuxer, shared) = playing_as(&Source::File(fixture("clip.mp4")), shared);
+    let place = frame_cache::Place {
+        cache: cache.clone(),
+        taker: 2,
+    };
+    let shared = Arc::new(Shared::on(None, 1.0, time.clone()));
+    let clip = Source::File(fixture("clip.mp4"));
+    let (decoders, demuxer, shared) = playing_as(&clip, shared, place);
     let video = decoders.video.as_ref().unwrap();
     let (made, duration) = (video.made(), video.frame_duration);
     for taker in [1, 2] {
@@ -940,8 +959,9 @@ fn alone_or_beside_one_paused_it_decodes_its_own() {
     // The one other taker of a cache of its own plays ahead.
     let (mut decoders, demuxer, shared) = playing(&Source::File(fixture("clip.mp4")));
     let made = decoders.video.as_ref().unwrap().made();
-    let cache = shared.joined();
-    for taker in [0, 1] {
+    let frame_cache::Place { cache, taker } = decoders.place.clone();
+    let other = taker + 1;
+    for taker in [taker, other] {
         cache.open_for(taker, made);
         cache.play_for(taker, Some(1.0), 0.0);
     }
@@ -954,7 +974,7 @@ fn alone_or_beside_one_paused_it_decodes_its_own() {
         after,
     };
     let keeper = Keeper {
-        taker: 1,
+        taker: other,
         seek: 1,
         around: 0.0,
         playing: true,

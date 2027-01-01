@@ -30,7 +30,7 @@ impl PlayerWindow {
     pub(in crate::player_window) fn hear(&self, cx: &mut App) -> bool {
         let mut heard = false;
         for block in &self.blocks {
-            heard |= block.update(cx, |block, _| block.hear());
+            heard |= block.update(cx, |block, cx| block.hear(cx));
         }
         heard
     }

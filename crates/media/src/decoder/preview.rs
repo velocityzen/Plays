@@ -21,9 +21,9 @@
 //! Use previews only for local files, because a stream must not be read twice.
 
 use std::collections::VecDeque;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, bail};
@@ -40,7 +40,7 @@ use super::video::{Threading, VideoDecoder};
 use super::{DecodeOptions, Session, Shared, StreamInfo, VideoFrame, open_input};
 use crate::clock::{Time, Wake};
 use crate::filtering::SharedFilters;
-use crate::frame_cache::Place;
+use crate::frame_cache::FrameCache;
 use crate::hdr::ColorFormat;
 use crate::nudge::Nudge;
 use crate::picture::{Look, Picture, Tone};
@@ -115,6 +115,8 @@ pub struct Preview {
     /// How many spots were asked for.
     changes: u64,
     kept: Kept,
+    /// Where the file's players keep their frames, if it's to look there first.
+    cache: Option<Weak<FrameCache>>,
     /// How many pictures its threads made that it took in.
     taken: u64,
     /// To the thread that runs, if one does.
@@ -134,8 +136,6 @@ struct Control {
     idle: Idle,
     /// Where it reads the time, to tell how long nothing's been asked.
     time: Time,
-    /// Where the file's players keep their frames, looked in first.
-    cache: Option<Arc<Place>>,
     /// Nudged as the thread lets go of something, for the player to hear
     /// of it while nothing's asked.
     nudge: Nudge,
@@ -189,6 +189,8 @@ impl Spot {
 /// What the previewing thread is told.
 enum Order {
     Show(Asked),
+    /// Where the file's players keep their frames from now on.
+    LookIn(Weak<FrameCache>),
     /// Its time moved on, as a test has it: it looks at it again.
     Look,
 }
@@ -275,7 +277,7 @@ impl Preview {
         source: Source,
         options: DecodeOptions,
         time: Time,
-        cache: Option<Arc<Place>>,
+        cache: Option<&Arc<FrameCache>>,
         nudge: Nudge,
     ) -> Self {
         Self::idling(source, options, (IDLE, time), cache, nudge)
@@ -286,7 +288,7 @@ impl Preview {
         source: Source,
         options: DecodeOptions,
         (idle, time): (Idle, Time),
-        cache: Option<Arc<Place>>,
+        cache: Option<&Arc<FrameCache>>,
         nudge: Nudge,
     ) -> Self {
         let (tells, told) = mpsc::channel();
@@ -299,7 +301,6 @@ impl Preview {
             },
             idle,
             time,
-            cache,
             nudge,
             stop: AtomicBool::new(false),
             hooks: PreviewHooked::default(),
@@ -309,6 +310,7 @@ impl Preview {
             spot: None,
             changes: 0,
             kept: Kept::default(),
+            cache: cache.map(Arc::downgrade),
             taken: 0,
             orders: None,
             open: false,
@@ -337,6 +339,17 @@ impl Preview {
         }
         self.order();
         (self.spot.as_ref()).map_or(Previewed::Nothing, |spot| self.showing(spot, tone))
+    }
+
+    /// Looks for frames in `cache` from now on, because the player joined it.
+    /// This does nothing if the previews use no cache.
+    pub(crate) fn look_in(&mut self, cache: &Arc<FrameCache>) {
+        if let Some(looked_in) = &mut self.cache {
+            *looked_in = Arc::downgrade(cache);
+            if let Some(orders) = &self.orders {
+                let _ = orders.0.send(Order::LookIn(looked_in.clone()));
+            }
+        }
     }
 
     /// Takes in what the thread made and did since the last call. Returns
@@ -412,6 +425,7 @@ impl Preview {
             control: self.control.clone(),
             orders: receiver,
             tells: self.tells.clone(),
+            cache: self.cache.clone(),
             asked,
             settled: None,
             made: asked.taken,
@@ -489,7 +503,7 @@ impl Preview {
             Ok(Over::Idle { last }) => {
                 // Kept till it's let go of where it looks in the cache: the
                 // file's pictures, while it's open.
-                if self.control.cache.is_none() {
+                if self.cache.is_none() {
                     self.kept.clear();
                 }
                 self.spot.take_if(|spot| spot.number == last);
@@ -512,6 +526,8 @@ struct Line {
     control: Arc<Control>,
     orders: Receiver<Order>,
     tells: Sender<Told>,
+    /// Where the file's players keep their frames, looked in first.
+    cache: Option<Weak<FrameCache>>,
     /// The spot asked for last.
     asked: Asked,
     /// The number of the spot it settled last.
@@ -532,8 +548,13 @@ enum Instead {
 
 impl Line {
     fn take(&mut self, order: Order) {
-        let Order::Show(asked) = order else {
-            return;
+        let asked = match order {
+            Order::Show(asked) => asked,
+            Order::LookIn(cache) => {
+                self.cache = Some(cache);
+                return;
+            }
+            Order::Look => return,
         };
         self.asked = asked;
         while (self.under_way.front()).is_some_and(|(number, ..)| *number <= asked.taken) {
@@ -844,7 +865,7 @@ impl Previewer {
     fn cached(&mut self, asked: Asked) -> bool {
         let Asked { ask, number, .. } = asked;
         let control = &self.line.control;
-        let Some(cache) = control.cache.as_ref().and_then(|place| place.cache()) else {
+        let Some(cache) = self.line.cache.as_ref().and_then(Weak::upgrade) else {
             return false;
         };
         let time = ask.end.map_or(ask.time, |end| ask.time.min(end)).max(0.0);

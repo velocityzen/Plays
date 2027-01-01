@@ -1,10 +1,8 @@
 //! The memory pressure of macOS, from a dispatch source.
 
 use std::ffi::c_void;
-use std::sync::Arc;
 
-use super::of_dispatch;
-use crate::frame_cache::Files;
+use super::{Tell, of_dispatch};
 
 /// The pressures the source tells of: normal, a warning and critical.
 const LEVELS: usize = 1 | 2 | 4;
@@ -30,12 +28,12 @@ unsafe extern "C" {
 /// What the handler of a source is given.
 struct Following {
     source: *mut c_void,
-    files: Arc<Files>,
+    tell: Tell,
 }
 
 /// Follow it on a dispatch queue of the system's, for as long as the app
-/// runs, telling `files`.
-pub(super) fn watch(files: Arc<Files>) {
+/// runs, with `tell`.
+pub(super) fn watch(tell: Tell) {
     // SAFETY: a memory-pressure source on a global queue, never released,
     // nor is the context its handler is given.
     unsafe {
@@ -46,7 +44,7 @@ pub(super) fn watch(files: Arc<Files>) {
             log::warn!("no memory pressure to follow");
             return;
         }
-        let context = Box::new(Following { source, files });
+        let context = Box::new(Following { source, tell });
         dispatch_set_context(source, Box::into_raw(context).cast());
         dispatch_source_set_event_handler_f(source, pressed);
         dispatch_resume(source);
@@ -59,5 +57,5 @@ extern "C" fn pressed(context: *mut c_void) {
     let context = unsafe { &*context.cast::<Following>() };
     // SAFETY: the source this handler was set on.
     let data = unsafe { dispatch_source_get_data(context.source) };
-    context.files.set_pressure(of_dispatch(data));
+    (context.tell)(of_dispatch(data));
 }

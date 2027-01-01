@@ -1,8 +1,7 @@
 //! What all windows of the app share, and what two copies of would get in each
 //! other's way.
 //!
-//! These are the hardware decoders, the caches of decoded frames, the hardware
-//! encoders and the gamma. The app creates one [`Resources`] value at launch, and
+//! These are the hardware decoders, the hardware encoders and the gamma. The app creates one [`Resources`] value at launch, and
 //! gives clones of it to what plays, casts and saves media.
 
 use std::fmt;
@@ -12,14 +11,12 @@ use gpui::{App, Global};
 use media::picture::Gamma;
 use stream_server::Encoders;
 
-/// The hardware, the memory and the gamma that all players, casts and clips
-/// share.
+/// The hardware and the gamma that all players, casts and clips share.
 ///
 /// Clones share the same values.
 #[derive(Clone, Default)]
 pub struct Resources {
-    /// The decoders and the frame caches of all players. Casts and clips use
-    /// the same decoders.
+    /// The decoders of all players. Casts and clips use the same ones.
     pub media: media::Resources,
     /// The encoders of all casts and clips.
     ///

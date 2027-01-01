@@ -9,6 +9,7 @@ use crate::contents::Contents;
 use crate::decoder::MediaInfo;
 use crate::decoder::shared::Shared;
 use crate::decoder::tests::{decoding, giving_apart, stepped_shared, stepping};
+use crate::frame_cache::FrameCache;
 use crate::testing::made::media;
 
 #[cfg(target_os = "macos")]
@@ -192,7 +193,7 @@ fn of_the_frames_its_cache_refuses_the_nearest_its_playhead_is_noted() {
         let mut decoder = VideoDecoder::new(&stream, None, false).unwrap();
         let cache = Arc::new(FrameCache::new(room));
         cache.open(made);
-        let mut keeping = Keeping::decoder(cache);
+        let mut keeping = Keeping::decoder(Place { cache, taker: 0 });
         keeping.keeper = prefetching.then_some(Keeper {
             taker: 0,
             seek: session.serial,

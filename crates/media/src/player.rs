@@ -19,14 +19,14 @@ use subtitles::{CueTiming, Showing};
 use super::audio::Mixer;
 use super::certificates::Certificates;
 use super::clock::Time;
-use super::contents::Contents;
+use super::contents::{Contents, File};
 use super::decoder::{
     self, Around, Ask, Command, DecodeOptions, FIRST_SERIAL, MediaInfo, PartSource, Partway,
     Prefetch, Preview, Previewed, SeekMode, Shared, VideoFrame,
 };
 use super::filtering::SharedFilters;
 use super::fitting::Speed;
-use super::frame_cache::{self, Found, Made};
+use super::frame_cache::{Files, Found, FrameCache, Joined, Made};
 use super::kept::KeptFrames;
 use super::loudness::Measured;
 use super::moving::{Go, Moving};
@@ -153,7 +153,10 @@ pub struct Player {
     nudge: Nudge,
     /// How it decodes, as it was opened: its resolution limit among it.
     decoding: DecodeOptions,
-    /// Its frames in its file's cache.
+    /// The cache its frames are kept in: its own, till it joins its file's
+    /// (`share_frames`).
+    joined: Joined,
+    /// Its frames in that cache.
     kept: KeptFrames,
     /// Pictures of its frames for where the pointer is along the seek
     /// bar, while they're on: a file's alone, as a stream isn't read
@@ -387,6 +390,7 @@ impl Player {
             player.decoding.clone(),
             wanted,
             commands,
+            player.joined.clone(),
         );
         // Opening, it changes by itself till it shows its first frame.
         player.nudge();
@@ -424,13 +428,12 @@ impl Player {
     ) -> (Self, mpsc::Receiver<Command>) {
         let volume = options.volume.clamp(0.0, MAX_VOLUME);
         let (reports, heard) = mpsc::channel();
-        // Its file's frame cache is joined on its decode thread.
+        let joined = Joined::alone();
         let shared = Arc::new(
-            Shared::caching(
+            Shared::on(
                 mixer.as_ref().map(|mixer| mixer.sample_rate()),
                 volume,
                 options.time.clone(),
-                Arc::new(frame_cache::Place::waiting(options.resources.files.clone())),
             )
             .nudging(options.nudge.clone())
             .reporting(reports),
@@ -459,7 +462,7 @@ impl Player {
                 source.clone(),
                 decoding.clone(),
                 options.time.clone(),
-                previews_from(&shared),
+                previews_from(&joined.cache),
                 options.nudge.clone(),
             )
         });
@@ -470,6 +473,7 @@ impl Player {
             source,
             nudge: options.nudge.clone(),
             decoding,
+            joined,
             kept: KeptFrames::new(options.prefetch && !network),
             preview,
             stats: Stats::new(name, opened),
@@ -521,6 +525,52 @@ impl Player {
             self.kept.forget_told();
         }
         heard || previewed
+    }
+
+    /// Returns `true` if [`share_frames`](Self::share_frames) has something to
+    /// do.
+    pub fn has_frames_to_share(&self) -> bool {
+        match self.contents.file() {
+            File::Unread => false,
+            File::Read(_) => true,
+            File::Joined => self.kept.is_unbalanced(),
+        }
+    }
+
+    /// Shares the decoded frames with the other players of the file, and
+    /// divides the memory for frames between all players of `files` again.
+    /// Returns the pictures of the frames that were removed.
+    ///
+    /// Until the first call, the player keeps its frames in a cache of its own.
+    /// It joins the cache of its file in the first call after its decode thread
+    /// has read which file it is. Call this after each [`hear`](Self::hear) and
+    /// [`tick`](Self::tick), with the same `files` for all players.
+    #[must_use = "letting go of pictures takes a while: choose where"]
+    pub fn share_frames(&mut self, files: &mut Files) -> Vec<Picture> {
+        if !self.has_frames_to_share() {
+            return Vec::new();
+        }
+        if let Some(file) = self.contents.join_file() {
+            self.join(file, files);
+        }
+        self.kept.balanced();
+        files.balance()
+    }
+
+    /// Join the cache of the file that `file` tells apart, if its players share
+    /// one.
+    fn join(&mut self, file: Option<String>, files: &mut Files) {
+        let Some(before) = files.join(&mut self.joined, file) else {
+            return;
+        };
+        self.kept.joined();
+        if let Some(preview) = &mut self.preview {
+            preview.look_in(&self.joined.cache);
+        }
+        // Taken there before the decode thread moves those kept till now.
+        self.keep_frames();
+        let place = self.joined.clone();
+        self.send(Command::Join { place, before });
     }
 
     /// Look which subtitles show now.
@@ -1171,7 +1221,7 @@ impl Player {
         if !self.keeps_frames() {
             return None;
         }
-        KeptFrames::find(&self.shared, self.made(), (time, mode), serial)
+        KeptFrames::find(&self.joined, self.made(), (time, mode), serial)
     }
 
     /// How its frames are made now: of the latest pick of a video track,
@@ -1188,7 +1238,7 @@ impl Player {
     /// video shown as decoded, not filtered, and not live, as far as it's
     /// known.
     fn keeps_frames(&self) -> bool {
-        (!self.is_set_to_play() || self.shared.cache().is_some_and(|cache| cache.shared()))
+        (!self.is_set_to_play() || self.joined.cache.shared())
             && !self.decoding.filters.get().any()
             && (self.info()).is_none_or(|info| info.has_video && !info.live)
     }
@@ -1198,8 +1248,8 @@ impl Player {
     fn keep_frames(&mut self) {
         let takes = self.keeps_frames().then(|| self.made());
         let playing = self.is_set_to_play().then_some(self.speed);
-        let position = self.position();
-        self.kept.keep(&self.shared, takes, playing, position);
+        let from = (self.position(), self.shared.serial());
+        self.kept.keep(&self.joined, takes, playing, from);
     }
 
     /// What to fill the cache around: the playhead, while it keeps frames
@@ -1219,7 +1269,7 @@ impl Player {
         let info = self.info()?;
         Some(Around {
             time: self.position(),
-            taker: self.shared.taker(),
+            taker: self.joined.taker,
             seek: self.shared.serial(),
             stream: info.selected(TrackKind::Video)?,
             made: self.made(),
@@ -1263,7 +1313,7 @@ impl Player {
             return;
         }
         // Those kept were converted as before.
-        self.kept.close(&self.shared);
+        self.kept.close(&self.joined);
         if let Some(time) = self.seeking_to() {
             self.seek(Seconds(time));
             return;
@@ -1417,7 +1467,7 @@ impl Player {
                 self.source.clone(),
                 self.decoding.clone(),
                 time,
-                previews_from(&self.shared),
+                previews_from(&self.joined.cache),
                 self.nudge.clone(),
             ));
         }
@@ -1738,7 +1788,7 @@ impl Player {
 
         self.note_started();
         self.keep_frames();
-        (self.kept).fill(self.around(), &self.shared, |cache| {
+        (self.kept).fill(self.around(), &self.joined, |cache| {
             Prefetch::spawn(self.source.clone(), cache, self.decoding.clone())
         });
         // Moved on as it now plays, between ticks.
@@ -1890,11 +1940,12 @@ impl Drop for Player {
     fn drop(&mut self) {
         // Aborts a network connection or read that is still blocking.
         self.shared.stop();
+        // The nudge that goes with it has a window divide the memory again, as it
+        // leaves its cache next (`Files::needs_balance`).
         self.send(Command::Stop);
         if let (Some(mixer), Some(audio)) = (&self.mixer, self.shared.audio()) {
             mixer.remove_source(audio);
         }
-        self.shared.place().leave();
     }
 }
 
@@ -2229,10 +2280,11 @@ mod os;
 /// What the telemetry window, and tests, ask of a player.
 #[cfg(any(test, feature = "testing", debug_assertions))]
 impl Player {
-    /// Returns the cache of decoded frames, or `None` if the player has not
-    /// joined one yet.
-    pub fn frame_cache(&self) -> Option<Arc<frame_cache::FrameCache>> {
-        self.shared.cache()
+    /// Returns the cache of decoded frames. This is the cache of the file after
+    /// [`share_frames`](Self::share_frames) joined it, and before that the
+    /// player's own.
+    pub fn frame_cache(&self) -> &Arc<FrameCache> {
+        &self.joined.cache
     }
 
     /// Returns the state of the background work, for diagnostics.
@@ -2249,10 +2301,10 @@ impl Player {
     }
 }
 
-/// The frame cache previews look in first: the file's, but where a test
-/// says none. They keep their pictures while the player's open.
-fn previews_from(shared: &Shared) -> Option<Arc<frame_cache::Place>> {
-    Hooked::previews_from_cache().then(|| shared.place().clone())
+/// The frame cache previews look in first: the player's, `cache`, but where
+/// a test says none. They keep their pictures while the player's open.
+fn previews_from(cache: &Arc<FrameCache>) -> Option<&Arc<FrameCache>> {
+    Hooked::previews_from_cache().then_some(cache)
 }
 
 /// The hooks a player calls: none, but in a test.

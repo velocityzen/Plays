@@ -6,10 +6,8 @@ use subtitles::captions::Kind;
 use subtitles::{Cue, CueContent, ass};
 
 use super::*;
-use crate::clock::Time;
 use crate::cover::Found;
 use crate::decoder::Shared;
-use crate::frame_cache::{Files, Place, Sharing};
 use crate::nudge::Nudge;
 
 /// What a decoder says, and what its player knows of its media, open.
@@ -99,25 +97,38 @@ fn told_by_two_threads_each_kind_of_the_pictures_is_told_in_its_turn() {
 }
 
 /// The frames kept for a player that rests long are let go of without a
-/// nudge, as its next tick has them kept again. It's told once, and not
-/// where nothing is kept for it.
+/// nudge, as its next tick has them kept again. It's told once.
 #[test]
 fn the_frames_kept_let_go_of_are_told_of_once_and_wake_no_window() {
     let nudge = Nudge::default();
     let (shared, mut contents) = Contents::of(Shared::new(None, 1.0).nudging(nudge.clone()));
     let nudged = nudge.listen();
-    shared.let_go_of_kept();
+    shared.kept_gone();
     assert!(nudged.now_or_never().is_none(), "a paused window woken");
     assert!(!contents.take_kept_gone(), "not taken in yet");
     contents.hear(0.0);
     assert!(contents.take_kept_gone());
     assert!(!contents.take_kept_gone(), "told once");
+}
 
-    let files = Arc::new(Files::new(Sharing::SHARED));
-    let place = Arc::new(Place::waiting(files));
-    let (shared, mut contents) = Contents::of(Shared::caching(None, 1.0, Time::System, place));
-    shared.let_go_of_kept();
-    assert!(!contents.hear(0.0), "in no cache yet");
+/// What tells its file apart comes once it's read, for its player to join the
+/// others of it, once: a stream's too, which nothing tells apart.
+#[test]
+fn what_tells_its_file_apart_is_taken_once() {
+    for file in [Some("a".to_owned()), None] {
+        let nudge = Nudge::default();
+        let (shared, mut contents) = Contents::of(Shared::new(None, 1.0).nudging(nudge.clone()));
+        assert_eq!(contents.join_file(), None, "not read");
+        assert_eq!(contents.file(), &File::Unread, "waited for still");
+        let nudged = nudge.listen();
+        shared.told_apart(file.clone());
+        assert!(nudged.now_or_never().is_some(), "its window looks");
+        assert_eq!(contents.file(), &File::Unread, "not taken in yet");
+        contents.hear(0.0);
+        assert_eq!(contents.join_file(), Some(file));
+        assert_eq!(contents.file(), &File::Joined);
+        assert_eq!(contents.join_file(), None, "once");
+    }
 }
 
 /// Subtitles picked and then none, quickly, twice: the decode thread, behind,

@@ -49,6 +49,7 @@ use crate::cast::{
 };
 use crate::equalizer::Presets;
 use crate::files::{self, Folder};
+use crate::frame_caches::FrameCaches;
 use crate::player_window::PlayerWindowHandle;
 use crate::player_window::{PlayerWindow, follow_over_video_settings, save_place_on_quit};
 use crate::progress::{self, Progress};
@@ -89,7 +90,7 @@ pub fn run(
     );
     motion::follow_system(cx);
     awake::watch(cx);
-    media::pressure::watch(Resources::of(cx).media.files.clone());
+    FrameCaches::follow_pressure(cx);
     icon::follow(cx);
     media_session::start(cx);
     updates::start(cx);
@@ -190,6 +191,7 @@ fn set_up(
     cx.set_global(settings);
     // Set up again, its windows wait on the same, and share the same.
     cx.default_global::<Nudge>();
+    cx.default_global::<FrameCaches>();
     let text_system = cx.text_system().clone();
     let resources = cx.default_global::<Resources>();
     resources.gamma.set(gamma);

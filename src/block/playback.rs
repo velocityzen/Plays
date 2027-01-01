@@ -24,6 +24,7 @@ use super::cast::{Cast, NextCast, loudness, pick, subtitle_choice};
 use super::recap::Recap;
 use super::sync::Delays;
 use crate::cast::{Changes, Device, Phase, Request};
+use crate::frame_caches::FrameCaches;
 use crate::time::Seconds;
 use media::decoder::Previewed;
 use media::fitting::Speed;
@@ -997,6 +998,16 @@ impl Playback {
         let tick = self.player.tick();
         self.repeat_part();
         tick
+    }
+
+    /// Makes the local player, and the one of the file that was opened ahead,
+    /// share their decoded frames with the other players of their files. Call it
+    /// after [`hear`](Self::hear) and [`tick`](Self::tick).
+    pub fn share_frames(&mut self, cx: &mut App) {
+        FrameCaches::share(&mut self.player, cx);
+        if let Some(player) = self.ahead() {
+            FrameCaches::share(player, cx);
+        }
     }
 
     /// Decodes the current picture again if playback is paused on a converted

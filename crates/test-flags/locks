@@ -18,7 +18,7 @@ crates/media/src/decoder/segments.rs 2
 crates/media/src/decoder/shared.rs 1
 crates/media/src/decoder/timeshift.rs 2
 crates/media/src/decoder/versions.rs 3
-crates/media/src/frame_cache.rs 3
+crates/media/src/frame_cache.rs 1
 crates/media/src/player+macos.rs 1
 crates/network/src/events.rs 1
 crates/network/src/listening.rs 1

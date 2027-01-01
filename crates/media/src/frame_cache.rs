@@ -7,9 +7,14 @@
 //!
 //! # Shared caches
 //!
-//! All players of a file share one cache. A player has a [`Place`] in it, and
+//! All players of a file share one cache. A player has a [`Place`] in it, with
 //! a number that identifies it there, the taker. The size limit of the cache
 //! grows with the number of players.
+//!
+//! A player starts with a cache of its own. Its decode thread reads which file
+//! it is ([`file_key`]), because the disk can block. The player then joins the
+//! cache of that file ([`Files::join`]). If another player made that cache, the
+//! frames of the player move into it ([`FrameCache::move_to`]).
 //!
 //! # Order of removal
 //!
@@ -357,17 +362,7 @@ impl FrameCache {
     /// It takes no frames until [`open_for`](Self::open_for) is called.
     pub fn new(bound: usize) -> Self {
         Self {
-            kept: parking_lot::Mutex::new(Kept {
-                takers: HashMap::new(),
-                mades: Vec::new(),
-                bound,
-                used: 0,
-                frames: BTreeMap::new(),
-                playing: BTreeSet::new(),
-                gone: Vec::new(),
-                keys: HashMap::new(),
-                bells: HashMap::new(),
-            }),
+            kept: parking_lot::Mutex::new(Kept::new(bound)),
             players: AtomicUsize::new(1),
             taken: Count::default(),
             takes: AtomicBool::new(false),
@@ -491,8 +486,9 @@ impl FrameCache {
     }
 
     /// Changes the limit to `bound` bytes, and removes the least important
-    /// frames above it.
-    pub fn set_bound(&self, bound: usize) {
+    /// frames above it. Returns the pictures of the removed frames.
+    #[must_use = "letting go of pictures takes a while: choose where"]
+    pub fn set_bound(&self, bound: usize) -> Vec<Picture> {
         let mut kept = self.lock();
         kept.bound = bound;
         if kept.used > kept.bound {
@@ -502,6 +498,43 @@ impl FrameCache {
                 && let Some(Reverse((_, key))) = least.pop()
             {
                 kept.remove(key);
+            }
+        }
+        std::mem::take(&mut kept.gone)
+    }
+
+    /// Moves all frames and keyframes into the cache `to`, which the players
+    /// of this one joined. This cache takes no frames after that.
+    ///
+    /// The frames stay as important as they were. Those that `to` does not take
+    /// are removed: no player makes its frames in that way there, or there is
+    /// no room.
+    pub fn move_to(&self, to: &FrameCache) {
+        let moved = {
+            let mut kept = self.lock();
+            let empty = Kept::new(kept.bound);
+            std::mem::replace(&mut *kept, empty)
+        };
+        self.takes.store(false, Atomic::Relaxed);
+        let mut kept = to.lock();
+        for (&taker, t) in &moved.takers {
+            kept.saw(taker, t.seek);
+        }
+        for (pick, keys) in moved.keys {
+            if kept.mades.iter().flatten().any(|made| made.pick == pick) {
+                for (Time(key), next) in keys {
+                    kept.land_on(pick, key, next);
+                }
+            }
+        }
+        for ((slot, at), entry) in moved.frames {
+            match moved.mades[slot].and_then(|made| kept.slot_of(made)) {
+                Some(slot) => {
+                    if kept.put((slot, at), entry) {
+                        to.taken.up();
+                    }
+                }
+                None => kept.gone.push(entry.picture),
             }
         }
     }
@@ -546,14 +579,7 @@ impl FrameCache {
         if kept.slot_of(made).is_none() {
             return;
         }
-        let keys = kept.keys.entry(made.pick).or_default();
-        let known = keys.entry(Time(key)).or_insert(None);
-        if next.is_some() {
-            *known = next;
-        }
-        if let Some(next) = next.filter(|next| next.is_finite()) {
-            keys.entry(Time(next)).or_insert(None);
-        }
+        kept.land_on(made.pick, key, next);
     }
 
     /// Returns the frame that an exact seek to `time` shows, or `None` if it
@@ -777,6 +803,33 @@ impl Drop for FrameCache {
 }
 
 impl Kept {
+    fn new(bound: usize) -> Self {
+        Self {
+            takers: HashMap::new(),
+            mades: Vec::new(),
+            bound,
+            used: 0,
+            frames: BTreeMap::new(),
+            playing: BTreeSet::new(),
+            gone: Vec::new(),
+            keys: HashMap::new(),
+            bells: HashMap::new(),
+        }
+    }
+
+    /// Note that a seek lands on the keyframe at `key` of pick `pick`, and on
+    /// the one at `next` after it, where that's known.
+    fn land_on(&mut self, pick: u64, key: f64, next: Option<f64>) {
+        let keys = self.keys.entry(pick).or_default();
+        let known = keys.entry(Time(key)).or_insert(None);
+        if next.is_some() {
+            *known = next;
+        }
+        if let Some(next) = next.filter(|next| next.is_finite()) {
+            keys.entry(Time(next)).or_insert(None);
+        }
+    }
+
     fn clear(&mut self) {
         self.let_go_of_all();
         self.keys.clear();
@@ -1051,27 +1104,53 @@ impl Kept {
     }
 
     fn keep(&mut self, slot: usize, decoded: Decoded, keeper: Keeper) -> bool {
-        let stamp = keeper.stamp(decoded.pts);
-        let key = (slot, Time(decoded.pts));
+        let entry = Entry {
+            timestamp: decoded.timestamp,
+            bytes: decoded.picture.bytes(),
+            picture: decoded.picture,
+            from: decoded.after.map(|after| after + decoded.duration),
+            till: decoded.pts + decoded.duration,
+            stamp: keeper.stamp(decoded.pts),
+        };
+        self.put((slot, Time(decoded.pts)), entry)
+    }
+
+    /// Keep `entry` at `key`, letting go of frames wanted less to make room
+    /// for it: whether it's kept.
+    fn put(&mut self, key: (usize, Time), entry: Entry) -> bool {
         let playheads = self.playheads();
-        let rank = self.rank(stamp, key, &playheads);
-        let from = decoded.after.map(|after| after + decoded.duration);
+        let rank = self.rank(entry.stamp, key, &playheads);
         if self.frames.contains_key(&key) {
             // The same frame, decoded again.
             let wanted = self.rank(self.frames[&key].stamp, key, &playheads);
             if rank > wanted {
-                self.restamp(key, stamp);
+                self.restamp(key, entry.stamp);
             }
-            let entry = self.frames.get_mut(&key).expect("there");
-            entry.from = from.or(entry.from);
+            let there = self.frames.get_mut(&key).expect("there");
+            there.from = entry.from.or(there.from);
+            self.gone.push(entry.picture);
             return true;
         }
-        let bytes = decoded.picture.bytes();
+        if !self.make_room(entry.bytes, rank, &playheads) {
+            self.gone.push(entry.picture);
+            return false;
+        }
+        self.used += entry.bytes;
+        if entry.stamp.playing {
+            self.playing.insert(key);
+        }
+        self.frames.insert(key, entry);
+        true
+    }
+
+    /// Let go of frames wanted less than `rank` till `bytes` more fit: whether
+    /// they do.
+    fn make_room(&mut self, bytes: usize, rank: Rank, playheads: &[(usize, f64)]) -> bool {
         if bytes > self.bound {
             return false;
         }
         if self.used + bytes > self.bound {
-            let mut least = self.least_first(&playheads);
+            let mut least = self.least_first(playheads);
             while self.used + bytes > self.bound {
                 match least.pop() {
                     Some(Reverse((least, key))) if least < rank => self.remove(key),
@@ -1079,21 +1158,6 @@ impl Kept {
                 }
             }
         }
-        self.used += bytes;
-        if stamp.playing {
-            self.playing.insert(key);
-        }
-        self.frames.insert(
-            key,
-            Entry {
-                timestamp: decoded.timestamp,
-                picture: decoded.picture,
-                bytes,
-                from,
-                till: decoded.pts + decoded.duration,
-                stamp,
-            },
-        );
         true
     }
 
@@ -1176,18 +1240,20 @@ impl Sharing {
 
 /// The caches of all files that players use, with a common limit for their
 /// memory.
+///
+/// This is a plain value: the application holds one for all of its players, and
+/// gives it to them with [`Player::share_frames`](crate::Player::share_frames).
 pub struct Files {
-    state: parking_lot::Mutex<FilesState>,
-}
-
-struct FilesState {
     sharing: Sharing,
-    caches: HashMap<String, (Weak<FrameCache>, usize)>,
+    /// The cache of each file, if its players share one.
+    caches: HashMap<String, Weak<FrameCache>>,
     /// The caches of players of no file, or of one not shared.
     apart: Vec<Weak<FrameCache>>,
     /// How many bytes of frames they keep together, under no pressure.
     budget: usize,
     pressure: Pressure,
+    /// How many players there were as the memory was divided last.
+    players: usize,
 }
 
 /// The hooks the frame caches call: none, but in a test.
@@ -1313,19 +1379,56 @@ pub fn share(budget: usize, wants: &[Want]) -> Vec<usize> {
     bounds
 }
 
-/// The membership of a player in a cache.
+/// A cache, and the number of a player in it.
 ///
-/// When this value is dropped, the player leaves the cache, and the limit of
-/// the cache shrinks.
-pub struct Joined {
+/// The threads of the player put their frames there. Clones are the same place.
+#[derive(Clone)]
+pub struct Place {
     /// The cache.
     pub cache: Arc<FrameCache>,
     /// The number of the player in the cache.
     pub taker: u64,
-    /// The files whose budget it keeps within, if it does, and the file
-    /// it's the cache of, if it's shared.
-    files: Option<Arc<Files>>,
-    file: Option<String>,
+}
+
+impl Place {
+    /// Creates a cache for one player that is not part of any [`Files`], with a
+    /// place in it.
+    pub fn of_its_own() -> Self {
+        Self {
+            cache: Arc::new(FrameCache::new(CACHE_BYTES)),
+            taker: TAKERS.fetch_add(1, Atomic::Relaxed),
+        }
+    }
+}
+
+/// The membership of a player in a cache.
+///
+/// When this value is dropped, the player leaves the cache. Its frames are
+/// removed, unless another player can use them. The limit of the cache shrinks
+/// the next time that [`Files::balance`] runs.
+pub struct Joined(Place);
+
+impl Joined {
+    /// Creates a cache of its own for a player that has not joined the cache of
+    /// its file yet.
+    pub fn alone() -> Self {
+        Self(Place::of_its_own())
+    }
+}
+
+impl std::ops::Deref for Joined {
+    type Target = Place;
+
+    fn deref(&self) -> &Place {
+        &self.0
+    }
+}
+
+impl Drop for Joined {
+    fn drop(&mut self) {
+        self.cache.close_for(self.taker);
+        self.cache.players.fetch_sub(1, Atomic::Relaxed);
+    }
 }
 
 /// Returns a key that identifies the file of `source`, so that its players can
@@ -1356,141 +1459,6 @@ pub fn file_key(source: &Source, limit: Option<u32>) -> Option<String> {
     ))
 }
 
-/// The place of a player in the cache of its file.
-///
-/// The player, its decode thread and its previews share it. The decode thread
-/// joins the cache later, because [`file_key`] reads from the disk, which can
-/// block. When the place is dropped, the player leaves the cache.
-pub struct Place {
-    /// The files whose caches it joins: none, where it's in a cache of its
-    /// own from the first.
-    files: Option<Arc<Files>>,
-    taker: u64,
-    seat: parking_lot::Mutex<Seat>,
-}
-
-enum Seat {
-    /// Not joined yet: once it is, the cache takes frames made so for it,
-    /// if it's to.
-    Waiting(Option<Made>),
-    Joined(Joined),
-    Left,
-}
-
-impl Place {
-    /// Creates a place that has not joined a cache of `files` yet.
-    pub fn waiting(files: Arc<Files>) -> Self {
-        Self {
-            files: Some(files),
-            taker: TAKERS.fetch_add(1, Atomic::Relaxed),
-            seat: parking_lot::Mutex::new(Seat::Waiting(None)),
-        }
-    }
-
-    /// Creates a place in `cache` for a player that uses the cache alone.
-    pub fn of_its_own(cache: Arc<FrameCache>) -> Self {
-        Self::in_cache(cache, 0)
-    }
-
-    /// One in `cache` as `taker`, of no file.
-    fn in_cache(cache: Arc<FrameCache>, taker: u64) -> Self {
-        Self {
-            files: None,
-            taker,
-            seat: parking_lot::Mutex::new(Seat::Joined(Joined {
-                cache,
-                taker,
-                files: None,
-                file: None,
-            })),
-        }
-    }
-
-    /// Joins the cache of the file whose key `file` returns.
-    ///
-    /// If `file` returns `None`, the player gets a cache of its own. The
-    /// function is called only if the place has not joined a cache and was not
-    /// left. Otherwise this does nothing.
-    pub fn join(&self, file: impl FnOnce() -> Option<String>) {
-        let Some(files) = &self.files else {
-            return;
-        };
-        if !matches!(*self.seat.lock(), Seat::Waiting(_)) {
-            return;
-        }
-        let joined = files.join_as(file(), self.taker);
-        let mut seat = self.seat.lock();
-        if let Seat::Waiting(takes) = *seat {
-            if let Some(made) = takes {
-                joined.cache.open_for(self.taker, made);
-            }
-            *seat = Seat::Joined(joined);
-            drop(seat);
-            if takes.is_some() {
-                files.balance();
-            }
-            changed();
-            return;
-        }
-        // Let go of meanwhile: left again at once.
-        drop(seat);
-        drop(joined);
-    }
-
-    /// Returns the cache, or `None` before the place joins one and after it is
-    /// left.
-    pub fn cache(&self) -> Option<Arc<FrameCache>> {
-        match &*self.seat.lock() {
-            Seat::Joined(joined) => Some(joined.cache.clone()),
-            Seat::Waiting(_) | Seat::Left => None,
-        }
-    }
-
-    /// Sets which frames the cache takes for this player when the place joins
-    /// it. `None` means no frames.
-    ///
-    /// This does nothing after the place joined a cache.
-    pub fn take_once_joined(&self, made: Option<Made>) {
-        if let Seat::Waiting(takes) = &mut *self.seat.lock() {
-            *takes = made;
-        }
-    }
-
-    /// Returns the number of the player in its cache.
-    pub fn taker(&self) -> u64 {
-        self.taker
-    }
-
-    /// Divides the memory between the caches again.
-    ///
-    /// Call this when the player becomes more or less important, for example
-    /// when it starts to play.
-    pub fn balance(&self) {
-        if let Some(files) = &self.files {
-            files.balance();
-        }
-    }
-
-    /// Removes the frames of the player from the cache, and stops taking new
-    /// ones. Returns `false` if the place is in no cache.
-    ///
-    /// Tell the player, which can open the cache again.
-    pub fn close(&self) -> bool {
-        let Some(cache) = self.cache() else {
-            return false;
-        };
-        cache.close_for(self.taker);
-        true
-    }
-
-    /// Leaves the cache. The place cannot join a cache after this.
-    pub fn leave(&self) {
-        let seat = std::mem::replace(&mut *self.seat.lock(), Seat::Left);
-        // Left outside the lock: leaving takes the cache's and the files'.
-        drop(seat);
-    }
-}
-
 impl Files {
     /// Creates an empty set of caches with a memory limit that fits this
     /// machine.
@@ -1502,104 +1470,99 @@ impl Files {
     /// together.
     pub fn with_budget(sharing: Sharing, budget: usize) -> Self {
         Self {
-            state: parking_lot::Mutex::new(FilesState {
-                sharing,
-                caches: HashMap::new(),
-                apart: Vec::new(),
-                budget,
-                pressure: Pressure::Normal,
-            }),
+            sharing,
+            caches: HashMap::new(),
+            apart: Vec::new(),
+            budget,
+            pressure: Pressure::Normal,
+            players: 0,
         }
     }
 
-    /// Divides the memory between the caches again, as [`share`] does.
-    pub fn balance(&self) {
-        let caches = {
-            let mut state = self.state.lock();
-            state.apart.retain(|cache| cache.strong_count() > 0);
-            let caches: Vec<Arc<FrameCache>> = (state.caches.values())
-                .map(|(cache, _)| cache)
-                .chain(&state.apart)
-                .filter_map(Weak::upgrade)
-                .collect();
-            let growth = state.sharing.growth;
-            let wants: Vec<Want> = caches.iter().map(|cache| cache.want(growth)).collect();
-            let bounds = share(state.pressure.part(state.budget), &wants);
-            for ((cache, want), bound) in caches.iter().zip(&wants).zip(bounds) {
-                cache.short.store(bound < want.bytes, Atomic::Relaxed);
-                cache.set_bound(bound);
-            }
-            caches
+    /// Joins the cache of the file whose [key](file_key) is `file`, for the
+    /// player that is alone in the cache of `joined` until now.
+    ///
+    /// The cache of the first player of a file becomes the cache of the file. A
+    /// later player changes to that cache, and the result is the membership
+    /// that it had before. Move its frames ([`FrameCache::move_to`]) once
+    /// nothing puts more into the old cache. If `file` is `None`, the player
+    /// stays alone.
+    ///
+    /// Divide the memory again after this, with [`balance`](Self::balance).
+    pub fn join(&mut self, joined: &mut Joined, file: Option<String>) -> Option<Joined> {
+        let Some(file) = file.filter(|_| self.sharing.shared) else {
+            self.apart.push(Arc::downgrade(&joined.cache));
+            return None;
         };
-        // The last of one let go of outside the lock, with its frames.
-        drop(caches);
+        let cache = self.caches.entry(file).or_default();
+        let Some(there) = with_players(cache) else {
+            *cache = Arc::downgrade(&joined.cache);
+            return None;
+        };
+        there.players.fetch_add(1, Atomic::Relaxed);
+        let place = Place {
+            cache: there,
+            taker: joined.taker,
+        };
+        Some(std::mem::replace(joined, Joined(place)))
+    }
+
+    /// Divides the memory between the caches again, as [`share`] does. Returns
+    /// the pictures of the frames that were removed.
+    ///
+    /// Call this when a player joined or left, or becomes more or less
+    /// important, for example when it starts to play.
+    #[must_use = "letting go of pictures takes a while: choose where"]
+    pub fn balance(&mut self) -> Vec<Picture> {
+        self.caches.retain(|_, cache| with_players(cache).is_some());
+        self.apart.retain(|cache| with_players(cache).is_some());
+        let caches: Vec<Arc<FrameCache>> = self.with_players().collect();
+        self.players = players_of(caches.iter());
+        let wants: Vec<Want> = (caches.iter())
+            .map(|cache| cache.want(self.sharing.growth))
+            .collect();
+        let bounds = share(self.pressure.part(self.budget), &wants);
+        let mut gone = Vec::new();
+        for ((cache, want), bound) in caches.iter().zip(&wants).zip(bounds) {
+            cache.short.store(bound < want.bytes, Atomic::Relaxed);
+            gone.extend(cache.set_bound(bound));
+        }
+        gone
+    }
+
+    /// Returns `true` if a player left since the memory was divided last, so
+    /// that the other players can have more.
+    pub fn needs_balance(&self) -> bool {
+        players_of(self.with_players()) != self.players
     }
 
     /// Limits the caches according to the memory pressure of the system.
-    pub fn set_pressure(&self, pressure: Pressure) {
-        self.state.lock().pressure = pressure;
-        self.balance();
+    /// Returns the pictures of the frames that were removed.
+    #[must_use = "letting go of pictures takes a while: choose where"]
+    pub fn set_pressure(&mut self, pressure: Pressure) -> Vec<Picture> {
+        self.pressure = pressure;
+        self.balance()
     }
 
-    /// As `join`, as `taker`.
-    fn join_as(self: &Arc<Self>, file: Option<String>, taker: u64) -> Joined {
-        let joined = self.seat(file, taker);
-        self.balance();
-        joined
-    }
-
-    /// As `join_as`, its bound as yet as it was made.
-    fn seat(self: &Arc<Self>, file: Option<String>, taker: u64) -> Joined {
-        let mut state = self.state.lock();
-        let sharing = state.sharing;
-        let Some(file) = file.filter(|_| sharing.shared) else {
-            let cache = Arc::new(FrameCache::new(CACHE_BYTES));
-            state.apart.push(Arc::downgrade(&cache));
-            return Joined {
-                cache,
-                taker,
-                files: Some(Arc::clone(self)),
-                file: None,
-            };
-        };
-        let (weak, players) = state
-            .caches
-            .entry(file.clone())
-            .or_insert_with(|| (Weak::new(), 0));
-        let cache = weak.upgrade().unwrap_or_else(|| {
-            *players = 0;
-            Arc::new(FrameCache::new(CACHE_BYTES))
-        });
-        *weak = Arc::downgrade(&cache);
-        *players += 1;
-        cache.players.store(*players, Atomic::Relaxed);
-        Joined {
-            cache,
-            taker,
-            files: Some(Arc::clone(self)),
-            file: Some(file),
-        }
+    /// The caches that players are in.
+    fn with_players(&self) -> impl Iterator<Item = Arc<FrameCache>> {
+        (self.caches.values())
+            .chain(&self.apart)
+            .filter_map(with_players)
     }
 }
 
-impl Drop for Joined {
-    fn drop(&mut self) {
-        self.cache.close_for(self.taker);
-        let Some(files) = self.files.take() else {
-            return;
-        };
-        if let Some(file) = self.file.take() {
-            let mut state = files.state.lock();
-            if let Some((_, players)) = state.caches.get_mut(&file) {
-                *players = players.saturating_sub(1);
-                self.cache.players.store((*players).max(1), Atomic::Relaxed);
-                if *players == 0 {
-                    state.caches.remove(&file);
-                }
-            }
-        }
-        files.balance();
-    }
+/// `cache`, if a player's in it: one its players left may be held by their
+/// threads yet.
+fn with_players(cache: &Weak<FrameCache>) -> Option<Arc<FrameCache>> {
+    (cache.upgrade()).filter(|cache| cache.players.load(Atomic::Relaxed) > 0)
+}
+
+/// How many players are in `caches`.
+fn players_of(caches: impl Iterator<Item: AsRef<FrameCache>>) -> usize {
+    caches
+        .map(|cache| cache.as_ref().players.load(Atomic::Relaxed))
+        .sum()
 }
 
 #[cfg(any(test, feature = "testing"))]

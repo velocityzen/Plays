@@ -79,7 +79,7 @@ fn hevc_of_two_layers_decodes_its_base_layer_on_the_gpu() {
 
 #[test]
 fn frames_that_may_be_kept_are_surfaces_of_their_own_on_the_gpu_or_not() {
-    use crate::frame_cache::{FrameCache, Made};
+    use crate::frame_cache::{FrameCache, Made, Place};
     use crate::picture::Look;
     use crate::videotoolbox::tests::Watched;
 
@@ -103,7 +103,7 @@ fn frames_that_may_be_kept_are_surfaces_of_their_own_on_the_gpu_or_not() {
                     look: Look::default(),
                 });
             }
-            decoder.keeping = kept_for.then(|| Keeping::decoder(cache));
+            decoder.keeping = kept_for.then(|| Keeping::decoder(Place { cache, taker: 0 }));
             let keeping = kept_for && takes;
             for packet in &packets[..8] {
                 decoder.decode(packet, &session);
@@ -302,7 +302,7 @@ fn a_frame_on_the_gpu_that_fails_to_convert_apart_is_copied_from_it_and_so_are_t
 
 #[test]
 fn frames_made_apart_are_kept_as_those_made_here_are() {
-    use crate::frame_cache::{FrameCache, Made};
+    use crate::frame_cache::{FrameCache, Made, Place};
     use crate::picture::Look;
 
     let shared = Arc::new(Shared::new(None, 1.0));
@@ -315,7 +315,10 @@ fn frames_made_apart_are_kept_as_those_made_here_are() {
         look: Look::default(),
     };
     cache.open(made);
-    decoder.keeping = Some(Keeping::decoder(cache.clone()));
+    decoder.keeping = Some(Keeping::decoder(Place {
+        cache: cache.clone(),
+        taker: 0,
+    }));
     for packet in &packets[..8] {
         decoder.decode(packet, &session);
     }

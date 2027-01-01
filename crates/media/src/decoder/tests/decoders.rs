@@ -11,6 +11,7 @@ use crate::decoder::captions::tests::{HOLDING, captioned, decoding, read};
 use crate::decoder::demux::{Demuxer, FILE_READ_AHEAD, Next, PacketQueue, Packets};
 use crate::decoder::video::VideoDecoder;
 use crate::decoder::{DecodeOptions, Session, Shared, VideoFrame};
+use crate::frame_cache::Place;
 use crate::picture::Picture;
 use crate::source::Source;
 use crate::testing::fixture;
@@ -34,7 +35,7 @@ fn a_files_own_webvtt_track_looks_as_its_movie_says() {
     // FFmpeg keeps no header of it: a stream's own is read from the file
     // it's in, where it's one.
     let colors = |source: &Source| {
-        let decoders = Decoders::new(&input, options(), source);
+        let decoders = Decoders::new(&input, options(), source, Place::of_its_own());
         let mut decoder = decoders.open_subtitles(0).unwrap();
         let mut colors = Vec::new();
         decoder.decode(&packet, 0.0, |cue| {
@@ -58,7 +59,7 @@ fn a_file_named_with_a_letter_beyond_ascii_opens() {
     let path = folder.join("Café 01.mp4");
     fs::copy(fixture("clip.mp4"), &path).unwrap();
     let input = ffmpeg_safe::input_file(&path).unwrap();
-    let decoders = Decoders::new(&input, options(), &Source::File(path));
+    let decoders = Decoders::new(&input, options(), &Source::File(path), Place::of_its_own());
     assert!(!decoders.streams.is_empty());
     assert_eq!(decoders.palette, None);
 }
@@ -67,7 +68,12 @@ fn a_file_named_with_a_letter_beyond_ascii_opens() {
 fn a_seek_drops_the_captions_held() {
     let (_, packets, mut decoder) = decoding();
     let input = ffmpeg_safe::input_file(&captioned()).unwrap();
-    let mut decoders = Decoders::new(&input, options(), &Source::File(captioned()));
+    let mut decoders = Decoders::new(
+        &input,
+        options(),
+        &Source::File(captioned()),
+        Place::of_its_own(),
+    );
     decoders.captions = VideoCaptions::of(&decoders.streams[0]);
     let captions = decoders.captions.as_mut().unwrap();
     for packet in &packets[..HOLDING] {
@@ -84,7 +90,7 @@ fn a_seek_drops_the_captions_held() {
 fn a_files_sound_playing_leaves_the_videos_own_unread() {
     let clip = fixture("clip.mp4");
     let input = ffmpeg_safe::input_file(&clip).unwrap();
-    let mut decoders = Decoders::new(&input, options(), &Source::File(clip));
+    let mut decoders = Decoders::new(&input, options(), &Source::File(clip), Place::of_its_own());
     let mut tracks = added::tracks(&fixture("tone.m4a"), TrackKind::Audio, None).unwrap();
     let index = decoders.streams.len();
     tracks[0].index = index;
@@ -163,23 +169,25 @@ pub(in crate::decoder) fn playing_on(
     clip: &Source,
     time: &Time,
 ) -> (Decoders, Demuxer, Arc<Shared>) {
-    playing_as(clip, Arc::new(Shared::on(None, 1.0, time.clone())))
+    let shared = Arc::new(Shared::on(None, 1.0, time.clone()));
+    playing_as(clip, shared, Place::of_its_own())
 }
 
-/// As `playing`, for the player `shared` says.
+/// As `playing`, for the player `shared` says, its frames kept in `place`.
 pub(in crate::decoder) fn playing_as(
     clip: &Source,
     shared: Arc<Shared>,
+    place: Place,
 ) -> (Decoders, Demuxer, Arc<Shared>) {
     let Source::File(path) = clip else {
         panic!("a file");
     };
     let mut input = ffmpeg_safe::input_file(path).unwrap();
-    let mut decoders = Decoders::new(&input, options(), clip);
+    let mut decoders = Decoders::new(&input, options(), clip, place);
     let video = VideoDecoder::new(&decoders.streams[0], None, false).unwrap();
     let queue = decoders.video_queue(&video);
     decoders.video = Some(video);
-    decoders.keep_video(3, &shared);
+    decoders.keep_video(3);
     let demuxer = Demuxer {
         packets: Mutex::new(Packets {
             video: queue,
@@ -236,7 +244,7 @@ fn a_stream_or_sound_alone_never_rests() {
     let input = ffmpeg_safe::input_file(&clip).unwrap();
     let stream = Source::Url(format!("file://{}", clip.display()));
     let (mut decoders, demuxer, _) = playing(&Source::File(clip));
-    let url = Decoders::new(&input, options(), &stream);
+    let url = Decoders::new(&input, options(), &stream, Place::of_its_own());
     assert!(!url.may_rest(), "a stream may not read back");
 
     decoders.video = None;

@@ -211,7 +211,12 @@ fn opened(name: &str, bytes: &[u8]) -> Option<Spherical> {
     std::fs::write(&path, bytes).unwrap();
     let source = Source::File(path);
     let input = open_input(&source, &Certificates::default(), None, || false).unwrap();
-    let decoders = Decoders::new(&input, decoding(None, false), &source);
+    let decoders = Decoders::new(
+        &input,
+        decoding(None, false),
+        &source,
+        crate::frame_cache::Place::of_its_own(),
+    );
     assert_eq!(decoders.streams.len(), 1);
     decoders.streams[0].immersive.spherical
 }
