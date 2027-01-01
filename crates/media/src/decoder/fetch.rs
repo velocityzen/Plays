@@ -26,10 +26,10 @@ pub fn fetch(
     certificate: Option<&str>,
     options: Dictionary,
     limit: usize,
-    stop: impl Fn() -> bool,
+    stop: &dyn Fn() -> bool,
 ) -> Result<Option<Fetched>> {
     let mut connection = Connection::open(url.as_bytes(), certificate, options, stop)?;
-    let Some(body) = connection.read_all(limit)? else {
+    let Some(body) = connection.read_all(limit, stop)? else {
         return Ok(None);
     };
     let location = connection.location().unwrap_or_else(|| url.to_owned());

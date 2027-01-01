@@ -28,6 +28,7 @@
 //! (`Partway`).
 
 use std::collections::HashMap;
+use std::ops::Deref;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -35,15 +36,15 @@ use anyhow::{Context as _, Result, bail, ensure};
 use ffmpeg::format::context::Input;
 use ffmpeg::{Packet, media};
 use ffmpeg_next as ffmpeg;
+use ffmpeg_safe::{NotOpened, ServedInput};
 use hls::MediaPlaylist;
-use parking_lot::Mutex;
 use url::Url;
 
-use super::demux::{Feed, Landing, ends_before, read_to, seek_before};
+use super::demux::{Feed, Landing, ends_before, read_to};
 use super::downloads::Downloads;
 use super::ladder::{Ladder, Reach};
 use super::open::{Listed as ListedSegments, Place};
-use super::segments::{Control, Ending, Fetching, HELD, Listed, Reading, serve, wait_until};
+use super::segments::{Control, Ending, Fetching, HELD, Listed, Reading, Serving, wait_until};
 use super::splice::{Splice, Stream};
 use super::{AV_TIME_BASE, Partway, Shared};
 use crate::certificates::Certificates;
@@ -126,10 +127,9 @@ impl Playlists {
     }
 }
 
-/// What is opened of an HLS stream to switch versions as it plays, but
-/// its input.
+/// What is opened of an HLS stream to switch versions as it plays.
 pub(super) struct Switching {
-    reading: Arc<Mutex<Reading>>,
+    input: ServedInput<Serving>,
     fetching: Arc<Fetching>,
     ladder: Ladder,
     playlists: Playlists,
@@ -140,9 +140,6 @@ pub(super) struct Switching {
 impl Switching {
     /// Opens the first version of `ladder` for the player that owns `shared`.
     ///
-    /// Returns the input, and the state that is needed to switch between the
-    /// versions.
-    ///
     /// # Errors
     ///
     /// Returns an error if the version cannot be opened.
@@ -151,7 +148,7 @@ impl Switching {
         certificates: &Certificates,
         ladder: Ladder,
         shared: &Arc<Shared>,
-    ) -> Result<(Input, Self)> {
+    ) -> Result<Self> {
         // One with no bitrate is alone: it is never switched from.
         let bitrates = ladder.versions.iter().map(|v| v.bandwidth.max(1)).collect();
         let control = Control::new(bitrates, ladder.start).context("no versions")?;
@@ -163,13 +160,12 @@ impl Switching {
             ahead: Arc::new(move || ahead.read_ahead()),
             stop: Arc::new(move || stop.interrupted()),
             wait: Arc::new(move |until| wait_until(&time, until, &|| waits.interrupted())),
-            control: Mutex::new(control),
             held: HELD,
             downloads: None,
             name: source.name(),
             missed: OnceLock::new(),
         });
-        Self::open_with(fetching, ladder, None, true)
+        Self::open_with(fetching, control, ladder, None, true)
     }
 
     /// Opens the first version of `ladder` without a player.
@@ -189,7 +185,7 @@ impl Switching {
         downloads: Option<Arc<Downloads>>,
         from: Option<Place>,
         stop: impl Fn() -> bool + Send + Sync + 'static,
-    ) -> Result<(Input, Self)> {
+    ) -> Result<Self> {
         let bitrates = ladder.versions.iter().map(|v| v.bandwidth.max(1)).collect();
         let control = Control::new(bitrates, ladder.start).context("no versions")?;
         let stop: super::segments::Stop = Arc::new(stop);
@@ -200,17 +196,16 @@ impl Switching {
             ahead: Arc::new(|| 0.0),
             stop,
             wait: Arc::new(move |until| wait_until(&Time::System, until, &|| waits())),
-            control: Mutex::new(control),
             held: HELD,
             downloads: downloads.filter(|_| ladder.reach == Reach::Network),
             name: source.name(),
             missed: OnceLock::new(),
         });
-        Self::open_with(fetching, ladder, from, false)
+        Self::open_with(fetching, control, ladder, from, false)
     }
 
     /// Opens the first version of `ladder` and reads its segments through
-    /// `fetching`.
+    /// `fetching`, in the versions that `control` picks.
     ///
     /// `from` is the position to start at, and applies only to a stream that
     /// has an end. If `played` is `true`, the start position that the stream
@@ -221,10 +216,11 @@ impl Switching {
     /// Returns an error if the version cannot be opened.
     pub fn open_with(
         fetching: Arc<Fetching>,
+        control: Control,
         ladder: Ladder,
         from: Option<Place>,
         played: bool,
-    ) -> Result<(Input, Self)> {
+    ) -> Result<Self> {
         let mut playlists = Playlists {
             variables: ladder.variables.clone(),
             reach: ladder.reach,
@@ -255,29 +251,30 @@ impl Switching {
                 at
             });
         }
-        let opening = open(
-            &fetching,
-            &ladder,
-            &mut playlists,
+        let starts = Starts {
             version,
             at,
-            &renditions,
-            true,
-        )?;
-        let input = opening.input?;
-        let switching = Self {
-            reading: opening.reading,
+            renditions: &renditions,
+            streams_first: true,
+        };
+        let opened = open(&fetching, control, &ladder, &mut playlists, starts)?;
+        Ok(Self {
+            input: opened.map_err(|failed| failed.error)?,
             fetching,
             ladder,
             playlists,
             partway,
-        };
-        Ok((input, switching))
+        })
+    }
+
+    /// Returns the input alone, which reads on in the version it reads.
+    pub fn into_input(self) -> Input {
+        self.input.into_input()
     }
 
     /// Returns `true` if the stream has an end, so that it is not live.
     pub fn ends(&self) -> bool {
-        (self.reading.lock().lists.first()).is_some_and(|list| list.playlist.ended)
+        (self.input.server().reading.lists.first()).is_some_and(|list| list.playlist.ended)
     }
 
     /// Returns the start of each segment of the current version.
@@ -287,8 +284,7 @@ impl Switching {
     /// playlist promises that each segment starts with a keyframe. The media
     /// playlist can promise the same.
     pub fn listed(&self, independent: bool) -> Option<ListedSegments> {
-        let reading = self.reading.lock();
-        let list = &reading.lists.first()?.playlist;
+        let list = &self.input.server().reading.lists.first()?.playlist;
         let runs_on = |segment: &hls::Segment| {
             segment.discontinuities == 0 && !segment.tags.iter().any(|tag| tag == GAP)
         };
@@ -296,6 +292,14 @@ impl Switching {
             starts: list.segments.iter().map(|segment| segment.start).collect(),
             independent: independent || says_independent(&list.tags),
         })
+    }
+}
+
+impl Deref for Switching {
+    type Target = Input;
+
+    fn deref(&self) -> &Input {
+        &self.input
     }
 }
 
@@ -307,25 +311,38 @@ pub(super) fn says_independent(tags: &[String]) -> bool {
     tags.iter().any(|tag| tag == "#EXT-X-INDEPENDENT-SEGMENTS")
 }
 
-/// An input opening, and what it reads.
-struct Opening {
-    input: Result<Input, ffmpeg::Error>,
-    reading: Arc<Mutex<Reading>>,
+/// Where an input starts.
+#[derive(Clone, Copy)]
+struct Starts<'a> {
+    /// The version it reads.
+    version: usize,
+    /// The number of the segment of its playlist it reads first.
+    at: u64,
+    /// The same of each rendition's.
+    renditions: &'a [u64],
+    /// Its first segment of the version comes as it is read.
+    streams_first: bool,
 }
 
-/// Open `ladder`'s `version` from the segment numbered `at` of its
-/// playlist, and each rendition from the segment `renditions` numbers, as
-/// `fetching` fetches, reading playlists into `playlists`. Its first
-/// segment of the version comes as it is read if `streams_first`.
+/// An input that opened, or what was to serve it, with how far it got.
+type Opened = Result<ServedInput<Serving>, NotOpened<Serving>>;
+
+/// Open `ladder`'s version from where `starts` says, as `fetching` fetches
+/// and `control` picks, reading playlists into `playlists`: an error where a
+/// playlist won't read.
 fn open(
     fetching: &Arc<Fetching>,
+    control: Control,
     ladder: &Ladder,
     playlists: &mut Playlists,
-    version: usize,
-    at: u64,
-    renditions: &[u64],
-    streams_first: bool,
-) -> Result<Opening> {
+    starts: Starts,
+) -> Result<Opened> {
+    let Starts {
+        version,
+        at,
+        renditions,
+        streams_first,
+    } = starts;
     let chosen = ladder.versions.get(version).context("no such version")?;
     let mut lists = Vec::new();
     let all = std::iter::once((&chosen.playlist, at))
@@ -339,21 +356,21 @@ fn open(
         });
     }
     let live = !lists[0].playlist.ended;
-    let reading = Arc::new(Mutex::new(Reading::new(version, lists, streams_first)));
+    let serving = Serving {
+        fetching: Arc::clone(fetching),
+        reading: Reading::new(version, lists, streams_first),
+        control,
+    };
     let stop = Arc::clone(&fetching.stop);
-    let input = ffmpeg_safe::input_stream_serving(
-        &chosen.master,
-        move || stop(),
-        ladder.reach.options(),
-        serve(Arc::clone(fetching), Arc::clone(&reading)),
-    );
-    let input = input.map(|mut input| {
+    let options = ladder.reach.options();
+    let opened =
+        ffmpeg_safe::input_stream_serving(&chosen.master, move || stop(), options, serving);
+    Ok(opened.map(|mut input| {
         if live {
-            ffmpeg_safe::forget_length(&mut input);
+            input.forget_length();
         }
         input
-    });
-    Ok(Opening { input, reading })
+    }))
 }
 
 /// The media playlist at `url`, with a segment, importing what `variables`
@@ -364,9 +381,10 @@ fn playlist(
     variables: &hls::Variables,
     reach: Reach,
 ) -> Result<MediaPlaylist> {
-    let stop = Arc::clone(&fetching.stop);
-    let fetched = (fetching.network.fetch(url, MAX_PLAYLIST_BYTES, stop))?
-        .with_context(|| format!("{url} is too long"))?;
+    let fetched = (fetching
+        .network
+        .fetch(url, MAX_PLAYLIST_BYTES, &*fetching.stop))?
+    .with_context(|| format!("{url} is too long"))?;
     let base = Url::parse(&fetched.location).or_else(|_| Url::parse(url))?;
     let text = String::from_utf8(fetched.body).context("not text")?;
     let read = MediaPlaylist::parse(&text, &base, Some(variables))
@@ -394,8 +412,7 @@ fn first_start(streams: impl Iterator<Item = (media::Type, Option<f64>)>) -> f64
 
 /// An HLS stream, read in the version the abr crate picks.
 pub(super) struct Versions {
-    input: Input,
-    reading: Arc<Mutex<Reading>>,
+    input: ServedInput<Serving>,
     fetching: Arc<Fetching>,
     ladder: Ladder,
     playlists: Playlists,
@@ -405,8 +422,9 @@ pub(super) struct Versions {
 }
 
 impl Versions {
-    /// Creates the reader for `input`, which `switching` opened.
-    pub fn new(input: Input, switching: Switching) -> Self {
+    /// Creates the reader for what `switching` opened.
+    pub fn new(switching: Switching) -> Self {
+        let input = switching.input;
         let streams: Vec<Stream> = input
             .streams()
             .map(|stream| {
@@ -430,20 +448,21 @@ impl Versions {
             (stream.parameters().medium(), says.then_some(seconds))
         }));
         // Where its first segment starts on the playlists' timeline.
-        let first = {
-            let reading = switching.reading.lock();
-            let list = &reading.lists[0];
-            (list.playlist.segments.get(list.first)).map_or(0.0, |segment| segment.start)
-        };
+        let list = &input.server().reading.lists[0];
+        let first = (list.playlist.segments.get(list.first)).map_or(0.0, |segment| segment.start);
         Self {
             splice: Splice::new(streams, extradata),
             origin: starts - first,
             input,
-            reading: switching.reading,
             fetching: switching.fetching,
             ladder: switching.ladder,
             playlists: switching.playlists,
         }
+    }
+
+    /// What its input reads.
+    fn reading(&self) -> &Reading {
+        &self.input.server().reading
     }
 
     /// What couldn't be read of the stream, if anything: what was read after
@@ -455,8 +474,7 @@ impl Versions {
     /// Where the part starts that the server of a live stream still lists, in
     /// seconds of the streams' timeline. `None` for a stream that has an end.
     pub fn oldest(&self) -> Option<f64> {
-        let reading = self.reading.lock();
-        let list = &reading.lists[0].playlist;
+        let list = &self.reading().lists[0].playlist;
         let first = list.segments.first().filter(|_| !list.ended)?;
         Some(first.start + self.origin)
     }
@@ -473,9 +491,9 @@ impl Versions {
                 })
     }
 
-    /// Go on from `input`, which reads as `reading` says: its streams'
-    /// time bases kept, and a stream's new setup to hand on.
-    fn adopt(&mut self, input: Input, reading: Arc<Mutex<Reading>>) {
+    /// Go on from `input`: its streams' time bases kept, and a stream's new
+    /// setup to hand on.
+    fn adopt(&mut self, input: ServedInput<Serving>) {
         for (index, stream) in input.streams().enumerate() {
             let parameters = stream.parameters();
             (self.splice).follow(
@@ -485,7 +503,6 @@ impl Versions {
             );
         }
         self.input = input;
-        self.reading = reading;
     }
 
     /// Segment `at` of `from`, a version's playlist, as the number of a
@@ -509,89 +526,88 @@ impl Versions {
         }
     }
 
-    /// Open version `version` from the segment numbered `at` of its
-    /// playlist, each rendition from the segment `renditions` numbers, and
-    /// go on from it: from the version the input read before, if that one
-    /// won't open or plays otherwise. A segment that comes too slowly as
-    /// it opens goes on in the version it was dropped for.
-    fn go_on(
+    /// Open where `starts` says and go on from it: from the version the input
+    /// read before, if that one won't open or plays otherwise. A segment that
+    /// comes too slowly as it opens goes on in the version it was dropped for.
+    fn go_on(&mut self, starts: Starts) -> Result<(), ffmpeg::Error> {
+        let mut control = self.input.server().control.clone();
+        match self.open_on(starts, &mut control) {
+            Ok(input) => {
+                self.adopt(input);
+                Ok(())
+            }
+            Err(err) => {
+                // What the opens that failed measured is known from then on.
+                self.input.server_mut().control = control;
+                Err(err)
+            }
+        }
+    }
+
+    /// The input `go_on` goes on from, `control` picking its versions and
+    /// kept up with each open that fails.
+    fn open_on(
         &mut self,
-        mut version: usize,
-        mut at: u64,
-        renditions: &[u64],
-        streams_first: bool,
-    ) -> Result<(), ffmpeg::Error> {
-        let before = self.reading.lock().version;
+        mut starts: Starts,
+        control: &mut Control,
+    ) -> Result<ServedInput<Serving>, ffmpeg::Error> {
+        let before = self.reading().version;
         for _ in 0..MAX_OPENS {
+            let version = starts.version;
             let opened = open(
                 &self.fetching,
+                control.clone(),
                 &self.ladder,
                 &mut self.playlists,
-                version,
-                at,
-                renditions,
-                streams_first,
+                starts,
             );
-            let failed = match opened {
-                Ok(Opening {
-                    input: Ok(input),
-                    reading,
-                }) if self.plays_as_first(&input) => {
-                    self.adopt(input, reading);
-                    return Ok(());
+            let (why, ending) = match opened {
+                Ok(Ok(input)) if self.plays_as_first(&input) => return Ok(input),
+                Ok(Ok(input)) => {
+                    control.clone_from(&input.server().control);
+                    ("plays otherwise".to_owned(), None)
                 }
-                Ok(Opening {
-                    input: Ok(_),
-                    reading: _,
-                }) => {
-                    let name = &self.fetching.name;
-                    log::warn!("{name}: version {version} plays otherwise: no more switching");
-                    self.fetching.control.lock().fixed = true;
-                    None
+                Ok(Err(NotOpened { error, server })) => {
+                    *control = server.control;
+                    let from = Arc::clone(&server.reading.lists[0].playlist);
+                    let ending = server.reading.ending.map(|ending| (ending, from));
+                    (format!("won't open: {error}"), ending)
                 }
-                Ok(Opening {
-                    input: Err(err),
-                    reading,
-                }) => {
-                    let reading = reading.lock();
-                    let list = &reading.lists[0].playlist;
-                    let ending = reading.ending.map(|ending| (ending, Arc::clone(list)));
-                    Some((err.into(), ending))
-                }
-                Err(err) => Some((err, None)),
+                Err(err) => (format!("won't open: {err:#}"), None),
             };
             if (self.fetching.stop)() {
                 return Err(ffmpeg::Error::Exit);
             }
-            if let Some((_, Some((ending, from)))) = &failed {
-                at = self.segment_in(from, ending.at, ending.version);
-                version = ending.version;
+            if let Some((ending, from)) = ending {
+                starts.at = self.segment_in(&from, ending.at, ending.version);
+                starts.version = ending.version;
                 continue;
             }
-            if let Some((err, None)) = failed {
-                let name = &self.fetching.name;
-                log::warn!("{name}: version {version} won't open: {err:#}: no more switching");
-                self.fetching.control.lock().fixed = true;
-            }
+            let name = &self.fetching.name;
+            log::warn!("{name}: version {version} {why}: no more switching");
+            control.fixed = true;
             if version == before {
                 return Err(ffmpeg::Error::Eof);
             }
-            at = self.number_in(version, at, before);
-            version = before;
+            starts.at = self.number_in(version, starts.at, before);
+            starts.version = before;
         }
         Err(ffmpeg::Error::Eof)
     }
 
     /// The input ended as `ending` says: go on in the version it says.
     fn switch(&mut self, ending: Ending) -> Result<(), ffmpeg::Error> {
-        let (from, renditions) = {
-            let reading = self.reading.lock();
-            let from = Arc::clone(&reading.lists[0].playlist);
-            (from, reading.renditions_on())
-        };
+        let reading = self.reading();
+        let from = Arc::clone(&reading.lists[0].playlist);
+        let renditions = reading.renditions_on();
         let at = self.segment_in(&from, ending.at, ending.version);
         self.splice.switched();
-        self.go_on(ending.version, at, &renditions, false)
+        self.go_on(Starts {
+            version: ending.version,
+            at,
+            renditions: &renditions,
+            streams_first: false,
+        })
     }
 
     /// The input read all of a live stream its server listed as it opened:
@@ -602,12 +618,10 @@ impl Versions {
     /// renditions it read list after, till their servers end theirs. `Eof`
     /// once all is read.
     fn live_on(&mut self) -> Result<(), ffmpeg::Error> {
-        let (version, next, renditions, read) = {
-            let reading = self.reading.lock();
-            let next = reading.lists[0].playlist.sequence_of(reading.reached[0]);
-            let read = reading.renditions_read();
-            (reading.version, next, reading.renditions_on(), read)
-        };
+        let reading = self.reading();
+        let version = reading.version;
+        let next = reading.lists[0].playlist.sequence_of(reading.reached[0]);
+        let (renditions, read) = (reading.renditions_on(), reading.renditions_read());
         let url = self.ladder.versions[version].playlist.clone();
         let mut within = None;
         loop {
@@ -643,7 +657,12 @@ impl Versions {
             within = Some(half);
         }
         self.splice.switched();
-        self.go_on(version, next, &renditions, false)
+        self.go_on(Starts {
+            version,
+            at: next,
+            renditions: &renditions,
+            streams_first: false,
+        })
     }
 
     /// The playlist at `url`, read again if older than `within`, as
@@ -672,29 +691,26 @@ impl Versions {
     fn seek(
         &mut self,
         target: i64,
-        seek: impl FnOnce(&mut Input) -> Result<(), ffmpeg::Error>,
+        seek: impl FnOnce(&mut ServedInput<Serving>) -> Result<(), ffmpeg::Error>,
         reopened_lands: bool,
     ) -> Result<(), ffmpeg::Error> {
-        self.fetching.control.lock().seeked();
+        self.input.server_mut().control.seeked();
         self.splice.seeked();
         let seconds = target as f64 / AV_TIME_BASE - self.origin;
-        let (version, ending, covered) = {
-            let reading = self.reading.lock();
-            let from = reading.lists.iter().all(|list| {
-                let first = list.playlist.segments.get(list.first);
-                first.is_some_and(|segment| segment.start <= seconds)
-            });
-            // A live stream's input has what its server listed as it opened.
-            let list = &reading.lists[0].playlist;
-            let last = list.segments.last();
-            let to = list.ended || last.is_some_and(|last| seconds < last.start + last.duration);
-            (reading.version, reading.ending, from && to)
-        };
-        if ending.is_none() && covered {
-            self.reading.lock().streams_first = true;
+        let reading = &mut self.input.server_mut().reading;
+        let from = reading.lists.iter().all(|list| {
+            let first = list.playlist.segments.get(list.first);
+            first.is_some_and(|segment| segment.start <= seconds)
+        });
+        // A live stream's input has what its server listed as it opened.
+        let list = &reading.lists[0].playlist;
+        let last = list.segments.last();
+        let to = list.ended || last.is_some_and(|last| seconds < last.start + last.duration);
+        if reading.ending.is_none() && from && to {
+            reading.streams_first = true;
             return seek(&mut self.input);
         }
-        let version = ending.map_or(version, |ending| ending.version);
+        let version = reading.goes_on_in();
         let Self {
             ladder,
             playlists,
@@ -705,7 +721,12 @@ impl Versions {
             .map(|url| playlists.number_at(fetching, url, seconds))
             .collect::<Vec<_>>();
         let at = playlists.number_at(fetching, &ladder.versions[version].playlist, seconds);
-        self.go_on(version, at, &renditions, true)?;
+        self.go_on(Starts {
+            version,
+            at,
+            renditions: &renditions,
+            streams_first: true,
+        })?;
         if reopened_lands {
             // Opened at the segment the target is in, which starts on a
             // keyframe before it.
@@ -717,28 +738,27 @@ impl Versions {
     /// Open the version it reads again three segments from the end of what
     /// its server lists now, and each rendition at the same number.
     fn reopen_live(&mut self) -> Result<()> {
-        self.fetching.control.lock().seeked();
+        self.input.server_mut().control.seeked();
         self.splice.seeked();
-        let version = {
-            let reading = self.reading.lock();
-            reading
-                .ending
-                .map_or(reading.version, |ending| ending.version)
-        };
+        let version = self.reading().goes_on_in();
         let url = &self.ladder.versions[version].playlist;
         let list = (self.playlists).get(&self.fetching, url, Some(Duration::ZERO))?;
         let at = list.sequence_of(list.default_start());
         let renditions = vec![at; self.ladder.renditions.len()];
-        Ok(self.go_on(version, at, &renditions, true)?)
+        Ok(self.go_on(Starts {
+            version,
+            at,
+            renditions: &renditions,
+            streams_first: true,
+        })?)
     }
 }
 
 impl Feed for Versions {
     fn read(&mut self) -> Result<Packet, ffmpeg::Error> {
         loop {
-            let read = ffmpeg_safe::read_packet(&mut self.input);
-            let ending = self.reading.lock().ending;
-            match (read, ending) {
+            let read = self.input.read_packet();
+            match (read, self.reading().ending) {
                 (Ok(packet), _) => {
                     if let Some(packet) = self.splice.handed(packet) {
                         return Ok(packet);
@@ -762,7 +782,7 @@ impl Feed for Versions {
     }
 
     fn seek_before(&mut self, target: i64, by: Option<usize>) -> Result<(), ffmpeg::Error> {
-        self.seek(target, |input| seek_before(input, target, by), true)
+        self.seek(target, |input| input.seek_before(target, by), true)
     }
 
     fn seek_after(&mut self, target: i64) -> Result<(), ffmpeg::Error> {
@@ -774,7 +794,7 @@ impl Feed for Versions {
     }
 
     fn go_live(&mut self, first: Option<(usize, f64)>, name: &str) -> Landing {
-        if self.reading.lock().lists[0].playlist.ended {
+        if self.reading().lists[0].playlist.ended {
             // A stream that ends has no live edge.
             return Landing::default();
         }

@@ -9,7 +9,7 @@ use std::thread;
 use std::time::Duration;
 
 use ffmpeg::format::context::Input;
-use ffmpeg::{Packet, Rational, Rescale};
+use ffmpeg::{Packet, Rational};
 use ffmpeg_next as ffmpeg;
 use parking_lot::{Condvar, Mutex, MutexGuard};
 
@@ -639,7 +639,7 @@ impl<F: Fn() -> anyhow::Result<Input>> Feed for Opened<F> {
     }
 
     fn seek_before(&mut self, target: i64, by: Option<usize>) -> Result<(), ffmpeg::Error> {
-        seek_before(&mut self.input, target, by)
+        ffmpeg_safe::seek_before(&mut self.input, target, by)
     }
 
     fn seek_after(&mut self, target: i64) -> Result<(), ffmpeg::Error> {
@@ -1014,30 +1014,6 @@ fn carry_on(feed: &mut impl Feed, seconds: f64, first: Option<(usize, f64)>) -> 
         landing.keyframe = None;
     }
     landing
-}
-
-/// Seek `input` to the keyframe before `target`, in `AV_TIME_BASE` units:
-/// stream `by`'s, or that of the stream FFmpeg picks.
-pub(super) fn seek_before(
-    input: &mut Input,
-    target: i64,
-    by: Option<usize>,
-) -> Result<(), ffmpeg::Error> {
-    let Some(index) = by else {
-        return input.seek(target, ..target);
-    };
-    let stream = input.stream(index).ok_or(ffmpeg::Error::StreamNotFound)?;
-    let at = target.rescale(ffmpeg::rescale::TIME_BASE, stream.time_base());
-    let index = i32::try_from(index).map_err(|_| ffmpeg::Error::StreamNotFound)?;
-    // SAFETY: `input` owns an open format context, and `index` is one of its
-    // streams, so `at` is in that stream's time base, as FFmpeg asks.
-    let sought =
-        unsafe { ffmpeg::ffi::avformat_seek_file(input.as_mut_ptr(), index, i64::MIN, at, at, 0) };
-    if sought < 0 {
-        Err(ffmpeg::Error::from(sought))
-    } else {
-        Ok(())
-    }
 }
 
 /// Whether stream `index` of `input` says it ends before `seconds`:

@@ -13,12 +13,16 @@ use std::hash::{BuildHasher, RandomState};
 use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::DirBuilderExt as _;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::{fs, io, ptr};
 
+use ffmpeg_next::format::context::Input;
 use ffmpeg_next::util::error::{EINVAL, EIO};
+use ffmpeg_next::util::interrupt;
 use ffmpeg_next::{Dictionary, Error, ffi};
 
-use crate::input::NETWORK_PROTOCOLS;
+use crate::input::{NETWORK_PROTOCOLS, is_stopped, network_options, new_context, open_context};
+use crate::serving::Open;
 
 /// The option FFmpeg takes the certificate's file by.
 const CERTIFICATE: &CStr = c"ca_file";
@@ -131,7 +135,7 @@ impl Pinned {
     ///
     /// # Safety
     /// As FFmpeg calls an input's open.
-    pub(crate) unsafe fn open(
+    unsafe fn open(
         &self,
         context: *mut ffi::AVFormatContext,
         connection: *mut *mut ffi::AVIOContext,
@@ -170,6 +174,85 @@ impl Drop for Pinned {
     fn drop(&mut self) {
         if let Err(err) = fs::remove_dir_all(&self.folder) {
             log::warn!("can't delete {}: {err}", self.folder.display());
+        }
+    }
+}
+
+/// The certificate of the server at one address, and how an input opens the
+/// others.
+struct PinnedAddress {
+    address: CString,
+    pinned: Pinned,
+    /// FFmpeg's open, as the input had it.
+    open: Open,
+}
+
+/// Open the network stream at `address`, whose server proves itself with
+/// `certificate`; FFmpeg opens the other addresses its stream refers to as
+/// ever.
+pub(crate) fn input_pinned(
+    address: &CStr,
+    certificate: &str,
+    mut interrupt: impl FnMut() -> bool + Send + 'static,
+) -> Result<Input, Error> {
+    let pinned = Pinned::new(certificate)?;
+    let mut options = network_options();
+    // They work only with connections that FFmpeg opened itself.
+    options.set("http_persistent", "0");
+    options.set("http_multiple", "0");
+    let context = new_context()?;
+    // SAFETY: the context was just made, with FFmpeg's own open.
+    let Some(open) = (unsafe { (*context).io_open }) else {
+        // SAFETY: nothing else has the context.
+        unsafe { ffi::avformat_free_context(context) };
+        return Err(Error::Bug);
+    };
+    let pinned = Arc::new(PinnedAddress {
+        address: address.to_owned(),
+        pinned,
+        open,
+    });
+    let opaque = Arc::as_ptr(&pinned).cast_mut().cast();
+    // The input drops this closure after it's closed, and the certificate
+    // with it.
+    let stops = interrupt::new(Box::new(move || {
+        let _kept = &pinned;
+        interrupt()
+    }));
+    // SAFETY: the context is ours. `opaque` is ours to set, and points to what
+    // the closure keeps, which outlives the context. The open stands in for
+    // FFmpeg's, which it calls.
+    unsafe {
+        (*context).opaque = opaque;
+        (*context).io_open = Some(open_pinned);
+        let context = open_context(context, address, options, stops.interrupt)?;
+        Ok(Input::wrap_with_interrupt(context, stops.guard))
+    }
+}
+
+/// The open an input of `input_pinned` makes: with its certificate for the one
+/// address, else FFmpeg's own open.
+unsafe extern "C" fn open_pinned(
+    context: *mut ffi::AVFormatContext,
+    connection: *mut *mut ffi::AVIOContext,
+    url: *const c_char,
+    flags: c_int,
+    options: *mut *mut ffi::AVDictionary,
+) -> c_int {
+    // SAFETY: FFmpeg gives the context it opens something for. Only an input
+    // of `input_pinned` has this open, and its `opaque` points to what it
+    // keeps, which nothing changes. The address is null or nul-terminated, and
+    // FFmpeg's own open is called as FFmpeg called this.
+    unsafe {
+        // Told to stop, an open fails, as FFmpeg's own do.
+        if is_stopped(context) {
+            return ffi::AVERROR_EXIT;
+        }
+        let at = &*(*context).opaque.cast_const().cast::<PinnedAddress>();
+        if !url.is_null() && CStr::from_ptr(url) == &*at.address {
+            at.pinned.open(context, connection, url, flags, options)
+        } else {
+            (at.open)(context, connection, url, flags, options)
         }
     }
 }

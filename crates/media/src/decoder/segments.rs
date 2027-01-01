@@ -14,7 +14,7 @@
 //! while for the next reader (`downloads`).
 
 use std::fs::File;
-use std::io::{self, Cursor, Read, Seek as _, SeekFrom};
+use std::io::{self, Cursor, Read as _, Seek as _, SeekFrom};
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
@@ -22,9 +22,8 @@ use std::time::{Duration, Instant};
 
 use abr::{Abr, Buffer, Fetch, Throughput};
 use ffmpeg_next as ffmpeg;
-use ffmpeg_safe::Connection;
+use ffmpeg_safe::{Connection, Serve, Served};
 use hls::MediaPlaylist;
-use parking_lot::Mutex;
 
 use super::downloads::{Connect, Downloads};
 use super::fetch::{Fetched, fetch};
@@ -51,23 +50,29 @@ pub(super) const WAIT_STEP: Duration = Duration::from_millis(100);
 /// The network segments are fetched over.
 pub(super) trait Network: Send + Sync {
     /// A connection to `url`, opened with `options` over the network's
-    /// own, whose reads give up once `stop` says so.
+    /// own, given up once `stop` says so.
     fn connect(
         &self,
         url: &str,
         options: &[(String, String)],
-        stop: Stop,
+        stop: &dyn Fn() -> bool,
     ) -> io::Result<Box<dyn Link>>;
 
     /// The playlist at `url`, read whole, and where it came from; `None` if
     /// it holds more than `limit` bytes. Reads give up once `stop` says so.
-    fn fetch(&self, url: &str, limit: usize, stop: Stop) -> anyhow::Result<Option<Fetched>>;
+    fn fetch(
+        &self,
+        url: &str,
+        limit: usize,
+        stop: &dyn Fn() -> bool,
+    ) -> anyhow::Result<Option<Fetched>>;
 }
 
 /// A connection a segment comes over.
 pub(super) trait Link: Send {
-    /// Read what comes next into `buffer`: none at its end.
-    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize>;
+    /// Read what comes next into `buffer`: none at its end. It gives up once
+    /// `stop` says so.
+    fn read(&mut self, buffer: &mut [u8], stop: &dyn Fn() -> bool) -> io::Result<usize>;
     /// How many bytes it has, when it says.
     fn size(&self) -> Option<u64>;
 }
@@ -81,9 +86,9 @@ struct Capped {
 }
 
 impl Link for Capped {
-    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+    fn read(&mut self, buffer: &mut [u8], stop: &dyn Fn() -> bool) -> io::Result<usize> {
         let most = usize::try_from(self.left).map_or(buffer.len(), |left| left.min(buffer.len()));
-        let read = self.link.read(&mut buffer[..most])?;
+        let read = self.link.read(&mut buffer[..most], stop)?;
         self.left -= read as u64;
         Ok(read)
     }
@@ -103,21 +108,26 @@ impl Network for Ffmpeg {
         &self,
         url: &str,
         options: &[(String, String)],
-        stop: Stop,
+        stop: &dyn Fn() -> bool,
     ) -> io::Result<Box<dyn Link>> {
         let mut dictionary = ffmpeg_safe::network_options();
         for (key, value) in options {
             dictionary.set(key, value);
         }
         let certificate = self.0.of(url);
-        let connection = Connection::open(url.as_bytes(), certificate, dictionary, move || stop())
-            .map_err(io_error)?;
+        let connection =
+            Connection::open(url.as_bytes(), certificate, dictionary, stop).map_err(io_error)?;
         Ok(Box::new(connection))
     }
 
-    fn fetch(&self, url: &str, limit: usize, stop: Stop) -> anyhow::Result<Option<Fetched>> {
+    fn fetch(
+        &self,
+        url: &str,
+        limit: usize,
+        stop: &dyn Fn() -> bool,
+    ) -> anyhow::Result<Option<Fetched>> {
         let options = ffmpeg_safe::network_options();
-        fetch(url, self.0.of(url), options, limit, move || stop())
+        fetch(url, self.0.of(url), options, limit, stop)
     }
 }
 
@@ -130,7 +140,7 @@ impl Network for Files {
         &self,
         url: &str,
         options: &[(String, String)],
-        stop: Stop,
+        stop: &dyn Fn() -> bool,
     ) -> io::Result<Box<dyn Link>> {
         let offset: u64 = option(options, "offset")
             .map_or(Ok(0), str::parse)
@@ -159,12 +169,16 @@ impl Network for Files {
         {
             dictionary.set(key, value);
         }
-        let connection =
-            Connection::open(&address, None, dictionary, move || stop()).map_err(io_error)?;
+        let connection = Connection::open(&address, None, dictionary, stop).map_err(io_error)?;
         Ok(Box::new(connection))
     }
 
-    fn fetch(&self, url: &str, limit: usize, _: Stop) -> anyhow::Result<Option<Fetched>> {
+    fn fetch(
+        &self,
+        url: &str,
+        limit: usize,
+        _: &dyn Fn() -> bool,
+    ) -> anyhow::Result<Option<Fetched>> {
         let mut body = Vec::new();
         let limited = u64::try_from(limit).unwrap_or(u64::MAX).saturating_add(1);
         File::open(file_path(url)?)?
@@ -195,7 +209,7 @@ struct OnDisk {
 }
 
 impl Link for OnDisk {
-    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+    fn read(&mut self, buffer: &mut [u8], _: &dyn Fn() -> bool) -> io::Result<usize> {
         self.file.read(buffer)
     }
 
@@ -204,9 +218,9 @@ impl Link for OnDisk {
     }
 }
 
-impl<S: Fn() -> bool + Send> Link for Connection<S> {
-    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        Connection::read(self, buffer).map_err(io_error)
+impl Link for Connection {
+    fn read(&mut self, buffer: &mut [u8], stop: &dyn Fn() -> bool) -> io::Result<usize> {
+        Connection::read(self, buffer, stop).map_err(io_error)
     }
 
     fn size(&self) -> Option<u64> {
@@ -227,7 +241,8 @@ pub(super) fn stopped() -> io::Error {
     io_error(ffmpeg::Error::Exit)
 }
 
-/// Which version to fetch, kept from one input of the stream to the next.
+/// Which version to fetch, handed from one input of the stream to the next.
+#[derive(Clone)]
 pub(super) struct Control {
     abr: Abr,
     throughput: Throughput,
@@ -256,6 +271,53 @@ impl Control {
     /// Tells the control that the player moved to another position.
     pub fn seeked(&mut self) {
         self.abr.seeked();
+    }
+
+    /// The version to fetch segment `number` of `version` in, which plays for
+    /// `duration` seconds, as the abr crate picks it.
+    fn pick(&mut self, fetching: &Fetching, version: usize, number: usize, duration: f64) -> usize {
+        if self.fixed {
+            return version;
+        }
+        let (now, buffer) = (fetching.time.now(), fetching.buffer());
+        let pick = (self.abr).pick(now, buffer, duration, &self.throughput);
+        if pick.version != version {
+            let by = pick
+                .by
+                .map_or_else(|| "no rule".to_owned(), |rule| rule.to_string());
+            log::info!(
+                "{}: segment {number} in version {} of {} bit/s, as {by} picks, {:.1}s ahead",
+                fetching.name,
+                pick.version,
+                self.bitrates[pick.version],
+                buffer.ahead,
+            );
+        }
+        pick.version
+    }
+
+    /// The version to go on in where `segment`, as `fetch` timed it till
+    /// `now`, comes too slowly for what `buffer` has ahead.
+    fn abandon(
+        &mut self,
+        now: Instant,
+        segment: abr::Segment,
+        fetch: &Fetch,
+        buffer: Buffer,
+    ) -> Option<usize> {
+        if self.fixed {
+            return None;
+        }
+        self.abr.abandon(now, segment, fetch, buffer)
+    }
+
+    /// `segment` came, as `fetch` timed it, `before` ahead as it was asked
+    /// for: the abr crate is told, and the throughput measured.
+    fn fetched(&mut self, now: Instant, segment: abr::Segment, fetch: &Fetch, before: Buffer) {
+        self.abr.fetched(now, segment, fetch, before);
+        if let Some(sample) = fetch.sample() {
+            self.throughput.add(sample);
+        }
     }
 }
 
@@ -288,6 +350,12 @@ impl Reading {
             streams_first,
             ending: None,
         }
+    }
+
+    /// Returns the version that is read after this input: the one it ends for,
+    /// if it ends.
+    pub fn goes_on_in(&self) -> usize {
+        self.ending.map_or(self.version, |ending| ending.version)
     }
 
     /// Returns the number of the segment where each rendition continues in the
@@ -340,7 +408,6 @@ pub(super) struct Fetching {
     /// Wait till then, or till `stop` says to: for a live stream's server
     /// to list more.
     pub wait: Arc<dyn Fn(Instant) + Send + Sync>,
-    pub control: Mutex<Control>,
     /// The most bytes of a segment held: `HELD`, but in tests.
     pub held: usize,
     /// Where what's fetched is kept for the stream's other opens, where it
@@ -371,7 +438,7 @@ impl Fetching {
 
     /// `url`, opened with `options` and read no further than `length` bytes
     /// where it's said: over the network, or from `downloads` where it's
-    /// kept there. Its reads give up as `stop` says.
+    /// kept there.
     fn connect(
         &self,
         url: String,
@@ -381,12 +448,12 @@ impl Fetching {
     ) -> io::Result<Box<dyn Link>> {
         let network = Arc::clone(&self.network);
         let Some(downloads) = downloads else {
-            return capped(&*network, &url, &options, length, Arc::clone(&self.stop));
+            return capped(&*network, &url, &options, length, &*self.stop);
         };
         let key = (url.clone(), options.clone());
         let connect: Connect =
             Box::new(move |stop| capped(&*network, &url, &options, length, stop));
-        Ok(downloads.link(&key.0, &key.1, connect, Arc::clone(&self.stop)))
+        Ok(downloads.link(&key.0, &key.1, connect))
     }
 }
 
@@ -397,7 +464,7 @@ fn capped(
     url: &str,
     options: &[(String, String)],
     length: Option<u64>,
-    stop: Stop,
+    stop: &dyn Fn() -> bool,
 ) -> io::Result<Box<dyn Link>> {
     let link = network.connect(url, options, stop)?;
     Ok(match length {
@@ -417,56 +484,59 @@ pub(super) fn wait_until(time: &Time, until: Instant, stop: &dyn Fn() -> bool) {
     }
 }
 
-/// What an input reading `reading` serves FFmpeg in place of what FFmpeg
-/// opens: its playlists, as cut, their segments, fetched by Plays, and the
-/// maps and keys they name, fetched by Plays as FFmpeg asks for them.
+/// What one input of a stream reads, which serves FFmpeg in place of what
+/// FFmpeg opens: its playlists, as cut, their segments, fetched by Plays, and
+/// the maps and keys they name, fetched by Plays as FFmpeg asks for them.
 /// Anything else FFmpeg opens.
-pub(super) fn serve(fetching: Arc<Fetching>, reading: Arc<Mutex<Reading>>) -> ffmpeg_safe::Serve {
-    Box::new(move |url, options| {
+///
+/// The input owns it, and what switches between inputs looks at it between two
+/// reads.
+pub(super) struct Serving {
+    pub fetching: Arc<Fetching>,
+    pub reading: Reading,
+    pub control: Control,
+}
+
+impl Serve for Serving {
+    type Reader = Reader;
+
+    fn serve(&mut self, url: &str, options: &[(String, String)]) -> Option<Served<Reader>> {
         let (address, crypto) = match url.strip_prefix("crypto+") {
             Some(inner) => (inner, true),
             None => (url, false),
         };
         let number = |name: &str| option(options, name).and_then(|value| value.parse().ok());
-        let state = reading.lock();
+        let lists = &self.reading.lists;
         // A live stream's opens go on from one another, reading none twice.
-        let ends = state.lists.first().is_some_and(|list| list.playlist.ended);
-        let downloads = fetching.downloads.clone().filter(|_| ends);
-        if !crypto && let Some(list) = state.lists.iter().find(|list| list.url == url) {
+        let ends = lists.first().is_some_and(|list| list.playlist.ended);
+        let downloads = self.fetching.downloads.clone().filter(|_| ends);
+        if !crypto && let Some(list) = lists.iter().find(|list| list.url == url) {
             let text = cut(&list.playlist, list.first);
-            let reader = Box::new(Cursor::new(text.into_bytes())) as ffmpeg_safe::Reader;
-            return Some(reader.into());
+            return Some(Reader::Listed(Cursor::new(text.into_bytes())).into());
         }
         // Where FFmpeg reads from in what it opens, as it seeks there in a
         // file.
         let at = number("offset").unwrap_or(0);
-        let found = state.lists.iter().enumerate().find_map(|(at, listed)| {
+        let found = lists.iter().enumerate().find_map(|(at, listed)| {
             let found = listed.playlist.find(address, number("offset"));
             found.map(|segment| (at, segment))
         });
         let Some((list, first)) = found else {
-            let named = state
-                .lists
-                .iter()
-                .any(|listed| names(&listed.playlist, address));
-            drop(state);
-            let reader = Box::new(Named {
-                fetching: Arc::clone(&fetching),
-                url: url.to_owned(),
-                options: options.to_vec(),
-                downloads,
-                link: None,
-            }) as ffmpeg_safe::Reader;
-            return named.then_some(ffmpeg_safe::Served { reader, at });
+            let named = (lists.iter()).any(|listed| names(&listed.playlist, address));
+            return named.then(|| Served {
+                reader: Reader::Named(Named {
+                    url: url.to_owned(),
+                    options: options.to_vec(),
+                    downloads,
+                    link: None,
+                }),
+                at,
+            });
         };
-        let last = run_end(&state.lists[list].playlist, first, number("end_offset"));
-        drop(state);
-        let reader = Box::new(Run {
-            fetching: Arc::clone(&fetching),
-            reading: Arc::clone(&reading),
+        let run = Run {
             list,
             next: first,
-            last,
+            last: run_end(&lists[list].playlist, first, number("end_offset")),
             crypto,
             options: options
                 .iter()
@@ -475,9 +545,31 @@ pub(super) fn serve(fetching: Arc<Fetching>, reading: Arc<Mutex<Reading>>) -> ff
                 .collect(),
             downloads,
             coming: Coming::Next,
-        }) as ffmpeg_safe::Reader;
-        Some(ffmpeg_safe::Served { reader, at })
-    })
+        };
+        Some(Served {
+            reader: Reader::Run(Box::new(run)),
+            at,
+        })
+    }
+
+    fn read(&mut self, reader: &mut Reader, buffer: &mut [u8]) -> io::Result<usize> {
+        let read = match reader {
+            Reader::Listed(text) => text.read(buffer),
+            Reader::Named(named) => named.deliver(&self.fetching, buffer),
+            Reader::Run(run) => run.deliver(self, buffer),
+        };
+        read.inspect_err(|err| self.fetching.miss(err))
+    }
+}
+
+/// What FFmpeg reads in place of one address.
+pub(super) enum Reader {
+    /// A playlist, as cut.
+    Listed(Cursor<Vec<u8>>),
+    /// A map or a key.
+    Named(Named),
+    /// Segments.
+    Run(Box<Run>),
 }
 
 /// Whether `playlist` names `address` as a segment's map or key.
@@ -495,8 +587,7 @@ fn names(playlist: &MediaPlaylist, address: &str) -> bool {
 
 /// A map or a key a playlist names, as FFmpeg reads it: fetched over the
 /// network as FFmpeg would fetch it, connected to as FFmpeg first reads.
-struct Named {
-    fetching: Arc<Fetching>,
+pub(super) struct Named {
     url: String,
     /// What FFmpeg opens it with, its bytes too.
     options: Vec<(String, String)>,
@@ -505,16 +596,9 @@ struct Named {
     link: Option<Box<dyn Link>>,
 }
 
-impl Read for Named {
-    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        self.deliver(buffer)
-            .inspect_err(|err| self.fetching.miss(err))
-    }
-}
-
 impl Named {
-    /// What came next of it, in `buffer`.
-    fn deliver(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+    /// What came next of it, in `buffer`, as `fetching` fetches it.
+    fn deliver(&mut self, fetching: &Fetching, buffer: &mut [u8]) -> io::Result<usize> {
         let link = match &mut self.link {
             Some(link) => link,
             None => {
@@ -523,7 +607,7 @@ impl Named {
                 };
                 let length = (number("offset").zip(number("end_offset")))
                     .map(|(offset, end)| end.saturating_sub(offset));
-                let link = self.fetching.connect(
+                let link = fetching.connect(
                     self.url.clone(),
                     self.options.clone(),
                     length,
@@ -532,7 +616,7 @@ impl Named {
                 self.link.insert(link)
             }
         };
-        link.read(buffer)
+        link.read(buffer, &*fetching.stop)
     }
 }
 
@@ -568,9 +652,7 @@ fn run_end(playlist: &MediaPlaylist, first: usize, end: Option<u64>) -> usize {
 
 /// What FFmpeg reads in place of segments `next` to `last` of a list: each
 /// fetched as FFmpeg reads on, unless the input ends first.
-struct Run {
-    fetching: Arc<Fetching>,
-    reading: Arc<Mutex<Reading>>,
+pub(super) struct Run {
     /// The list the segments are of, in `Reading::lists`.
     list: usize,
     /// The next segment to fetch, and the last.
@@ -615,16 +697,10 @@ enum Plan {
     Hold,
 }
 
-impl Read for Run {
-    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        self.deliver(buffer)
-            .inspect_err(|err| self.fetching.miss(err))
-    }
-}
-
 impl Run {
-    /// What came next of its segments, in `buffer`.
-    fn deliver(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+    /// What came next of its segments, in `buffer`, for the input that reads
+    /// `from`.
+    fn deliver(&mut self, from: &mut Serving, buffer: &mut [u8]) -> io::Result<usize> {
         loop {
             match &mut self.coming {
                 Coming::Ended => return Ok(0),
@@ -638,56 +714,55 @@ impl Run {
                         read => return Ok(read),
                     }
                 }
-                Coming::Streaming(streaming) => match streaming.link.read(buffer)? {
-                    0 => {
-                        if let Some((segment, fetch, before)) = &streaming.timed {
-                            fetched(&self.fetching, *segment, fetch, *before);
+                Coming::Streaming(streaming) => {
+                    match streaming.link.read(buffer, &*from.fetching.stop)? {
+                        0 => {
+                            if let Some((segment, fetch, before)) = &streaming.timed {
+                                let now = from.fetching.time.now();
+                                from.control.fetched(now, *segment, fetch, *before);
+                            }
+                            self.coming = Coming::Next;
                         }
-                        self.coming = Coming::Next;
-                    }
-                    read => {
-                        if let Some((_, fetch, _)) = &mut streaming.timed {
-                            fetch.piece(self.fetching.time.now(), read as u64);
+                        read => {
+                            if let Some((_, fetch, _)) = &mut streaming.timed {
+                                fetch.piece(from.fetching.time.now(), read as u64);
+                            }
+                            return Ok(read);
                         }
-                        return Ok(read);
                     }
-                },
-                Coming::Next => self.coming = self.start()?,
+                }
+                Coming::Next => self.coming = self.start(from)?,
             }
         }
     }
 
     /// Start on the next segment, unless told to stop.
-    fn start(&mut self) -> io::Result<Coming> {
+    fn start(&mut self, from: &mut Serving) -> io::Result<Coming> {
         if self.next > self.last {
             return Ok(Coming::Ended);
         }
-        if (self.fetching.stop)() {
+        if (from.fetching.stop)() {
             return Err(stopped());
         }
         let number = self.next;
-        let plan = self.plan(number);
+        let plan = self.plan(from, number);
         if matches!(plan, Plan::End) {
             return Ok(Coming::Ended);
         }
         self.next += 1;
-        let (segment, size) = {
-            let reading = self.reading.lock();
-            let listed = &reading.lists[self.list].playlist.segments[number];
-            let segment = abr::Segment {
-                version: reading.version,
-                number: number as u64,
-                duration: listed.duration,
-            };
-            (segment, listed.range.map(|(_, length)| length))
+        let listed = &from.reading.lists[self.list].playlist.segments[number];
+        let segment = abr::Segment {
+            version: from.reading.version,
+            number: number as u64,
+            duration: listed.duration,
         };
-        let before = self.fetching.buffer();
-        let asked = self.fetching.time.now();
-        let link = self.connect(number)?;
-        let size = size.or_else(|| link.size());
+        let before = from.fetching.buffer();
+        let asked = from.fetching.time.now();
+        let link = self.connect(&from.fetching, listed)?;
+        let size = (listed.range.map(|(_, length)| length)).or_else(|| link.size());
         let fetch = Fetch::new(asked, size);
         Ok(match plan {
-            Plan::Hold => self.hold(link, segment, fetch, before)?,
+            Plan::Hold => hold(from, link, segment, fetch, before)?,
             Plan::Stream { timed } => Coming::Streaming(Streaming {
                 held: Cursor::default(),
                 link,
@@ -698,27 +773,23 @@ impl Run {
     }
 
     /// What to do with segment `number`: the version's is picked first.
-    fn plan(&self, number: usize) -> Plan {
-        let (version, duration) = {
-            let mut reading = self.reading.lock();
-            if reading.ending.is_some() {
-                return Plan::End;
-            }
-            // Kept for other opens, it's read in one version, so none is
-            // dropped.
-            let kept = self.downloads.is_some();
-            if self.list != 0 || std::mem::take(&mut reading.streams_first) || kept {
-                reading.reached[self.list] = number + 1;
-                return Plan::Stream {
-                    timed: self.list == 0 && !kept,
-                };
-            }
-            let duration = reading.lists[0].playlist.segments[number].duration;
-            (reading.version, duration)
-        };
-        let picked = self.pick(version, number, duration);
-        let mut reading = self.reading.lock();
-        if picked != version {
+    fn plan(&self, from: &mut Serving, number: usize) -> Plan {
+        let reading = &mut from.reading;
+        if reading.ending.is_some() {
+            return Plan::End;
+        }
+        // Kept for other opens, it's read in one version, so none is
+        // dropped.
+        let kept = self.downloads.is_some();
+        if self.list != 0 || std::mem::take(&mut reading.streams_first) || kept {
+            reading.reached[self.list] = number + 1;
+            return Plan::Stream {
+                timed: self.list == 0 && !kept,
+            };
+        }
+        let duration = reading.lists[0].playlist.segments[number].duration;
+        let picked = (from.control).pick(&from.fetching, reading.version, number, duration);
+        if picked != reading.version {
             reading.ending = Some(Ending {
                 version: picked,
                 at: number,
@@ -729,127 +800,75 @@ impl Run {
         Plan::Hold
     }
 
-    /// The version to fetch segment `number` of the version in, which
-    /// plays for `duration` seconds, as the abr crate picks it.
-    fn pick(&self, version: usize, number: usize, duration: f64) -> usize {
-        let buffer = self.fetching.buffer();
-        let now = self.fetching.time.now();
-        let mut control = self.fetching.control.lock();
-        if control.fixed {
-            return version;
-        }
-        let Control {
-            abr,
-            throughput,
-            bitrates,
-            ..
-        } = &mut *control;
-        let pick = abr.pick(now, buffer, duration, throughput);
-        if pick.version != version {
-            let by = pick
-                .by
-                .map_or_else(|| "no rule".to_owned(), |rule| rule.to_string());
-            log::info!(
-                "{}: segment {number} in version {} of {} bit/s, as {by} picks, {:.1}s ahead",
-                self.fetching.name,
-                pick.version,
-                bitrates[pick.version],
-                buffer.ahead,
-            );
-        }
-        pick.version
-    }
-
-    /// Segment `number`, connected to.
-    fn connect(&self, number: usize) -> io::Result<Box<dyn Link>> {
-        let (url, range) = {
-            let reading = self.reading.lock();
-            let segment = &reading.lists[self.list].playlist.segments[number];
-            (segment.url.to_string(), segment.range)
-        };
+    /// The segment `listed`, connected to as `fetching` does.
+    fn connect(&self, fetching: &Fetching, listed: &hls::Segment) -> io::Result<Box<dyn Link>> {
         let url = if self.crypto {
-            format!("crypto+{url}")
+            format!("crypto+{}", listed.url)
         } else {
-            url
+            listed.url.to_string()
         };
         let mut options = self.options.clone();
-        if let Some((offset, length)) = range {
+        if let Some((offset, length)) = listed.range {
             options.push(("offset".to_owned(), offset.to_string()));
             options.push((
                 "end_offset".to_owned(),
                 offset.saturating_add(length).to_string(),
             ));
         }
-        let length = range.map(|(_, length)| length);
-        (self.fetching).connect(url, options, length, self.downloads.as_ref())
-    }
-
-    /// All of `segment` of the version, read from `link` as `fetch` times
-    /// it, `before` ahead as it was asked for; or as much as is held, the
-    /// rest to come as it's read; or none, if it comes too slowly, and the
-    /// input ends where it was to start.
-    fn hold(
-        &mut self,
-        mut link: Box<dyn Link>,
-        segment: abr::Segment,
-        mut fetch: Fetch,
-        before: Buffer,
-    ) -> io::Result<Coming> {
-        let most = self.fetching.held;
-        let size = fetch.size().unwrap_or(0);
-        let mut body = Vec::with_capacity(usize::try_from(size).unwrap_or(most).min(most));
-        let mut piece = vec![0; PIECE];
-        loop {
-            if body.len() >= most {
-                return Ok(Coming::Streaming(Streaming {
-                    held: Cursor::new(body),
-                    link,
-                    timed: Some((segment, fetch, before)),
-                }));
-            }
-            let left = piece.len().min(most - body.len());
-            let read = link.read(&mut piece[..left])?;
-            if read == 0 {
-                break;
-            }
-            body.extend_from_slice(&piece[..read]);
-            let now = self.fetching.time.now();
-            fetch.piece(now, read as u64);
-            let buffer = self.fetching.buffer();
-            let dropped = {
-                let mut control = self.fetching.control.lock();
-                let fixed = control.fixed;
-                (!fixed)
-                    .then(|| control.abr.abandon(now, segment, &fetch, buffer))
-                    .flatten()
-            };
-            if let Some(version) = dropped {
-                log::info!(
-                    "{}: segment {} dropped, coming too slowly, for version {version}",
-                    self.fetching.name,
-                    segment.number,
-                );
-                self.reading.lock().ending = Some(Ending {
-                    version,
-                    at: segment.number as usize,
-                });
-                return Ok(Coming::Ended);
-            }
-        }
-        fetched(&self.fetching, segment, &fetch, before);
-        Ok(Coming::Held(Cursor::new(body)))
+        let length = listed.range.map(|(_, length)| length);
+        fetching.connect(url, options, length, self.downloads.as_ref())
     }
 }
 
-/// `segment` of the version came, as `fetch` timed it, `before` ahead as
-/// it was asked for: the abr crate is told, and the throughput measured.
-fn fetched(fetching: &Fetching, segment: abr::Segment, fetch: &Fetch, before: Buffer) {
-    let now = fetching.time.now();
-    let mut control = fetching.control.lock();
-    control.abr.fetched(now, segment, fetch, before);
-    if let Some(sample) = fetch.sample() {
-        control.throughput.add(sample);
+/// All of `segment` of the version, read from `link` as `fetch` times it,
+/// `before` ahead as it was asked for; or as much as is held, the rest to
+/// come as it's read; or none, if it comes too slowly, and the input that
+/// reads `from` ends where it was to start.
+fn hold(
+    from: &mut Serving,
+    mut link: Box<dyn Link>,
+    segment: abr::Segment,
+    mut fetch: Fetch,
+    before: Buffer,
+) -> io::Result<Coming> {
+    let fetching = &from.fetching;
+    let most = fetching.held;
+    let size = fetch.size().unwrap_or(0);
+    let mut body = Vec::with_capacity(usize::try_from(size).unwrap_or(most).min(most));
+    let mut piece = vec![0; PIECE];
+    loop {
+        if body.len() >= most {
+            return Ok(Coming::Streaming(Streaming {
+                held: Cursor::new(body),
+                link,
+                timed: Some((segment, fetch, before)),
+            }));
+        }
+        let left = piece.len().min(most - body.len());
+        let read = link.read(&mut piece[..left], &*fetching.stop)?;
+        if read == 0 {
+            break;
+        }
+        body.extend_from_slice(&piece[..read]);
+        let now = fetching.time.now();
+        fetch.piece(now, read as u64);
+        let buffer = fetching.buffer();
+        if let Some(version) = from.control.abandon(now, segment, &fetch, buffer) {
+            log::info!(
+                "{}: segment {} dropped, coming too slowly, for version {version}",
+                fetching.name,
+                segment.number,
+            );
+            from.reading.ending = Some(Ending {
+                version,
+                at: segment.number as usize,
+            });
+            return Ok(Coming::Ended);
+        }
     }
+    let now = fetching.time.now();
+    from.control.fetched(now, segment, &fetch, before);
+    Ok(Coming::Held(Cursor::new(body)))
 }
 
 #[cfg(test)]

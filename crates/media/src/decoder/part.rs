@@ -13,7 +13,7 @@ use ffmpeg::format::context::Input;
 use ffmpeg_next as ffmpeg;
 use ffmpeg_safe::StreamSetup;
 
-use super::demux::{Feed as _, MAX_DAMAGED, READ_AGAIN_WAIT, seek_before};
+use super::demux::{Feed as _, MAX_DAMAGED, READ_AGAIN_WAIT};
 use super::ladder;
 use super::open::{best_video, open, open_ladders};
 use super::timeshift::{Past, Recording, Unread};
@@ -116,11 +116,11 @@ impl PartSource {
         let ladders = ladder::ladders(&master, reach, None, false);
         let opens =
             |ladder| Switching::open_alone(source, certificates, ladder, None, None, stop.clone());
-        let (input, switching) = open_ladders(source, ladders, &stop, opens)?;
+        let switching = open_ladders(source, ladders, &stop, opens)?;
         Ok(Part {
-            streams: setups(&input),
-            video: (self.video).and_then(|_| best_video(&input).map(|stream| stream.index())),
-            reads: Reads::Versions(Box::new(Versions::new(input, switching))),
+            streams: setups(&switching),
+            video: (self.video).and_then(|_| best_video(&switching).map(|stream| stream.index())),
+            reads: Reads::Versions(Box::new(Versions::new(switching))),
         })
     }
 }
@@ -190,7 +190,7 @@ impl Part {
                 }
             }
             Reads::Input(input) => {
-                if let Err(err) = seek_before(input, target, self.video) {
+                if let Err(err) = ffmpeg_safe::seek_before(input, target, self.video) {
                     log::info!("the stream is read from its start, as it can't seek: {err}");
                 }
             }

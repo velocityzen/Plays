@@ -4,6 +4,7 @@
 //! that play first, and the information for the player. It also starts the
 //! demux thread.
 
+use std::ops::Deref;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -31,7 +32,8 @@ use super::versions::{Switching, Versions, says_independent};
 use super::video::VideoDecoder;
 use super::whole::Whole;
 use super::{
-    AV_TIME_BASE, DecodeOptions, MediaInfo, Select, Session, Shared, guarded, part, timeshift,
+    AV_TIME_BASE, DecodeOptions, MediaInfo, Partway, Select, Session, Shared, guarded, part,
+    timeshift,
 };
 use crate::added::{Added, AddedKind};
 use crate::certificates::Certificates;
@@ -101,8 +103,7 @@ fn opened(
     let ladders = ladder::ladders(&master, reach, max_short_side, false);
     let opens =
         |ladder| Switching::open_alone(source, certificates, ladder, None, None, stop.clone());
-    let (input, _) = open_ladders(source, ladders, &stop, opens)?;
-    Ok(input)
+    Ok(open_ladders(source, ladders, &stop, opens)?.into_input())
 }
 
 /// The position to read an HLS stream from, in seconds from its start.
@@ -173,12 +174,49 @@ pub fn open_again(
         let downloads = Some(Arc::clone(downloads));
         Switching::open_alone(source, certificates, ladder, downloads, from, stop.clone())
     };
-    let (input, switching) = open_ladders(source, ladders, &stop, opens)?;
+    let switching = open_ladders(source, ladders, &stop, opens)?;
     Ok(OpenedAgain {
-        input,
         listed: switching.listed(says_independent(&master.tags)),
         placed: from.is_some() && switching.ends(),
+        input: switching.into_input(),
     })
+}
+
+/// What was opened to play.
+pub(super) enum Playing {
+    /// An HLS stream, with what switches it between its versions.
+    Switching(Box<Switching>),
+    /// Anything else.
+    Input(ffmpeg::format::context::Input),
+}
+
+impl Deref for Playing {
+    type Target = ffmpeg::format::context::Input;
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Switching(switching) => switching,
+            Self::Input(input) => input,
+        }
+    }
+}
+
+impl Playing {
+    /// Where the stream asks to start, if it does.
+    pub fn partway(&self) -> Option<Partway> {
+        match self {
+            Self::Switching(switching) => switching.partway,
+            Self::Input(_) => None,
+        }
+    }
+
+    /// The input alone, which no longer switches.
+    fn into_input(self) -> ffmpeg::format::context::Input {
+        match self {
+            Self::Switching(switching) => switching.into_input(),
+            Self::Input(input) => input,
+        }
+    }
 }
 
 /// Open the file or stream to play, as `open_input` does: an HLS stream
@@ -189,17 +227,17 @@ pub(super) fn open_playing(
     options: &DecodeOptions,
     shared: &Arc<Shared>,
     stop: impl Fn() -> bool + Clone + Send + Sync + 'static,
-) -> Result<(ffmpeg::format::context::Input, Option<Switching>)> {
+) -> Result<Playing> {
     let certificates = &options.certificates;
     shared.hooks().opening(source);
     let Some((master, reach)) = ladder::read(source, certificates, stop.clone())? else {
         let options = ffmpeg::Dictionary::new();
-        return Ok((open(source, certificates, stop, options)?, None));
+        return Ok(Playing::Input(open(source, certificates, stop, options)?));
     };
     let ladders = ladder::ladders(&master, reach, options.max_short_side, true);
     let opens = |ladder| Switching::open(source, certificates, ladder, shared);
-    let (input, switching) = open_ladders(source, ladders, &stop, opens)?;
-    Ok((input, Some(switching)))
+    let switching = open_ladders(source, ladders, &stop, opens)?;
+    Ok(Playing::Switching(Box::new(switching)))
 }
 
 /// The first of `ladders` that `opens` opens, tried in turn: an error
@@ -209,8 +247,8 @@ pub(super) fn open_ladders(
     source: &Source,
     ladders: Vec<Ladder>,
     stop: &impl Fn() -> bool,
-    opens: impl Fn(Ladder) -> Result<(ffmpeg::format::context::Input, Switching)>,
-) -> Result<(ffmpeg::format::context::Input, Switching)> {
+    opens: impl Fn(Ladder) -> Result<Switching>,
+) -> Result<Switching> {
     if ladders.is_empty() {
         bail!("{source} lists no version Plays reaches from it");
     }
@@ -689,20 +727,34 @@ fn keyed(
 
 /// How the demux thread reads what was opened.
 pub(super) enum Feeding {
-    /// From its recording, while a thread of its own records it with the
-    /// recorder: a live stream.
-    Recorded(timeshift::Recorder),
+    /// From its recording, while a thread of its own records the input with
+    /// the recorder: a live stream.
+    Recorded(ffmpeg::format::context::Input, timeshift::Recorder),
     /// In the versions it switches between: an HLS stream.
-    Switched(Switching),
+    Switched(Box<Switching>),
     /// As it was opened, and opened again to go live; or only from its start
     /// each time it's opened, where its server sends it only `whole`.
-    Opened { whole: bool },
+    Opened {
+        input: ffmpeg::format::context::Input,
+        whole: bool,
+    },
+}
+
+impl Feeding {
+    /// How to read what was opened to play: recorded where there's a
+    /// `recorder`, and sent only `whole` or not.
+    pub fn of(playing: Playing, recorder: Option<timeshift::Recorder>, whole: bool) -> Self {
+        match (recorder, playing) {
+            (Some(recorder), playing) => Self::Recorded(playing.into_input(), recorder),
+            (None, Playing::Switching(switching)) => Self::Switched(switching),
+            (None, Playing::Input(input)) => Self::Opened { input, whole },
+        }
+    }
 }
 
 /// Start the demux thread reading the tracks the decoders play, and the
-/// subtitle tracks' packets to keep, from `input` as `feeding` says.
+/// subtitle tracks' packets to keep, as `feeding` says.
 pub(super) fn start_demuxer(
-    input: ffmpeg::format::context::Input,
     feeding: Feeding,
     source: &Source,
     decoders: &Decoders,
@@ -749,49 +801,54 @@ pub(super) fn start_demuxer(
         shared: shared.clone(),
         publishes: true,
     });
-    if let Feeding::Recorded(mut recorder) = feeding {
-        let reader = {
-            let shared = shared.clone();
-            recorder.reader(move || shared.interrupted())
-        };
-        let (shared, name) = (shared.clone(), name.to_owned());
-        spawn_demux(reader, &demuxer, name.clone())?;
-        thread::Builder::new()
-            .name(::decoders::thread_name("record", &name))
-            .spawn(move || {
-                guarded(&shared, &name, || {
-                    timeshift::keep(input, &mut recorder, || shared.stopped(), &name);
-                    Ok(())
-                });
-            })
-            .context("starting the recording thread")?;
-    } else if let Feeding::Switched(switching) = feeding {
-        spawn_demux(Versions::new(input, switching), &demuxer, name.to_owned())?;
-    } else {
-        let whole =
-            matches!(feeding, Feeding::Opened { whole: true }).then(|| keyed(&input, decoders));
-        let (source, options) = (source.clone(), &decoders.options);
-        let (certificates, max_short_side) = (options.certificates.clone(), options.max_short_side);
-        // Given up for a seek, as it was first opened.
-        let (shared, reads_on) = (shared.clone(), whole.is_some());
-        let reopen = {
-            let shared = shared.clone();
-            move || {
+    let name = name.to_owned();
+    match feeding {
+        Feeding::Recorded(input, mut recorder) => {
+            let reader = {
                 let shared = shared.clone();
-                open_input(&source, &certificates, max_short_side, move || {
-                    if reads_on {
-                        shared.abandoned()
-                    } else {
-                        shared.interrupted()
-                    }
+                recorder.reader(move || shared.interrupted())
+            };
+            let shared = shared.clone();
+            spawn_demux(reader, &demuxer, name.clone())?;
+            thread::Builder::new()
+                .name(::decoders::thread_name("record", &name))
+                .spawn(move || {
+                    guarded(&shared, &name, || {
+                        timeshift::keep(input, &mut recorder, || shared.stopped(), &name);
+                        Ok(())
+                    });
                 })
+                .context("starting the recording thread")?;
+        }
+        Feeding::Switched(switching) => {
+            spawn_demux(Versions::new(*switching), &demuxer, name)?;
+        }
+        Feeding::Opened { input, whole } => {
+            let whole = whole.then(|| keyed(&input, decoders));
+            let (source, options) = (source.clone(), &decoders.options);
+            let (certificates, max_short_side) =
+                (options.certificates.clone(), options.max_short_side);
+            // Given up for a seek, as it was first opened.
+            let (shared, reads_on) = (shared.clone(), whole.is_some());
+            let reopen = {
+                let shared = shared.clone();
+                move || {
+                    let shared = shared.clone();
+                    open_input(&source, &certificates, max_short_side, move || {
+                        if reads_on {
+                            shared.abandoned()
+                        } else {
+                            shared.interrupted()
+                        }
+                    })
+                }
+            };
+            if let Some(keyed) = whole {
+                let whole = Whole::new(input, reopen, move || shared.interrupted(), keyed);
+                spawn_demux(whole, &demuxer, name)?;
+            } else {
+                spawn_demux(Opened { input, reopen }, &demuxer, name)?;
             }
-        };
-        if let Some(keyed) = whole {
-            let whole = Whole::new(input, reopen, move || shared.interrupted(), keyed);
-            spawn_demux(whole, &demuxer, name.to_owned())?;
-        } else {
-            spawn_demux(Opened { input, reopen }, &demuxer, name.to_owned())?;
         }
     }
     Ok(demuxer)

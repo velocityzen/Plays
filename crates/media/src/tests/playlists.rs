@@ -210,7 +210,7 @@ fn fetches_a_file_whole_and_says_where_it_came_from() {
         None,
         ffmpeg_next::Dictionary::new(),
         MASTER.len(),
-        || false,
+        &|| false,
     )
     .unwrap()
     .unwrap();
@@ -224,7 +224,7 @@ fn fetches_a_file_whole_and_says_where_it_came_from() {
         None,
         ffmpeg_next::Dictionary::new(),
         MASTER.len(),
-        || false,
+        &|| false,
     );
     assert_eq!(fetched.unwrap().unwrap().location, url);
 }
@@ -239,7 +239,7 @@ fn fetches_nothing_longer_than_asked() {
         None,
         ffmpeg_next::Dictionary::new(),
         MASTER.len() - 1,
-        || false,
+        &|| false,
     );
     assert!(fetched.unwrap().is_none());
 }
@@ -249,7 +249,7 @@ fn fetching_fails_saying_why() {
     ffmpeg_next::init().unwrap();
     let addr = http::serve(variants(), None);
     let url = format!("http://{addr}/missing.m3u8");
-    let failed = fetch(&url, None, ffmpeg_next::Dictionary::new(), 1 << 20, || {
+    let failed = fetch(&url, None, ffmpeg_next::Dictionary::new(), 1 << 20, &|| {
         false
     });
     let err = failed.err().unwrap().to_string();
@@ -273,7 +273,7 @@ fn fetching_stops_when_told_to() {
             // Kept open, unanswered, till the fetch is done.
             connection
         });
-        fetch(&url, None, ffmpeg_next::Dictionary::new(), 1 << 20, || {
+        fetch(&url, None, ffmpeg_next::Dictionary::new(), 1 << 20, &|| {
             asked.load(Ordering::Acquire)
         })
     });

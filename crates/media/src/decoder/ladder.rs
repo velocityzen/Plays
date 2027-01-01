@@ -163,7 +163,7 @@ fn read_url(
         return Ok(None);
     }
     let options = ffmpeg_safe::network_options();
-    let mut connection = Connection::open(location.as_bytes(), certificate, options, stop)
+    let mut connection = Connection::open(location.as_bytes(), certificate, options, &stop)
         .with_context(|| format!("could not open {source}"))?;
     let typed = connection
         .mime_type()
@@ -171,7 +171,7 @@ fn read_url(
     if !names_playlist(&url) && !typed {
         return Ok(None);
     }
-    let body = (connection.read_all(MAX_PLAYLIST_BYTES))
+    let body = (connection.read_all(MAX_PLAYLIST_BYTES, &stop))
         .with_context(|| format!("could not read {source}"))?
         .with_context(|| format!("{source} is too long for a playlist"))?;
     // Its addresses are relative to where it came from, after redirects.

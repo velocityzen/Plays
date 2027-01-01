@@ -1,6 +1,6 @@
 use hegel::generators as gs;
 
-use super::tests::{Remote, open};
+use super::tests::{Remote, on, open};
 use super::*;
 
 /// However many read whatever they do of a few downloads in turn, those of
@@ -37,7 +37,7 @@ fn each_reader_is_given_its_download_in_order(tc: hegel::TestCase) {
                 let (which, link, read) = &mut readers[at];
                 let body = &remotes[*which].body;
                 let mut buffer = vec![0; tc.draw(gs::integers::<usize>().max_value(5000))];
-                match link.read(&mut buffer) {
+                match link.read(&mut buffer, &on) {
                     Ok(0) => assert!(buffer.is_empty() || *read == body.len()),
                     Ok(more) => {
                         assert!(body[*read..].starts_with(&buffer[..more]));

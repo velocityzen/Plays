@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use parking_lot::{Condvar, Mutex};
 
-use super::segments::{Link, PIECE, Stop, WAIT_STEP, stopped};
+use super::segments::{Link, PIECE, WAIT_STEP, stopped};
 
 /// The most bytes kept, those read last: of a 4K stream, about 40 s.
 const MAX_BYTES: usize = 128 << 20;
@@ -19,9 +19,8 @@ const MAX_BYTES: usize = 128 << 20;
 /// its bytes too.
 type Key = (String, Vec<(String, String)>);
 
-/// Connects to a download, from its start, its reads giving up once told
-/// to stop.
-pub(super) type Connect = Box<dyn Fn(Stop) -> io::Result<Box<dyn Link>> + Send>;
+/// Connects to a download, from its start, given up once told to stop.
+pub(super) type Connect = Box<dyn Fn(&dyn Fn() -> bool) -> io::Result<Box<dyn Link>> + Send>;
 
 /// The downloaded parts of a stream, shared by everything that opens it.
 ///
@@ -57,14 +56,12 @@ impl Downloads {
     }
 
     /// What `url`, opened with `options`, has: from what was downloaded of
-    /// it, and the rest over what `connect` connects to. Reads give up once
-    /// `stop` says so.
+    /// it, and the rest over what `connect` connects to.
     pub(super) fn link(
         self: &Arc<Self>,
         url: &str,
         options: &[(String, String)],
         connect: Connect,
-        stop: Stop,
     ) -> Box<dyn Link> {
         let key = (url.to_owned(), options.to_vec());
         let mut kept = self.kept.lock();
@@ -82,7 +79,6 @@ impl Downloads {
             downloads: Arc::clone(self),
             download,
             connect,
-            stop,
             at: 0,
             alone: None,
         })
@@ -144,8 +140,9 @@ enum Rest {
     /// Not connected to, or what connected to it broke off.
     #[default]
     Unconnected,
-    /// Coming over this, once something reads on.
-    Open(Connected),
+    /// Coming over this, once something reads on: whichever reader does, its
+    /// reads give up as that one does.
+    Open(Box<dyn Link>),
     /// A reader reads on now.
     Read,
     /// All came.
@@ -154,34 +151,24 @@ enum Rest {
     TooLong,
 }
 
-/// A connection to a download, and what its reads give up by: what its
-/// reader's do, whichever that is.
-struct Connected {
-    link: Box<dyn Link>,
-    stop: Arc<Mutex<Stop>>,
-}
-
-impl Connected {
-    /// What `connect` connects to, past its first `skipped` bytes, for a
-    /// reader that gives up once `stop` says so.
-    fn new(connect: &Connect, skipped: usize, stop: &Stop) -> io::Result<Self> {
-        let slot = Arc::new(Mutex::new(Arc::clone(stop)));
-        let reads = Arc::clone(&slot);
-        let mut link = connect(Arc::new(move || {
-            let stop = Arc::clone(&reads.lock());
-            stop()
-        }))?;
-        let mut left = skipped;
-        let mut piece = vec![0; PIECE.min(skipped)];
-        while left > 0 {
-            let most = left.min(piece.len());
-            match link.read(&mut piece[..most])? {
-                0 => return Err(io::ErrorKind::UnexpectedEof.into()),
-                read => left -= read,
-            }
+/// What `connect` connects to, past its first `skipped` bytes, given up once
+/// `stop` says so.
+fn connected(
+    connect: &Connect,
+    skipped: usize,
+    stop: &dyn Fn() -> bool,
+) -> io::Result<Box<dyn Link>> {
+    let mut link = connect(stop)?;
+    let mut left = skipped;
+    let mut piece = vec![0; PIECE.min(skipped)];
+    while left > 0 {
+        let most = left.min(piece.len());
+        match link.read(&mut piece[..most], stop)? {
+            0 => return Err(io::ErrorKind::UnexpectedEof.into()),
+            read => left -= read,
         }
-        Ok(Self { link, stop: slot })
     }
+    Ok(link)
 }
 
 /// What reads a download, from its start on.
@@ -189,7 +176,6 @@ struct Reader {
     downloads: Arc<Downloads>,
     download: Arc<Download>,
     connect: Connect,
-    stop: Stop,
     /// How much of it was read.
     at: usize,
     /// One too long to keep, read alone.
@@ -203,14 +189,14 @@ struct Alone {
 }
 
 impl Link for Reader {
-    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+    fn read(&mut self, buffer: &mut [u8], stop: &dyn Fn() -> bool) -> io::Result<usize> {
         if buffer.is_empty() {
             return Ok(0);
         }
         loop {
             if let Some(Alone { before, link }) = &mut self.alone {
                 return match before.read(buffer)? {
-                    0 => link.read(buffer),
+                    0 => link.read(buffer, stop),
                     read => Ok(read),
                 };
             }
@@ -229,26 +215,25 @@ impl Link for Reader {
                 Rest::TooLong => {
                     state.rest = Rest::TooLong;
                     drop(state);
-                    let own = Connected::new(&self.connect, self.at, &self.stop)?;
                     self.alone = Some(Alone {
                         before: Cursor::default(),
-                        link: own.link,
+                        link: connected(&self.connect, self.at, stop)?,
                     });
                 }
                 Rest::Read => {
-                    if (self.stop)() {
+                    if stop() {
                         return Err(stopped());
                     }
-                    // Its own stop can't ring it.
+                    // What tells it to stop can't ring it.
                     self.download.changed.wait_for(&mut state, WAIT_STEP);
                 }
                 Rest::Unconnected => {
                     drop(state);
-                    self.read_on(None)?;
+                    self.read_on(None, stop)?;
                 }
-                Rest::Open(connected) => {
+                Rest::Open(link) => {
                     drop(state);
-                    self.read_on(Some(connected))?;
+                    self.read_on(Some(link), stop)?;
                 }
             }
         }
@@ -260,12 +245,12 @@ impl Link for Reader {
 }
 
 impl Reader {
-    /// Download more, over `connected` or what it connects to where it's
+    /// Download more, over `link` or what it connects to where it's
     /// `None`: a piece, or all that's left where its server doesn't say how
     /// long it is. A connection left open that then breaks off couldn't be
     /// told from the end of one of those. It fails where nothing more came.
-    fn read_on(&mut self, connected: Option<Connected>) -> io::Result<()> {
-        let more = self.more(connected);
+    fn read_on(&mut self, link: Option<Box<dyn Link>>, stop: &dyn Fn() -> bool) -> io::Result<()> {
+        let more = self.more(link, stop);
         let mut state = self.download.state.lock();
         let (rest, failed) = match more {
             Ok(rest) => (rest, Ok(())),
@@ -279,26 +264,23 @@ impl Reader {
     }
 
     /// `read_on`, giving what's left after.
-    fn more(&mut self, connected: Option<Connected>) -> io::Result<Rest> {
-        let mut connected = match connected {
-            Some(connected) => {
-                *connected.stop.lock() = Arc::clone(&self.stop);
-                connected
-            }
+    fn more(&mut self, link: Option<Box<dyn Link>>, stop: &dyn Fn() -> bool) -> io::Result<Rest> {
+        let mut link = match link {
+            Some(link) => link,
             None => {
                 let came = self.download.state.lock().body.len();
-                Connected::new(&self.connect, came, &self.stop)?
+                connected(&self.connect, came, stop)?
             }
         };
-        let size = connected.link.size();
+        let size = link.size();
         let longest = self.downloads.most / 2;
         let too_long = |bytes: u64| usize::try_from(bytes).map_or(true, |bytes| bytes > longest);
         let mut piece = vec![0; PIECE];
         loop {
             if size.is_some_and(too_long) {
-                return Ok(self.goes_alone(connected.link));
+                return Ok(self.goes_alone(link));
             }
-            let read = connected.link.read(&mut piece)?;
+            let read = link.read(&mut piece, stop)?;
             if read == 0 {
                 return Ok(Rest::None);
             }
@@ -314,10 +296,10 @@ impl Reader {
             self.download.changed.notify_all();
             self.downloads.grew(&self.download, read);
             if came > longest {
-                return Ok(self.goes_alone(connected.link));
+                return Ok(self.goes_alone(link));
             }
             if size.is_some() {
-                return Ok(Rest::Open(connected));
+                return Ok(Rest::Open(link));
             }
         }
     }

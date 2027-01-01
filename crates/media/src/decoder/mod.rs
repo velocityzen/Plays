@@ -580,7 +580,7 @@ pub fn fetch_small(
     limit: usize,
 ) -> Result<Option<fetch::Fetched>> {
     let options = ffmpeg_safe::network_options();
-    fetch::fetch(url, certificate, options, limit, || false)
+    fetch::fetch(url, certificate, options, limit, &|| false)
 }
 
 /// What the decode thread keeps of each stream once the demux thread has the file.
@@ -669,7 +669,7 @@ fn run(
     let looking = look_for_files(source, &wanted.added, shared);
     let reads_on = Arc::new(AtomicBool::new(false));
     let stop = interrupt(shared, &reads_on);
-    let (input, switching) = open_playing(source, &options, shared, stop)?;
+    let input = open_playing(source, &options, shared, stop)?;
     let name = source.name();
     let mut tracks: Vec<Track> = input.streams().filter_map(|s| Track::of(&s)).collect();
     loudness::tag_only_track(&input, &mut tracks);
@@ -724,8 +724,7 @@ fn run(
     }
     // Before it's known: its previews need both.
     shared.set_start_offset(start_offset);
-    let partway = (switching.as_ref()).and_then(|switching| switching.partway);
-    shared.opened(info, partway);
+    shared.opened(info, input.partway());
     shared.hooks().known(source);
     // Sound with no picture FFmpeg reads shows one in its tags that FFmpeg
     // passes over, else the one kept beside it. Video has none. Looked for
@@ -757,14 +756,8 @@ fn run(
     };
     shared.reset_queues(session.serial);
 
-    let feeding = match (recorder, switching) {
-        (Some(recorder), _) => Feeding::Recorded(recorder),
-        (None, Some(switching)) => Feeding::Switched(switching),
-        (None, None) => Feeding::Opened { whole },
-    };
     let demuxer = start_demuxer(
-        input,
-        feeding,
+        Feeding::of(input, recorder, whole),
         source,
         &decoders,
         cover.as_ref(),

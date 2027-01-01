@@ -48,8 +48,7 @@ impl Relay {
             certificate: certificate.to_owned(),
             len: 0,
         };
-        let connection =
-            (relay.connect(None, Arc::clone(cancel))).map_err(|err| failed(err.to_string()))?;
+        let connection = (relay.connect(None, cancel)).map_err(|err| failed(err.to_string()))?;
         relay.len = (connection.size())
             .ok_or_else(|| failed("its server doesn't say how long it is".into()))?;
         Ok(relay)
@@ -75,7 +74,7 @@ impl Relay {
         // An `end_offset` of 0 asks for all of it.
         let part = (from, from.saturating_add(count));
         let mut connection = (count > 0)
-            .then(|| self.connect(Some(part), Arc::clone(&stop)))
+            .then(|| self.connect(Some(part), &stop))
             .and_then(|connected| connected.map_err(failed).ok());
         let mut left = count;
         iter::from_fn(move || {
@@ -84,7 +83,8 @@ impl Relay {
                 return None;
             }
             let mut chunk = vec![0; most];
-            let read = connection.as_mut()?.read(&mut chunk);
+            let stopped = || stop.load(Ordering::Relaxed);
+            let read = connection.as_mut()?.read(&mut chunk, &stopped);
             let read = read.map_err(failed).unwrap_or(0);
             if read == 0 {
                 connection = None;
@@ -101,19 +101,18 @@ impl Relay {
     fn connect(
         &self,
         part: Option<(u64, u64)>,
-        stop: Arc<AtomicBool>,
-    ) -> Result<Connection<impl Fn() -> bool + use<>>, ffmpeg::Error> {
+        stop: &AtomicBool,
+    ) -> Result<Connection, ffmpeg::Error> {
         let mut options = ffmpeg_safe::network_options();
         if let Some((from, to)) = part {
             options.set("offset", &from.to_string());
             options.set("end_offset", &to.to_string());
         }
-        let stopped = move || stop.load(Ordering::Relaxed);
         Connection::open(
             self.url.as_bytes(),
             Some(&self.certificate),
             options,
-            stopped,
+            &|| stop.load(Ordering::Relaxed),
         )
     }
 }

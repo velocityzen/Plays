@@ -6,18 +6,18 @@
 //! read local files. The functions in this module set a list of permitted
 //! protocols.
 
-use std::ffi::{CStr, CString};
+use std::ffi::{CStr, CString, c_int};
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::Path;
 use std::ptr;
 
 use ffmpeg_next::format::context::Input;
 use ffmpeg_next::util::error::{EINVAL, EIO, ENOMEM};
-use ffmpeg_next::util::interrupt::{self, Interrupt};
-use ffmpeg_next::{Dictionary, Error, Packet, ffi};
+use ffmpeg_next::util::interrupt;
+use ffmpeg_next::{Dictionary, Error, Packet, Rescale as _, ffi, rescale};
 
 use crate::connection::{RECONNECT, goes_on, is_unsized, option, set_option};
-use crate::serving::input_pinned;
+use crate::pinned::input_pinned;
 
 /// The protocols that a file on disk can use: other files, encrypted HLS
 /// segments, and `data:` URIs.
@@ -65,37 +65,52 @@ fn open(
     options: Dictionary<'_>,
     interrupt: impl FnMut() -> bool + Send + 'static,
 ) -> Result<Input, Error> {
+    let stops = interrupt::new(Box::new(interrupt));
+    // SAFETY: the context was just made, and nothing else has it. The input
+    // closes it before it drops the closure its reads ask.
+    unsafe {
+        let context = open_context(new_context()?, address, options, stops.interrupt)?;
+        Ok(Input::wrap_with_interrupt(context, stops.guard))
+    }
+}
+
+/// A context to open an input with, which `open_context` takes.
+pub(crate) fn new_context() -> Result<*mut ffi::AVFormatContext, Error> {
     // SAFETY: making a context has no preconditions. Null means it failed.
     let context = unsafe { ffi::avformat_alloc_context() };
     if context.is_null() {
         return Err(Error::Other { errno: ENOMEM });
     }
-    // SAFETY: the context was just made, and nothing else has it.
-    unsafe {
-        open_context(
-            context,
-            address,
-            options,
-            interrupt::new(Box::new(interrupt)),
-        )
-    }
+    Ok(context)
 }
 
-/// The input `context` is once it has opened `address` with `options` and
-/// found its streams, giving up once `stops` says to. The input keeps
-/// `stops`, and drops it after it's closed.
+/// Whether what reads `context` is told to stop.
 ///
 /// # Safety
-/// `context` was made by `avformat_alloc_context` and isn't open, and
-/// nothing else has it: on failure it's freed.
+/// `context` is valid, and its interrupt can be asked now.
+pub(crate) unsafe fn is_stopped(context: *const ffi::AVFormatContext) -> bool {
+    // SAFETY: as the caller promises.
+    let asked = unsafe { (*context).interrupt_callback };
+    asked
+        .callback
+        // SAFETY: as above: it is called as FFmpeg calls it.
+        .is_some_and(|callback| unsafe { callback(asked.opaque) } != 0)
+}
+
+/// `context` once it has opened `address` with `options` and found its
+/// streams, giving up once `interrupt` says to.
+///
+/// # Safety
+/// `context` was made by `new_context` and isn't open, and nothing else has
+/// it: on failure it's closed and freed. What `interrupt` asks outlives it.
 pub(crate) unsafe fn open_context(
     mut context: *mut ffi::AVFormatContext,
     address: &CStr,
     options: Dictionary<'_>,
-    stops: Interrupt,
-) -> Result<Input, Error> {
+    interrupt: ffi::AVIOInterruptCB,
+) -> Result<*mut ffi::AVFormatContext, Error> {
     // SAFETY: the context is valid, as the caller promises.
-    unsafe { (*context).interrupt_callback = stops.interrupt };
+    unsafe { (*context).interrupt_callback = interrupt };
     // SAFETY: ffmpeg-next hands over the dictionary it owns.
     let mut options = unsafe { options.disown() };
     // SAFETY: the context and the address are valid. On failure FFmpeg
@@ -126,9 +141,7 @@ pub(crate) unsafe fn open_context(
     // Some formats say how long they play only in their first packets.
     // SAFETY: the context is open.
     unsafe { connect_again_only_to_go_on(context) };
-    // SAFETY: the context is open, and the input closes it before it drops
-    // the closure its reads ask.
-    Ok(unsafe { Input::wrap_with_interrupt(context, stops.guard) })
+    Ok(context)
 }
 
 /// Keep FFmpeg from connecting again for the file that `context` reads, which
@@ -183,6 +196,30 @@ pub fn read_packet(input: &mut Input) -> Result<Packet, Error> {
         Ok(()) => Ok(packet),
         Err(_) if ended_with_its_response(input) => Err(Error::Eof),
         Err(err) => Err(err),
+    }
+}
+
+/// Goes to the keyframe at or before `target`, in `AV_TIME_BASE` units.
+///
+/// If `by` is given, it is a keyframe of the stream with that index.
+///
+/// # Errors
+///
+/// Returns an error if the input has no such stream, or if it cannot go there.
+pub fn seek_before(input: &mut Input, target: i64, by: Option<usize>) -> Result<(), Error> {
+    let Some(index) = by else {
+        return input.seek(target, ..target);
+    };
+    let stream = input.stream(index).ok_or(Error::StreamNotFound)?;
+    let at = target.rescale(rescale::TIME_BASE, stream.time_base());
+    let index = c_int::try_from(index).map_err(|_| Error::StreamNotFound)?;
+    // SAFETY: `input` owns an open format context, and `index` is one of its
+    // streams, so `at` is in that stream's time base, as FFmpeg asks.
+    let sought = unsafe { ffi::avformat_seek_file(input.as_mut_ptr(), index, i64::MIN, at, at, 0) };
+    if sought < 0 {
+        Err(Error::from(sought))
+    } else {
+        Ok(())
     }
 }
 

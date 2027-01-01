@@ -54,11 +54,13 @@ impl Remote {
         let remote = self.clone();
         Box::new(move |stop| {
             remote.connected.fetch_add(1, Ordering::Relaxed);
+            if stop() {
+                return Err(stopped());
+            }
             Ok(Box::new(Coming {
                 breaks: remote.breaks.lock().take(),
                 remote: remote.clone(),
                 at: 0,
-                stop,
             }))
         })
     }
@@ -77,12 +79,11 @@ struct Coming {
     remote: Remote,
     at: usize,
     breaks: Option<usize>,
-    stop: Stop,
 }
 
 impl Link for Coming {
-    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        if (self.stop)() {
+    fn read(&mut self, buffer: &mut [u8], stop: &dyn Fn() -> bool) -> io::Result<usize> {
+        if stop() {
             return Err(stopped());
         }
         let mut most = buffer.len().min(CHUNK);
@@ -110,21 +111,26 @@ impl Link for Coming {
 }
 
 /// Not stopped.
-fn on() -> Stop {
-    Arc::new(|| false)
+pub(super) fn on() -> bool {
+    false
 }
 
 /// `remote`, at `url`, read through `downloads`.
 pub(super) fn open(downloads: &Arc<Downloads>, url: &str, remote: &Remote) -> Box<dyn Link> {
-    downloads.link(url, &[], remote.connect(), on())
+    downloads.link(url, &[], remote.connect())
 }
 
 /// The next `most` bytes of `link`, or fewer where it ends first.
 fn some(link: &mut dyn Link, most: usize) -> io::Result<Vec<u8>> {
+    some_till(link, most, &on)
+}
+
+/// As `some`, given up once `stop` says so.
+fn some_till(link: &mut dyn Link, most: usize, stop: &dyn Fn() -> bool) -> io::Result<Vec<u8>> {
     let mut read = vec![0; most];
     let mut at = 0;
     while at < most {
-        match link.read(&mut read[at..])? {
+        match link.read(&mut read[at..], stop)? {
             0 => break,
             more => at += more,
         }
@@ -156,7 +162,7 @@ fn what_was_read_once_is_not_downloaded_again() {
 fn nothing_is_downloaded_till_its_read() {
     let (downloads, remote) = (Arc::new(Downloads::default()), Remote::new(1, 10));
     let mut link = open(&downloads, "a", &remote);
-    assert_eq!(link.read(&mut []).unwrap(), 0);
+    assert_eq!(link.read(&mut [], &on).unwrap(), 0);
     assert_eq!(remote.came(), (0, 0));
     assert_eq!(rest(&mut *link).unwrap(), remote.body);
     for empty in [Remote::new(1, 0), Remote::unsized_of(1, 0)] {
@@ -181,7 +187,7 @@ fn each_range_of_a_file_is_kept_apart() {
     for _ in 0..2 {
         for (offset, remote) in ["0", "3000"].into_iter().zip(&ranges) {
             let options = [("offset".to_owned(), offset.to_owned())];
-            let mut link = downloads.link("a", &options, remote.connect(), on());
+            let mut link = downloads.link("a", &options, remote.connect());
             assert!(rest(&mut *link).unwrap() == remote.body, "from {offset}");
         }
     }
@@ -250,7 +256,7 @@ fn one_that_ends_before_where_it_broke_fails() {
     let mut link = open(&downloads, "a", &shorter);
     let read = some(&mut *link, 5000).unwrap();
     assert!(read == remote.body[..5000], "what came before");
-    let err = link.read(&mut [0]).unwrap_err();
+    let err = link.read(&mut [0], &on).unwrap_err();
     assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof);
 }
 
@@ -265,8 +271,8 @@ fn one_that_cannot_be_connected_to_fails_each_time() {
             counted.fetch_add(1, Ordering::Relaxed);
             Err(io::ErrorKind::NotFound.into())
         });
-        let mut link = downloads.link("a", &[], refused, on());
-        let err = link.read(&mut [0]).unwrap_err();
+        let mut link = downloads.link("a", &[], refused);
+        let err = link.read(&mut [0], &on).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::NotFound);
         assert_eq!(asked.load(Ordering::Relaxed), time);
     }
@@ -280,28 +286,47 @@ fn one_that_cannot_be_connected_to_fails_each_time() {
 #[test]
 fn a_read_gives_up_as_its_own_reader_is_told_to() {
     let (downloads, remote) = (Arc::new(Downloads::default()), Remote::new(1, 200_000));
-    let told = [Arc::new(AtomicBool::new(false)), Arc::default()];
-    let [mut first, mut second] = [&told[0], &told[1]].map(|told| {
-        let told = Arc::clone(told);
-        let stop: Stop = Arc::new(move || told.load(Ordering::Relaxed));
-        downloads.link("a", &[], remote.connect(), stop)
-    });
-    some(&mut *first, 10).unwrap();
-    told[0].store(true, Ordering::Relaxed);
+    let mut first = open(&downloads, "a", &remote);
+    let mut second = open(&downloads, "a", &remote);
+    let told = AtomicBool::new(false);
+    some_till(&mut *first, 10, &|| told.load(Ordering::Relaxed)).unwrap();
+    told.store(true, Ordering::Relaxed);
     let read = some(&mut *second, 150_000).unwrap();
     assert!(read == remote.body[..150_000], "the first told to stop");
     assert_eq!(remote.came().0, 1);
-    told[1].store(true, Ordering::Relaxed);
-    assert!(rest(&mut *second).is_err(), "told to stop");
-    told[0].store(false, Ordering::Relaxed);
+    let more = some_till(&mut *second, 50_000, &|| true);
+    assert!(more.is_err(), "told to stop");
     assert!(rest(&mut *first).unwrap() == remote.body[10..]);
+}
+
+/// One too long to keep, read by each alone, gives up as its reader is told
+/// to, as it reads on over the connection it has.
+#[test]
+fn one_read_alone_gives_up_as_its_reader_is_told_to() {
+    let (downloads, long) = (Arc::new(Downloads::of(10_000)), Remote::new(1, 6000));
+    let mut link = open(&downloads, "long", &long);
+    some(&mut *link, 700).unwrap();
+    assert!(some_till(&mut *link, 5000, &|| true).is_err());
+    assert_eq!(long.came().0, 1, "over the one it has");
+}
+
+/// Told to stop as it connects, a read fails, and the next one that isn't
+/// connects again and misses none.
+#[test]
+fn a_read_told_to_stop_as_it_connects_leaves_the_rest_to_the_next() {
+    let (downloads, remote) = (Arc::new(Downloads::default()), Remote::new(1, 9000));
+    let mut link = open(&downloads, "a", &remote);
+    assert!(some_till(&mut *link, 1, &|| true).is_err());
+    assert_eq!(remote.came(), (1, 0), "nothing came");
+    assert!(rest(&mut *link).unwrap() == remote.body);
+    assert_eq!(remote.came(), (2, 9000));
 }
 
 /// A download held at its first read till its gate opens, reading nothing.
 struct Held(Arc<Gate>, Vec<u8>);
 
 impl Link for Held {
-    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+    fn read(&mut self, buffer: &mut [u8], _: &dyn Fn() -> bool) -> io::Result<usize> {
         self.0.pass();
         let read = buffer.len().min(self.1.len());
         buffer[..read].copy_from_slice(&self.1[..read]);
@@ -326,21 +351,21 @@ fn one_reading_what_another_downloads_waits_for_it_or_gives_up() {
     };
     let never: fn() -> Connect = || Box::new(|_| panic!("it's coming"));
     thread::scope(|scope| {
-        let mut first = downloads.link("a", &[], connect(), on());
+        let mut first = downloads.link("a", &[], connect());
         let first = scope.spawn(move || rest(&mut *first));
         gate.wait_reached(1);
         // Told to stop as it waits: at the second look.
         let looked = AtomicUsize::new(0);
-        let stop: Stop = Arc::new(move || looked.fetch_add(1, Ordering::Relaxed) > 0);
-        let mut told = downloads.link("a", &[], never(), stop);
-        assert!(told.read(&mut [0]).is_err());
+        let stop = || looked.fetch_add(1, Ordering::Relaxed) > 0;
+        let mut told = downloads.link("a", &[], never());
+        assert!(told.read(&mut [0], &stop).is_err());
         let (waits, waited) = std::sync::mpsc::channel();
-        let looks: Stop = Arc::new(move || {
+        let looks = move || {
             waits.send(()).ok();
             false
-        });
-        let mut second = downloads.link("a", &[], never(), looks);
-        let second = scope.spawn(move || rest(&mut *second));
+        };
+        let mut second = downloads.link("a", &[], never());
+        let second = scope.spawn(move || some_till(&mut *second, 1 << 20, &looks));
         waited.recv().unwrap();
         gate.open();
         assert!(first.join().unwrap().unwrap() == body);

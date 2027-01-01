@@ -78,14 +78,14 @@ pub use connection::Connection;
 pub use init::init;
 pub use input::{
     FILE_PROTOCOLS, NETWORK_PROTOCOLS, can_seek, forget_length, input_file, input_file_with,
-    input_stream, network_options, read_error, read_only, read_packet,
+    input_stream, network_options, read_error, read_only, read_packet, seek_before,
 };
 pub use layout::Layout;
 pub use nal::{extradata, nal_units, with_extradata};
 pub use pinned::Pinned;
 pub use plane::{alpha_depth, bottom_up, depth, has_alpha, is_420, plane, plane_mut, planes_mut};
 pub use resampler::Resampler;
-pub use serving::{Reader, Serve, Served, input_stream_serving};
+pub use serving::{NotOpened, Serve, Served, ServedInput, input_stream_serving};
 pub use side_data::{
     Coded, DisplayMatrix, DolbyVision, Framed, Level, Rpu, Spherical, SphericalProjection, Stereo,
     add_dovi_metadata, add_hdr_plus, add_packet_side_data, coded, frame, has_coded,

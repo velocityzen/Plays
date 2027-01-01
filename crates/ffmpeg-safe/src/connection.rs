@@ -1,8 +1,9 @@
 //! A connection that gives the bytes of a file on the network, as FFmpeg
 //! reads them for a stream.
 
+use std::cell::Cell;
 use std::ffi::{CStr, CString, c_int, c_void};
-use std::ptr;
+use std::ptr::{self, NonNull};
 
 use ffmpeg_next::util::error::EIO;
 use ffmpeg_next::{Dictionary, Error, ffi};
@@ -13,12 +14,24 @@ use crate::pinned::Pinned;
 /// ends before the file does, or before it is known to.
 pub(crate) const RECONNECT: &CStr = c"reconnect";
 
-/// FFmpeg's interrupt callback: whether to stop, as the closure `opaque`
-/// points to says.
-unsafe extern "C" fn stopped<S: Fn() -> bool>(opaque: *mut c_void) -> c_int {
-    // SAFETY: `opaque` is the closure `Connection::open` boxed and gave
-    // FFmpeg with this callback, alive until the connection is closed.
-    let stop = unsafe { &*opaque.cast::<S>() };
+/// What the call that runs now gives up by: the address of a
+/// `&dyn Fn() -> bool` of that call, or null where none runs.
+type Asked = Cell<*const c_void>;
+
+/// FFmpeg's interrupt callback: whether to stop, as the call that runs now
+/// says. Closing a connection, nothing says to.
+unsafe extern "C" fn stopped(opaque: *mut c_void) -> c_int {
+    // SAFETY: `opaque` is the place `Connection::open` made and gave FFmpeg
+    // with this callback, alive until the connection is closed.
+    let asked = unsafe { &*opaque.cast::<Asked>() }.get();
+    if asked.is_null() {
+        return 0;
+    }
+    // SAFETY: `Connection::giving_up_by` put it there, and takes it away
+    // before its call ends. FFmpeg asks on the thread of that call: of its
+    // protocols, `async` alone asks from a thread of its own, and no list of
+    // protocols here has it.
+    let stop = unsafe { *asked.cast::<&dyn Fn() -> bool>() };
     c_int::from(stop())
 }
 
@@ -30,22 +43,25 @@ unsafe extern "C" fn stopped<S: Fn() -> bool>(opaque: *mut c_void) -> c_int {
 /// interruption. If the server gives no length, FFmpeg cannot tell the end
 /// from an interruption, and reads the file again and again. For such a file,
 /// the connection therefore ends where the server ends it.
-pub struct Connection<S> {
+///
+/// Each call that can wait for the network takes a function `stop`. The call
+/// ends early when `stop` returns `true`. After a read that failed or ended
+/// early, the connection reads no further.
+pub struct Connection {
     context: *mut ffi::AVIOContext,
     /// Whether its server said how long it is.
     sized: bool,
     /// The certificate of its server, read again as FFmpeg connects again.
     _pinned: Option<Pinned>,
-    /// What its reads give up by: boxed, so that it stays where FFmpeg
-    /// points to it.
-    _stop: Box<S>,
+    /// At a place of its own, as FFmpeg points to it. Ours to free.
+    asked: NonNull<Asked>,
 }
 
-// SAFETY: one thread at a time reads a connection, and its closure goes
-// with it, which is `Send`.
-unsafe impl<S: Send> Send for Connection<S> {}
+// SAFETY: one thread at a time uses a connection, and what its calls give up
+// by is there only while one runs.
+unsafe impl Send for Connection {}
 
-impl<S: Fn() -> bool> Connection<S> {
+impl Connection {
     /// Connects to `url` with the FFmpeg options `options`.
     ///
     /// To read only a part of a file over HTTP, set the options `offset` and
@@ -53,8 +69,7 @@ impl<S: Fn() -> bool> Connection<S> {
     ///
     /// If there is a `certificate`, in PEM format, the server must prove its
     /// identity with it. The address is given as bytes, because the path of a
-    /// file is not always valid UTF-8. Reads end early when `stop` returns
-    /// `true`.
+    /// file is not always valid UTF-8.
     ///
     /// # Errors
     ///
@@ -64,7 +79,7 @@ impl<S: Fn() -> bool> Connection<S> {
         url: &[u8],
         certificate: Option<&str>,
         mut options: Dictionary,
-        stop: S,
+        stop: &dyn Fn() -> bool,
     ) -> Result<Self, Error> {
         if url.starts_with(b"crypto") {
             // What it decrypts goes on from what it read, not from the
@@ -75,62 +90,72 @@ impl<S: Fn() -> bool> Connection<S> {
         if let Some(pinned) = &pinned {
             pinned.add_to(&mut options)?;
         }
-        let stop = Box::new(stop);
-        let interrupt = ffi::AVIOInterruptCB {
-            callback: Some(stopped::<S>),
-            opaque: (&raw const *stop).cast_mut().cast(),
-        };
         let address = CString::new(url).map_err(|_| Error::InvalidData)?;
-        let mut context = ptr::null_mut();
+        let asked = Box::new(Asked::new(ptr::null()));
+        let mut connection = Self {
+            context: ptr::null_mut(),
+            sized: true,
+            _pinned: pinned,
+            asked: NonNull::from(Box::leak(asked)),
+        };
+        let interrupt = ffi::AVIOInterruptCB {
+            callback: Some(stopped),
+            opaque: connection.asked.as_ptr().cast(),
+        };
         // SAFETY: ffmpeg-next hands over the dictionary it owns.
         let mut options = unsafe { options.disown() };
         // SAFETY: the address and the interrupt callback outlive the call,
-        // and the closure the callback reads outlives the connection: it is
-        // closed when dropped, before the closure is.
-        let opened = unsafe {
+        // and the place the callback reads outlives the connection: it is
+        // closed when dropped, before the place is freed.
+        let opened = connection.giving_up_by(stop, |connection| unsafe {
             ffi::avio_open2(
-                &raw mut context,
+                &raw mut connection.context,
                 address.as_ptr(),
                 ffi::AVIO_FLAG_READ,
                 &raw const interrupt,
                 &raw mut options,
             )
-        };
+        });
         // SAFETY: what FFmpeg left of the options is ours to free.
         drop(unsafe { Dictionary::own(options) });
         if opened < 0 {
             return Err(Error::from(opened));
         }
-        let mut connection = Self {
-            context,
-            sized: true,
-            _pinned: pinned,
-            _stop: stop,
-        };
         connection.sized = connection.size().is_some();
         // SAFETY: the connection is open.
         unsafe {
-            if !goes_on(context) {
-                set_option(context, RECONNECT, c"0");
+            if !goes_on(connection.context) {
+                set_option(connection.context, RECONNECT, c"0");
             }
         }
         Ok(connection)
     }
-}
 
-impl<S> Connection<S> {
+    /// What `call` gives, FFmpeg giving up in it once `stop` says so.
+    fn giving_up_by<T>(&mut self, stop: &dyn Fn() -> bool, call: impl FnOnce(&mut Self) -> T) -> T {
+        let asked = self.asked;
+        // SAFETY: the place lives as long as the connection.
+        unsafe { asked.as_ref() }.set((&raw const stop).cast());
+        let result = call(self);
+        // SAFETY: as above, and `call` only borrowed the connection. What
+        // FFmpeg calls back ends the process if it panics, so this is reached.
+        unsafe { asked.as_ref() }.set(ptr::null());
+        result
+    }
+
     /// Reads the next bytes into `buffer`, and returns their number. The
     /// number is 0 at the end of the file.
     ///
     /// # Errors
     ///
-    /// Returns an error if the read fails, or if the `stop` function of the
-    /// connection ends it.
-    pub fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Error> {
+    /// Returns an error if the read fails, or if `stop` ends it.
+    pub fn read(&mut self, buffer: &mut [u8], stop: &dyn Fn() -> bool) -> Result<usize, Error> {
         let length = c_int::try_from(buffer.len()).unwrap_or(c_int::MAX);
         // SAFETY: the connection is open, and `buffer` holds as many bytes as
         // FFmpeg is told it may write.
-        let read = unsafe { ffi::avio_read(self.context, buffer.as_mut_ptr(), length) };
+        let read = self.giving_up_by(stop, |connection| unsafe {
+            ffi::avio_read(connection.context, buffer.as_mut_ptr(), length)
+        });
         match usize::try_from(read) {
             Ok(read) => Ok(read),
             Err(_) => match Error::from(read) {
@@ -148,11 +173,15 @@ impl<S> Connection<S> {
     /// # Errors
     ///
     /// Returns an error in the same cases as [`read`](Self::read).
-    pub fn read_all(&mut self, limit: usize) -> Result<Option<Vec<u8>>, Error> {
+    pub fn read_all(
+        &mut self,
+        limit: usize,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Option<Vec<u8>>, Error> {
         let mut body = Vec::new();
         let mut chunk = [0u8; 16 * 1024];
         loop {
-            let read = self.read(&mut chunk)?;
+            let read = self.read(&mut chunk, stop)?;
             if read == 0 {
                 return Ok(Some(body));
             }
@@ -185,12 +214,15 @@ impl<S> Connection<S> {
     }
 }
 
-impl<S> Drop for Connection<S> {
+impl Drop for Connection {
     fn drop(&mut self) {
         // SAFETY: the connection, if it opened, is closed once, here, before
-        // the closure its callback reads is dropped; FFmpeg takes a null one
-        // as already closed.
-        unsafe { ffi::avio_closep(&raw mut self.context) };
+        // the place its callback reads is freed, once too; FFmpeg takes a null
+        // one as already closed.
+        unsafe {
+            ffi::avio_closep(&raw mut self.context);
+            drop(Box::from_raw(self.asked.as_ptr()));
+        }
     }
 }
 

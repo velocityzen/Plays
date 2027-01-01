@@ -6,11 +6,13 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use parking_lot::Mutex;
+
 use super::*;
 use crate::clock::Time;
 use crate::decoder::fetch::Fetched;
 use crate::decoder::ladder::{Reach, Version, data_url, ladders};
-use crate::decoder::segments::{Link, Network, Stop};
+use crate::decoder::segments::{Link, Network};
 use crate::testing::{self, http};
 
 /// The byte where each of `v4`'s segments starts, past its map.
@@ -145,7 +147,7 @@ impl Network for Throttled {
         &self,
         url: &str,
         options: &[(String, String)],
-        stop: Stop,
+        stop: &dyn Fn() -> bool,
     ) -> io::Result<Box<dyn Link>> {
         let offset = (options.iter())
             .find(|(key, _)| key == "offset")
@@ -159,7 +161,12 @@ impl Network for Throttled {
         }))
     }
 
-    fn fetch(&self, url: &str, limit: usize, stop: Stop) -> anyhow::Result<Option<Fetched>> {
+    fn fetch(
+        &self,
+        url: &str,
+        limit: usize,
+        stop: &dyn Fn() -> bool,
+    ) -> anyhow::Result<Option<Fetched>> {
         super::super::segments::Ffmpeg::default().fetch(url, limit, stop)
     }
 }
@@ -172,8 +179,8 @@ struct Slowed {
 }
 
 impl Link for Slowed {
-    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        let read = self.link.read(buffer)?;
+    fn read(&mut self, buffer: &mut [u8], stop: &dyn Fn() -> bool) -> io::Result<usize> {
+        let read = self.link.read(buffer, stop)?;
         self.time
             .step(Duration::from_secs_f64(read as f64 * 8.0 / self.rate));
         Ok(read)
@@ -189,6 +196,8 @@ impl Link for Slowed {
 /// steps its time on to the wait's end.
 struct Rig {
     fetching: Arc<Fetching>,
+    /// What picks the versions of what it opens, at first.
+    control: Control,
     network: Arc<Throttled>,
     stopped: Arc<AtomicBool>,
     /// How many times it waited.
@@ -242,7 +251,6 @@ impl Rig {
                     stopping.store(true, Ordering::Relaxed);
                 }
             }),
-            control: Mutex::new(Control::new(bitrates, start).unwrap()),
             held: HELD,
             downloads: None,
             name: "test".to_owned(),
@@ -250,6 +258,7 @@ impl Rig {
         });
         Self {
             fetching,
+            control: Control::new(bitrates, start).unwrap(),
             network,
             stopped,
             waited,
@@ -264,9 +273,8 @@ impl Rig {
 
     /// `ladder`, opened as it fetches.
     fn open(&self, ladder: Ladder) -> Versions {
-        let (input, switching) =
-            Switching::open_with(Arc::clone(&self.fetching), ladder, None, false).unwrap();
-        Versions::new(input, switching)
+        let (fetching, control) = (Arc::clone(&self.fetching), self.control.clone());
+        Versions::new(Switching::open_with(fetching, control, ladder, None, false).unwrap())
     }
 
     /// Whether it asked for a segment of `path` from `offset`.
@@ -281,10 +289,11 @@ impl Rig {
             .filter(|(url, from)| url.ends_with(path) && *from == offset)
             .count()
     }
+}
 
-    fn fixed(&self) -> bool {
-        self.fetching.control.lock().fixed
-    }
+/// Whether `feed` switches no more.
+fn fixed(feed: &Versions) -> bool {
+    feed.input.server().control.fixed
 }
 
 /// The bitrates of `ladder`'s versions.
@@ -385,7 +394,7 @@ fn whole(server: SocketAddr) -> Played {
     let rig = Rig::new(bitrates(&ladder), 1, 8.0, |_, _| 100e6);
     let mut feed = rig.open(ladder);
     let played = play(&mut feed, usize::MAX);
-    assert_eq!(feed.reading.lock().version, 1);
+    assert_eq!(feed.reading().version, 1);
     assert_eq!(played.video.len(), 900, "30 s at 30 frames a second");
     played
 }
@@ -399,7 +408,7 @@ fn it_plays_on_in_the_version_the_throughput_keeps_up_with() {
     let mut feed = rig.open(ladder);
     let origin = feed.origin;
     let played = play(&mut feed, usize::MAX);
-    assert_eq!(feed.reading.lock().version, 0);
+    assert_eq!(feed.reading().version, 0);
     assert!(rig.asked("v4/main.mp4", Some(V4[0])), "started in v4");
     assert!(!rig.asked("v4/main.mp4", Some(V4[1])), "not on in v4");
     assert!(rig.asked("v2/main.mp4", Some(V2[1])), "on in v2");
@@ -422,7 +431,7 @@ fn it_plays_on_in_the_version_the_throughput_keeps_up_with() {
         setups, keyframes,
         "the new version's setup with each keyframe"
     );
-    assert!(!rig.fixed());
+    assert!(!fixed(&feed));
 }
 
 #[test]
@@ -451,7 +460,7 @@ fn a_segment_coming_too_slowly_is_dropped_for_a_lighter_version() {
         rig.asked("v2/main.mp4", Some(V2[1])),
         "asked for again in v2"
     );
-    assert_eq!(feed.reading.lock().version, 0, "fetched again in v2");
+    assert_eq!(feed.reading().version, 0, "fetched again in v2");
     let whole = whole(server);
     assert!(the_same(&played.video, &whole.video, 0.0));
     assert!(the_same(&played.sound, &whole.sound, 0.0));
@@ -481,8 +490,8 @@ fn a_segment_dropped_as_a_version_opens_goes_on_in_the_one_it_was_dropped_for() 
         (V4.iter()).any(|&offset| rig.asked("v4/main.mp4", Some(offset))),
         "switched up to v4"
     );
-    assert_eq!(feed.reading.lock().version, 1, "the one it was dropped for");
-    assert!(!rig.fixed());
+    assert_eq!(feed.reading().version, 1, "the one it was dropped for");
+    assert!(!fixed(&feed));
     let whole = whole(server);
     assert!(the_same(&played.video, &whole.video, 0.0));
     assert!(the_same(&played.sound, &whole.sound, 0.0));
@@ -537,8 +546,8 @@ fn a_segment_dropped_as_a_version_that_needs_it_to_open_opens_goes_on_in_another
     let mut feed = rig.open(ladder);
     let played = play(&mut feed, usize::MAX);
     assert!(rig.asked("heavy/fileSequence1.ts", None), "switched up");
-    assert_eq!(feed.reading.lock().version, 1, "the one it was dropped for");
-    assert!(!rig.fixed());
+    assert_eq!(feed.reading().version, 1, "the one it was dropped for");
+    assert!(!fixed(&feed));
     let mut alone = gears().unwrap();
     alone.versions.truncate(1);
     let whole = play(
@@ -564,8 +573,8 @@ fn a_version_that_will_not_open_plays_on_in_the_one_before() {
     let rig = Rig::new(bitrates(&ladder), 1, 8.0, |_, _| 1e6);
     let mut feed = rig.open(ladder);
     let played = play(&mut feed, usize::MAX);
-    assert_eq!(feed.reading.lock().version, 1);
-    assert!(rig.fixed(), "no more switching");
+    assert_eq!(feed.reading().version, 1);
+    assert!(fixed(&feed), "no more switching");
     let whole = whole(server);
     assert!(the_same(&played.video, &whole.video, 0.0));
     assert!(the_same(&played.sound, &whole.sound, 0.0));
@@ -587,8 +596,8 @@ fn a_version_that_plays_otherwise_is_left_for_the_one_before() {
     let rig = Rig::new(bitrates(&ladder), 1, 8.0, |_, _| 0.5e6);
     let mut feed = rig.open(ladder);
     let played = play(&mut feed, usize::MAX);
-    assert_eq!(feed.reading.lock().version, 1);
-    assert!(rig.fixed(), "no more switching");
+    assert_eq!(feed.reading().version, 1);
+    assert!(fixed(&feed), "no more switching");
     assert!(the_same(&played.video, &whole(server).video, 0.0));
 }
 
@@ -614,7 +623,7 @@ fn a_seek_within_what_it_reads_lands_in_the_same_input() {
         first - origin
     );
     assert!(the_same(&played.video, &whole(server).video, first));
-    assert_eq!(feed.reading.lock().version, 1);
+    assert_eq!(feed.reading().version, 1);
 }
 
 #[test]
@@ -626,15 +635,15 @@ fn a_seek_before_what_it_reads_opens_the_version_again_there() {
     let origin = feed.origin;
     // On in v2 from its second segment.
     let mut read = 0;
-    while feed.reading.lock().version == 1 && read < 2000 {
+    while feed.reading().version == 1 && read < 2000 {
         feed.read().unwrap();
         read += 1;
     }
-    assert_eq!(feed.reading.lock().version, 0);
-    assert!(feed.reading.lock().lists[0].first > 0);
+    assert_eq!(feed.reading().version, 0);
+    assert!(feed.reading().lists[0].first > 0);
     let target = ((origin + 1.0) * AV_TIME_BASE) as i64;
     feed.seek_before(target, None).unwrap();
-    assert_eq!(feed.reading.lock().lists[0].first, 0);
+    assert_eq!(feed.reading().lists[0].first, 0);
     let played = play(&mut feed, usize::MAX);
     let whole = whole(server);
     assert!(the_same(&played.video, &whole.video, 0.0));
@@ -654,20 +663,18 @@ fn a_seek_before_what_the_sound_reads_opens_the_version_again_there() {
     let mut feed = rig.open(ladder);
     let origin = feed.origin;
     let mut read = 0;
-    while feed.reading.lock().version == 1 && read < 2000 {
+    while feed.reading().version == 1 && read < 2000 {
         feed.read().unwrap();
         read += 1;
     }
-    let (picture, sound) = {
-        let reading = feed.reading.lock();
-        (reading.lists[0].first, reading.lists[1].first)
-    };
+    let lists = &feed.reading().lists;
+    let (picture, sound) = (lists[0].first, lists[1].first);
     assert!(sound > picture, "the sound from a later segment: {sound}");
     // Within the picture's first segment, before the sound's.
     let into = picture as f64 * 6.0 + 1.0;
     let target = ((origin + into) * AV_TIME_BASE) as i64;
     feed.seek_before(target, None).unwrap();
-    assert_eq!(feed.reading.lock().lists[1].first, picture);
+    assert_eq!(feed.reading().lists[1].first, picture);
     let played = play(&mut feed, usize::MAX);
     let whole = whole(server);
     let first = starts(&played.video)[0];
@@ -693,7 +700,7 @@ fn after_a_seek_its_first_segment_comes_as_it_is_read_however_slowly() {
     });
     let mut feed = rig.open(ladder);
     let origin = feed.origin;
-    while feed.reading.lock().reached[0] < 2 {
+    while feed.reading().reached[0] < 2 {
         feed.read().unwrap();
     }
     let target = ((origin + 19.0) * AV_TIME_BASE) as i64;
@@ -712,16 +719,16 @@ fn after_a_seek_it_waits_for_two_segments_again_to_move_down_for_what_is_ahead()
     let rig = Rig::new(bitrates(&ladder), 1, 2.0, |_, _| 3e6);
     let mut feed = rig.open(ladder);
     let origin = feed.origin;
-    while feed.reading.lock().reached[0] < 2 {
+    while feed.reading().reached[0] < 2 {
         feed.read().unwrap();
     }
-    assert_eq!(feed.reading.lock().ending, None, "two segments in v4");
+    assert_eq!(feed.reading().ending, None, "two segments in v4");
     let target = ((origin + 1.0) * AV_TIME_BASE) as i64;
     feed.seek_before(target, None).unwrap();
-    while feed.reading.lock().ending.is_none() {
+    while feed.reading().ending.is_none() {
         feed.read().unwrap();
     }
-    let ending = feed.reading.lock().ending.unwrap();
+    let ending = feed.reading().ending.unwrap();
     assert_eq!((ending.version, ending.at), (0, 2), "as from the start");
     assert_eq!(rig.times_asked("v4/main.mp4", Some(V4[1])), 2);
 }
@@ -734,18 +741,16 @@ fn a_seek_as_it_is_to_switch_lands_in_the_version_it_switches_to() {
     let mut feed = rig.open(ladder);
     let origin = feed.origin;
     let mut read = 0;
-    while feed.reading.lock().ending.is_none() && read < 2000 {
+    while feed.reading().ending.is_none() && read < 2000 {
         feed.read().unwrap();
         read += 1;
     }
-    assert_eq!(feed.reading.lock().version, 1, "still to switch");
+    assert_eq!(feed.reading().version, 1, "still to switch");
     let target = ((origin + 20.0) * AV_TIME_BASE) as i64;
     feed.seek_before(target, None).unwrap();
-    {
-        let reading = feed.reading.lock();
-        assert_eq!(reading.version, 0);
-        assert_eq!(reading.lists[0].first, 3, "the segment 20 s is in");
-    }
+    let reading = feed.reading();
+    assert_eq!(reading.version, 0);
+    assert_eq!(reading.lists[0].first, 3, "the segment 20 s is in");
     let played = play(&mut feed, usize::MAX);
     assert!(the_same(&played.video, &whole(server).video, origin + 18.0));
 }
@@ -822,7 +827,7 @@ fn a_live_stream_plays_on_as_its_server_lists_more() {
         waited >= Duration::from_secs(12),
         "till it listed its fifth: {waited:?}"
     );
-    assert_eq!(feed.reading.lock().version, 1);
+    assert_eq!(feed.reading().version, 1);
 }
 
 #[test]
@@ -836,7 +841,7 @@ fn a_live_stream_moves_down_to_the_version_numbered_alike() {
     let rig = Rig::on(time, bitrates(&ladder), 1, 8.0, |_, _| 1e6);
     let mut feed = rig.open(ladder);
     let played = play(&mut feed, usize::MAX);
-    assert_eq!(feed.reading.lock().version, 0);
+    assert_eq!(feed.reading().version, 0);
     assert!(rig.asked("v4/main.mp4", Some(V4[1])), "started in v4");
     assert!(!rig.asked("v4/main.mp4", Some(V4[2])), "not on in v4");
     assert!(
@@ -846,7 +851,7 @@ fn a_live_stream_moves_down_to_the_version_numbered_alike() {
     assert!(!rig.asked("v2/main.mp4", Some(V2[1])));
     assert!(the_same_after(&played.video, &whole.video, 6.0));
     assert!(the_same_after(&played.sound, &whole.sound, 5.99));
-    assert!(!rig.fixed());
+    assert!(!fixed(&feed));
 }
 
 #[test]
