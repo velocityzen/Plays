@@ -110,6 +110,12 @@ pub enum Event {
 /// A session's connection and the threads that keep it. Dropped, the
 /// threads stop and the connections close, once they have.
 pub(crate) struct Control {
+    /// Behind a lock, as the keepalive's thread asks on it beside the
+    /// session's owner, who can't send the feedback in its place. Who
+    /// writes sound has each packet to send as it's due, and can't wait for
+    /// an answer. Who casts video opens the media with the TV connected,
+    /// and sends it nothing meanwhile: for 0.3 s from a disk, and 30 s from
+    /// a server that took 5 s for each answer.
     connection: Arc<Mutex<Connection>>,
     /// To close the connection without waiting for whoever holds it.
     control_stream: Option<TcpStream>,
