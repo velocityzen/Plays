@@ -63,9 +63,6 @@ impl KeptFrames {
         };
         cache.drawn_now();
         // Told only what changed: each tick of each block tells it.
-        if shared.place().take_closed() {
-            self.forget_told();
-        }
         let taker = shared.taker();
         let seek = shared.serial();
         let mut told = false;
@@ -106,7 +103,8 @@ impl KeptFrames {
         }
     }
 
-    fn forget_told(&mut self) {
+    /// Tell the cache all of it anew, as it let go of what it was told.
+    pub(super) fn forget_told(&mut self) {
         (self.told_takes, self.told_playing) = (None, None);
     }
 

@@ -3139,7 +3139,6 @@ fn a_field_decoded_again_stays_that_field() {
 #[test]
 fn a_paused_picture_decoded_again_is_read_as_the_colors_picked() {
     use crate::hdr::ColorFormat;
-    use crate::picture::Offered;
 
     let options = stepped(false, false);
     let tone = options.tone.clone();
@@ -3147,7 +3146,7 @@ fn a_paused_picture_decoded_again_is_read_as_the_colors_picked() {
     let mut player = Player::open(Source::File(path), None, options);
     player.step_to(Seconds(0.402));
     shown_at(&mut player, 0.40);
-    assert_eq!(tone.offered(), Offered::Sdr);
+    assert_eq!(player.offered(), Offered::Sdr);
     for (colors, offered) in [
         (Some(ColorFormat::Hdr10), Offered::Hdr),
         (Some(ColorFormat::Sdr), Offered::Sdr),
@@ -3156,10 +3155,43 @@ fn a_paused_picture_decoded_again_is_read_as_the_colors_picked() {
     ] {
         tone.set_colors(colors);
         player.refresh();
-        ticked_till(&mut player, |player| !player.is_seeking());
+        // Told before its frame is queued, it's taken in at a tick after.
+        ticked_till(&mut player, |player| {
+            !player.is_seeking() && player.offered() == offered
+        });
         assert!((player.frame_pts().unwrap() - 0.40).abs() < 0.001);
-        assert_eq!(tone.offered(), offered, "{colors:?}");
     }
+}
+
+/// Two files played with one tone, as a block's are, the next opened while
+/// the one before is on screen, as for a cast: each player goes by the kind
+/// of its own pictures, whichever were converted last.
+#[test]
+fn players_that_share_a_tone_each_know_the_kind_of_their_own_pictures() {
+    let tone = SharedTone::default();
+    let open = |name| {
+        let options = PlayerOptions {
+            tone: tone.clone(),
+            ..stepped(false, false)
+        };
+        Player::open(Source::File(crate::testing::fixture(name)), None, options)
+    };
+    let shown = |player: &mut Player, offered| {
+        assert_eq!(player.offered(), Offered::Sdr, "before its first picture");
+        ticked_till(player, |player| {
+            player.frame().is_some() && player.offered() == offered
+        });
+    };
+    let mut hdr = open("clip-hdr10.mkv");
+    shown(&mut hdr, Offered::Hdr);
+    let mut sdr = open("clip.mp4");
+    shown(&mut sdr, Offered::Sdr);
+    hdr.tick();
+    assert_eq!(hdr.offered(), Offered::Hdr, "the next one's pictures told");
+    let mut next = open("clip-hdr10.mkv");
+    shown(&mut next, Offered::Hdr);
+    sdr.tick();
+    assert_eq!(sdr.offered(), Offered::Sdr, "the next one's pictures told");
 }
 
 /// Wait till a frame of its last seek is decoded, without ticking.

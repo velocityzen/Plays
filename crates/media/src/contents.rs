@@ -18,6 +18,7 @@ use super::audio::AudioSource;
 use super::cover::{Cover, Shown};
 use super::decoder::{MediaInfo, Partway, Report};
 use super::loudness::Measured;
+use super::picture::Offered;
 use super::tracks::{Track, TrackKind};
 
 /// What is known once the media is open.
@@ -49,6 +50,10 @@ pub(crate) struct Contents {
     showing: Showing,
     /// Its cover art, of its tags or a file beside it, or sent.
     cover: Cover,
+    /// What kind the pictures converted last are.
+    offered: Offered,
+    /// The frames kept for it are gone, and nobody was told yet.
+    kept_gone: bool,
 }
 
 impl Contents {
@@ -65,6 +70,8 @@ impl Contents {
             cues_from: 0,
             showing: Showing::default(),
             cover: Cover::default(),
+            offered: Offered::default(),
+            kept_gone: false,
         }
     }
 
@@ -116,6 +123,8 @@ impl Contents {
             Report::CuesOver => self.cues.clear(),
             Report::Cover(own) => self.cover.found(own),
             Report::SentCover(sent) => self.cover.came(sent),
+            Report::Offered(offered) => self.offered = offered,
+            Report::KeptGone => self.kept_gone = true,
         }
     }
 
@@ -145,6 +154,17 @@ impl Contents {
         if let Some(audio) = &self.audio {
             audio.set_loudness(info.loudness());
         }
+    }
+
+    /// What kind the pictures converted last are: SDR till one is.
+    pub(crate) fn offered(&self) -> Offered {
+        self.offered
+    }
+
+    /// Whether the frames kept for it were let go of since this was last
+    /// asked.
+    pub(crate) fn take_kept_gone(&mut self) -> bool {
+        std::mem::take(&mut self.kept_gone)
     }
 
     /// What its file holds, once it's open.

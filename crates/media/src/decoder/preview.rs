@@ -1163,7 +1163,7 @@ impl Work {
 
     /// The next frame decoded, if one's come out.
     fn take(&self) -> Option<VideoFrame> {
-        self.shared.frames()?.pop_front()
+        self.shared.take_frame()
     }
 }
 

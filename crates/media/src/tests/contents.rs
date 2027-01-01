@@ -1,11 +1,15 @@
+use std::sync::mpsc;
+
 use futures::FutureExt;
 
 use subtitles::captions::Kind;
 use subtitles::{Cue, CueContent, ass};
 
 use super::*;
+use crate::clock::Time;
 use crate::cover::Found;
 use crate::decoder::Shared;
+use crate::frame_cache::{Files, Place, Sharing};
 use crate::nudge::Nudge;
 
 /// What a decoder says, and what its player knows of its media, open.
@@ -41,6 +45,79 @@ fn what_the_decoder_threads_find_out_nudges_the_windows_to_take_it_in() {
     assert!(!contents.subtitles_settled());
     contents.hear(0.0);
     assert!(contents.subtitles_settled());
+}
+
+/// What kind the pictures are is told as it changes alone, and nudges the
+/// windows then: SDR till told otherwise.
+#[test]
+fn the_kind_of_the_pictures_is_told_as_it_changes() {
+    let nudge = Nudge::default();
+    let (shared, mut contents) = Contents::of(Shared::new(None, 1.0).nudging(nudge.clone()));
+    for (offered, tells) in [
+        (Offered::Sdr, false),
+        (Offered::Hdr, true),
+        (Offered::Hdr, false),
+        (Offered::DolbyVision, true),
+        (Offered::Hdr10Plus, true),
+        (Offered::Sdr, true),
+    ] {
+        let (before, nudged) = (contents.offered(), nudge.listen());
+        shared.offer(offered);
+        assert_eq!(nudged.now_or_never().is_some(), tells, "{offered:?}");
+        assert_eq!(contents.offered(), before, "not taken in yet");
+        assert_eq!(contents.hear(0.0), tells, "{offered:?}");
+        assert_eq!(contents.offered(), offered);
+    }
+}
+
+/// Told by two threads at once, as the decode thread and the one that
+/// converts apart can, each kind is told in its turn: none comes late, for
+/// the player to go by from then on.
+#[test]
+fn told_by_two_threads_each_kind_of_the_pictures_is_told_in_its_turn() {
+    let (reports, told) = mpsc::channel();
+    let shared = Shared::new(None, 1.0).reporting(reports);
+    std::thread::scope(|scope| {
+        for _ in 0..2 {
+            scope.spawn(|| {
+                for _ in 0..2_000 {
+                    shared.offer(Offered::Hdr);
+                    shared.offer(Offered::Sdr);
+                }
+            });
+        }
+    });
+    let told: Vec<Offered> = (told.try_iter())
+        .map(|report| match report {
+            Report::Offered(offered) => offered,
+            _ => panic!("something else told"),
+        })
+        .collect();
+    assert_eq!(told.first(), Some(&Offered::Hdr));
+    assert!(told.windows(2).all(|two| two[0] != two[1]), "one told late");
+    assert_eq!(told.last(), Some(&shared.offered()));
+}
+
+/// The frames kept for a player that rests long are let go of without a
+/// nudge, as its next tick has them kept again. It's told once, and not
+/// where nothing is kept for it.
+#[test]
+fn the_frames_kept_let_go_of_are_told_of_once_and_wake_no_window() {
+    let nudge = Nudge::default();
+    let (shared, mut contents) = Contents::of(Shared::new(None, 1.0).nudging(nudge.clone()));
+    let nudged = nudge.listen();
+    shared.let_go_of_kept();
+    assert!(nudged.now_or_never().is_none(), "a paused window woken");
+    assert!(!contents.take_kept_gone(), "not taken in yet");
+    contents.hear(0.0);
+    assert!(contents.take_kept_gone());
+    assert!(!contents.take_kept_gone(), "told once");
+
+    let files = Arc::new(Files::new(Sharing::SHARED));
+    let place = Arc::new(Place::waiting(files));
+    let (shared, mut contents) = Contents::of(Shared::caching(None, 1.0, Time::System, place));
+    shared.let_go_of_kept();
+    assert!(!contents.hear(0.0), "in no cache yet");
 }
 
 /// Subtitles picked and then none, quickly, twice: the decode thread, behind,

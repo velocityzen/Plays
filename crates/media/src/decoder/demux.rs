@@ -461,7 +461,7 @@ impl Demuxer {
     fn delay(&self) -> f64 {
         self.shared
             .audio()
-            .map_or(0.0, |audio| f64::from(audio.delay.load()))
+            .map_or(0.0, |audio| f64::from(audio.delay()))
     }
 
     pub(super) fn pop(&self, kind: TrackKind, serial: u64) -> Next {

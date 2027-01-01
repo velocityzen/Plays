@@ -198,7 +198,7 @@ fn the_picture_is_read_ahead_as_far_as_the_sound_is_moved_from_it() {
         packets.bytes = bytes;
     };
     let waits = |delay: f32| {
-        demuxer.shared.audio().unwrap().delay.store(delay);
+        demuxer.shared.audio().unwrap().set_delay(delay);
         let reads_on = demuxer
             .packets
             .lock()
@@ -242,7 +242,7 @@ fn the_demux_thread_reads_as_far_ahead_as_the_sound_is_moved() {
         let queue = |index| Some(PacketQueue::new(index, 1.0 / 1000.0));
         let mut demuxer = demuxer_of(queue(0), queue(1));
         demuxer.shared = Arc::new(Shared::new(Some(48_000), 1.0));
-        demuxer.shared.audio().unwrap().delay.store(delay);
+        demuxer.shared.audio().unwrap().set_delay(delay);
         demuxer.packets.lock().bytes = MAX_QUEUED_BYTES;
         let reads = (0..500).map(|frame| Ok(packet(0, frame * 40, 40)));
         thread::scope(|scope| {

@@ -172,7 +172,7 @@ impl Preview {
     /// Returns the text of the badge for HDR, or `None` if the file has none.
     pub fn badge(&self) -> Option<String> {
         let info = self.player.info()?;
-        badge(info.video_details.as_ref()?, self.tone.offered())
+        badge(info.video_details.as_ref()?, self.player.offered())
     }
 
     /// Returns the menus that have something to choose from.

@@ -296,17 +296,16 @@ impl<'de> serde::Deserialize<'de> for Tone {
 /// The kind of the pictures that a player converted last, and which curves of
 /// their own they have.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[repr(u8)]
 pub enum Offered {
     /// SDR pictures, or no picture yet.
     #[default]
-    Sdr = 0,
+    Sdr,
     /// HDR pictures without curves of their own.
-    Hdr = 1,
+    Hdr,
     /// HDR pictures with an HDR10+ curve for each scene.
-    Hdr10Plus = 2,
+    Hdr10Plus,
     /// HDR pictures with a Dolby Vision curve for each shot.
-    DolbyVision = 3,
+    DolbyVision,
 }
 
 impl Offered {
@@ -324,26 +323,17 @@ impl Offered {
             Self::Sdr | Self::Hdr => None,
         }
     }
-
-    fn of_bits(bits: u8) -> Self {
-        match bits {
-            1 => Self::Hdr,
-            2 => Self::Hdr10Plus,
-            3 => Self::DolbyVision,
-            _ => Self::Sdr,
-        }
-    }
 }
 
 /// The tone mapping and the color format that the user picked, which players
 /// share with their decoder threads, and the gamma that all players share.
 ///
-/// The decoder threads convert pictures with it, and report which kind of
-/// pictures they convert. Clones share the same values.
+/// The decoder threads only read it, and convert pictures with it. Clones share
+/// the same values.
 #[derive(Clone, Default)]
 pub struct SharedTone {
-    /// The choice, then the kind of the pictures converted last.
-    bits: Arc<[AtomicU8; 2]>,
+    /// The choice, as its bits.
+    tone: Arc<AtomicU8>,
     /// The color format, by its place in `ColorFormat::ALL` from 1; 0 for
     /// what the video's label says.
     colors: Arc<AtomicU8>,
@@ -361,13 +351,13 @@ impl SharedTone {
 
     /// Returns the current choice.
     pub fn get(&self) -> Tone {
-        Tone::of_bits(self.bits[0].load(Ordering::Relaxed))
+        Tone::of_bits(self.tone.load(Ordering::Relaxed))
     }
 
     /// Changes the choice. It applies to every picture that is converted from
     /// now on.
     pub fn set(&self, tone: Tone) {
-        self.bits[0].store(tone.bits(), Ordering::Relaxed);
+        self.tone.store(tone.bits(), Ordering::Relaxed);
     }
 
     /// Returns the color format that the video is read as. `None` is what its
@@ -408,22 +398,6 @@ impl SharedTone {
             tone: self.get().mapping(),
             colors: self.colors(),
         }
-    }
-
-    /// Returns the kind of the pictures that were converted last.
-    pub fn offered(&self) -> Offered {
-        Offered::of_bits(self.bits[1].load(Ordering::Relaxed))
-    }
-
-    /// Reports the kind of a picture that is converted now.
-    /// [`offered`](Self::offered) then returns it.
-    pub fn offer(&self, offered: Offered) {
-        self.bits[1].store(offered as u8, Ordering::Relaxed);
-    }
-
-    /// Resets the kind of the pictures to [`Offered::Sdr`], for another file.
-    pub fn forget_offered(&self) {
-        self.offer(Offered::Sdr);
     }
 }
 

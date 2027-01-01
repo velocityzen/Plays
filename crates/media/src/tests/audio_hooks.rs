@@ -101,6 +101,21 @@ impl AudioSource {
         }
     }
 
+    /// The clock of the player.
+    pub fn clock(&self) -> &Clock {
+        &self.clock
+    }
+
+    /// The serial of the latest seek of the player.
+    pub fn serial(&self) -> u64 {
+        self.serial.load(Ordering::Acquire)
+    }
+
+    /// Whether the sound plays on another device.
+    pub fn is_elsewhere(&self) -> bool {
+        self.elsewhere.load(Ordering::Relaxed)
+    }
+
     /// Until less than `seconds` of sound is queued, as it's heard.
     pub fn wait_queued_below(&self, seconds: f64) {
         let mut queue = self.queue.lock();

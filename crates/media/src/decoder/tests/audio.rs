@@ -136,7 +136,7 @@ fn a_frame_longer_than_any_plays_is_refused_before_it_is_resampled() {
 #[test]
 fn room_for_sound_is_known_without_the_queues_lock() {
     let (decoder, source) = decoder();
-    source.playing.store(true, Ordering::Relaxed);
+    source.set_playing(true);
     let room = || source.read_while_held(|| decoder.has_room());
     let until = || source.read_while_held(|| decoder.until_room()).unwrap();
     assert!(room());
@@ -290,7 +290,7 @@ fn files_of_one_sound_resampled_run_into_each_other_as_one() {
     let (mut first, first_shared, first_source) = file();
     let (mut next, next_shared, next_source) = file();
     mixer.run_into(&first_source, Some(Arc::clone(&next_source)));
-    first_source.playing.store(true, Ordering::Relaxed);
+    first_source.set_playing(true);
     // Split partway through a frame.
     let split = 9 * 1152 + 632;
     let rest = 4 * 1152;

@@ -5,7 +5,6 @@
 //! boost adds more of the center channel to it.
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail};
@@ -98,7 +97,7 @@ impl AudioDecoder {
 
     /// How fast it plays.
     fn speed(&self) -> f64 {
-        f64::from(self.source.speed.load())
+        f64::from(self.source.speed())
     }
 
     /// How much of its sound is kept queued, in seconds: as much as plays for
@@ -119,7 +118,7 @@ impl AudioDecoder {
 
     /// How soon the mixer, playing, makes room for more.
     pub(super) fn until_room(&self) -> Option<Duration> {
-        if !self.source.playing.load(Ordering::Relaxed) {
+        if !self.source.is_playing() {
             return None;
         }
         let over = (self.source.queued().1 - self.ahead()) / self.speed();

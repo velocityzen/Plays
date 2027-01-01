@@ -535,7 +535,7 @@ impl Block {
     /// BT.2390 curve. If the video is not HDR, a note says so and nothing
     /// changes.
     pub fn step_tone_mapping(&mut self, back: bool, cx: &mut Context<Self>) {
-        match self.tone().step(self.tone.offered(), back) {
+        match self.tone().step(self.playback.local().offered(), back) {
             Some(tone) => self.set_tone_rolling(tone, Roll::going(back), cx),
             None => self.note("No HDR video", cx),
         }
@@ -565,7 +565,7 @@ impl Block {
 
     fn set_tone_rolling(&mut self, tone: Tone, roll: Roll, cx: &mut Context<Self>) {
         self.set_tone_quietly(tone, cx);
-        if let Some(reel) = tone_reel(tone, self.tone.offered(), roll) {
+        if let Some(reel) = tone_reel(tone, self.playback.local().offered(), roll) {
             self.roll_reel(reel, cx);
         }
     }

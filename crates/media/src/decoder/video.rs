@@ -89,6 +89,8 @@ pub(super) struct VideoDecoder {
     pub(super) time_base: f64,
     pub(super) frame_duration: f64,
     pictures: Pictures,
+    /// The look of the player's pictures.
+    tone: SharedTone,
     decoded: frame::Video,
     /// Develops ProRes RAW's frames into pictures to show.
     developing: Developing,
@@ -219,8 +221,6 @@ struct Pictures {
 /// Makes frames in memory, or on the GPU on macOS, drawable.
 struct Show {
     max_short_side: Option<u32>,
-    /// The look of the player's pictures, and what kind they are.
-    tone: SharedTone,
     scaler: Option<Scaler>,
     /// Hands frames to the GPU in the form the system draws them.
     frames: os::Frames,
@@ -369,7 +369,8 @@ impl VideoDecoder {
             setup,
             time_base: f64::from(stream.time_base),
             frame_duration,
-            pictures: Pictures::new(max_short_side, options.tone.clone()),
+            pictures: Pictures::new(max_short_side),
+            tone: options.tone.clone(),
             filters: options.filters.clone(),
             decoded: frame::Video::empty(),
             developing: Developing::new(hardware),
@@ -428,7 +429,7 @@ impl VideoDecoder {
 
     /// How the frames it makes now look.
     pub(super) fn look(&self) -> Look {
-        self.pictures.show.tone.look()
+        self.tone.look()
     }
 
     /// Whether it may be let go of to follow another player of the file:
@@ -995,14 +996,7 @@ impl VideoDecoder {
         }
         let show = &self.pictures.show;
         let apart = self.apart.get_or_insert_with(|| {
-            let tone = show.tone.clone();
-            Converting::spawn(
-                session.shared.clone(),
-                session.name,
-                show.max_short_side,
-                tone,
-            )
-            .ok_or(())
+            Converting::spawn(session.shared.clone(), session.name, show.max_short_side).ok_or(())
         });
         apart.as_ref().ok()
     }
@@ -1399,13 +1393,11 @@ fn reference(frame: &frame::Video) -> Option<frame::Video> {
 }
 
 impl Pictures {
-    /// Making pictures no more than `max_short_side` short, saying in `tone`
-    /// what kind they are.
-    fn new(max_short_side: Option<u32>, tone: SharedTone) -> Self {
+    /// Making pictures no more than `max_short_side` short.
+    fn new(max_short_side: Option<u32>) -> Self {
         Self {
             show: Show {
                 max_short_side,
-                tone,
                 scaler: None,
                 frames: os::Frames::default(),
             },
@@ -1429,7 +1421,7 @@ impl Pictures {
             && !ffmpeg_safe::has_alpha(frame)
             && let Some(made) = show.frames.on_gpu(frame, show.max_short_side, session)
         {
-            show.tone.offer(hdr::offered(frame));
+            session.shared.offer(hdr::offered(frame));
             return Some(Picture::Frame(made));
         }
         // Frames left on the GPU are copied back to draw.
@@ -1479,7 +1471,7 @@ impl Show {
     ) -> Option<Picture> {
         let is_raw = frame.format() == Pixel::BAYER_RGGB16LE;
         if !is_raw {
-            self.tone.offer(hdr::offered(frame));
+            session.shared.offer(hdr::offered(frame));
         }
         if !ffmpeg_safe::has_alpha(frame)
             && let Some(frame) = self.frames.in_memory(frame, self.max_short_side, session)

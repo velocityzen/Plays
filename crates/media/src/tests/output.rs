@@ -47,7 +47,7 @@ fn playing(mixer: &Mixer, samples: Vec<f32>, pts: f64) -> Arc<AudioSource> {
         boosted: false,
         pauses: Vec::new(),
     });
-    source.playing.store(true, Ordering::Relaxed);
+    source.set_playing(true);
     mixer.add_source(source.clone());
     source
 }
@@ -258,7 +258,7 @@ fn a_speaker_plays_the_mix_and_what_it_says_it_adds_holds_the_clock_back() {
     assert!(speaker.wait_for(|state| state.packets.contains_key(&66_150)));
     let mut played = Duration::ZERO;
     speak_for(&speaker, &clock, &mut played, Duration::from_millis(200));
-    let heard = source.clock.at(clock.now());
+    let heard = source.clock().at(clock.now());
     let samples = speaker.state().samples();
     let_go(output, &clock);
     // Sent from 10 s, 0.2 s ago, heard 2.5 s after it's sent.
@@ -704,13 +704,13 @@ fn a_device_asking_for_more_than_is_mixed_at_once_is_filled_whole() {
         assert_eq!(frame, &[0.25, 0.25, 0.0, 0.0]);
     }
     // What it starts with is heard half a second from now.
-    let now = source.clock.now();
+    let now = source.clock().now();
     assert!((now - 9.5).abs() < 0.05, "at {now}");
 
     // The part left took no more than it filled: the next goes on from
     // where it ended.
     fill(&mut out, 4, &mut mix, &mixer, 0.5, 48_000.0);
-    let now = source.clock.now();
+    let now = source.clock().now();
     let next = 9.5 + 10_000.0 / 48_000.0;
     assert!((now - next).abs() < 0.02, "then at {now}, not {next}");
 }

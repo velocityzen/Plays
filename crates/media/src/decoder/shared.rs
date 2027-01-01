@@ -11,7 +11,7 @@ use std::sync::{Arc, OnceLock, Weak};
 use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
 
-use parking_lot::{MappedMutexGuard, Mutex, MutexGuard};
+use parking_lot::Mutex;
 use subtitles::Cue;
 
 use super::hooks::{Hooked, Hooks, changed};
@@ -23,7 +23,7 @@ use crate::clock::{Clock, Time, Wake};
 use crate::cover::Found;
 use crate::frame_cache::{self, CACHE_BYTES, FrameCache, Place};
 use crate::nudge::Nudge;
-use crate::picture::Picture;
+use crate::picture::{Offered, Picture};
 use crate::tracks::{Track, TrackKind};
 
 /// The seek generation it opens with, before any seek.
@@ -60,6 +60,8 @@ struct VideoQueue {
     /// Where a skip landed (serial, time) when that isn't where it was
     /// asked to, for the clock.
     landed: Option<(u64, f64)>,
+    /// What kind the pictures converted last are, as the player was told.
+    offered: Offered,
 }
 
 /// Nothing happened since the decode thread last looked.
@@ -296,6 +298,30 @@ impl Shared {
         let _ = self.reports.send(report);
         self.nudge.nudge();
         changed();
+    }
+
+    /// Have the player know that a picture of the kind `offered` is
+    /// converted: told only as it changes.
+    pub(crate) fn offer(&self, offered: Offered) {
+        let mut queue = self.video.lock();
+        if queue.offered == offered {
+            return;
+        }
+        queue.offered = offered;
+        // Told under the lock: two threads convert, and the kind told last
+        // is the one it goes by.
+        let _ = self.reports.send(Report::Offered(offered));
+        drop(queue);
+        self.nudge.nudge();
+        changed();
+    }
+
+    /// Let go of the frames kept for the player, as it rests long. It's
+    /// told without a nudge: as it ticks, it has them kept again.
+    pub(crate) fn let_go_of_kept(&self) {
+        if self.place.close() {
+            let _ = self.reports.send(Report::KeptGone);
+        }
     }
 
     /// Records how long a refresh of the screen lasts, in seconds. Only macOS
@@ -544,17 +570,34 @@ impl Shared {
         self.video.lock().frames.len()
     }
 
-    /// Locks and returns the frames that are decoded for the current seek and
-    /// were not taken yet.
-    ///
-    /// Returns `None` while the queue still belongs to an earlier seek. The
-    /// decode thread waits while you hold the lock, so release it quickly.
-    pub fn frames(&self) -> Option<MappedMutexGuard<'_, VecDeque<VideoFrame>>> {
+    /// What `look` has of the frames decoded for the current seek and not
+    /// taken yet; `None` while the queue is an earlier seek's still. The
+    /// decode thread waits meanwhile.
+    pub(crate) fn with_frames<R>(
+        &self,
+        look: impl FnOnce(&mut VecDeque<VideoFrame>) -> R,
+    ) -> Option<R> {
         let serial = self.serial();
-        MutexGuard::try_map(self.video.lock(), |queue| {
-            (queue.serial == serial).then_some(&mut queue.frames)
-        })
-        .ok()
+        let mut queue = self.video.lock();
+        (queue.serial == serial).then(|| look(&mut queue.frames))
+    }
+
+    /// Returns how many frames are decoded for the current seek and were not
+    /// taken yet.
+    pub fn frame_count(&self) -> usize {
+        self.with_frames(|frames| frames.len()).unwrap_or(0)
+    }
+
+    /// Returns the media time of the next frame for the current seek, in
+    /// seconds, or `None` if no frame is ready.
+    pub fn next_frame_time(&self) -> Option<f64> {
+        self.with_frames(|frames| frames.front().map(|frame| frame.pts))?
+    }
+
+    /// Takes the next frame for the current seek out of the queue. Returns
+    /// `None` if no frame is ready.
+    pub fn take_frame(&self) -> Option<VideoFrame> {
+        self.with_frames(VecDeque::pop_front)?
     }
 
     /// Returns the sound of the player, or `None` if there is no mixer to play
@@ -711,8 +754,7 @@ impl Shared {
     /// Whether it plays: its clock runs, or its sound does, run into by the
     /// player before it, its own yet to be played.
     pub(super) fn plays(&self) -> bool {
-        self.clock.is_running()
-            || (self.audio.as_ref()).is_some_and(|audio| audio.playing.load(Ordering::Relaxed))
+        self.clock.is_running() || (self.audio.as_ref()).is_some_and(|audio| audio.is_playing())
     }
 
     /// Say whether the decode thread waits for its picture's next packet

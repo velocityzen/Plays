@@ -126,7 +126,7 @@ impl Rest {
             shared.hooks().resting(true);
         }
         if self.lets_go(idle, now, limits) {
-            shared.place().close();
+            shared.let_go_of_kept();
         }
     }
 

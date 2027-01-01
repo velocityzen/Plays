@@ -702,7 +702,8 @@ fn a_files_colors_are_read_as_picked_at_once_and_when_it_opens_again(
         crate::testing::wait_until(cx, |cx| {
             block.update(cx, |view, _| {
                 view.playback.tick();
-                view.playback.local().frame().is_some() && view.tone.offered() == offered
+                view.playback.local().frame().is_some()
+                    && view.playback.local().offered() == offered
             })
         });
         block.read_with(cx, |view, _| {

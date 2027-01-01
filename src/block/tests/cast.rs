@@ -913,7 +913,7 @@ fn a_next_file_is_not_read_as_the_one_before_it(cx: &mut gpui::TestAppContext) {
     cast.block.read_with(&cx, |block, _| {
         assert_eq!(block.adjustments().colors, None);
         assert_eq!(block.tone.colors(), None);
-        assert_eq!(block.tone.offered(), media::picture::Offered::Sdr);
+        assert_eq!(block.player().offered(), media::picture::Offered::Sdr);
     });
 }
 

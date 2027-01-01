@@ -118,26 +118,21 @@ fn blocks_share_a_gamma_and_have_a_tone_of_their_own() {
 }
 
 /// A block's decoder threads have a clone of its tone: they convert as it
-/// says, as that changes, and tell it what they convert.
+/// says, as that changes.
 #[test]
-fn a_decoder_thread_has_its_blocks_tone_and_says_what_it_sees() {
+fn a_decoder_thread_has_its_blocks_tone() {
     let block = SharedTone::default();
     assert_eq!(block.get(), Tone::Auto);
     let (decoder, picked) = (block.clone(), Tone::Curve(ToneCurve::Reinhard));
     let seen = thread::spawn(move || {
         let before = decoder.look().tone;
         decoder.set(picked);
-        decoder.offer(Offered::DolbyVision);
         (before, decoder.look().tone)
     })
     .join()
     .unwrap();
     assert_eq!(seen, (Tone::Auto.mapping(), picked.mapping()));
     assert!(seen.0.own && !seen.1.own);
-    assert_eq!(block.offered(), Offered::DolbyVision);
-    assert_eq!(SharedTone::default().offered(), Offered::Sdr, "another's");
-    block.forget_offered();
-    assert_eq!(block.offered(), Offered::Sdr);
 }
 
 #[test]

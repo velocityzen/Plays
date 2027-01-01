@@ -2,6 +2,7 @@
 //! it, and what it counts. And the helpers tests set its shared state up
 //! with.
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
@@ -10,7 +11,7 @@ use std::time::{Duration, Instant};
 use decoders::Decoder;
 #[cfg(target_os = "macos")]
 use decoders::decoding::{Decoding, Seen};
-use parking_lot::Mutex;
+use parking_lot::{MappedMutexGuard, Mutex, MutexGuard};
 
 use super::{RUNG, Shared, VideoFrame};
 use crate::clock::Time;
@@ -18,6 +19,7 @@ use crate::decoder::demux::{self, Demuxer, Feed};
 use crate::decoder::hooks::Hooks;
 use crate::decoder::rest::Limits;
 use crate::frame_cache::FrameCache;
+use crate::picture::Offered;
 use crate::source::Source;
 use crate::testing::{Gate, Work};
 
@@ -616,6 +618,21 @@ impl Shared {
         let ended = self.hooks().ended.load(Ordering::Relaxed);
         self.ring();
         move || self.waits() >= ended + 2
+    }
+
+    /// The frames decoded for the seek it's at and not taken yet, locked:
+    /// none while the queue is an earlier seek's still.
+    pub fn frames(&self) -> Option<MappedMutexGuard<'_, VecDeque<VideoFrame>>> {
+        let serial = self.serial();
+        MutexGuard::try_map(self.video.lock(), |queue| {
+            (queue.serial == serial).then_some(&mut queue.frames)
+        })
+        .ok()
+    }
+
+    /// What kind the pictures converted last are.
+    pub fn offered(&self) -> Offered {
+        self.video.lock().offered
     }
 
     /// Whether the decode thread was woken since this, or its wait, last

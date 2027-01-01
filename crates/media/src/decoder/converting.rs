@@ -18,7 +18,7 @@ use super::Pictures;
 use crate::decoder::hooks::{Count, Counting as _, Hooks as _, changed};
 use crate::decoder::{Session, Shared, VideoFrame, guarded};
 use crate::frame_cache::{Decoded, FrameCache, Keeper, Made};
-use crate::picture::{Look, Picture, SharedTone};
+use crate::picture::{Look, Picture};
 
 /// A frame to make a picture of, with what it shows by.
 pub(super) struct Job {
@@ -113,13 +113,11 @@ impl Slot {
 
 impl Converting {
     /// Make pictures for `shared`'s queue, the player `name`'s, no more
-    /// than `max_short_side` short, saying in `tone` what kind they are;
-    /// `None` where no thread can be had.
+    /// than `max_short_side` short; `None` where no thread can be had.
     pub(super) fn spawn(
         shared: Arc<Shared>,
         name: &str,
         max_short_side: Option<u32>,
-        tone: SharedTone,
     ) -> Option<Self> {
         let control = Arc::new(Control::default());
         let thread_control = control.clone();
@@ -130,7 +128,7 @@ impl Converting {
                 // Gone once why is said, if it panicked.
                 let _gone = Gone(&thread_control);
                 guarded(&shared, &own_name, || {
-                    let pictures = Pictures::new(max_short_side, tone);
+                    let pictures = Pictures::new(max_short_side);
                     run(&thread_control, &shared, &own_name, pictures);
                     Ok(())
                 });

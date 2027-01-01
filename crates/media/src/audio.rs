@@ -626,41 +626,31 @@ pub struct AudioSource {
     /// What it tells a test: in one, each change to what's queued.
     hooks: SourceHooked,
     /// The serial of the latest seek of the player.
-    pub serial: Arc<AtomicU64>,
+    serial: Arc<AtomicU64>,
     /// The clock of the player.
-    pub clock: Arc<Clock>,
+    clock: Arc<Clock>,
     /// Its decoder, rung as its sound starts to play.
     decoder: OnceLock<Arc<dyn Rung>>,
-    /// Whether the source plays. Change it with [`Mixer::set_playing`], which
-    /// also wakes the threads that need to know.
-    pub playing: AtomicBool,
-    /// The volume of the player, from 0 to [`effects::MAX_VOLUME`]. Above 1, a
-    /// limiter keeps the sound within full scale.
-    pub volume: AtomicF32,
+    /// Whether it plays (`set_playing`).
+    playing: AtomicBool,
+    /// The volume of the player (`set_volume`).
+    volume: AtomicF32,
     /// Whether the sound of the player is muted.
-    pub muted: AtomicBool,
+    muted: AtomicBool,
     /// The loudness of the sound in LUFS, or NaN while it isn't known.
     loudness: AtomicF32,
-    /// The playback speed. 1 is the normal speed.
-    pub speed: AtomicF32,
-    /// How many seconds after the picture the sound is heard. A negative value
-    /// means before the picture.
-    ///
-    /// The picture follows the clock, and the clock runs ahead of the sound by
-    /// this time. Change the value with [`set_delay`](Self::set_delay).
-    pub delay: AtomicF32,
-    /// The peak level of the last mix, for the level meter. It includes the
-    /// volume of the player.
-    pub peak: AtomicF32,
-    /// The sound that was played last, before any volume is applied. The
-    /// spectrum display uses it.
-    pub heard: Heard,
-    /// Whether the sound plays on another device, during a cast.
-    ///
-    /// That device then controls the clock. The mixer drops queued audio when
-    /// the clock passes it, and does not play it. Change the value with
-    /// [`set_elsewhere`](Self::set_elsewhere).
-    pub elsewhere: AtomicBool,
+    /// The playback speed, 1 as made.
+    speed: AtomicF32,
+    /// How many seconds after the picture it's heard (`set_delay`): the
+    /// picture follows the clock, which runs ahead of the sound by this.
+    delay: AtomicF32,
+    /// The peak level of the last mix, after the volume.
+    peak: AtomicF32,
+    /// The sound played last, before the volume, for the spectrum.
+    heard: Heard,
+    /// Whether it plays on another device (`set_elsewhere`), which controls
+    /// the clock then: the mixer drops the audio queued as that passes it.
+    elsewhere: AtomicBool,
     /// The serial that the previous source had when it ended, if the mixer
     /// started this one then, or else `NOT_RUN_INTO`.
     previous_serial: AtomicU64,
@@ -733,6 +723,22 @@ impl AudioSource {
         (serial != NOT_RUN_INTO).then_some(serial)
     }
 
+    /// Returns `true` if the sound plays.
+    pub fn is_playing(&self) -> bool {
+        self.playing.load(Ordering::Relaxed)
+    }
+
+    /// Sets the volume, from 0 to [`effects::MAX_VOLUME`]. Above 1, a limiter
+    /// keeps the sound within full scale.
+    pub fn set_volume(&self, volume: f32) {
+        self.volume.store(volume);
+    }
+
+    /// Mutes or unmutes the sound. The volume stays as it is.
+    pub fn set_muted(&self, muted: bool) {
+        self.muted.store(muted, Ordering::Relaxed);
+    }
+
     /// Returns the volume, or 0 if the source is muted.
     pub fn gain(&self) -> f32 {
         if self.muted.load(Ordering::Relaxed) {
@@ -740,6 +746,28 @@ impl AudioSource {
         } else {
             self.volume.load()
         }
+    }
+
+    /// Returns the playback speed. 1 is the normal speed.
+    pub fn speed(&self) -> f32 {
+        self.speed.load()
+    }
+
+    /// Sets the playback speed. 1 is the normal speed.
+    pub fn set_speed(&self, speed: f32) {
+        self.speed.store(speed);
+    }
+
+    /// Returns the peak level of the last mix, for the level meter. It includes
+    /// the volume.
+    pub fn peak(&self) -> f32 {
+        self.peak.load()
+    }
+
+    /// Returns the sound that was played last, before any volume is applied.
+    /// The spectrum display uses it.
+    pub fn heard(&self) -> &Heard {
+        &self.heard
     }
 
     /// Returns the effects that are on.
@@ -824,6 +852,12 @@ impl AudioSource {
         let until = queue.until.filter(|_| bound);
         let delay = f64::from(self.delay.load());
         self.clock.run_until(until.map(|until| until + delay));
+    }
+
+    /// Returns how many seconds after the picture the sound is heard. A
+    /// negative value means before the picture.
+    pub fn delay(&self) -> f32 {
+        self.delay.load()
     }
 
     /// Sets how many seconds after the picture the sound is heard. A negative

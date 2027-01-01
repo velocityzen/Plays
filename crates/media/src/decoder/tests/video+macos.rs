@@ -138,7 +138,7 @@ fn hdr_with_alpha_in_memory_is_drawn_with_it_not_as_a_surface() {
 
     let shared = Arc::new(Shared::new(None, 1.0));
     let session = session(&shared);
-    let mut show = Pictures::new(None, SharedTone::default()).show;
+    let mut show = Pictures::new(None).show;
     let opaque = show.in_memory(&grey_hdr10_444(610, false), Look::default(), &session);
     assert!(matches!(opaque, Some(Picture::Frame(_))), "a surface");
     let clear = show.in_memory(&grey_hdr10_444(610, true), Look::default(), &session);
@@ -153,7 +153,7 @@ fn hdr_with_alpha_in_memory_is_drawn_with_it_not_as_a_surface() {
 fn sdr_420_in_memory_is_a_surface_and_more_chroma_a_picture() {
     let shared = Arc::new(Shared::new(None, 1.0));
     let session = session(&shared);
-    let mut show = Pictures::new(None, SharedTone::default()).show;
+    let mut show = Pictures::new(None).show;
     let mut shown = |format: Pixel| {
         let mut frame = frame::Video::new(format, 64, 36);
         for index in 0..4 {
@@ -980,7 +980,7 @@ fn surfaces_are_tagged_as_the_colors_picked_by_their_time() {
             let Picture::Frame(surface) = &frame.picture else {
                 panic!("not on the GPU");
             };
-            return (block.offered(), attachments(surface.buffer()));
+            return (shared.offered(), attachments(surface.buffer()));
         }
     };
     let says = |tags: &Vec<(String, String)>, what: &str| {

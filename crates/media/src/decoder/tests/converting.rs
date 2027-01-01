@@ -19,12 +19,7 @@ fn stepped() -> (Arc<Shared>, Time) {
 }
 
 fn spawned(shared: &Arc<Shared>) -> Converting {
-    spawned_for(shared, SharedTone::default())
-}
-
-/// As `spawned`, for a player with `tone`.
-fn spawned_for(shared: &Arc<Shared>, tone: SharedTone) -> Converting {
-    Converting::spawn(shared.clone(), "test", None, tone).unwrap()
+    Converting::spawn(shared.clone(), "test", None).unwrap()
 }
 
 fn job(pts: f64, serial: u64) -> Job {
@@ -199,9 +194,8 @@ fn it_says_what_it_converts_to_its_players_block() {
 
     use crate::picture::Offered;
 
-    let block = SharedTone::default();
     let shared = shared();
-    let converting = spawned_for(&shared, block.clone());
+    let converting = spawned(&shared);
     let mut job = job(0.0, shared.serial());
     let mut frame = frame::Video::new(ffmpeg::format::Pixel::YUV420P10LE, 64, 36);
     for index in 0..3 {
@@ -215,5 +209,5 @@ fn it_says_what_it_converts_to_its_players_block() {
     assert!(converting.convert(job));
     converting.wait();
     assert_eq!(queued(&shared), [0.0]);
-    assert_eq!(block.offered(), Offered::Hdr);
+    assert_eq!(shared.offered(), Offered::Hdr);
 }

@@ -362,7 +362,7 @@ pub struct DecodeOptions {
     /// Where the decoders come from.
     pub decoders: Arc<Pool>,
     /// The gamma and the tone mapping of the pictures. A change applies to the
-    /// next frame. The decoder reports here which kind of pictures it converts.
+    /// next frame.
     pub tone: SharedTone,
     /// The filters for the frames. A change applies to the next frame.
     pub filters: SharedFilters,

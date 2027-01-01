@@ -10,7 +10,6 @@
 
 use std::collections::VecDeque;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Sender};
 use std::time::{Duration, Instant};
 
@@ -35,7 +34,7 @@ use super::nudge::Nudge;
 use super::picking::Wanted;
 #[cfg(target_os = "macos")]
 use super::picture::Look;
-use super::picture::{Picture, SharedTone};
+use super::picture::{Offered, Picture, SharedTone};
 #[cfg(target_os = "macos")]
 use super::refreshes::Refreshes;
 use super::resources::Resources;
@@ -93,8 +92,7 @@ pub struct PlayerOptions {
     pub live_recording: u64,
     /// The audio and subtitle tracks to look for when the source opens.
     pub wanted: Wanted,
-    /// The tone mapping of HDR video. The player also reports there which kind
-    /// of pictures the video has.
+    /// The tone mapping of HDR video.
     pub tone: SharedTone,
     /// The filters that remove interlacing and block artifacts from the
     /// decoded frames.
@@ -446,7 +444,6 @@ impl Player {
         let name = source.name();
         let network = source.is_network();
         let (commands, receiver) = mpsc::channel();
-        options.tone.forget_offered();
         let decoding = DecodeOptions {
             max_short_side: options.max_short_side,
             hardware: options.hardware_decoding,
@@ -519,7 +516,11 @@ impl Player {
     /// something. The decoder threads send a [`Nudge`] each time.
     pub fn hear(&mut self) -> bool {
         let previewed = self.preview.as_mut().is_some_and(Preview::hear);
-        self.contents.hear(self.shared.clock().now()) || previewed
+        let heard = self.contents.hear(self.shared.clock().now());
+        if self.contents.take_kept_gone() {
+            self.kept.forget_told();
+        }
+        heard || previewed
     }
 
     /// Look which subtitles show now.
@@ -607,9 +608,8 @@ impl Player {
         if !self.is_set_to_play() || self.phase.is_waiting() {
             return None;
         }
-        let frames = self.shared.frames()?;
-        let next = frames.front()?;
-        Some(wait_for(next.pts - self.shared.clock().now()))
+        let next = self.shared.next_frame_time()?;
+        Some(wait_for(next - self.shared.clock().now()))
     }
 
     /// Returns the reason that the source cannot play, or `None` if there was
@@ -622,6 +622,13 @@ impl Player {
     /// nothing more. An earlier error stays.
     pub fn fail(&mut self, why: String) {
         self.shared.fail(why);
+    }
+
+    /// Returns the kind of the pictures that were converted last, and which
+    /// tone mapping curves they have. Before the first picture, this is
+    /// [`Offered::Sdr`].
+    pub fn offered(&self) -> Offered {
+        self.contents.offered()
     }
 
     /// Returns the picture on screen, or `None` before the first one.
@@ -883,7 +890,7 @@ impl Player {
     /// Returns the current peak level of the sound. The value 0.0 is silence,
     /// and 1.0 is full scale.
     pub fn level(&self) -> f32 {
-        self.shared.audio().map_or(0.0, |a| a.peak.load())
+        self.shared.audio().map_or(0.0, |a| a.peak())
     }
 
     /// Returns the loudness of each frequency band of the sound that is heard
@@ -893,9 +900,9 @@ impl Player {
     /// player is silent. Keep `spectrum` between calls, so that its buffers
     /// are used again.
     pub fn bands(&self, spectrum: &mut Spectrum) -> [f32; BANDS] {
-        let playing = self.shared.audio().filter(|audio| audio.peak.load() > 0.0);
+        let playing = self.shared.audio().filter(|audio| audio.peak() > 0.0);
         playing.map_or([0.0; BANDS], |audio| {
-            spectrum.bands(&audio.heard, audio.sample_rate(), audio.gain())
+            spectrum.bands(audio.heard(), audio.sample_rate(), audio.gain())
         })
     }
 
@@ -1056,11 +1063,7 @@ impl Player {
     /// last frame may be queued still, its decoder having said it ended
     /// since.
     fn stepped_to(&self, time: f64, ended: bool) -> bool {
-        let next = self
-            .shared
-            .frames()
-            .and_then(|frames| frames.front().map(|f| f.pts));
-        next.is_some_and(|pts| pts > time) || ended
+        (self.shared.next_frame_time()).is_some_and(|pts| pts > time) || ended
     }
 
     /// Returns the position that a seek, a step or a skip is on its way to, in
@@ -1424,7 +1427,7 @@ impl Player {
     pub fn set_muted(&mut self, muted: bool) {
         self.muted = muted;
         if let Some(audio) = self.shared.audio() {
-            audio.muted.store(muted, Ordering::Relaxed);
+            audio.set_muted(muted);
         }
     }
 
@@ -1433,7 +1436,7 @@ impl Player {
     pub fn audio_delay(&self) -> f64 {
         self.shared
             .audio()
-            .map_or(0.0, |audio| f64::from(audio.delay.load()))
+            .map_or(0.0, |audio| f64::from(audio.delay()))
     }
 
     /// Sets the delay of the sound against the picture. With a negative delay,
@@ -1533,7 +1536,7 @@ impl Player {
         self.speed = speed;
         self.shared.clock().set_rate(speed);
         if let Some(audio) = self.shared.audio() {
-            audio.speed.store(speed as f32);
+            audio.set_speed(speed as f32);
         }
     }
 
@@ -1542,7 +1545,7 @@ impl Player {
     pub fn set_volume(&mut self, volume: f32) {
         self.volume = volume.clamp(0.0, MAX_VOLUME);
         if let Some(audio) = self.shared.audio() {
-            audio.volume.store(self.volume);
+            audio.set_volume(self.volume);
         }
     }
 
@@ -1850,7 +1853,7 @@ impl Player {
     /// Returns the statistics of the playback.
     pub fn stats(&self) -> PlaybackStats {
         let (shown_fps, lateness) = self.recent.rate(self.shared.time().now());
-        let queued_frames = self.shared.frames().map_or(0, |frames| frames.len());
+        let queued_frames = self.shared.frame_count();
         let queued_audio = self.shared.queued_audio();
         PlaybackStats {
             shown_fps,
@@ -1990,25 +1993,27 @@ impl OnScreen {
         }
         let serial = shared.serial();
         let stale = self.current.as_ref().is_none_or(|f| f.serial != serial);
-        let Some(mut frames) = shared.frames() else {
+        let taken = shared.with_frames(|frames| {
+            let now = (self.moves == Moves::On).then(|| match shows_at {
+                Some(at) => shared.clock().at(at),
+                None => shared.clock().now(),
+            });
+            let (next, popped) = if self.moves == Moves::Stepped && !stale {
+                let ended = shared.video_ended();
+                take_step(frames, shared.clock().now(), ended, passed)
+            } else {
+                let scrub = self.scrubbing.then(|| Scrubbed {
+                    to: shared.clock().now(),
+                    shown: self.current.as_ref().map(|f| f.pts),
+                });
+                take(frames, scrub, stale, now, passed)
+            };
+            (next, popped, now, frames.len())
+        });
+        let Some((next, popped, now, queued)) = taken else {
             return Moved::default();
         };
-        let now = (self.moves == Moves::On).then(|| match shows_at {
-            Some(at) => shared.clock().at(at),
-            None => shared.clock().now(),
-        });
-        let (next, popped) = if self.moves == Moves::Stepped && !stale {
-            let ended = shared.video_ended();
-            take_step(&mut frames, shared.clock().now(), ended, passed)
-        } else {
-            let scrub = self.scrubbing.then(|| Scrubbed {
-                to: shared.clock().now(),
-                shown: self.current.as_ref().map(|f| f.pts),
-            });
-            take(&mut frames, scrub, stale, now, passed)
-        };
-        let queued = Some(frames.len());
-        drop(frames);
+        let queued = Some(queued);
         let Some(next) = next else {
             if popped > 0 {
                 // Room for another.

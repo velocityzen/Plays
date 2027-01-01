@@ -1367,9 +1367,6 @@ pub struct Place {
     files: Option<Arc<Files>>,
     taker: u64,
     seat: parking_lot::Mutex<Seat>,
-    /// Whether its cache let go of its frames since its player last
-    /// asked, as its decode thread rested long.
-    closed: AtomicBool,
 }
 
 enum Seat {
@@ -1387,7 +1384,6 @@ impl Place {
             files: Some(files),
             taker: TAKERS.fetch_add(1, Atomic::Relaxed),
             seat: parking_lot::Mutex::new(Seat::Waiting(None)),
-            closed: AtomicBool::new(false),
         }
     }
 
@@ -1407,7 +1403,6 @@ impl Place {
                 files: None,
                 file: None,
             })),
-            closed: AtomicBool::new(false),
         }
     }
 
@@ -1477,21 +1472,15 @@ impl Place {
     }
 
     /// Removes the frames of the player from the cache, and stops taking new
-    /// ones.
+    /// ones. Returns `false` if the place is in no cache.
     ///
-    /// [`take_closed`](Self::take_closed) then tells the player, which can open
-    /// the cache again.
-    pub fn close(&self) {
-        if let Some(cache) = self.cache() {
-            cache.close_for(self.taker);
-            self.closed.store(true, Atomic::Release);
-        }
-    }
-
-    /// Returns `true` if [`close`](Self::close) was called since the last call
-    /// of this method, and resets this state.
-    pub fn take_closed(&self) -> bool {
-        self.closed.swap(false, Atomic::Acquire)
+    /// Tell the player, which can open the cache again.
+    pub fn close(&self) -> bool {
+        let Some(cache) = self.cache() else {
+            return false;
+        };
+        cache.close_for(self.taker);
+        true
     }
 
     /// Leaves the cache. The place cannot join a cache after this.

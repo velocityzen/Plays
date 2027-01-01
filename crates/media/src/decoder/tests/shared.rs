@@ -130,7 +130,30 @@ fn the_sound_has_the_same_serial() {
     let shared = Shared::new(Some(RATE), 1.0);
     let serial = shared.new_serial();
     let audio = shared.audio().expect("a mixer's rate was given");
-    assert_eq!(audio.serial.load(Ordering::Acquire), serial);
+    assert_eq!(audio.serial(), serial);
+}
+
+/// The frames queued are counted, looked at and taken in order, and none of
+/// an earlier seek's are.
+#[test]
+fn the_frames_of_an_earlier_seek_are_not_counted_looked_at_or_taken() {
+    let shared = Shared::new(None, 1.0);
+    let ready = || (shared.frame_count(), shared.next_frame_time());
+    let serial = shared.new_serial();
+    shared.reset_queues(serial);
+    assert_eq!(ready(), (0, None));
+    assert!(shared.take_frame().is_none());
+    for pts in [1.0, 2.0, 3.0] {
+        shared.push_frame(frame(serial, pts));
+    }
+    assert_eq!(ready(), (3, Some(1.0)));
+    assert_eq!(shared.take_frame().map(|frame| frame.pts), Some(1.0));
+    assert_eq!(ready(), (2, Some(2.0)));
+
+    shared.new_serial();
+    assert_eq!(ready(), (0, None));
+    assert!(shared.take_frame().is_none());
+    assert_eq!(shared.queued_frames(), 2, "left for the decode thread");
 }
 
 #[test]

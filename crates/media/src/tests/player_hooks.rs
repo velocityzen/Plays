@@ -238,7 +238,7 @@ impl Player {
     pub fn is_sound_elsewhere(&self) -> bool {
         self.shared
             .audio()
-            .is_some_and(|audio| audio.elsewhere.load(Ordering::Relaxed))
+            .is_some_and(|audio| audio.is_elsewhere())
     }
 
     /// Whether, paused where its file ends within the frames its decoder

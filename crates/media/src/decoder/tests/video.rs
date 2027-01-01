@@ -121,7 +121,7 @@ fn its_pictures_fit_within_a_long_side() {
 }
 
 /// A frame converted here is bent by the gamma the players share as it is by
-/// then, and its block is told what kind it is.
+/// then, and its player is told what kind it is.
 #[test]
 fn a_picture_made_here_has_the_gamma_of_its_time_and_says_its_kind() {
     use crate::picture::{Gamma, Offered, gamma_table};
@@ -157,7 +157,7 @@ fn a_picture_made_here_has_the_gamma_of_its_time_and_says_its_kind() {
     gamma.set([1.0, 1.5]);
     assert_eq!(shown(), [128; 4], "HDR's gamma alone");
 
-    assert_eq!(block.offered(), Offered::Sdr);
+    assert_eq!(shared.offered(), Offered::Sdr);
     let mut hdr = frame::Video::new(Pixel::YUV420P10LE, 64, 36);
     hdr.set_color_transfer_characteristic(ffmpeg::color::TransferCharacteristic::SMPTE2084);
     let look = decoder.look();
@@ -166,7 +166,7 @@ fn a_picture_made_here_has_the_gamma_of_its_time_and_says_its_kind() {
             .picture(&hdr, false, look, &session(&shared))
             .is_some()
     );
-    assert_eq!(block.offered(), Offered::Hdr);
+    assert_eq!(shared.offered(), Offered::Hdr);
 }
 
 #[test]
@@ -1339,7 +1339,7 @@ fn a_decoder_reads_its_frames_as_the_colors_picked_by_then() {
             while count(&shared) == before {
                 decoder.decode(packets.next().expect("another frame"), &session);
             }
-            block.offered()
+            shared.offered()
         };
         assert_eq!(offered(&mut decoder), label, "{name}");
         block.set_colors(Some(other));

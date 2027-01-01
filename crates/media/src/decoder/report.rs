@@ -4,6 +4,7 @@ use subtitles::Cue;
 
 use super::{MediaInfo, Partway};
 use crate::cover::Shown;
+use crate::picture::Offered;
 use crate::tracks::{Track, TrackKind};
 
 /// What a decoder thread found out, for the player to take in as it ticks
@@ -41,4 +42,8 @@ pub(crate) enum Report {
     Cover(Option<Shown>),
     /// The cover sent for it is here, or can't be had.
     SentCover(Option<Shown>),
+    /// The pictures converted from now on are of this kind.
+    Offered(Offered),
+    /// The frames kept for it were let go of, as its decoder rested long.
+    KeptGone,
 }
