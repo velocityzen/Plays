@@ -3,6 +3,7 @@
 use std::net::Ipv4Addr;
 use std::sync::Arc;
 
+use airplay::StreamsKeeper;
 use parking_lot::Mutex;
 
 use super::{Follower, Listed, SpeakerFormats, Speakers};
@@ -22,6 +23,7 @@ impl Speakers {
             held: Mutex::default(),
             follower: Follower::default(),
             asked: Mutex::default(),
+            streams: Arc::default(),
             asked_at: Ipv4Addr::LOCALHOST,
         }
     }
@@ -30,6 +32,11 @@ impl Speakers {
     /// speaker finds it advertised: 0 till one was played through.
     pub fn remote_port(&self) -> u16 {
         (self.asked.lock().as_ref()).map_or(0, |asked| asked.remote.port())
+    }
+
+    /// The tokens by which speakers ask the streams there are.
+    pub fn tokens(&self) -> Vec<u32> {
+        self.streams.with(|streams| streams.tokens().collect())
     }
 
     /// These, keeping the formats they play in in `formats`.

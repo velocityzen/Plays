@@ -628,6 +628,30 @@ fn a_wrong_pin_or_a_pairing_turned_down_pairs_nothing(cx: &mut TestAppContext) {
     assert!(cx.update(|_, cx| Receiving::paired(cx)).is_empty());
 }
 
+/// The pairing is this Plays' own to look at: the PIN that its window shows,
+/// and how many were wrong, till receiving is turned off and on again.
+#[gpui::test]
+fn the_wrong_pins_are_counted_till_receiving_is_turned_on_again(cx: &mut TestAppContext) {
+    let (_, mut cx) = app(cx, true);
+    let state = |cx: &mut VisualTestContext| {
+        let look = |core: &peers::Core| (core.pin().map(str::to_owned), core.wrong_pins());
+        cx.update(|_, cx| Receiving::look_at_pairing(cx, look))
+    };
+    assert_eq!(state(&mut cx), Some((None, 0)));
+    let at_first = at(&mut cx);
+    let pairing = meanwhile(&mut cx, move || peers::pair(&[at_first], "Den")).unwrap();
+    let pin = pin_shown(&mut cx);
+    assert_eq!(state(&mut cx), Some((Some(pin.clone()), 0)));
+    let wrong = if pin == "0000" { "1111" } else { "0000" };
+    assert!(meanwhile(&mut cx, move || pairing.finish(wrong)).is_err());
+    assert_eq!(state(&mut cx), Some((None, 1)));
+    turn(&mut cx, false);
+    assert_eq!(state(&mut cx), None);
+    turn(&mut cx, true);
+    at(&mut cx);
+    assert_eq!(state(&mut cx), Some((None, 0)));
+}
+
 #[gpui::test]
 fn turned_off_while_a_pin_shows_it_closes_the_pin(cx: &mut TestAppContext) {
     let (_, mut cx) = app(cx, true);

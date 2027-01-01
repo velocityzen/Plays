@@ -16,7 +16,7 @@ use network::sync::{Changing, Watched};
 use crate::capabilities::Capabilities;
 use crate::message::{Command, Event, Load, State, Status};
 use crate::receiver::{ANSWER, Asked, Connection, Incoming, Receiver, Senders, Tells};
-use crate::{Controller, Paired, Peer, identity, pair};
+use crate::{Controller, Core, Keeper, Paired, Peer, identity, pair};
 
 /// The state of the test receiver, and what it was told.
 #[derive(Clone, PartialEq, Debug)]
@@ -94,12 +94,32 @@ impl Senders for Remembered {
     }
 }
 
+/// The state of the pairing of a [`Fake`].
+#[derive(Default)]
+pub struct Pairing(Mutex<Core>);
+
+impl Keeper for Pairing {
+    fn with<T>(&self, act: impl FnOnce(&mut Core) -> T) -> T {
+        act(&mut lock(&self.0))
+    }
+}
+
+impl Pairing {
+    /// Calls `act` with the core like [`with`](Keeper::with), but returns
+    /// `None` immediately if the core is held.
+    pub fn try_with<T>(&self, act: impl FnOnce(&mut Core) -> T) -> Option<T> {
+        self.0.try_lock().ok().map(|mut core| act(&mut core))
+    }
+}
+
 /// A receiver for tests.
 ///
 /// The receiver stops when this value is dropped.
 pub struct Fake {
     receiver: Option<Receiver>,
     senders: Arc<Remembered>,
+    pairing: Arc<Pairing>,
+    clock: Clock,
     played: Arc<Watched<Played>>,
     tells: Arc<Mutex<Vec<Tells>>>,
     thread: Option<JoinHandle<()>>,
@@ -126,8 +146,10 @@ impl Fake {
         let own = identity(rand::random());
         let senders = Arc::new(Remembered::default());
         let kept = Arc::clone(&senders) as Arc<dyn Senders>;
+        let pairing = Arc::new(Pairing::default());
         let (receiver, incoming) =
-            Receiver::start_timed(own, kept, at, ANSWER, clock).expect("a fake receiver");
+            Receiver::start_timed(own, kept, Arc::clone(&pairing), at, ANSWER, clock.clone())
+                .expect("a fake receiver");
         let played = Arc::new(Watched::new(Played::default()));
         let tells = Arc::new(Mutex::new(Vec::new()));
         let thread = thread::Builder::new()
@@ -140,6 +162,8 @@ impl Fake {
         Self {
             receiver: Some(receiver),
             senders,
+            pairing,
+            clock,
             played,
             tells,
             thread: Some(thread),
@@ -157,6 +181,21 @@ impl Fake {
     /// oldest first.
     pub fn paired(&self) -> Vec<Controller> {
         self.senders.all()
+    }
+
+    /// Returns the state of the pairing.
+    pub fn pairing(&self) -> &Pairing {
+        &self.pairing
+    }
+
+    /// Refuses the sender that pairs now, as the user does. Returns `false` if
+    /// no pairing is in progress.
+    pub fn refuse_pairing(&self) -> bool {
+        let refused = self.pairing.with(|core| core.refuse(self.clock.now()));
+        if let Some(number) = refused {
+            self.receiver().close(number);
+        }
+        refused.is_some()
     }
 
     /// Returns the addresses of the receiver.

@@ -1,10 +1,11 @@
 use std::io::Write;
 use std::net::{Ipv4Addr, TcpStream};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use network::events;
 use network::http::Message;
+use network::lock;
 use plist::{Dictionary, Value};
 
 use super::*;
@@ -12,8 +13,23 @@ use crate::fake::{FakeReceiver, Kind};
 use crate::receiver::Received;
 use crate::{AudioStream, Clock, Sender};
 
+/// The table of a test's streams.
+#[derive(Default)]
+struct Kept(Mutex<Streams>);
+
+impl StreamsKeeper for Kept {
+    fn with<T>(&self, act: impl FnOnce(&mut Streams) -> T) -> T {
+        act(&mut lock(&self.0))
+    }
+}
+
 fn remote() -> Remote {
-    Remote::start_at(Ipv4Addr::LOCALHOST).unwrap()
+    remote_of(&Arc::default())
+}
+
+/// A remote control whose streams `kept` has.
+fn remote_of(kept: &Arc<Kept>) -> Remote {
+    Remote::start_at(Ipv4Addr::LOCALHOST, Arc::clone(kept)).unwrap()
 }
 
 /// Ask `remote` for `path`, as a speaker does, with `token` as its
@@ -331,6 +347,32 @@ fn a_speaker_asking_without_a_streams_token_is_turned_away() {
     assert!(heard.try_recv().is_err());
 }
 
+/// The table has each stream by a token of its own, never 0, till it ends;
+/// another remote control's streams aren't in it.
+#[test]
+fn the_table_has_the_tokens_of_the_streams_there_are() {
+    let (kept, other) = (Arc::new(Kept::default()), Arc::new(Kept::default()));
+    let tokens = |kept: &Kept| {
+        let mut tokens: Vec<u32> = kept.with(|streams| streams.tokens().collect());
+        tokens.sort_unstable();
+        tokens
+    };
+    let (remote, others) = (remote_of(&kept), remote_of(&other));
+    assert!(tokens(&kept).is_empty());
+    let asking: Vec<Asking> = (0..20).map(|_| remote.listen(events::events().0)).collect();
+    let _elsewhere = others.listen(events::events().0);
+    let mut given: Vec<u32> = asking.iter().map(|asking| asking.token).collect();
+    given.sort_unstable();
+    given.dedup();
+    assert_eq!(given.len(), 20, "one token twice");
+    assert!(!given.contains(&0));
+    assert_eq!(tokens(&kept), given);
+    assert_eq!(tokens(&other).len(), 1);
+    drop(asking);
+    assert!(tokens(&kept).is_empty());
+    assert_eq!(tokens(&other).len(), 1);
+}
+
 /// A stream ended, its speaker is turned away.
 #[test]
 fn a_speaker_whose_stream_ended_is_turned_away() {
@@ -361,7 +403,9 @@ fn a_connection_turned_away_is_closed() {
 #[test]
 fn a_connection_that_sends_no_whole_request_in_time_is_closed() {
     let clock = Clock::stepped(Instant::now());
-    let remote = Remote::start_with_clock(Ipv4Addr::LOCALHOST, clock.clone()).unwrap();
+    let remote =
+        Remote::start_with_clock(Ipv4Addr::LOCALHOST, Arc::<Kept>::default(), clock.clone())
+            .unwrap();
     let (events, _heard) = events::events();
     let listening = remote.listen(events);
     let token = listening.token.to_string();

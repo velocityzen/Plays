@@ -10,7 +10,9 @@
 //!   [`pair`] once, with the PIN that the receiver shows. Then a [`Sender`]
 //!   tells the receiver what to play, and controls the playback.
 //!
-//! The connection is encrypted with keys from the pairing.
+//! The connection is encrypted with keys from the pairing. The application
+//! holds the state of a pairing ([`Core`]), and the receiver reaches it through
+//! a [`Keeper`].
 //!
 //! This crate does not play media itself. All calls block. They run on the
 //! thread of the caller, or on threads that the crate starts. Both sides
@@ -26,6 +28,7 @@ pub mod fake;
 mod message;
 mod receiver;
 mod sender;
+mod setup;
 mod wire;
 
 pub use browser::{Browser, Found, Peer, SERVICE, advert, id_of};
@@ -39,6 +42,7 @@ pub use network::Devices;
 pub use pairing::{Controller, Identity, Paired};
 pub use receiver::{Asked, Connection, Incoming, Receiver, Senders, Tells};
 pub use sender::{Pairing, Sender, forget, pair};
+pub use setup::{Core, Keeper, MAX_WRONG_PINS};
 pub use wire::MAX_LINE;
 
 /// Restores the identity of a receiver from its stored `secret`.

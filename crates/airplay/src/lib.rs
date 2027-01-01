@@ -80,7 +80,7 @@ pub use network::Devices;
 pub use network::clock::Clock;
 pub use now_playing::{Artwork, NowPlaying, Progress};
 pub use ptp::Ptp;
-pub use remote::{Command, Remote};
+pub use remote::{Command, Remote, Streams, StreamsKeeper};
 pub use screen::{Hdr, Screen};
 pub use session::{Event, Sender};
 pub use video::{PasswordPairing, PinPairing, PlaybackInfo, PlaybackState, VideoSession};

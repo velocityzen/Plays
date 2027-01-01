@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use std::net::Ipv4Addr;
 use std::sync::{Arc, Weak};
 
-use airplay::{AudioStream, Browser, Found, Ptp, Remote};
+use airplay::{AudioStream, Browser, Found, Ptp, Remote, Streams, StreamsKeeper};
 use gpui::App;
 use parking_lot::Mutex;
 
@@ -120,6 +120,8 @@ pub struct Speakers {
     /// Where the speakers played through ask for play, pause and so on, from
     /// the first one on: until then, no port is open for it.
     asked: Mutex<Option<Asked>>,
+    /// The streams to the speakers, for what each asks to reach its own.
+    streams: Arc<Listening>,
     /// The address it's at: every one of this computer's, or, in a test, its
     /// loopback.
     asked_at: Ipv4Addr,
@@ -144,6 +146,16 @@ impl Follower {
         let ptp = Arc::new(ptp);
         *kept = Arc::downgrade(&ptp);
         Some(ptp)
+    }
+}
+
+/// The streams whose speakers the remote control answers.
+#[derive(Default)]
+struct Listening(Mutex<Streams>);
+
+impl StreamsKeeper for Listening {
+    fn with<T>(&self, act: impl FnOnce(&mut Streams) -> T) -> T {
+        act(&mut self.0.lock())
     }
 }
 
@@ -175,6 +187,7 @@ impl Speakers {
                     held: Mutex::default(),
                     follower: Follower::default(),
                     asked: Mutex::default(),
+                    streams: Arc::default(),
                     asked_at: Ipv4Addr::UNSPECIFIED,
                 };
                 Some((speakers, news))
@@ -234,7 +247,7 @@ impl Speakers {
     fn remote(&self) -> Option<Arc<Remote>> {
         let mut asked = self.asked.lock();
         if asked.is_none() {
-            let remote = Remote::start_at(self.asked_at)
+            let remote = Remote::start_at(self.asked_at, Arc::clone(&self.streams))
                 .inspect_err(|err| log::warn!("can't take what AirPlay speakers ask: {err}"))
                 .ok()?;
             let host = format!("plays-{}.local.", remote.id()[..8].to_lowercase());

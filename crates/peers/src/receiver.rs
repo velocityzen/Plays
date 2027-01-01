@@ -2,7 +2,7 @@
 //!
 //! Each connection has its own thread. An unknown sender can only ask to pair.
 //! The receiver then creates a PIN, the application shows it, and the sender
-//! has one attempt. A paired sender proves its identity and says its name.
+//! has one attempt. The application holds the state of the pairing ([`Core`]). A paired sender proves its identity and says its name.
 //! After that, each of its requests goes to the application as an [`Asked`]
 //! value, which the application answers.
 //!
@@ -10,28 +10,26 @@
 //! messages, in order, so the application never waits for a slow sender. A
 //! connection with too many unsent messages is closed.
 
-use std::collections::HashMap;
 use std::fmt;
 use std::io::{self, Write as _};
-use std::net::{IpAddr, Shutdown, SocketAddr, TcpStream};
+use std::net::{Shutdown, SocketAddr, TcpStream};
 use std::sync::mpsc::{self, SyncSender, TrySendError};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use network::clock::Clock;
 use network::events::{Events, Receiver as Heard};
 use network::http::Deadline;
 use network::listening::{Connections, Limits, Listening, Taken};
-use network::lock;
 use pairing::channel::{Keys, Sealed};
-use pairing::tlv8::{Tag, Tlv};
-use pairing::{Controller, Identity, Outcome, PinSetup, Verifying};
+use pairing::{Controller, Identity, Outcome, Verifying};
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::error::{Error, Result};
 use crate::message::{Command, Event, MAX_NAME, Opening, Said, Status, shown};
+use crate::setup::Keeper;
 use crate::wire::{self, Kind, Lines, line, read_frame, write_frame};
 
 /// The most connections at once, and the most from one address: more are
@@ -54,28 +52,6 @@ const WRITE: Duration = Duration::from_secs(5);
 const OUTBOX: usize = 64;
 /// How long the app has to answer a request.
 pub(crate) const ANSWER: Duration = Duration::from_secs(10);
-
-/// The number of wrong PINs in a row after which the receiver accepts no more
-/// pairings. The count starts again with a new [`Receiver`].
-///
-/// A PIN has 4 digits, so someone who guesses succeeds with a probability of
-/// at most 1 in 1,000.
-pub const MAX_WRONG_PINS: u32 = 10;
-
-/// How many PINs an address may ask for and leave, before it waits for the
-/// next: as someone who closes the wrong window does.
-const LEFT_FREE: u32 = 2;
-/// How long it waits then, and everyone after the user cancels a pairing:
-/// twice as long after each one more, up to `MAX_WAIT`.
-const AFTER_LEFT: Duration = Duration::from_secs(10);
-const AFTER_CANCEL: Duration = Duration::from_secs(30);
-const MAX_WAIT: Duration = Duration::from_secs(3600);
-
-/// The error codes of pairing messages refusing.
-const AUTHENTICATION: u8 = 2;
-const BACKOFF: u8 = 3;
-const MAX_TRIES: u8 = 5;
-const BUSY: u8 = 7;
 
 /// The senders that a receiver is paired with, which the application stores.
 ///
@@ -342,7 +318,6 @@ type Verified = Option<(String, Writer)>;
 struct Shared {
     identity: Identity,
     senders: Arc<dyn Senders>,
-    pairing: Mutex<Pairing>,
     connections: Arc<Connections<Verified>>,
     incoming: Events<Incoming>,
     /// How long the app has to answer a request: `ANSWER`, but in tests.
@@ -360,26 +335,29 @@ impl Receiver {
     /// Starts to accept connections at the address `at`.
     ///
     /// Create the `identity` with [`identity`](crate::identity). The receiver
-    /// accepts the `senders`, and stores there who pairs with it. The returned
-    /// channel reports what happens.
+    /// accepts the `senders`, and stores there who pairs with it. It reaches the
+    /// state of the pairing with `keeper`. The returned channel reports what
+    /// happens.
     ///
     /// # Errors
     ///
     /// Returns an error if the address cannot be used, or if a thread cannot
     /// start.
-    pub fn start(
+    pub fn start<K: Keeper>(
         identity: Identity,
         senders: Arc<dyn Senders>,
+        keeper: Arc<K>,
         at: SocketAddr,
     ) -> Result<(Self, Heard<Incoming>)> {
-        Self::start_timed(identity, senders, at, ANSWER, Clock::system())
+        Self::start_timed(identity, senders, keeper, at, ANSWER, Clock::system())
     }
 
     /// As `start`, giving the app `answer_within` to answer each request,
     /// and timing the senders by `clock`.
-    pub(crate) fn start_timed(
+    pub(crate) fn start_timed<K: Keeper>(
         identity: Identity,
         senders: Arc<dyn Senders>,
+        keeper: Arc<K>,
         at: SocketAddr,
         answer_within: Duration,
         clock: Clock,
@@ -388,7 +366,6 @@ impl Receiver {
         let shared = Arc::new(Shared {
             identity,
             senders,
-            pairing: Mutex::default(),
             connections: Connections::new(LIMITS),
             incoming,
             answer_within,
@@ -401,10 +378,10 @@ impl Receiver {
             (Arc::clone(&shared.connections), shared.clock.clone()),
             |_| true,
             move |taken| {
-                if let Err(err) = converse(&serving, &taken) {
+                if let Err(err) = converse(&serving, &*keeper, &taken) {
                     log::info!("the connection of a sender at {} ended: {err}", taken.from);
                 }
-                serving.release(taken.number());
+                serving.release(&*keeper, taken.number());
             },
         )?;
         Ok((Self { shared, listening }, heard))
@@ -430,32 +407,20 @@ impl Receiver {
         self.shared.forget(id)
     }
 
-    /// Stops the pairing that shows a PIN now, because the user refused it.
-    ///
-    /// The receiver reports [`Incoming::PinDone`], and shows no other PIN for
-    /// some time. Returns `false` if no pairing was in progress.
-    pub fn refuse_pairing(&self) -> bool {
-        let number = {
-            let mut pairing = lock(&self.shared.pairing);
-            let Pairing { asking, waits, .. } = &mut *pairing;
-            let Some(asking) = asking.as_mut().filter(|asking| !asking.cancelled) else {
-                return false;
-            };
-            asking.cancelled = true;
-            waits.cancelled(asking.from, self.shared.clock.now());
-            asking.number
-        };
+    /// Closes the connection with this `number`, such as the one that
+    /// [`Core::refuse`](crate::Core::refuse) returns. Does nothing if it ended
+    /// already.
+    pub fn close(&self, number: u64) {
         if let Some(open) = self.shared.connections.open().get(&number) {
             open.close();
         }
-        true
     }
 }
 
 /// Pairing, in plain frames, till pair-verify gives a secret, then what
 /// the sender asks. The connection was `taken` then, and is let go of if its
 /// sender isn't verified in time, however much it says.
-fn converse(shared: &Shared, taken: &Taken<Verified>) -> Result<()> {
+fn converse(shared: &Shared, keeper: &impl Keeper, taken: &Taken<Verified>) -> Result<()> {
     let (stream, number) = (&*taken.stream, taken.number());
     let mut plain = Deadline::with_clock(stream, shared.clock.clone());
     plain.start_from(taken.at, UNVERIFIED);
@@ -464,10 +429,10 @@ fn converse(shared: &Shared, taken: &Taken<Verified>) -> Result<()> {
     while let Some((kind, message)) = read_frame(&mut plain)? {
         match kind {
             Kind::Setup => {
-                let reply = shared.setup(number, taken.from, &message)?;
+                let reply = shared.setup(keeper, taken, &message)?;
                 write_frame(&mut plain, Kind::Setup, &reply)?;
                 let typed = typing;
-                typing = holder(lock(&shared.pairing).asking.as_ref()) == Some(number);
+                typing = keeper.with(|core| core.is_pairing(number));
                 if typing != typed {
                     plain.start(if typing { TYPING } else { UNVERIFIED });
                 }
@@ -489,168 +454,45 @@ fn converse(shared: &Shared, taken: &Taken<Verified>) -> Result<()> {
     Ok(())
 }
 
-/// A sender pairing: its connection, by number, where that's from, and the
-/// name it says; and whether the user cancelled it.
-struct Asking {
-    number: u64,
-    from: IpAddr,
-    name: Option<String>,
-    cancelled: bool,
-}
-
-/// The pairings that came to nothing since one was last done: those the
-/// user cancelled, and, by address, those whose sender left with the PIN
-/// shown. Each window that shows one is in the way of what's played here,
-/// so another isn't shown at once.
-#[derive(Default)]
-struct Waits {
-    cancelled: u32,
-    /// Till when no one is shown a PIN, once the user cancelled one.
-    everyone: Option<Instant>,
-    left: HashMap<IpAddr, (u32, Instant)>,
-}
-
-impl Waits {
-    /// The user cancelled the pairing of the sender at `from`.
-    fn cancelled(&mut self, from: IpAddr, now: Instant) {
-        self.left(from, now);
-        if self.everyone.is_some_and(|until| until + MAX_WAIT <= now) {
-            self.cancelled = 0;
-        }
-        self.everyone = Some(now + longer(AFTER_CANCEL, self.cancelled));
-        self.cancelled = self.cancelled.saturating_add(1);
-    }
-
-    /// The sender at `from` went, or took too long, with its PIN shown.
-    fn left(&mut self, from: IpAddr, now: Instant) {
-        self.left.retain(|_, (_, until)| *until + MAX_WAIT > now);
-        let (times, until) = self.left.entry(from).or_insert((0, now));
-        *times = times.saturating_add(1);
-        *until = match times.checked_sub(LEFT_FREE + 1) {
-            Some(before) => now + longer(AFTER_LEFT, before),
-            None => now,
-        };
-    }
-
-    /// Whether the sender at `from` is to wait for a PIN.
-    fn hold(&self, from: IpAddr, now: Instant) -> bool {
-        self.everyone.is_some_and(|until| now < until)
-            || self.left.get(&from).is_some_and(|(_, until)| now < *until)
-    }
-}
-
-/// `first`, doubled `times` over, up to `MAX_WAIT`.
-fn longer(first: Duration, times: u32) -> Duration {
-    first
-        .saturating_mul(1u32.checked_shl(times).unwrap_or(u32::MAX))
-        .min(MAX_WAIT)
-}
-
-/// The senders pairing.
-#[derive(Default)]
-struct Pairing {
-    /// The PIN shown, and how far pairing by it is.
-    pins: PinSetup,
-    /// The pair-setup that has the PIN.
-    asking: Option<Asking>,
-    /// The wrong PINs since a pairing was last done (`MAX_WRONG_PINS`).
-    wrong: u32,
-    /// What those that came to nothing have the next wait for.
-    waits: Waits,
-}
-
-/// The connection of the pairing that has the PIN, if one has.
-fn holder(pairing: Option<&Asking>) -> Option<u64> {
-    pairing.map(|asking| asking.number)
-}
-
-/// The name that pair-setup's M1 `tlv` says, as it's shown; none where
-/// it says none, or one that shows as nothing.
-fn said_name(tlv: &Tlv) -> Option<String> {
-    let said = tlv.get(Tag::Name)?;
-    Some(shown(&String::from_utf8_lossy(said), MAX_NAME)).filter(|name| !name.is_empty())
-}
-
 impl Shared {
-    /// The answer to pair-setup `message` from connection `number`, at
-    /// `from`. Its M1 has a PIN made and shown, unless another connection's
-    /// pairing has one; only that connection takes the steps after. After
-    /// `MAX_WRONG_PINS` wrong PINs in a row, no PIN is shown, nor while
-    /// those that came to nothing have it wait (`Waits`).
-    fn setup(&self, number: u64, from: IpAddr, message: &[u8]) -> Result<Vec<u8>> {
-        let tlv = Tlv::decode(message)?;
-        let step = tlv.state();
-        let mut pairing = lock(&self.pairing);
-        let next = step.unwrap_or_default().saturating_add(1);
-        if (pairing.asking.as_ref())
-            .is_some_and(|asking| asking.number == number && asking.cancelled)
-        {
-            return Ok(refuse(next, AUTHENTICATION));
-        }
-        match (step, holder(pairing.asking.as_ref())) {
-            (Some(1), Some(holder)) if holder != number => return Ok(refuse(2, BUSY)),
-            (Some(1), Some(_)) => {}
-            (Some(1), None) if pairing.wrong >= MAX_WRONG_PINS => {
-                return Ok(refuse(2, MAX_TRIES));
-            }
-            (Some(1), None) if pairing.waits.hold(from, self.clock.now()) => {
-                log::info!("{from} is shown no PIN yet, as pairings came to nothing");
-                return Ok(refuse(2, BACKOFF));
-            }
-            (Some(1), None) => {
-                let pin = format!("{:04}", rand::random_range(0..10_000));
-                pairing.pins.offer_pin(&pin);
-                let name = said_name(&tlv);
-                pairing.asking = Some(Asking {
-                    number,
-                    from,
-                    name: name.clone(),
-                    cancelled: false,
-                });
-                self.incoming.send(Incoming::Pin { pin, from: name });
-            }
-            (_, holder) if holder != Some(number) => {
-                return Ok(refuse(next, AUTHENTICATION));
-            }
-            _ => {}
-        }
-        let (reply, outcome) = pairing.pins.setup(&self.identity, message)?;
-        if step == Some(3) {
-            // Tried, right or wrong: the PIN is spent.
-            self.incoming.send(Incoming::PinDone);
-            if Tlv::decode(&reply)?.get(Tag::Error).is_some() {
-                pairing.asking = None;
-                pairing.wrong += 1;
-            }
-        }
-        let asked = if step == Some(5) {
-            pairing.asking.take()
-        } else {
-            None
-        };
-        if let Outcome::Paired(sender) = outcome {
-            pairing.wrong = 0;
-            pairing.waits = Waits::default();
-            let name = asked.and_then(|asking| asking.name);
-            // Before it hears so: it may connect at once.
+    /// The answer to pair-setup `message` on the connection `taken`. What
+    /// happened is told while the core is held, so in the order it did; but
+    /// who paired is kept once it isn't, and before it hears so, as it may
+    /// connect at once.
+    fn setup(
+        &self,
+        keeper: &impl Keeper,
+        taken: &Taken<Verified>,
+        message: &[u8],
+    ) -> Result<Vec<u8>> {
+        let (reply, paired) = keeper.with(|core| {
+            let asker = (taken.number(), taken.from);
+            let (reply, happened) = core.setup(&self.identity, asker, message, self.clock.now())?;
+            let paired = match happened {
+                Some(Incoming::Paired { sender, name }) => Some((sender, name)),
+                happened => {
+                    self.tell(happened);
+                    None
+                }
+            };
+            Ok::<_, Error>((reply, paired))
+        })?;
+        if let Some((sender, name)) = paired {
             self.senders.keep(&sender, name.as_deref());
-            self.incoming.send(Incoming::Paired { sender, name });
+            self.tell(Some(Incoming::Paired { sender, name }));
         }
         Ok(reply)
     }
 
     /// Connection `number` ended: a PIN it had is shown no more.
-    fn release(&self, number: u64) {
-        let mut pairing = lock(&self.pairing);
-        if let Some(asking) = pairing.asking.take_if(|asking| asking.number == number) {
-            let shown = pairing.pins.has_pin();
-            pairing.pins.withdraw_pin();
-            if shown {
-                if !asking.cancelled {
-                    pairing.waits.left(asking.from, self.clock.now());
-                }
-                self.incoming.send(Incoming::PinDone);
-            }
+    fn release(&self, keeper: &impl Keeper, number: u64) {
+        keeper.with(|core| self.tell(core.release(number, self.clock.now())));
+    }
+
+    /// Have the app hear what `happened`, if anything did.
+    fn tell(&self, happened: Option<Incoming>) {
+        if let Some(happened) = happened {
+            self.incoming.send(happened);
         }
     }
 
@@ -667,13 +509,6 @@ impl Shared {
         }
         forgot
     }
-}
-
-fn refuse(state: u8, code: u8) -> Vec<u8> {
-    Tlv::new()
-        .byte(Tag::State, state)
-        .byte(Tag::Error, code)
-        .encode()
 }
 
 /// A verified sender's connection, sealed with keys from `secret`: who it

@@ -18,17 +18,19 @@
 mod advert;
 mod capabilities;
 mod kept;
+mod pairing;
 mod pin_view;
 mod received;
 
 use std::collections::BTreeSet;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
+use std::time::Instant;
 
 use futures::StreamExt;
 use gpui::{App, AppContext, Global, Task, WindowHandle};
 use network::mdns::{Advertised, Service};
-use peers::{Capabilities, Codec, Identity, Incoming, Senders};
+use peers::{Capabilities, Codec, Identity, Incoming, Keeper, Senders};
 
 #[cfg(test)]
 pub use advert::nowhere;
@@ -37,6 +39,7 @@ pub use kept::Kept;
 pub use pin_view::PinView;
 pub use received::ReceivedCast;
 
+use self::pairing::Pairing;
 use crate::audio::{AudioEngine, Route};
 use crate::cast::{Casting, computer};
 use crate::resources::Resources;
@@ -75,6 +78,8 @@ enum State {
 /// Receiving.
 struct On {
     receiver: peers::Receiver,
+    /// The sender that pairs with it, and those that tried.
+    pairing: Arc<Pairing>,
     /// None where it couldn't be advertised: it's found by no one, though
     /// it listens.
     advert: Option<Box<dyn Advertised>>,
@@ -160,7 +165,9 @@ impl Receiving {
         cx.global_mut::<Self>().decodes = Some(decodes);
         let senders = Arc::clone(&cx.global::<Self>().kept) as Arc<dyn Senders>;
         let at = SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0));
-        let (receiver, mut heard) = match peers::Receiver::start(identity, senders, at) {
+        let pairing = Arc::new(Pairing::default());
+        let started = peers::Receiver::start(identity, senders, Arc::clone(&pairing), at);
+        let (receiver, mut heard) = match started {
             Ok(started) => started,
             Err(err) => {
                 Self::failed_to_start(format!("it can't listen: {err}"), cx);
@@ -192,6 +199,7 @@ impl Receiving {
         });
         cx.global_mut::<Self>().state = State::On(On {
             receiver,
+            pairing,
             advert,
             name,
             told,
@@ -301,7 +309,10 @@ impl Receiving {
     /// Refuses the sender that wants to pair now, and whose PIN shows.
     pub fn refuse_pairing(cx: &mut App) {
         if let State::On(on) = &cx.global::<Self>().state {
-            on.receiver.refuse_pairing();
+            let refused = on.pairing.with(|core| core.refuse(Instant::now()));
+            if let Some(connection) = refused {
+                on.receiver.close(connection);
+            }
         }
     }
 
@@ -352,6 +363,16 @@ impl Receiving {
     pub fn paired(cx: &App) -> Vec<String> {
         let kept = &cx.global::<Self>().kept;
         kept.senders().into_iter().map(|sender| sender.id).collect()
+    }
+
+    /// Calls `look` with the state of the pairing. Returns `None` if receiving
+    /// is not on.
+    #[cfg(test)]
+    pub fn look_at_pairing<T>(cx: &App, look: impl FnOnce(&peers::Core) -> T) -> Option<T> {
+        match &cx.try_global::<Self>()?.state {
+            State::On(on) => Some(on.pairing.with(|core| look(core))),
+            _ => None,
+        }
     }
 
     /// Returns the PIN window, or `None` if no sender is about to pair.

@@ -4,6 +4,7 @@ use std::sync::OnceLock;
 
 use hegel::TestCase;
 use hegel::generators as gs;
+use pairing::tlv8::{Tag, Tlv};
 
 use super::tests::Raw;
 use super::*;

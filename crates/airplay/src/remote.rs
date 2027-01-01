@@ -8,20 +8,20 @@
 //!   command has a four-letter code, a number, or both.
 //! - Other receivers use DACP, the remote-control protocol of iTunes. They
 //!   find the [`Remote`] of the sender with mDNS, and send HTTP requests to
-//!   it. A token in each request tells which stream it is for.
+//!   it. A token in each request tells which stream it is for. The application
+//!   holds the table of the tokens ([`Streams`]).
 
 use std::collections::HashMap;
 use std::fmt;
 use std::io::{self, Write};
 use std::net::Ipv4Addr;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use network::clock::Clock;
 use network::events::Events;
 use network::http::{Deadline, Reader};
 use network::listening::{Connections, Limits, Listening, Taken};
-use network::lock;
 use network::mdns::Service;
 use plist::{Dictionary, Value};
 
@@ -185,6 +185,72 @@ const LIMITS: Limits = Limits {
     from_one: 4,
 };
 
+/// The streams whose speakers can send commands to a [`Remote`], each with its
+/// token.
+///
+/// Hold it behind a lock of your own, and implement [`StreamsKeeper`] so that
+/// the remote control can reach it. A stream is in the table from its
+/// connection until it ends.
+#[derive(Default)]
+pub struct Streams(HashMap<u32, Events<Event>>);
+
+impl Streams {
+    /// Creates a table without streams.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Returns the tokens of the streams, in no order.
+    pub fn tokens(&self) -> impl Iterator<Item = u32> {
+        self.0.keys().copied()
+    }
+
+    /// Have what a stream's speaker asks go to `events`: the stream's token,
+    /// which no other has, and which isn't 0.
+    fn add(&mut self, events: Events<Event>) -> u32 {
+        let token = loop {
+            let token = rand::random::<u32>();
+            if token != 0 && !self.0.contains_key(&token) {
+                break token;
+            }
+        };
+        self.0.insert(token, events);
+        token
+    }
+}
+
+/// Holds the [`Streams`] of a [`Remote`] behind a lock.
+///
+/// The threads of the remote control and of the streams reach the table only
+/// through this trait.
+pub trait StreamsKeeper: Send + Sync + 'static {
+    /// Locks the table, calls `act` with it, and returns the result of `act`.
+    fn with<T>(&self, act: impl FnOnce(&mut Streams) -> T) -> T;
+}
+
+/// What's asked of a `StreamsKeeper`, whichever it is.
+trait Reach: Send + Sync {
+    fn add(&self, events: Events<Event>) -> u32;
+    fn remove(&self, token: u32);
+    /// Where what the speaker of `token` asks goes, if a stream has that.
+    fn find(&self, token: u32) -> Option<Events<Event>>;
+}
+
+impl<K: StreamsKeeper> Reach for K {
+    fn add(&self, events: Events<Event>) -> u32 {
+        self.with(|streams| streams.add(events))
+    }
+
+    fn remove(&self, token: u32) {
+        // Let go of once the table is, as it may wake who hears it.
+        drop(self.with(|streams| streams.0.remove(&token)));
+    }
+
+    fn find(&self, token: u32) -> Option<Events<Event>> {
+        self.with(|streams| streams.0.get(&token).cloned())
+    }
+}
+
 /// The remote control of the sender, which accepts commands from speakers with
 /// DACP.
 ///
@@ -193,26 +259,29 @@ const LIMITS: Limits = Limits {
 pub struct Remote {
     id: u64,
     listening: Listening,
-    streams: Streams,
+    streams: Arc<dyn Reach>,
 }
-
-/// Where each stream's speaker's asking goes, by its token.
-type Streams = Arc<Mutex<HashMap<u32, Events<Event>>>>;
 
 impl Remote {
     /// Starts to accept commands at `address`, on a port that the system
     /// chooses. Use `0.0.0.0` for all addresses of this computer.
     ///
+    /// The remote control reaches the table of the streams with `keeper`. It
+    /// refuses a request with a token that is not in the table.
+    ///
     /// # Errors
     ///
     /// Returns an error if no port can be opened, or if a thread cannot start.
-    pub fn start_at(address: Ipv4Addr) -> io::Result<Self> {
-        Self::start_with_clock(address, Clock::system())
+    pub fn start_at<K: StreamsKeeper>(address: Ipv4Addr, keeper: Arc<K>) -> io::Result<Self> {
+        Self::start_with_clock(address, keeper, Clock::system())
     }
 
     /// As `start_at`, its requests timed by `clock`.
-    fn start_with_clock(address: Ipv4Addr, clock: Clock) -> io::Result<Self> {
-        let streams = Streams::default();
+    fn start_with_clock(
+        address: Ipv4Addr,
+        streams: Arc<dyn Reach>,
+        clock: Clock,
+    ) -> io::Result<Self> {
         let asked = Arc::clone(&streams);
         let timed = (Connections::new(LIMITS), clock.clone());
         let listening = Listening::start(
@@ -220,7 +289,7 @@ impl Remote {
             "airplay remote",
             timed,
             |_| true,
-            move |taken| serve(&taken, clock.clone(), &asked),
+            move |taken| serve(&taken, clock.clone(), &*asked),
         )?;
         Ok(Self {
             id: rand::random(),
@@ -262,16 +331,8 @@ impl Remote {
     /// Take what a stream's speaker asks, sending it to `events`, till the
     /// token given back is dropped: the stream's `Active-Remote`.
     pub(crate) fn listen(&self, events: Events<Event>) -> Asking {
-        let mut streams = lock(&self.streams);
-        let token = loop {
-            let token = rand::random::<u32>();
-            if token != 0 && !streams.contains_key(&token) {
-                break token;
-            }
-        };
-        streams.insert(token, events);
         Asking {
-            token,
+            token: self.streams.add(events),
             streams: Arc::clone(&self.streams),
         }
     }
@@ -290,12 +351,12 @@ impl fmt::Debug for Remote {
 /// dropped.
 pub(crate) struct Asking {
     pub token: u32,
-    streams: Streams,
+    streams: Arc<dyn Reach>,
 }
 
 impl Drop for Asking {
     fn drop(&mut self) {
-        lock(&self.streams).remove(&self.token);
+        self.streams.remove(self.token);
     }
 }
 
@@ -310,7 +371,7 @@ fn number(value: &Value) -> Option<f64> {
 /// `IDLE` of the last answer by the clock, the first of when it was taken:
 /// each command, of a stream's speaker that's listened to, goes to that
 /// stream, of `streams`. One turned away is asked no more on it.
-fn serve(taken: &Taken, clock: Clock, streams: &Streams) {
+fn serve(taken: &Taken, clock: Clock, streams: &dyn Reach) {
     let mut stream = Deadline::with_clock(&*taken.stream, clock);
     stream.start_from(taken.at, IDLE);
     let mut reader = Reader::default();
@@ -319,7 +380,7 @@ fn serve(taken: &Taken, clock: Clock, streams: &Streams) {
         let token = request
             .header("Active-Remote")
             .and_then(|token| token.trim().parse::<u32>().ok());
-        let events = token.and_then(|token| lock(streams).get(&token).cloned());
+        let events = token.and_then(|token| streams.find(token));
         let status = match (events, path) {
             (None, _) => "403 Forbidden",
             (Some(events), Some(path)) => {

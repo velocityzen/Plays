@@ -1,15 +1,19 @@
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::sync::Mutex;
+use std::time::Instant;
 
-use network::events;
+use network::{events, lock};
+use pairing::tlv8::{Tag, Tlv};
 use pairing::{Setup, Verify};
 
 use super::*;
-use crate::Paired;
-use crate::fake::{Fake, Remembered, paired_with};
+use crate::fake::{Fake, Pairing, Remembered, paired_with};
 use crate::message::{Changes, Load, Pick, State, Subtitles};
 use crate::sender::{Sender, forget, pair};
+use crate::setup::{AFTER_CANCEL, AFTER_LEFT, AUTHENTICATION, LEFT_FREE};
 use crate::wire::{Kind, MAX_LINE, expect, keys, write_frame};
+use crate::{MAX_WRONG_PINS, Paired};
 
 /// A connection to the receiver at `address` verified as `paired`,
 /// sealed, before it's said anything: to say what a sender wouldn't.
@@ -64,6 +68,11 @@ impl Raw {
 
 /// No senders paired yet.
 fn unpaired() -> Arc<Remembered> {
+    Arc::default()
+}
+
+/// The state of a receiver that no sender asked to pair yet.
+fn unasked() -> Arc<Pairing> {
     Arc::default()
 }
 
@@ -438,7 +447,10 @@ fn after_so_many_wrong_pins_it_pairs_no_more() {
         "{refused:?}"
     );
     assert!(fake.played().pin.is_none(), "a PIN shown");
-    assert!(!lock(&fake.receiver().shared.pairing).pins.has_pin());
+    assert_eq!(
+        fake.pairing().with(|core| core.wrong_pins()),
+        MAX_WRONG_PINS
+    );
     assert!(fake.paired().is_empty());
 }
 
@@ -462,10 +474,8 @@ fn one_sender_pairs_at_a_time() {
     fake.pin();
     drop(gone);
     fake.wait_until(|played| played.pin.is_none());
-    assert!(
-        !lock(&fake.receiver().shared.pairing).pins.has_pin(),
-        "held"
-    );
+    fake.pairing()
+        .with(|core| assert_eq!(core.pin(), None, "held"));
     paired_with(&fake);
     assert_eq!(fake.paired().len(), 2);
 }
@@ -476,7 +486,7 @@ fn one_sender_pairs_at_a_time() {
 fn a_pairing_turned_down_ends_and_the_next_waits() {
     let clock = Clock::stepped(Instant::now());
     let fake = Fake::start_with_clock(clock.clone());
-    assert!(!fake.receiver().refuse_pairing(), "none to turn down");
+    assert!(!fake.refuse_pairing(), "none to turn down");
     let waits = |wait: Duration| {
         clock.step(wait - Duration::from_secs(1));
         assert!(refused_for_now(&fake), "{wait:?}");
@@ -494,11 +504,30 @@ fn a_pairing_turned_down_ends_and_the_next_waits() {
     assert_eq!(fake.paired().len(), 2);
 }
 
+/// Turned down, a sender that says nothing more is let go of at once, and
+/// its PIN is shown no more: it isn't left till its time is up. Closed
+/// again, the connection is gone already.
+#[test]
+fn a_sender_turned_down_is_let_go_of_though_it_says_nothing() {
+    let fake = Fake::start_with_clock(Clock::stepped(Instant::now()));
+    let mut stream = TcpStream::connect(fake.addresses()[0]).unwrap();
+    write_frame(&mut stream, Kind::Setup, &Setup::new("").m1()).unwrap();
+    expect(&mut stream, Kind::Setup).unwrap();
+    fake.pin();
+    let now = Instant::now();
+    let number = fake.pairing().with(|core| core.refuse(now)).unwrap();
+    fake.receiver().close(number);
+    assert_eq!(stream.read(&mut [0; 16]).unwrap_or(0), 0, "left open");
+    fake.wait_until(|played| played.pin.is_none());
+    fake.receiver().close(number);
+    assert!(!fake.refuse_pairing(), "refused once");
+}
+
 /// Ask to pair with `fake`, which turns it down, its PIN right or not.
 fn turn_down(fake: &Fake) {
     let refused = pair(&fake.addresses(), "Den").unwrap();
     let pin = fake.pin();
-    assert!(fake.receiver().refuse_pairing());
+    assert!(fake.refuse_pairing());
     assert!(refused.finish(&pin).is_err());
     fake.wait_until(|played| played.pin.is_none());
 }
@@ -540,32 +569,6 @@ fn a_sender_that_leaves_its_pins_waits_for_the_next() {
     paired_with(&fake);
 }
 
-/// Another address doesn't wait for what one left, but does after a cancel;
-/// no wait is longer than `MAX_WAIT`, after which what came before counts
-/// no more.
-#[test]
-fn an_address_waits_for_what_it_left_and_all_for_what_was_cancelled() {
-    let [one, other] = [1, 2].map(|n| IpAddr::from([192, 0, 2, n]));
-    let mut waits = Waits::default();
-    let mut now = Instant::now();
-    for _ in 0..40 {
-        waits.left(one, now);
-    }
-    assert!(waits.hold(one, now + MAX_WAIT - Duration::from_secs(1)));
-    assert!(!waits.hold(one, now + MAX_WAIT));
-    assert!(!waits.hold(other, now));
-
-    for _ in 0..40 {
-        waits.cancelled(other, now);
-    }
-    assert!(waits.hold(one, now + MAX_WAIT - Duration::from_secs(1)));
-    now += MAX_WAIT * 2;
-    assert!(!waits.hold(one, now) && !waits.hold(other, now));
-    waits.cancelled(other, now);
-    assert_eq!(waits.everyone, Some(now + AFTER_CANCEL));
-    assert_eq!(waits.left.len(), 1, "what's over is let go of");
-}
-
 #[test]
 fn a_sender_not_paired_gets_only_pairing() {
     let identity = crate::identity([9; 32]);
@@ -575,7 +578,8 @@ fn a_sender_not_paired_gets_only_pairing() {
         accessory: identity.id().to_owned(),
         accessory_key: identity.public(),
     };
-    let (receiver, mut incoming) = Receiver::start(identity, unpaired(), localhost()).unwrap();
+    let (receiver, mut incoming) =
+        Receiver::start(identity, unpaired(), unasked(), localhost()).unwrap();
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, receiver.port()));
     assert!(matches!(
         Sender::connect(&[address], &stranger, "Stranger", "1"),
@@ -668,7 +672,7 @@ fn a_sender_connects_as_soon_as_it_is_paired() {
     let senders = unpaired();
     let kept = Arc::clone(&senders) as Arc<dyn Senders>;
     let (receiver, mut incoming) =
-        Receiver::start(crate::identity([5; 32]), kept, localhost()).unwrap();
+        Receiver::start(crate::identity([5; 32]), kept, unasked(), localhost()).unwrap();
     let address = [SocketAddr::from((Ipv4Addr::LOCALHOST, receiver.port()))];
     let pairing = pair(&address, "Den").unwrap();
     let Some(Incoming::Pin { pin, .. }) = events::wait(&mut incoming) else {
@@ -692,6 +696,57 @@ fn a_sender_connects_as_soon_as_it_is_paired() {
         Sender::connect(&address, &paired, "Den", "1"),
         Err(Error::Pairing(pairing::Error::Forgotten(_)))
     ));
+}
+
+/// The app's store of senders is called without the app's lock on the
+/// pairing, and it has the sender before the sender has its last answer:
+/// held here in the store, that answer isn't sent, and the pairing can be
+/// looked at meanwhile.
+#[test]
+fn who_paired_is_stored_before_it_hears_so_and_without_the_core_held() {
+    struct Slow {
+        storing: Mutex<mpsc::Sender<()>>,
+        stored: Mutex<mpsc::Receiver<()>>,
+    }
+    impl Senders for Slow {
+        fn key(&self, _: &str) -> Option<[u8; 32]> {
+            None
+        }
+
+        fn keep(&self, _: &Controller, name: Option<&str>) {
+            assert_eq!(name, Some("Den"));
+            lock(&self.storing).send(()).unwrap();
+            lock(&self.stored).recv().unwrap();
+        }
+
+        fn forget(&self, _: &str) -> bool {
+            false
+        }
+    }
+    let (storing, stores) = mpsc::channel();
+    let (store, stored) = mpsc::channel();
+    let senders = Arc::new(Slow {
+        storing: Mutex::new(storing),
+        stored: Mutex::new(stored),
+    });
+    let core = unasked();
+    let identity = crate::identity([5; 32]);
+    let (receiver, incoming) =
+        Receiver::start(identity, senders, Arc::clone(&core), localhost()).unwrap();
+    let heard = heard(incoming);
+    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, receiver.port()));
+    let pairing = pair(&[address], "Den").unwrap();
+    let (pin, _) = pin_shown(&heard);
+    let pairing = std::thread::spawn(move || pairing.finish(&pin));
+    stores.recv().unwrap();
+    let held = core.try_with(|core| core.pin().is_none());
+    let (finished, told) = (pairing.is_finished(), heard.try_iter().count());
+    store.send(()).unwrap();
+    assert_eq!(held, Some(true), "held while it's stored");
+    assert!(!finished, "heard before it's stored");
+    assert!(told <= 1, "only the PIN that's done is told by then");
+    pairing.join().unwrap().unwrap();
+    assert_eq!(paired_next(&heard).as_deref(), Some("Den"));
 }
 
 #[test]
@@ -851,7 +906,8 @@ fn what_isnt_known_or_checked_is_refused_and_the_connection_goes_on() {
 #[test]
 fn a_request_the_app_lets_go_of_is_refused() {
     let fake_identity = crate::identity([5; 32]);
-    let (receiver, mut incoming) = Receiver::start(fake_identity, unpaired(), localhost()).unwrap();
+    let (receiver, mut incoming) =
+        Receiver::start(fake_identity, unpaired(), unasked(), localhost()).unwrap();
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, receiver.port()));
     let app = std::thread::spawn(move || {
         let mut pin = None;
@@ -905,7 +961,7 @@ fn receiving_within(limit: Duration) -> (Receiver, SocketAddr, mpsc::Receiver<In
     let identity = crate::identity([5; 32]);
     let clock = Clock::system();
     let (receiver, incoming) =
-        Receiver::start_timed(identity, unpaired(), localhost(), limit, clock).unwrap();
+        Receiver::start_timed(identity, unpaired(), unasked(), localhost(), limit, clock).unwrap();
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, receiver.port()));
     (receiver, address, heard(incoming))
 }

@@ -1,3 +1,7 @@
+use std::io::Write as _;
+use std::net::TcpStream;
+use std::sync::mpsc;
+
 use airplay::Features;
 use airplay::fake::{FakeReceiver, Kind};
 
@@ -8,6 +12,7 @@ use crate::files::Folder;
 use airplay::{Format, Sound};
 use media::Mixer;
 use media::output::DeviceEvent;
+use network::http::Message;
 
 fn speakers(fakes: &[&FakeReceiver]) -> Speakers {
     found(fakes.iter().map(|fake| fake.device()).collect())
@@ -84,6 +89,49 @@ fn what_speakers_ask_is_taken_from_the_first_played_through() {
     let mut second = output();
     speakers.open(&mut second, id, |_| {}).expect("playing");
     assert_eq!(speakers.remote_port(), port, "the same for the next");
+}
+
+/// A speaker asks by the token of its stream, which each request it got
+/// names, and by no other. Its stream closed, it's turned away.
+#[test]
+fn a_speaker_asks_by_its_streams_token_till_the_stream_is_closed() {
+    let speaker = FakeReceiver::start(Kind::Speaker);
+    let speakers = speakers(&[&speaker]);
+    let id = &speakers.list()[0].id;
+    assert!(speakers.tokens().is_empty());
+    let mut output = output();
+    let (events, heard) = mpsc::channel();
+    let tell = move |event| events.send(event).unwrap_or_default();
+    speakers.open(&mut output, id, tell).expect("playing");
+    let [token] = speakers.tokens()[..] else {
+        panic!("{:?}", speakers.tokens());
+    };
+    let named = token.to_string();
+    let told = (speaker.state().requests.iter())
+        .any(|request| request.header("Active-Remote") == Some(named.as_str()));
+    assert!(told, "the speaker doesn't know it");
+
+    let port = speakers.remote_port();
+    assert_eq!(ask(port, token.wrapping_add(1)), 403);
+    assert_eq!(ask(port, token), 204);
+    let event = heard.recv().unwrap();
+    assert!(
+        matches!(event, DeviceEvent::Asked(airplay::Command::Pause)),
+        "{event:?}"
+    );
+    drop(output);
+    assert!(speakers.tokens().is_empty(), "kept");
+    assert_eq!(ask(port, token), 403);
+}
+
+/// The status a speaker is answered as it asks at `port` to pause, by
+/// `token`.
+fn ask(port: u16, token: u32) -> u16 {
+    let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    let request = format!("GET /ctrl-int/1/pause HTTP/1.1\r\nActive-Remote: {token}\r\n\r\n");
+    stream.write_all(request.as_bytes()).unwrap();
+    let answer = Message::read(&mut stream, false).unwrap();
+    answer.head.status().unwrap()
 }
 
 /// A speaker that lists every format gets the best, the mixer at its rate;

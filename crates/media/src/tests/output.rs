@@ -4,8 +4,8 @@ use std::sync::OnceLock;
 use std::sync::atomic::AtomicU64;
 use std::sync::mpsc;
 
-use airplay::Sender;
 use airplay::fake::{FakeReceiver, Kind};
+use airplay::{Remote, Sender, Streams, StreamsKeeper};
 use futures::StreamExt as _;
 
 use super::*;
@@ -847,12 +847,27 @@ fn a_speaker_is_told_what_plays_through_its_output() {
     drop(output);
 }
 
+/// The streams whose speakers a test's remote control answers.
+#[derive(Default)]
+struct Listening(parking_lot::Mutex<Streams>);
+
+impl StreamsKeeper for Listening {
+    fn with<T>(&self, act: impl FnOnce(&mut Streams) -> T) -> T {
+        act(&mut self.0.lock())
+    }
+}
+
+/// A remote control of a test's own.
+fn remote() -> Remote {
+    Remote::start_at(Ipv4Addr::LOCALHOST, Arc::<Listening>::default()).unwrap()
+}
+
 /// What a speaker asks for by its own buttons is told as it asks, while
 /// the output plays through it.
 #[test]
 fn what_a_speaker_asks_for_is_told() {
     let speaker = FakeReceiver::start(Kind::Speaker);
-    let remote = Arc::new(airplay::Remote::start_at(Ipv4Addr::LOCALHOST).unwrap());
+    let remote = Arc::new(remote());
     let sender = Sender::new("Plays").with_remote(Arc::clone(&remote));
     let (stream, events) = AudioStream::connect(&speaker.device(), None, &sender).unwrap();
     let (told, heard) = mpsc::channel();
@@ -883,7 +898,7 @@ fn the_volume_a_speaker_leaves_to_us_is_told() {
         (false, DeviceEvent::Asked(airplay::Command::Pause)),
     ] {
         let speaker = FakeReceiver::start(Kind::Speaker);
-        let remote = Arc::new(airplay::Remote::start_at(Ipv4Addr::LOCALHOST).unwrap());
+        let remote = Arc::new(remote());
         let sender = Sender::new("Plays").with_remote(Arc::clone(&remote));
         let mut device = speaker.device();
         device.leaves.volume = leaves;

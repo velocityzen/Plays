@@ -23,8 +23,8 @@ use network::events::Receiver as Heard;
 use network::lock;
 use network::mdns::{Advert, AdvertError, Advertised, Service};
 use peers::{
-    Asked, Capabilities, Command, Connection, Controller, Event, Incoming, Load, Receiver, Senders,
-    State, Status, Tells,
+    Asked, Capabilities, Command, Connection, Controller, Core, Event, Incoming, Keeper, Load,
+    Receiver, Senders, State, Status, Tells,
 };
 use url::Url;
 
@@ -91,6 +91,7 @@ impl Plays {
         let owner = Arc::new(Emulated {
             folder,
             identity: Mutex::new(identity),
+            pairing: Mutex::default(),
             session,
             network,
             rate,
@@ -102,6 +103,7 @@ impl Plays {
         let (receiver, heard) = Receiver::start(
             peers::identity(secret),
             Arc::clone(&owner) as Arc<dyn Senders>,
+            Arc::clone(&owner),
             SocketAddr::new(at, 0),
         )
         .map_err(|err| match err {
@@ -241,11 +243,19 @@ impl Senders for Emulated {
     }
 }
 
+impl Keeper for Emulated {
+    fn with<T>(&self, act: impl FnOnce(&mut Core) -> T) -> T {
+        act(&mut lock(&self.pairing))
+    }
+}
+
 /// The receiving Plays, as its threads share it: what it heard goes to
 /// the session, who paired is kept, and what a sender cast is played.
 struct Emulated {
     folder: Option<Folder>,
     identity: Mutex<PlaysIdentity>,
+    /// Who pairs, and the PIN they type.
+    pairing: Mutex<Core>,
     session: Arc<Shown<Session>>,
     network: Arc<Network>,
     /// The rate its sound is decoded at: its speaker's.
