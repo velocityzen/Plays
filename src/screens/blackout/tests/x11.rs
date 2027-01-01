@@ -210,16 +210,13 @@ fn with_no_x_server_nothing_is_covered_and_it_says_why() {
     let why = connect(Some("nowhere")).err().unwrap();
     assert!(why.contains("no X server at nowhere"), "{why}");
 
-    // A display where an X server was, but is no more. It's one of this
-    // run's own: the lowest one free would go to the next server started,
-    // by a test beside this one.
-    let gone = format!(":{}", 1000 + std::process::id() % 20_000);
-    let Some(server) = Server::start_on(Some(&gone)) else {
+    // A display where an X server was, but is no more.
+    let Some(mut server) = Server::start() else {
         return;
     };
-    assert_eq!(server.display, gone);
     drop(server.connect());
-    drop(server);
-    let why = connect(Some(&gone)).err().unwrap();
+    server.end();
+    let gone = &server.display;
+    let why = connect(Some(gone)).err().unwrap();
     assert!(why.contains(&format!("no X server at {gone}")), "{why}");
 }

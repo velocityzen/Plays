@@ -143,20 +143,20 @@ fn no_x_server_is_no_screens() {
 }
 
 /// The X server ends and another starts on the same display, as after a
-/// logout. The next change connects again.
+/// logout. The next change connects again. A server that another test starts
+/// in between is on a display of its own.
 #[test]
 fn a_lost_connection_is_made_again() {
-    let Some(server) = Server::start() else {
+    let Some(mut server) = Server::start() else {
         return;
     };
     let (mut screens, name, _) = screens(&server);
-    let display = server.display.clone();
-    drop(server);
+    server.end();
+    let other = Server::start().unwrap();
+    assert_ne!(other.display, server.display);
     assert_eq!(screens.modes(&name), None);
-    let Some(again) = Server::start_on(Some(&display)) else {
-        return;
-    };
-    let (_, name, atom) = super::tests::screens(&again);
+    server.start_again();
+    let (_, name, atom) = super::tests::screens(&server);
     assert_eq!(screens.name(atom), Some(name.clone()));
     assert!(screens.modes(&name).is_some());
 }
